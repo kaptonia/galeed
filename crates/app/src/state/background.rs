@@ -1,0 +1,396 @@
+use super::*;
+
+impl Shell {
+    pub(super) fn forget_duty(&mut self) {
+        crate::window::desk::cases::clear_chain(self);
+        self.chain_says = None;
+        self.chain_now = crate::chaintime::ChainNow::default();
+        self.wallet_rows.clear();
+        self.wallet_pushed.clear();
+        self.wallet_says = None;
+        (self.audit.report, self.audit.says, self.audit.last) = (None, None, 0);
+        self.duty_extra = crate::duty::Extra::default();
+        self.notified = None;
+        self.notify_status.clear();
+        self.duty = crate::duty::rows(self, None, crate::window::desk::now());
+    }
+
+
+    pub fn background_tick(&mut self, now: u64, wake: Option<crate::work::Handle>) -> Vec<crate::background::Chore> {
+        if self.locked() {
+            self.bg.hold_all();
+            crate::desk_trace::mark(galeed::marks::Feature::H2);
+            return Vec::new();
+        }
+        crate::guildaudit::land(self, wake.clone());
+        let mut ran = Vec::new();
+        for c in crate::background::Chore::ALL {
+            if self.chore(c, now, wake.clone(), false) {
+                ran.push(c);
+            }
+        }
+        ran
+    }
+
+    pub(super) fn chore(&mut self, c: crate::background::Chore, now: u64, wake: Option<crate::work::Handle>, forced: bool) -> bool {
+        use crate::background::Chore;
+        match c {
+            Chore::Audit => {
+                let before = self.audit.last;
+                if forced {
+                    self.audit.last = 0;
+                }
+                crate::desk_action::apply(self, crate::work::of(&wake), crate::desk_action::Action::AuditTick);
+                forced || self.audit.last != before
+            }
+            Chore::Remind => {
+                if !forced && now.saturating_sub(self.bg.last_remind) < crate::background::REMIND_EVERY && self.bg.last_remind != 0 {
+                    return false;
+                }
+                self.bg.last_remind = now;
+                self.remind(now);
+                true
+            }
+            Chore::Duty => {
+                if forced || self.lock_probed.is_none() {
+                    self.keep_pen();
+                }
+                self.duty_refresh(now, wake, forced);
+                true
+            }
+            Chore::Draw => {
+                if !forced && self.bg.last_draw != 0 && now.saturating_sub(self.bg.last_draw) < crate::background::DRAW_EVERY {
+                    return false;
+                }
+                self.bg.last_draw = now;
+                self.draw_tick(wake)
+            }
+        }
+    }
+
+    pub fn draws_shown(&mut self, guild: &str) -> Result<crate::panel::Draws, String> {
+        if let Some(d) = &self.draws {
+            return Ok(d.clone());
+        }
+        let d = crate::panel::Draws::read(&self.data, guild)?;
+        self.draws = Some(d.clone());
+        Ok(d)
+    }
+
+    pub fn keep_drawer(&mut self, guild: &str, typed: &str) -> Result<(), String> {
+        crate::panel::set_drawer(&self.data, guild, typed)?;
+        let said = self.draws.as_ref().and_then(|d| d.said.clone());
+        self.draws = Some(crate::panel::Draws { said, ..crate::panel::Draws::read(&self.data, guild)? });
+        Ok(())
+    }
+
+    pub fn draw_tick(&mut self, wake: Option<crate::work::Handle>) -> bool {
+        let Some(acct) = self.account() else { return false };
+        if self.seat != SEATS[1] || crate::panel::engagements(&self.data, &acct).map_or(true, |r| r.is_empty()) {
+            return false;
+        }
+        self.load_wire();
+        let wire = crate::window::desk::roster::wire_of(self);
+        let data = self.data.clone();
+        crate::desk_action::read(self, crate::work::of(&wake), false, crate::desk_task::Read::GuildDraw, move || {
+            let got = crate::panel::draw_now(&data, &acct, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, None, None);
+            Box::new(move |s: &mut Shell| {
+                if s.seat != SEATS[1] || s.account().as_deref() != Some(acct.as_str()) {
+                    return;
+                }
+                let got = got.map(|(st, rows)| {
+                    s.panel.draw_rows = rows;
+                    st
+                });
+                s.draws = Some(crate::panel::draws_landed(&data, &acct, s.draws.take(), got));
+            })
+        });
+        true
+    }
+
+    pub fn duty_refresh(&mut self, now: u64, wake: Option<crate::work::Handle>, forced: bool) -> bool {
+        if !forced && self.duty_extra.last != 0 && now.saturating_sub(self.duty_extra.last) < crate::duty::REFRESH_EVERY {
+            return false;
+        }
+        self.duty_extra.last = now;
+        self.duty_extra.says.clear();
+        let (Some(me), Some(acct)) = (self.key().map(str::to_string), self.account()) else { return false };
+        self.load_wire();
+        let ctx = crate::work::of(&wake);
+        let data = self.data.clone();
+        if let Some(key) = self.key().map(str::to_string) {
+            let wire = self.line();
+            crate::desk_action::read(self, ctx, false, crate::desk_task::Read::MovedOn, move || {
+                let moved = crate::moves::moved_on(&wire, &key);
+                Box::new(move |s: &mut Shell| {
+                    if let Some(to) = moved {
+                        if crate::moves::successor(&s.data, &key).is_none() {
+                            let household = crate::account::root_of(&s.data, &key);
+                            let _ = crate::moves::settle_landed(&s.data, &household, &key, &to);
+                            s.toast.say(crate::lang::fill1(crate::lang::Key::MovedElsewhere, &crate::window::desk::rail::short(&to)));
+                            s.refresh();
+                        }
+                    }
+                })
+            });
+        }
+        if self.seat == SEATS[0] {
+            self.read_ledger();
+            self.read_studio();
+            crate::window::desk::cases::read_chain_then(self, ctx, false, Some(after_judge_chain));
+        } else if self.seat == SEATS[1] {
+            self.duty_chain_time(ctx);
+            self.sync_guild();
+            if let Some(draft) = self.roster.draft.clone() {
+                crate::window::desk::tenure::read_watch(self, &me, &draft, false);
+                let wire = crate::window::desk::roster::wire_of(self).with_kits(crate::guildaudit::kits(&data, &acct));
+                let pointer = crate::quality::pool_pointer(&data, &acct, wire.chain_id);
+                let who: Vec<String> = draft.judges.iter().map(|j| j.addr.clone()).collect();
+                let guild = me.clone();
+                if crate::guildaudit::auto(&data, &acct) {
+                    let finals: Vec<String> = who.iter().map(|a| self.quality.profiles.iter().find(|p| p.listed.eq_ignore_ascii_case(&crate::roster::written_address(a))).map(|p| p.final_addr()).unwrap_or_else(|| crate::roster::written_address(a))).collect();
+                    crate::guildaudit::ask(&wire, &finals, wake.clone());
+                }
+                crate::desk_action::read(self, ctx, false, crate::duty::READ_PROFILES, move || {
+                    let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who));
+                    Box::new(move |s: &mut Shell| {
+                        if s.key() == Some(guild.as_str()) {
+                            match profiles {
+                                Ok(p) => s.quality.profiles = p,
+                                Err(why) => s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_PROFILES.as_str(), &why])),
+                            }
+                            s.duty_landed();
+                        }
+                    })
+                });
+            }
+        } else if self.seat == SEATS[2] {
+            self.duty_chain_time(ctx);
+            let signed = crate::reports::signed(&data, &acct).unwrap_or_default();
+            let who = me.clone();
+            crate::desk_action::read(self, ctx, false, crate::duty::READ_UNCOMMITTED, move || {
+                let mut committed: Vec<String> = Vec::new();
+                let mut landed: Vec<(String, u64)> = Vec::new();
+                let mut said: Vec<String> = Vec::new();
+                let mut by_chain: Vec<(u64, Vec<(crate::publish::CommittedAsk, crate::verdict::Submitters)>)> = Vec::new();
+                for (note, _, _) in &signed {
+                    let Ok(n) = crate::inbox::find(&data, &acct, note) else { continue };
+                    let chain = match n.case.get(galeed_cli::names::B_CHAIN_ID) {
+                        Some(galeed::json::Value::Int(x)) => *x,
+                        _ => 0,
+                    };
+                    let text = |k: &str| n.case.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
+                    let ask = crate::publish::CommittedAsk { contract: text(galeed_cli::names::B_CONTRACT), case_id: text(galeed_cli::names::B_ID), from_block: 0, page_blocks: None };
+                    let set = crate::verdict::Submitters { verifiers: vec![who.clone()], ..crate::verdict::Submitters::default() };
+                    match by_chain.iter_mut().find(|(c, _)| *c == chain) {
+                        Some((_, asks)) => asks.push((ask, set)),
+                        None => by_chain.push((chain, vec![(ask, set)])),
+                    }
+                }
+                for (chain, asks) in &by_chain {
+                    crate::publish::submissions_ahead(&crate::endpoints::read_line(&data, &acct, *chain), asks);
+                }
+                for (note, pack, _) in &signed {
+                    let Ok(n) = crate::inbox::find(&data, &acct, note) else { continue };
+                    let int = |k: &str| match n.case.get(k) {
+                        Some(galeed::json::Value::Int(x)) => *x,
+                        _ => 0,
+                    };
+                    let text = |k: &str| n.case.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
+                    let wire = crate::endpoints::read_line(&data, &acct, int(galeed_cli::names::B_CHAIN_ID));
+                    let ask = crate::publish::CommittedAsk { contract: text(galeed_cli::names::B_CONTRACT), case_id: text(galeed_cli::names::B_ID), from_block: 0, page_blocks: None };
+                    let set = crate::verdict::Submitters { verifiers: vec![who.clone()], ..crate::verdict::Submitters::default() };
+                    match crate::publish::submissions(&wire, &ask, &set) {
+                        Ok(r) => {
+                            if let Some(c) = r.rows.iter().find(|c| c.manifest.eq_ignore_ascii_case(pack)) {
+                                committed.push(note.clone());
+                                landed.push((note.clone(), c.block));
+                            }
+                        }
+                        Err(why) => said.push(crate::duty::join(&[crate::duty::READ_UNCOMMITTED.as_str(), &why.says()])),
+                    }
+                }
+                Box::new(move |s: &mut Shell| {
+                    s.duty_extra.committed = Some(committed);
+                    s.duty_extra.committed_at = landed;
+                    s.duty_extra.says.extend(said);
+                    s.duty_landed();
+                })
+            });
+        }
+        self.duty_subscriptions(ctx);
+        crate::desk_trace::mark(galeed::marks::Feature::P2);
+        true
+    }
+
+    pub(super) fn duty_subscriptions(&mut self, ctx: Option<&dyn crate::work::Window>) {
+        let Some(acct) = self.account() else { return };
+        let (data, now) = (self.data.clone(), crate::window::desk::now());
+        if self.seat == SEATS[2] {
+            crate::desk_action::read(self, ctx, false, crate::duty::READ_SERVED, move || {
+                let got = crate::served::wire_of(&data, &acct).and_then(|w| {
+                    let line = crate::publish::Line::Wire(&w);
+                    crate::served::refresh(&data, &acct, &line, w.chain_id, &w.registry, now).and_then(|_| crate::inbox::check_tracks(&data, &acct, &line, w.chain_id, &w.registry, now))
+                });
+                Box::new(move |s: &mut Shell| {
+                    if let Err(why) = got {
+                        s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_SERVED.as_str(), &why]));
+                    }
+                    s.duty_landed();
+                })
+            });
+        } else {
+            let (mine, wire) = (crate::window::desk::subscriptions::mine(self), crate::window::desk::roster::wire_of(self));
+            if crate::panel::subs(&data, &acct).map_or(true, |r| r.iter().all(|x| x.released.is_some())) {
+                return;
+            }
+            crate::desk_action::read(self, ctx, false, crate::duty::READ_SUBS, move || {
+                let got = crate::panel::refresh(&data, &acct, &mine, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, now);
+                Box::new(move |s: &mut Shell| {
+                    if let Err(why) = got {
+                        s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_SUBS.as_str(), &why]));
+                    }
+                    s.duty_landed();
+                })
+            });
+        }
+    }
+
+    pub(super) fn duty_chain_time(&mut self, ctx: Option<&dyn crate::work::Window>) {
+        let Some(me) = self.account() else { return };
+        let Some((chain, _)) = crate::endpoints::listed(&self.data, &me).into_iter().next() else {
+            self.duty_extra.says.push(crate::endpoints::NO_SECTION.to_string());
+            return;
+        };
+        let wire = crate::endpoints::read_line(&self.data, &me, chain);
+        crate::desk_action::read(self, ctx, false, crate::duty::READ_CHAIN_TIME, move || {
+            let got = crate::publish::net_with_wire(&wire).ok().and_then(|(net, eps)| {
+                let (_, head) = galeed_chain::chaintime::head(&net.wire, &eps, wire.chain_id);
+                head.filter(|h| h.seconds > 0).map(|h| (crate::chaintime::ChainNow::at(h.seconds), galeed_chain::chaintime::interval_after(&net.wire, &eps, wire.chain_id, &h, galeed_cli::chain::slot_secs(wire.chain_id))))
+            });
+            Box::new(move |s: &mut Shell| match got {
+                Some((t, interval)) => {
+                    s.chain_now = t;
+                    s.block_interval = Some(interval);
+                    s.duty_landed();
+                }
+                None => s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_CHAIN_TIME.as_str(), crate::publish::CHAIN_UNREAD])),
+            })
+        });
+    }
+
+    pub fn duty_landed(&mut self) {
+        if !self.locked() {
+            self.remind(self.duty_extra.last);
+        }
+    }
+
+    pub fn remind(&mut self, now: u64) -> usize {
+        let Some(addr) = self.account() else { return 0 };
+        let chain = self.chain_now.known().then(|| self.chain_now.secs());
+        let rows = crate::duty::rows(self, chain, now);
+        let notes = crate::duty::notes(&rows, chain, &self.token_rows);
+        self.duty = rows;
+        let mut status: Vec<String> = self.duty_extra.says.clone();
+        if self.seat == SEATS[0] {
+            if let Some(why) = self.chain_says.as_ref().filter(|w| !crate::window::desk::cases::is_state(w)) {
+                status.push(why.clone());
+            }
+        }
+        let join = crate::window::desk::alerts::STATUS_JOIN;
+        if notes.is_empty() || !self.face().interrupts() {
+            self.notify_status = status.join(join);
+            return 0;
+        }
+        let before = self.bg.sent;
+        let (data, program) = (self.data.clone(), self.notify_program.clone());
+        crate::desk_action::read(self, None, false, crate::notify::SEND_READ, move || {
+            let got = crate::notify::deliver(&data, &addr, &notes, &program);
+            Box::new(move |s: &mut Shell| s.reminded(status, got))
+        });
+        self.bg.sent - before
+    }
+
+    fn reminded(&mut self, mut status: Vec<String>, got: crate::notify::Delivered) {
+        match got {
+            crate::notify::Delivered::Unread => status.push(crate::notify::NOTIFIED_FILE.to_string()),
+            crate::notify::Delivered::Done { out, book, unwritten } => {
+                if unwritten {
+                    crate::desk_trace::mark(galeed::marks::Feature::P2);
+                    status.push(crate::notify::NOTIFIED_FILE.to_string());
+                }
+                status.extend(out.errors.iter().cloned());
+                self.notified = Some(book);
+                self.bg.sent += out.sent;
+            }
+        }
+        self.notify_status = status.join(crate::window::desk::alerts::STATUS_JOIN);
+    }
+
+    pub fn audit_tick(&mut self, now: u64, wake: Option<crate::work::Handle>) {
+        self.audit.take();
+        if !self.audit.due(now, self.locked()) {
+            return;
+        }
+        let Some(addr) = self.account() else { return };
+        if self.not_set_up() {
+            self.audit.last = now;
+            (self.audit.report, self.audit.says) = (None, None);
+            return;
+        }
+        let Some(wire) = crate::audit::wire_of(&self.data, &addr) else {
+            self.audit.last = now;
+            self.audit.says = Some(crate::endpoints::NO_SECTION.to_string());
+            return;
+        };
+        self.audit.start(now, self.data.clone(), addr, wire, wake);
+        crate::desk_trace::mark(galeed::marks::Feature::J13);
+    }
+
+    pub fn keep_pen(&mut self) {
+        let Some(addr) = self.account() else { return };
+        if self.locked() {
+            return;
+        }
+        let pen = crate::desk_watch::pen_of(&(self.pen_mode, self.pen_holder.clone(), self.pen_trouble.clone()), self.pen_mark.as_deref(), &self.data, &addr, &self.machine);
+        self.pen_landed(pen);
+    }
+
+    pub fn pen_landed(&mut self, pen: crate::desk_watch::Pen) {
+        (self.pen_handed, self.pen_unread, self.pen_elsewhere) = (pen.handed, pen.unread, pen.elsewhere);
+    }
+
+    pub fn pen_writer(&self) -> crate::lock::Mode {
+        self.pen_mode
+    }
+
+    pub fn mark_moved(&self) -> bool {
+        if self.pen_mode != crate::lock::Mode::Writer {
+            return false;
+        }
+        let (Some(root), Some(me)) = (self.pen_root.as_ref(), self.pen_me.as_ref()) else { return false };
+        let moved = match crate::lock::mark_at(root) {
+            crate::lock::Mark::Machine(m) => m != *me,
+            crate::lock::Mark::Unread(_) => true,
+            crate::lock::Mark::None => false,
+        };
+        if moved {
+            self.probe_now.set(true);
+        }
+        moved
+    }
+
+    pub fn exit_state(&self) -> galeed_cli::exit::State {
+        let Some(a) = self.account() else { return galeed_cli::exit::State::default() };
+        match &self.exit_held {
+            Some((held, st)) if held.eq_ignore_ascii_case(&a) => st.clone(),
+            _ => crate::exit::state(&self.data, &a),
+        }
+    }
+
+    pub fn take_over(&mut self) {
+        if self.account().is_some() {
+            self.take_over_asked = true;
+        }
+    }
+}

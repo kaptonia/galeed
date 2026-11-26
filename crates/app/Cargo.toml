@@ -1,0 +1,133 @@
+[package]
+name = "app"
+version = "0.1.0"
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+autotests = false
+description = "The desk: the family's window, vault and local data, the seat desks' own work, and the command line that shares them."
+
+[lib]
+name = "app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "app"
+path = "src/bin/app.rs"
+
+[[bin]]
+name = "galeed"
+path = "src/bin/galeed.rs"
+
+[[test]]
+name = "checks"
+path = "tests/checks.rs"
+
+[[test]]
+name = "random_words"
+path = "tests/random_words.rs"
+
+[[test]]
+name = "thread_start"
+path = "tests/thread_start.rs"
+
+[[test]]
+name = "own_window"
+path = "tests/own_window.rs"
+
+[[test]]
+name = "own_queue"
+path = "tests/own_queue.rs"
+
+[[test]]
+name = "unlock_frames"
+path = "tests/unlock_frames.rs"
+
+[[test]]
+name = "node_change_reads"
+path = "tests/node_change_reads.rs"
+
+[[test]]
+name = "wizard_keys"
+path = "tests/wizard_keys.rs"
+
+[[test]]
+name = "app_verbs"
+path = "tests/app_verbs.rs"
+
+[[test]]
+name = "key_office"
+path = "tests/key_office.rs"
+
+[[test]]
+name = "fam_cli"
+path = "tests/groups/fam_cli.rs"
+
+[[test]]
+name = "fam_core"
+path = "tests/groups/fam_core.rs"
+
+[[test]]
+name = "desk_pins"
+path = "tests/groups/desk_pins.rs"
+
+[dependencies]
+galeed-ui = { path = "../galeed-ui" }
+galeed = { path = "../galeed" }
+galeed-store = { path = "../galeed-store" }
+galeed-chain = { path = "../galeed-chain" }
+galeed-net = { path = "../galeed-net" }
+galeed-glue = { path = "../galeed-glue" }
+galeed-os = { path = "../galeed-os" }
+galeed-seal = { path = "../galeed-seal" }
+galeed-send = { path = "../galeed-send" }
+galeed-cli = { path = "../galeed-cli" }
+galeed-anchor = { path = "../galeed-anchor" }
+galeed-scan = { path = "../galeed-scan" }
+galeed-evidence = { path = "../galeed-evidence" }
+galeed-venue = { path = "../galeed-venue" }
+galeed-papers = { path = "../galeed-papers" }
+galeed-roster = { path = "../galeed-roster" }
+egui = { version = "0.34", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+miniz_oxide = "0.8"
+eframe = { version = "0.34", default-features = false, features = ["glow"] }
+raw-window-handle = "0.6"
+bip39 = { version = "2", default-features = false, features = ["alloc"] }
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha2 = "0.10"
+k256 = { version = "0.13", default-features = false, features = ["arithmetic"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+eframe = { version = "0.34", default-features = false, features = ["glow", "wgpu_no_default_features"] }
+wgpu = { version = "29", default-features = false, features = ["std", "parking_lot", "metal", "wgsl"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { version = "0.34", default-features = false, features = ["glow", "x11", "wayland"] }
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }
+log = "0.4"
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+smithay-client-toolkit = { version = "0.19.2", default-features = false }
+wayland-client = { version = "0.31", features = ["system"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+rfd = { version = "0.17", default-features = false }
+
+[features]
+system-notifier = []
+wire-fixture = ["galeed-cli/wire-fixture"]
+no-public-nodes = []
+
+gate-backup-readback = []
+
+[dev-dependencies]
+app = { path = ".", features = ["no-public-nodes"] }
+x25519-dalek = { version = "2.0.1", features = ["static_secrets"] }
+chacha20poly1305 = "0.10.1"
+hkdf = "0.12.4"
+bech32 = "0.11"
+base64 = "0.22"
+
+[build-dependencies]
+galeed-pack = { path = "../galeed-pack" }

@@ -1,0 +1,265 @@
+# GALEED Desk User Manual · This desk's own part
+
+The user manual (`MANUAL-en.md`) describes what GALEED Desk shares with the other desks of its family: installing, getting set up, the window, the passcode, the settings, the command line and the files on this machine. This part describes what is this desk's own: its concepts, one package with a chain per home, its three seats and their pages, its alerts and its own settings. Its sections carry the manual's numbers, so section 7 here is where the manual's section 7 points.
+
+---
+
+## 1 · Concepts
+
+**Identity.** An identity is a set of signing keys. There are two kinds:
+
+- **Recovery-phrase identity**: derived from 12 recovery words. It has one key for each of the three seats.
+- **Local-key identity**: an imported private key or key file. It fills only the one seat chosen when it was imported.
+
+**Three seats.** Every identity has a "Judge" seat, a "Guild" seat and a "Verifier" seat. You switch between them at the top of the sidebar. Each seat has its own key, address and data folder.
+
+- **Judge**: publishes a covenant, takes cases from the venues that covenant declares, rules on them, and dispatches tasks to verifiers.
+- **Guild**: publishes the roster of its judges, reviews members and engages panels for venues.
+- **Verifier**: takes the tasks judges dispatch, issues exit passes, writes and signs reports, and serves the guilds that subscribe to it.
+
+A recovery-phrase identity derives its seat keys from the 12 words; the three addresses differ, and each seat that sends transactions needs a little gas. Each identity records the network it chose, shared by its seats.
+
+**Ledger.** Each seat has its own ledger: a chain of signed entries that can only be appended to. Old entries are never changed or removed. The first entry is "Create the ledger" (`genesis`), the ledger's one and only root. Entry types of the `galeed/1` law:
+
+| Type | What it is |
+|---|---|
+| `genesis` | The root of the ledger |
+| `amanah` | The seat's covenant, published: the rules a judge works under (venues, fees, terms, text) |
+| `judgment` | A ruling on a case |
+| `resignation` | The seat declines a subject it was named for |
+| `annotation` | A note about an earlier entry, or about the ledger |
+| `succession` | The seat changes hands (a key change or a handover) |
+| `keybinding` | The seat names the key that evidence is encrypted to |
+
+**Putting on chain (anchoring).** New entries wait in the pending queue until a transaction to this desk's registry contract on the identity's network carries them; after that they are on chain. The whole queue can go out at once for the cost of a single transaction. Once an entry is on chain, anyone can check against the chain that the ledger held it at that moment.
+
+**Venues and cases.** A venue is a contract on chain where parties file cases. The covenant says which venues a judge serves and on what fees; a case at such a venue is read from the chain, and the judge's ruling goes back to it.
+
+**Papers.** The verifier seat signs papers under the `galeed.papers/1` law: a dispatch note received from a judge, an exit pass, a report, a refusal record. An exit pass carries a code that anyone can check with "Check a pass", before unlocking and without an identity.
+
+**Exports.** Whenever a file is written (a dispatch note, a withdrawal, a refusal record, a pass, a report pack, the procedure table, an invitation, an accession request), the notice names the file and its folder, with "Copy path" beside it.
+
+**Local encryption.** All local data is encrypted under one master key, and the master key is opened by an 8-character passcode. While the app is locked, none of the local data can be read.
+
+**Primary identity.** The first identity created on a machine is its primary identity by default; another can be made primary later in Settings > Identity key. Only the primary identity's recovery phrase or key file can reset a forgotten passcode (see section 5).
+
+---
+
+## 2 · Installation: one package, a chain per home
+
+**One package.** There is one package for every chain. Each home is made on a chain chosen when it is made (Ethereum mainnet or Sepolia, in the first-run wizard's seat step or on the new-identity and import sheets) and stays on it; one machine can hold homes on either chain, each of its own identity.
+
+**Notifications.** The packaged desk says alerts through the system's own notifications. A build made any other way (from source with `cargo build`, for tests and checks) writes them to `notify.log` in the data folder instead, or to the file `GALEED_DESK_NOTIFY_FILE` names.
+
+---
+
+## 3 · Opening the other seats
+
+Clicking a seat not yet opened in the seat segment of the left column does not go straight in: it switches to that seat and opens a short wizard, laid out like the first-run wizard but headed "Opening a seat", with two pages: open the seat (the judge creates its ledger; the guild and the verifier confirm the opening card, as in step 4 of the first-run wizard) and add gas (gas may be left for "Later"). "Exit setup" returns you to the seat you came from. Once opened, the toast reads "Seat opened; remaining items are in Settings > About", and clicking the seat goes straight in. On the command line, `seat-open --seat <seat>` runs the same opening.
+
+---
+
+## 6 · Judge: a full walkthrough
+
+**Judge seat** (choose "Judge" at the top of the sidebar):
+
+1. Finish the wizard: passcode, seat, identity, "Create the judge ledger" (required for the judge seat), gas, backup. The network is chosen in the seat step (see "Getting set up" in the manual).
+2. "Covenant" > "Venue": declare the venues you serve ("Add address item" or "Add standard item"), then set "Acceptance", "Fees" and "Text".
+3. "Covenant" > "Publish": "Publish version N" takes four steps: 1 · Create version (an `amanah` entry), 2 · Anchor, 3 · Build the judge document, 4 · Publish the judge document (sent to the registry contract, offering this version; "New cases use this version; publishing cannot be undone"). One confirmation runs the four in turn, anchoring and publishing each sending one transaction; a step that fails stops there, and pressing again goes on from that step.
+4. "Ledger": "Put all on chain" sends whatever waits in the pending queue in one transaction. Under "Ledger check", "Receiving binding": "Publish receiving binding" writes this seat's receiving key into the ledger and anchors it, so that parties and verifiers can seal evidence to you. "Export audit input" hands the verifier the very input the ledger check read. An anchored entry's detail offers "Fetch the proof again", and a ruling's "Export ruling".
+5. "Case": cases filed at your venues are read from the chain. A case that needs your ruling shows on "Verdicts".
+6. "Verdicts": write the ruling and send it; it is written into the ledger as a `judgment` entry.
+7. "Tools" > "Verifier": invite verifiers and write the bench, so that tasks can be dispatched to them ("Draft dispatch" on "Case").
+8. "Wallet": withdraw what the venues owe you, to your payout address.
+
+---
+
+## 7 · Judge pages
+
+#### Home (Judge)
+
+- The tiles: "Awaiting ruling", "Pending" (entries the chain has not counted yet; "—" with "Not checked against the chain: connect to check the ledger" while the ledger was never checked, "All anchored" only once every entry is counted), "Cases in progress", "Withdrawable" and "Current fees". A figure that needs the chain reads "—" with "Chain not read" until the chain is read.
+- "Open cases" lists the cases in progress ("Case", "Deadline", "Amount", "Stage").
+- "Rulings, last 6 months" counts rulings by month.
+- "Venues served" lists the venues the covenant declares ("No venue declared in the covenant" when there are none).
+- "Recent records" lists the newest ledger entries; "Not on chain" marks those still pending.
+
+### Cases
+
+The toolbar holds the case filter ("Offers", "In progress" and "Ended", each with its count) and "Refresh"; "Draft dispatch" is on the page of a case in dispute.
+
+- Search by party, address or case ID ("Search parties, addresses or case IDs"), with the two date fields for the anchor time.
+- The table lists "Party", "Anchored at", "Deadline", "Amount" and "Status". Before the chain is read it says "Chain not read".
+- "Watch" lists what needs watching on your cases ("Nothing to watch" when nothing does).
+- "Subscribed venues" lists the venues whose cases are read.
+- A case's parties: on the ERAVON standard (its quote type and five parties) they are listed by role ("Buyer key", "Seller key", "Seller deposit vault", "Buyer payout", "Seller payout"); at another venue the roles do not read and it says "Party · role not read".
+- The confirmation card of stepping down lists the "Split": on the ERAVON standard the figures are computed from the frozen quote and the case's phase, marked "Computed by the ERAVON standard from the frozen quote; the contract's own figures prevail"; at another venue it says "By the venue's own rules".
+- "Draft dispatch": the dispatch page is that case's (back and forward land on it), pick or type the verifier (a party to the case says "This address is a party to the case" and the sign key stays grey), fill in the "Procedure hash" or "Import procedure table" to read the table the verifier exported and pick a row, set the deadline; where the rules list no verifier, a "Guild pointer" takes them from the guild's roster; once signed, "Export dispatch note" and "Export audit input" hand them to the verifier, the key that writes on chain last in that row; once a note is signed, "Sign another" is there. Below, "Notes signed for this case" lists each from the disk ("Signed, no entry yet", "Entry made, not on chain", "On chain"); a row not on chain is taken up from where it stands.
+
+### Verdicts
+
+"Awaiting ruling" lists each case that waits for your ruling ("Case", "Submissions"); a case already final is not listed. Below it the submissions are listed ("Class", "Submitter", "Anchored at", "Check status"), searchable by case, submitter or class. Open a case to write the ruling; the ruling text is written with the text editor (see "Text" under "Covenant"). Of the checks before signing out, only some hold the sign-out back; the others that are not met only warn ("These items are not met; they only warn, and the sign-out goes on"). The sign-out card first reads the chosen rung's split; its key lights once that has read, or failed to read.
+
+**"Sealed evidence"**: shown when the evidence pack holds ciphertexts (a party's `sealed/` folder sealed to this seat, or the `.age` files of a verifier's pack), judged once as the pack is taken in. "Open with this seat's receiving identity" opens it, lands it under its manifest names in the case file and checks each file against the manifest ("Delivered", "Not delivered"); another `.age` file can be chosen, and none uses the one the pack carried.
+
+### Ledger
+
+The toolbar has "All" | "Pending" (the pending queue, with its count) | "Ledger check" | "Precedent search" and "More".
+
+- **"Ledger status"**: the last ledger check and the root's state, for example "Never checked: no network set yet" or "Root not confirmed on chain". It folds open to the full check.
+- **"Put all on chain"**: sends every pending entry in one transaction, after a confirmation card that shows the cost.
+- Search by number, type or summary ("Find by number, type or summary"), with "Start date" and "End date".
+- Each row is one entry: its number, its type ("Create the ledger" for the root), its summary and its anchor state.
+- **Judgment proof kits** (under "Ledger check", the judge seat): when a ruling goes on chain through its venue the desktop keeps its proof kit, by which the ledger still shows it on chain when offline or once the node no longer gives old receipts. Judgments whose kit was not kept then show here as "N judgments have no proof kit yet"; "Take them now" takes them from the transactions that carried them (the command line's `kits-keep` does the same); the row is gone when none is owed.
+
+### Covenant
+
+The covenant is edited as a draft ("Save draft") and published as an `amanah` entry. "Preview full text" shows it as it will read. The tabs:
+
+| Tab | What it holds |
+|---|---|
+| "Acceptance" | Whether and how new cases are taken; "0 means no new cases" |
+| "Venue" | "Declared venues" ("Type", "Quotes"), with "Add address item" and "Add standard item"; "Remove venue" takes the venue out with its quotes, the confirmation card listing the quotes removed |
+| "Fees" | The quotes per venue; the ruling and offer windows are typed in "Days", "Hours" and "Minutes"; "Settlement price source (contract address)" takes a contract address only; "Same fees for all venues" applies one quote to all; "If the judge does not rule in time", one of two ("First rung", "Last rung"), shown the same in the preview, the judge's detail and the case card |
+| "Data and actions" | What a standard item declares ("Only standard items can declare data and actions") |
+| "Text" | The text of the covenant, in the text editor |
+| "Reconciliation" | How fees are reconciled |
+| "Publish" | The four steps of "Publish version N" (create the version, anchor, build the judge document, publish the judge document); the card's three cells (name, home page, remark) and the "Judge's name card"; after a key change, or when the card changed, "Publish the judge document again" sends it once more from the current key, the covenant version unchanged |
+
+**The text editor** (also used for rulings): it keeps Markdown and shows it formatted; the tool row is "Heading", "Bold", "Italic", "List", "Numbered", "Quote" and "Code", and pressing a tool again takes the format off. "Import text" replaces the whole text with a UTF-8 file you choose; a file that is not UTF-8 is refused by name and the text stays. Under the editor, the character count; the SHA-256 of the text is under "Show details". "Clause templates" keeps clauses by category ("Save as template", "Template name"; "Choose a category first").
+
+### Guild (Judge)
+
+- "Guild": "My guilds" lists the guilds whose roster lists you ("Guild", "Guild track version"); "Join guild" asks to join one, "Refresh" reads again. A guild opened reads its current covenant by its pointer: a track behind it offers "Follow the new version" (past its confirmation card, one transaction from this seat's key), a roster that no longer lists this seat offers none; "Read the guild again" reads once more.
+- "Income": "Guild income" per case ("Settled", "In progress", "Receivable").
+
+### Tools (Judge)
+
+- **"Verifier"**: the verifiers you invited ("Invited on", "Last read", "Status"); "Invite a verifier" makes an invitation, "Write the bench" writes the list of verifiers you work with; below, how many verifiers list this seat. "Check a returned report" takes a report or a withdrawal report and names each item: "Paper check", "Dispatch note", "Pairing" (the verifier's current key read off the chain).
+- **"Dossier archive"**: dossiers kept per case, with "Due for destruction", the "Retention rule", "Copies", "Backup" and the "Destruction records".
+- **"Broker"**: broker declarations. "New declaration" takes the "Broker address", "Share per case", "Payout contract", "Term" and "Client share period", with optional "Notes"; addresses are pasted in their checksummed form. "Publish declaration" opens a confirmation card naming every member, the "Covenant relied on", whether the payout address holds contract code, the "Estimated fee" and the earlier entries anchored with it; the key lights once "I have checked the above" is on. The declaration is an annotation of this seat's ledger, anchored at once, and cannot be withdrawn or changed once published. "Published declarations" lists this seat's; one opened shows four groups: "Declaration", "Add client", "Clients" and "Covered cases". A client can be added only under a declaration on chain, inside its term and not replaced; the card says how many cases this seat already has for that client. This seat's own declarations also have "Replace declaration": the same form with one more box, "Broker's consent transaction" (a transaction hash; GALEED does not check that transaction). Once it is out, the old declaration shows "Replaced", its clients move to the new one, and no client can be added under the old one. "Your guild's dues" and "Your guild's declarations" are read only. "Verify" takes the "Issuer" (a guild or judge address) and the "Case address", and gives the "Verdict"; every cell under it comes from the seat that verdict is: the declaration it rests on, the declared and the registered payout, the "Case fees" and the share owed; a deployment of several seats also says how many seats and how many of each verdict. The rules (the members, coverage, the order of registration and the verdicts) are in `docs/referral-v1.md` in the repository.
+
+### Wallet
+
+- **"Withdraw"**: "Remuneration" per venue ("Withdrawable", "Payout"), with "Withdraw all". A row a broker declaration or your guild's dues declaration covers carries "Declared" in its "Payout" cell: "Registered", "Registering" or "Not registered", with the reason under the row when the automatic registration did not go; a row that cannot be judged shows "Not determined" with why, and cannot be withdrawn.
+- **"Payout address"**: one card of three rows. The "Payout wallet" per venue and settlement token, registered with the first withdrawal; "Withdrawal reminder (days)"; "Register declared cases automatically", on from the factory: once a covered seat is accepted, the desktop registers the declared payout after its background duty reads the wallet, one transaction a deployment. Turned off, the first withdrawal registers it as before, and a covered row not registered has "Register early", which only registers the declared payout.
+
+Every withdrawal and registration goes through a confirmation card that says where the money goes and what it costs. A covered row has one destination only, the declared payout: the card gives that address's code, the declaration and the client; the "Withdraw all" card says each row's destination, and a row that cannot be judged reads "Skipped" with why. An opened row's "Payout address" gives the declared address with its code, and "Declaration" (for dues, "Basis") the declaration it rests on. When an old key still holds a balance after a seat was handed over, "Old keys' balances" is listed at the top, to "Send the balance" or "Leave it".
+
+---
+
+## 8 · Guild
+
+#### Home (Guild)
+
+- "Silence warnings" and the "Guild overview": "Seat", "Ledger check", "Lapsed seats", "Rulings due soon", "Open successions", "Complaints open / closed", "Subscribed verifiers · active". These are read from the chain fast (only the entries their judgment needs); "Ledger check" is the members' audit results, audited in the background when you press "Audit" (and at each duty refresh, where the guild's "Automatic audit" is on).
+- The tiles "Judge" ("View roster") and "Venue" ("View terms").
+- The judges on the roster, and "Recent publications".
+
+### Guild (the guild's own page)
+
+| Tab | What it holds |
+|---|---|
+| "Roster" | The judges on the roster ("Nickname", "Address", "Since", "Guild version", and their succession and code state: "Succeeded", "Record broken", "Has code"), "Add judge", "Read ledger from chain" (each member's ledger read off the chain the way every reader reads it), the "Guild card" ("Name", "Home page", "Remark" and when it was published, read from the registry contract; "Edit card" opens its page, where "Publish card" sends it on its own and the roster stays), "Look up a guild card by address" (a guild address, an address from before a key change too, or a guild pointer; "Read card from the registry"), the verifiers who accepted this guild's subscription, the accepted procedures and the "Key changes"; a judge opened shows the "Judge's name card" (read from the registry contract) |
+| "Publish roster" | "Build check" ("Validate"), "Kind of change" ("View changes"), then "Publish roster"; changes not viewed only warn; "View changes" lists who is removed, with the complaint and the reason; a roster the same as the one on chain is not sent ("Same as the current roster"; the command line's `roster-publish` refuses it too) |
+| "History" | "Read history", "Check on chain", "Take over the latest on-chain version"; the versions published ("Version", "Anchored at", "Issued", "Judge count"); comparing two versions lists who was removed, with the complaint and the reason the removal gives |
+| "Panels" | "Judges available": each member's place on the panel is the engagement's own judgment, those left off said with why ("Same final address as an earlier row; one seat", "No anchored copy of the guild's current covenant in its ledger"), "Read members' ledgers again" reading anew; the engagement's confirmation card lists the members on the panel and those left off; "Engage a panel" for an "Address item" or a "Standard item" ("Venue contract", "Venue code hash", "Valid until (optional)"; the "Covenant word (sha256 of the guild's current covenant text)" is read from the chain, not typed), then "Engage"; a guild with no covenant published does not engage; "Deploy router" puts up a standard router from the guild's key ("Router rule table" optional, none being "Any member, drawn uniformly"), on chain past its confirmation card, its address filled into "Router"; the "Engagements" |
+| "Guild status" | "Guild pointer", "Use counts", "Standing" ("Current state", "Read history"), and "Change guild address" ("New address", "Change"; after the change, the roster, card and covenant are published again from the new address) |
+
+The roster is edited as a draft ("Save draft") and published only after the build check passes ("Check this version first").
+
+### Ledger (Guild)
+
+The same page as the judge's Ledger (section 7): the toolbar has All | Pending (with its count) | Ledger check | Precedent search and More. Transactions the command line hands over through the desktop wait under Pending for you to send or delete.
+
+### Covenant (Guild)
+
+The guild's covenant, in the same tabs as the judge's. "Acceptance" sets how a drawn judge takes a case: "Accept on draw", "Offer first" or "After draw", and the acceptance by venue. The covenant goes to the registry contract as a document of its own (`galeed.guildamanah/1`): the "Publish" tab compares this draft with "The covenant the registry carries" ("This draft is the current covenant", or how it differs), and "Publish covenant" opens a confirmation card that says "The whole covenant (text, venues, quotes) goes on chain with this send, readable by anyone". Joining members and panel engagements read that one on chain.
+
+### Review
+
+- **"Member record"**: one row per judge on the roster ("Ledger", "Overdue rulings", "Days without a record", "Resigned in dispute", "Lapsed", "Case count"). "Ledger" and "Days without a record" are the background audit's result (not audited, auditing, the result, the audit stopped unexpectedly); the other columns are read fast. "Audit" after the candidate's address queues everyone's audit in the background; once every member has a result it reads "Audit again". A member's page opens its "Archive" with "Ledger audit": how far it audited and when, and how many entries since are not audited. The "Figures" page counts audited members' cases only, and says how many have no result yet.
+- **"Admission"**: an applicant's address; first "Quick check" (addresses looked up, the ledger read fast), giving the "Quick conclusion" (current address, earlier addresses, unclaimed succession claims, address code check, lineage and registry, ledger audit); "Audit" on the "Ledger audit" row queues the background audit, and "Write review" is available once the audit has a result.
+- **"Complaints"**: "Record a complaint" takes only a party's signed complaint file (`eravon.complaint/1`, the one ERAVON's order page writes): picking the "Complaint file" previews the complainant and its role, the judge, the case, the complaint and each attachment, and "Take in" checks the signature, the seat and the party against the chain (the party by its key now on the succession book), running the six checks at once where a dispatch note is attached; the same file again says "This complaint was received before"; and the complaints recorded; anchoring a disposition opens a confirmation card that says "The whole document goes on chain with this send, readable by anyone".
+- **"Key changes"**: listed addresses whose key changed ("Resolves to", "Cause", "Handling"); "Read".
+
+### Tools (Guild)
+
+- **"Verifier"**: as for the judge, plus the "Verifier ledger" ("In progress", "On time", "Open claims"), "Import dispatch note", "Import report", "Record claim" and "Close claim".
+- **"Seat report"**: "Guild statement", "Compose"; sending opens the same whole-document confirmation card, and a report changed after it was saved is not sent.
+- **"Broker"**: as for the judge; the declarations and client notes are documents the guild publishes to the registry from its own address, and "Covered cases" lists every member's cases with one more column, "Judge".
+- **"Dues"**: "Current declaration" gives the current one's payout address and code, "Dues share" and "Period"; after "Stop", cases seated no longer pay into the dues contract, and cases already seated are not affected. "New declaration" takes the "Payout contract", "Dues share" and "Period"; guild cases seated in the term register their payout by it, and it replaces the current one. "Members' registration" lists each seat: "Judge", "Case", "Seated at", "Case fees", "Dues owed" and "Verdict".
+
+For a guild in company mode, these two tabs show one line in place of the form, and nothing can be published.
+
+---
+
+## 9 · Verifier
+
+#### Home (Verifier)
+
+- "Drop a report file": drop the report file (or click to choose one); "Reports" > "Write report" opens with it.
+- "Reports to submit", "Open tasks" ("View tasks"), "Exit pass" ("View passes"), "Subscribers" ("View subscriptions").
+- The tasks ("Judge", "Case", "Task", "Deadline", "Relation", "Status").
+
+### Tasks
+
+- **"Inbox"**: the tasks dispatched to you, searchable by judge, case or task ("Anchored at", "Deadline", "Relation", "Status"). "Import dispatch note" takes a dispatch note a judge handed you; a note that does not read is said with why. "Judge's ledger" takes the audit input a judge handed you, or the judge's archive (its folder, its ledger room or its manifest), which is audited on the spot as the command line's `audit` does. A task given up has "Export for the judge" on its page: the withdrawal with its note in one file, which the judge checks on the command line with `papers-report-check` and `papers-pair`.
+- **"Refusal record"**: "New refusal record": choose its dispatch ("Choose dispatch"), fill in "Place and events", the "Platform order number" (optional), the "Photo digests" and "Turned away at" (optional; none is now), then "Sign record". The "Signed records" are listed below; "Export for the judge (note, pass and record together)" exports the three papers together, and the judge's door checks at the record's moment. "Check a refusal record" takes a record and names each item: "Paper check", "Dispatch note", "Pass", "Pairing".
+
+### Ledger (Verifier)
+
+The same page as the judge's Ledger (section 7): the toolbar has All | Pending (with its count) | Ledger check | Precedent search and More. Transactions the command line hands over through the desktop wait under Pending for you to send or delete.
+
+### Exit pass
+
+The dispatches that wait for a pass ("Judge", "Case", "Procedure", "Anchored at", "Deadline"), searchable by judge, case or procedure; the passes issued ("Order number", "Valid until", "People"). A pass is issued as a PDF with its code; anyone can check it with "Check a pass".
+
+### Reports
+
+- **"Write report"**: "Choose task", write the report, then "Sign report". Each evidence file is sealed to the judge's receiving key: one current receiving key picked from the judge's ledger is used; with several candidates you pick one, and the confirmation card names it; with no receiving binding in the judge's ledger no evidence goes.
+- Once a report is signed, a commitment of it by this seat on chain shows as "Report on chain" with its block, and "Submit" is not offered again.
+- **"My procedures"**: the procedures you follow ("Name", "Applies to", "Status": "Being used" or "Unused"); "New procedure": the text in the text editor and the "Required items (one per line)", then "Save", which opens that version's page (with its hash).
+
+### Subscriptions
+
+- "Served": the guilds you serve; "Confirm on chain" reads the list from the chain.
+- "Invitations": invitations waiting; "Receive invitation" takes an invitation file. Accepting one from an inviter that has not published its roster or judge document on the registry yet says so at the page's head; accept once it has.
+- "Citations": where you are cited ("Case", "Anchored at", "Judge").
+
+### Check a pass
+
+"Check a pass" is on the passcode gate (under "Forgot passcode") and on the wizard's first step: it needs no identity, no key store and no passcode, and reads no data folder. Dropping a pass PDF or image onto the unlocked window opens it too, with that file read.
+
+1. **"Pass"**: "Paste" the text starting with `galeed-pass:`, or "Pass file": drop a pass PDF or image, or click to choose one.
+2. **"Judge"**: the judge's "Address" (`0x…`), typed in or read from a "Contract file" (one address in the contract fills it in and is marked "Source: contract"; several are offered to choose from). The judge is never taken from the pass.
+3. **"Network"**: the chain the pass's case names (before a pass is taken, "The chain the pass's case names", no chain set first), and the nodes, registry address and starting block it is read with, shown and not typed. Two switches: "Check the verifier is on the bench" and "Use device time if the chain is unreadable".
+4. "Verify" (the keys sit on one row at the right, with "Return" before it).
+
+The "Verification result" lists the checks one by one, each passed, failed or not found (grey means "not found", not "failed"), then the verdict; a partial verdict has its own colour, never green. A check takes every log of the judge's ledger, checks its structure on this machine and proves only the few that decide the answer, saying "Checking the structure" meanwhile; when more must be proved, the dispatch line first says "This one counts". Where the ledger holds no dispatch of this note and the entries left untested could change the answer, nothing is judged: the line reads "Dispatch on chain · Cannot decide", in grey, and no whole audit starts by itself. "Offline: on-chain checks not made" says that no node answered. Where the judge's ledger was read on one node only while others are listed, the first check judges nothing and says "Only one node vouched for this read; check again to go ahead"; pressing "Verify" again for the same pass checks it on that node's word. On the command line, `papers-door` does the same, keeping the telling in the `--data` folder (without `--data` it refuses every time).
+
+---
+
+## 10 · Alerts
+
+"Alerts" in the sidebar lists what needs your attention for the current seat, each row with the way to deal with it ("Go to …"), for example a pending entry, a whole-machine backup not made yet, or a ledger never checked. The number next to "Alerts" counts the amber and red rows.
+
+When a batch sent from this machine has its receipts but the self-audit has not counted those entries yet (the node read is behind the chain), the alerts page shows a row and the self-audit is read again every 15 seconds; still not counted after ten minutes, that reading again stops and the row says "no longer read again every 15 s, the periodic self-audit still reads". A check by hand or the periodic self-audit reads the chain as usual, and the row goes once they are counted.
+
+---
+
+## 11 · This desk's own settings
+
+The settings list carries this desk's own sections after the family's "Local data" and before "Command line and AI control" (section 11 of the manual), for the seats that have them:
+
+| Section | Seats | Contains |
+|---|---|---|
+| "Tokens" | judge, guild | The tokens listed on this machine ("Built-in" ones and the ones added with "Add a token") |
+| "Guild" | guild | "Automatic audit" (off by default: nothing reads a member's ledger whole by itself, only "Audit" does; on, the duty refresh does too); "Proof kits folder": the folder of the kits the judges handed over, whose anchors are then taken from their kits, asked of no node, whenever a member's ledger is read ("Choose folder", "Clear") |
+| "Company mode" | guild | Signing as a company: the guild address is a CHELEK company, and the five calls from the guild address (roster, standing, address change, engagement, covenant) become proposals the company sends ("Company address", "Time check") |
+| "ZIKARON" | judge, verifier | The ZIKARON machine folder this desk reads kits from ("ZIKARON folder", optional) |
+
+Three of the family's sections carry rows of this desk's own as well:
+
+- "Identity key": a "Rotate signing key" row; for the judge, a "Case intake" section (the registry's "Taking cases" or "Not taking cases", one key "Pause" or "Resume", its confirmation card saying the effect) and a "Payout wallet" row ("Edit" opens a dialog to change the payout address).
+- "Local data": in "Backup and restore", the judge and the verifier have three more rows, "Export archive", "Restore from archive" and "Import an old ledger" (see "Backup and restore" in section 11 of the manual); under the family's rows, "Fetch ledger" while the ledger is behind the chain, or while an identity restored here has not fetched its ledger yet (from a folder or a whole-machine backup file), and the old data set aside when there is some. Two more rows hand the ledger over and take one: "Hand over the ledger" writes this seat's whole ledger as a handoff file into a new file in the chosen folder (pressed again while handed, the same handoff again), after which writing here greys out and says why; "Take over a ledger" takes a handoff file or an archive's folder, landing it where the paper itself says (a handoff's genesis signer, an archive's identity; on a successor's machine, the household whose record names a key of this vault), someone else's ledger refused by name; this machine writes it after. The command line does the same with `hand-over` and `take-over` (see "Handing a ledger over" in section 12 of the manual).

@@ -1,0 +1,258 @@
+use super::*;
+
+impl Shell {
+    pub fn go(&mut self, page: Page) {
+        if self.page != page && self.unsaved() {
+            self.leave_ask = Some(super::Leave::Page(page));
+            return;
+        }
+        self.go_now(page);
+    }
+
+    pub fn unsaved(&self) -> bool {
+        if self.seat == SEATS[1] {
+            return self.roster_unsaved();
+        }
+        self.page == Page::Studio && self.covenant_unsaved()
+    }
+
+    pub fn covenant_unsaved(&self) -> bool {
+        self.draft.is_some() && self.draft_kept.is_some() && self.draft != self.draft_kept
+    }
+
+    pub fn roster_unsaved(&self) -> bool {
+        self.roster.draft.is_some() && self.roster_kept.is_some() && self.roster.draft != self.roster_kept
+    }
+
+    pub fn answer_leave(&mut self, answer: super::LeaveAnswer) {
+        let Some(ask) = self.leave_ask.take() else { return };
+        match answer {
+            super::LeaveAnswer::Cancel => return,
+            super::LeaveAnswer::Save => {
+                if let Err(r) = self.save_draft_here() {
+                    self.fail(r);
+                    return;
+                }
+            }
+            super::LeaveAnswer::Discard => {
+                if self.seat == SEATS[1] {
+                    self.roster.draft = self.roster_kept.clone();
+                } else {
+                    self.draft = self.draft_kept.clone();
+                }
+            }
+        }
+        match ask {
+            super::Leave::Page(p) => {
+                self.go_now(p);
+                self.go_wanted = Some(super::Go::Page(p));
+            }
+            super::Leave::Seat(seat) => self.pick_seat(seat),
+            super::Leave::Role(role) => self.role_now = Some(role),
+            super::Leave::Close => self.close_now = true,
+        }
+    }
+
+    pub fn follow_roster_disk(&mut self) {
+        if self.seat != SEATS[1] {
+            return;
+        }
+        let Some(addr) = self.account() else { return };
+        let disk = crate::roster::Draft::read(&self.data, &addr);
+        self.roster.disk_moved = follow_disk(&mut self.roster.draft, &mut self.roster_kept, disk);
+    }
+
+    pub fn reread_roster_draft(&mut self) {
+        let Some(addr) = self.account() else { return };
+        let disk = crate::roster::Draft::read(&self.data, &addr);
+        self.roster.draft = disk.clone();
+        self.roster_kept = disk;
+        self.roster.disk_moved = false;
+    }
+
+    pub fn save_draft_here(&mut self) -> Result<(), crate::actions::Refusal> {
+        let addr = self.account().ok_or_else(|| crate::actions::Refusal::named(galeed_cli::names::R_NO_KEY.to_string()))?;
+        if self.seat == SEATS[1] {
+            let in_hand = self.roster.draft.clone();
+            self.follow_roster_disk();
+            if self.roster.disk_moved {
+                self.roster.draft = in_hand;
+                return Err(crate::actions::Refusal::named(crate::roster::R_DRAFT_MOVED.to_string()));
+            }
+            let Some(mut draft) = self.roster.draft.clone() else { return Ok(()) };
+            draft.write(&self.data, &addr).map_err(crate::actions::Refusal::named)?;
+            self.roster.draft = Some(draft.clone());
+            self.roster_kept = Some(draft);
+            crate::desk_trace::mark(galeed::marks::Feature::G1);
+        } else {
+            let Some(mut draft) = self.draft.clone() else { return Ok(()) };
+            let rows = self.tokens();
+            let data = self.data.clone();
+            draft.settle_amounts(&mut |t| crate::money::action_decimals(&data, &addr, &rows, t)).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())))?;
+            draft.write(&self.data, &addr).map_err(crate::actions::Refusal::named)?;
+            self.draft = Some(draft.clone());
+            self.draft_kept = Some(draft);
+            crate::desk_trace::mark(galeed::marks::Feature::J2);
+        }
+        self.toast.say(crate::lang::t(crate::lang::Key::DoneDraftSaved));
+        Ok(())
+    }
+
+    fn go_now(&mut self, page: Page) {
+        if self.page == page {
+            self.nav.root(page);
+        } else {
+            if self.page == Page::Tasks {
+                crate::window::desk::desk::leave_failed_scans(self, None);
+            }
+            self.page = page;
+            self.nav.entered();
+            self.go_wanted = Some(super::Go::Page(page));
+        }
+        self.refusal = None;
+        self.refusal_states.clear();
+        self.slot.clear();
+        self.slot_hit = None;
+        self.case_confirm = None;
+        self.case_label = None;
+        self.enter_reads(page);
+        self.apply_frame();
+        crate::desk_trace::mark(galeed::marks::Feature::H1);
+    }
+
+    pub(super) fn enter_reads(&mut self, page: Page) {
+        crate::kept::forget();
+        if page == Page::Studio {
+            self.venue_new = Default::default();
+        }
+        if let Some(cause) = crate::desk_reads::entered(page, self.seat) {
+            self.reread_for(cause);
+        }
+        if page == Page::Studio && self.seat == SEATS[1] {
+            self.read_templates();
+        }
+        match page {
+            Page::Wallet if !self.cases_read => self.wallet_refresh(None, false),
+            Page::Wallet if !self.wallet_landed || self.wallet_chain_at < self.chain_now => self.wallet_read_async(None, false),
+            _ => {}
+        }
+    }
+
+    pub fn reread_for(&mut self, why: crate::desk_reads::Cause) {
+        use crate::desk_reads::Reading;
+        for r in crate::reads::Cause::stales(why) {
+            match r {
+                Reading::Ledger => self.read_ledger_behind(),
+                Reading::Verifier if self.seat == SEATS[2] => self.read_verifier_behind(crate::verifier_books::ALL),
+                Reading::Roster if self.seat == SEATS[1] => self.read_roster(),
+                Reading::Studio => self.read_studio(),
+                _ => {}
+            }
+        }
+    }
+
+    fn read_case_draft(&mut self, key: &str) {
+        if crate::verdict::Pick::of_key(key).is_none() {
+            return;
+        }
+        let Some(addr) = self.account() else { return };
+        match crate::verdict::read_draft(&self.data, &addr, crate::verdict::Pick::case_in(key)) {
+            Ok(md) => self.verdict_md = md,
+            Err(why) => self.fail(crate::actions::Refusal::named(why)),
+        }
+    }
+
+    pub fn push(&mut self, f: crate::desk_nav::Frame) {
+        self.nav.push(self.page, f);
+        self.apply_frame();
+    }
+
+    pub fn drop_top(&mut self, page: Page) {
+        if let Some((_, line)) = self.nav.lines.iter_mut().find(|(p, _)| *p == page) {
+            line.stack.pop();
+        }
+        if self.page == page {
+            self.apply_frame();
+        }
+    }
+
+    pub fn back(&mut self) -> bool {
+        let moved = self.nav.back(self.page);
+        self.apply_frame();
+        moved
+    }
+
+    pub fn forward(&mut self) -> bool {
+        let moved = self.nav.forward(self.page);
+        self.apply_frame();
+        moved
+    }
+
+    pub fn apply_frame(&mut self) {
+        use crate::desk_nav::Frame;
+        let top = self.nav.top(self.page).cloned();
+        self.frame_gone = false;
+        if top != self.frame_seen {
+            self.case_confirm = None;
+            self.case_label = None;
+            self.frame_seen = top.clone();
+        }
+        match self.page {
+            Page::Ledger => {}
+            Page::Guild if self.seat == SEATS[0] => self.guild_at = match top { Some(Frame::Guild(p)) => Some(p), _ => None },
+            Page::Review => {
+                self.quality.open = match &top {
+                    Some(Frame::Member(a)) => self.quality.profiles.iter().position(|p| p.listed.eq_ignore_ascii_case(a)),
+                    _ => None,
+                };
+                self.frame_gone = matches!(top, Some(Frame::Member(_))) && self.quality.open.is_none();
+            }
+            Page::Verdicts => match top {
+                Some(Frame::Submission(k)) => {
+                    self.submission_at = self.submissions.iter().position(|c| crate::verdict::submission_key(c) == k);
+                    self.frame_gone = self.submission_at.is_none();
+                    self.verdict_at = VerdictAt::Submission;
+                }
+                Some(Frame::Verdict(key)) => {
+                    self.verdict_at = VerdictAt::Verdict;
+                    self.verdict_pick = crate::verdict::Pick::of_key(&key).unwrap_or_default();
+                    self.frame_gone = crate::verdict::pick_seat(&self.seats, &self.seat_items, &self.verdict_pick).is_none();
+                    if key != self.verdict_for {
+                        let old = (std::mem::take(&mut self.verdict_md), std::mem::take(&mut self.verdict_rung));
+                        if !self.verdict_for.is_empty() {
+                            self.verdict_drafts.insert(self.verdict_for.clone(), old);
+                        }
+                        match self.verdict_drafts.remove(&key) {
+                            Some((md, rung)) => (self.verdict_md, self.verdict_rung) = (md, rung),
+                            None => self.read_case_draft(&key),
+                        }
+                        self.verdict_for = key;
+                    }
+                }
+                _ => self.verdict_at = VerdictAt::Tables,
+            },
+            _ => {}
+        }
+    }
+
+    pub fn land_after_unlock(&mut self) {
+        if self.seat_ready(self.seat) {
+            self.page = Page::Home;
+            return;
+        }
+        self.page = Page::Wizard;
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/nav_saves_tests.rs"]
+mod nav_saves_tests;
+
+pub fn follow_disk<T: PartialEq + Clone>(hand: &mut Option<T>, kept: &mut Option<T>, disk: Option<T>) -> bool {
+    if hand.is_none() || *hand == *kept {
+        *hand = disk.clone();
+        *kept = disk;
+        return false;
+    }
+    disk != *kept
+}

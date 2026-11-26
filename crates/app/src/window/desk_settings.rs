@@ -1,0 +1,689 @@
+#[allow(unused_imports)]
+use crate::zikaron::Says as _;
+use crate::actions;
+use crate::lang::{t, Key};
+use crate::state::{Modal, Shell, SEATS};
+use galeed_ui::palette::{c, C};
+use crate::ledger::Lamp;
+
+use super::field;
+
+pub const SECTIONS: [(&str, &[&str]); 7] = [
+    (SECTION_KEYS, &SEATS),
+    ("network", &SEATS),
+    ("tokens", &[SEATS[0], SEATS[1]]),
+    ("guild", &[SEATS[1]]),
+    ("company", COMPANY_SEATS),
+    ("zikaron", &[SEATS[0], SEATS[2]]),
+    (SECTION_DATA, &SEATS),
+];
+
+const MACHINE_SEATS: [&str; 2] = [SEATS[0], SEATS[2]];
+
+pub const SECTION_KEYS: &str = "keys";
+pub const SECTION_DATA: &str = "data";
+
+const COMPANY_SEATS: &[&str] = &[];
+
+pub fn seat_has(name: &str, seat: &str) -> bool {
+    match SECTIONS.iter().find(|(n, _)| *n == name) {
+        Some((_, seats)) => seats.contains(&seat),
+        None => true,
+    }
+}
+
+pub fn page(ui: &mut egui::Ui, s: &mut Shell, at: crate::nav::Section) {
+    use crate::nav::Section as S;
+    match at {
+        S::Token => match s.settings_token.clone() {
+            Some(addr) => token_detail(ui, s, &addr),
+            None => go(s, S::Tokens),
+        },
+        S::OldData => match s.settings_aside.clone() {
+            Some(id) => aside_view(ui, s, &id),
+            None => go(s, S::Data),
+        },
+        other => section(ui, s, other.as_str()),
+    }
+}
+
+pub fn rows(ui: &mut egui::Ui, s: &mut Shell, at: crate::nav::Section) {
+    use crate::nav::Section as S;
+    if s.key().is_none() {
+        return;
+    }
+    match at {
+        S::Keys => keys_rows(ui, s),
+        S::Data => data_rows(ui, s),
+        _ => {}
+    }
+}
+
+pub fn go(s: &mut Shell, at: crate::nav::Section) {
+    s.refusal = None;
+    s.go_wanted = Some(crate::state::Go::Settings(at));
+}
+
+pub fn named(name: &str) -> Option<crate::nav::Section> {
+    crate::nav::Section::ALL.into_iter().find(|x| x.as_str() == name)
+}
+
+const KEYED: [&str; 5] = ["company", SECTION_DATA, "network", "zikaron", "guild"];
+
+fn section(ui: &mut egui::Ui, s: &mut Shell, name: &str) {
+    if KEYED.contains(&name) && s.key().is_none() {
+        galeed_ui::card::card(ui, |ui| {
+            galeed_ui::paint::text(ui, &t(Key::SettingsKeysNone), galeed_ui::tokens::Type::Body, c(C::Ink2));
+        });
+        return;
+    }
+    match name {
+        "tokens" => tokens_card(ui, s),
+        "zikaron" => crate::window::desk::desk::zikaron_row(ui, s),
+        "company" => super::company::settings_card(ui, s),
+        "guild" => guild_card(ui, s),
+        _ => {}
+    }
+}
+
+fn guild_card(ui: &mut egui::Ui, s: &mut Shell) {
+    let Some(guild) = s.account() else { return };
+    let o = match crate::guildaudit::options(&s.data, &guild) {
+        Ok(o) => o,
+        Err(why) => return super::fault(ui, &super::said(&why), "", &why),
+    };
+    let mut set: Option<crate::guildaudit::Options> = None;
+    galeed_ui::card::form(ui, |ui, f| {
+        let sub = t(if o.auto { Key::GuildAuditOn } else { Key::GuildAuditOff });
+        if f.switch(ui, t(Key::GuildAuditAuto), sub, o.auto, true) {
+            set = Some(crate::guildaudit::Options { auto: !o.auto, ..o.clone() });
+        }
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    galeed_ui::card::card(ui, |ui| {
+        let kits = o.kits.clone().unwrap_or_default();
+        let unread = (!kits.is_empty() && crate::doorcheck::kits_unread(&kits)).then(|| super::said(super::R_UNREADABLE));
+        crate::window::desk::common::field_said(ui, t(Key::DoorKits), None, unread.as_deref().map(|w| (w, true)), |ui| {
+            let (hit, who) = super::path_row(ui, "", &kits, t(Key::PickFolder), t(Key::PickNone));
+            if !kits.is_empty() && crate::window::desk::keys::key(ui, t(Key::PickClear), galeed_ui::button::Role::Secondary, true).clicked() {
+                set = Some(crate::guildaudit::Options { kits: None, ..o.clone() });
+            }
+            if let Some(got) = crate::window::desk::common::pick_at(ui.ctx(), who, hit.then_some(crate::platform::Pick::Folder)) {
+                set = Some(crate::guildaudit::Options { kits: Some(got), ..o.clone() });
+            }
+        });
+    });
+    if let Some(options) = set {
+        if let Err(why) = crate::desk_action::set_audit_options(s, guild, options) {
+            s.fail(crate::actions::Refusal::named(why));
+        }
+    }
+}
+
+const READ_TOKEN_ADD: crate::desk_task::Read = crate::desk_task::Read::TokenAdd;
+const READ_TOKEN_FILL: crate::desk_task::Read = crate::desk_task::Read::TokenFill;
+
+pub fn decimals_words(r: &galeed_store::global::TokenRow) -> String {
+    let source = Key::of_token_decimals(&r.decimals_source).map_or_else(|| r.decimals_source.clone(), |k| t(k).to_string());
+    let source = if r.single_source { format!("{source} · {}", t(Key::ChainAtSingle)) } else { source.to_string() };
+    match r.decimals {
+        Some(d) => format!("{d} · {source}"),
+        None => source,
+    }
+}
+
+fn token_line(s: &Shell) -> crate::publish::Wire {
+    crate::endpoints::seat_line(&s.data, &s.account().unwrap_or_default())
+}
+
+fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
+    let rows = s.tokens();
+    let mut add = false;
+    let now = super::now();
+    if rows.iter().any(|r| r.decimals_source == galeed_store::global::DECIMALS_PENDING) && now.saturating_sub(s.tokens_filled_at) >= 60 {
+        s.tokens_filled_at = now;
+        let (data, w) = (s.data.clone(), token_line(s));
+        crate::desk_action::read(s, Some(ui.ctx()), false, READ_TOKEN_FILL, move || {
+            let n = crate::tokens::fill_pending(&data, w.chain_id, &|address| crate::tokens::read_chain(&w, address));
+            Box::new(move |s: &mut Shell| match n {
+                Ok(0) => {}
+                Ok(_) => s.refresh(),
+                Err(why) => s.fail(crate::actions::Refusal::named(why)),
+            })
+        });
+    }
+    if let Some(why) = s.tokens_unread.clone() {
+        super::fault(ui, &super::said(&why), "", &why);
+    }
+    let cols = [galeed_ui::own::table::Col::new(t(Key::SettingsHomeTokens)), galeed_ui::own::table::Col::new(t(Key::U3RawType))];
+    let row_of = |i: usize| {
+        let r = &rows[i];
+        let kind = t(if crate::tokens::builtin(r) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
+        vec![galeed_ui::own::table::Cell::Text(r.label.clone()), galeed_ui::own::table::Cell::Note(kind.to_string()), galeed_ui::own::table::Cell::Empty]
+    };
+    let generation = crate::window::desk::common::gen_of(s, rows.len());
+    let open = crate::window::desk::common::section(ui, t(Key::SettingsHomeTokens), "", |ui| crate::window::desk::common::rows(ui, "settings.tokens", &cols, true, true, t(Key::SettingsTokensNone), generation, rows.len(), row_of).row);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    galeed_ui::card::form(ui, |ui, fm| {
+        if fm.add_row(ui, t(Key::SettingsTokensAdd)).clicked() {
+            s.refusal = None;
+            s.token_sheet = true;
+        }
+    });
+    if s.token_sheet {
+        let id = "settings.tokens.add";
+        let mut hit = None;
+        crate::window::desk::sheet(ui.ctx(), id, crate::window::desk::dims::SHEET_WIDTHS[0], |ui| {
+            crate::window::desk::sheet_title(ui, t(Key::SettingsTokensAdd));
+            crate::window::desk::common::field(ui, t(Key::StudioItemContract), None, |ui| field(ui, &mut s.token_address, "0x…"));
+            crate::window::desk::common::field(ui, t(Key::SettingsAddressLabel), None, |ui| field(ui, &mut s.token_label, ""));
+            if typed_decimals(s) {
+                crate::window::desk::common::field(ui, t(Key::SettingsTokensDecimals), None, |ui| field(ui, &mut s.token_decimals, "18"));
+                galeed_ui::paint::text(ui, t(Key::SettingsTokensDecimalsTypedHint), galeed_ui::tokens::Type::Small, c(C::Ink2));
+            }
+            hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::LedgerAnnotateGo), !s.token_address.trim().is_empty() && !s.worker.busy())]);
+        });
+        if crate::window::desk::sheets::sheet_esc(ui.ctx(), id) {
+            hit = Some(0);
+        }
+        match hit {
+            Some(0) => s.token_sheet = false,
+            Some(_) => add = true,
+            None => {}
+        }
+    }
+    if add {
+        if typed_decimals(s) {
+            let (address, label, decimals) = (s.token_address.clone(), s.token_label.clone(), s.token_decimals.clone());
+            match crate::desk_action::add_token(s, address, label, decimals) {
+                Ok(()) => token_added(s),
+                Err(e) => s.fail(actions::Refusal::named(e)),
+            }
+            return;
+        }
+        let (data, w, address, label) = (s.data.clone(), token_line(s), s.token_address.clone(), s.token_label.clone());
+        let asked = address.trim().to_ascii_lowercase();
+        crate::desk_action::read(s, Some(ui.ctx()), true, READ_TOKEN_ADD, move || {
+            let got = crate::tokens::add(&data, w.chain_id, &address, &label, &|a| crate::tokens::read_chain(&w, a));
+            Box::new(move |s: &mut Shell| match got {
+                Ok(crate::tokens::Added::NeedsDecimals) => {
+                    s.token_needs_decimals = Some(asked);
+                    let w = t(Key::SettingsTokensDecimalsTypedAsk).to_string();
+                    s.toast.say(w);
+                }
+                Ok(crate::tokens::Added::Pending) => {
+                    token_added(s);
+                    let w = t(Key::SettingsTokensDecimalsPendingSaid).to_string();
+                    s.toast.say(w);
+                }
+                Ok(crate::tokens::Added::Read) => token_added(s),
+                Err(e) => s.fail(actions::Refusal::named(e)),
+            })
+        });
+    }
+    if let Some(r) = open.and_then(|i| rows.get(i)) {
+        s.settings_token = Some(r.address.clone());
+        go(s, crate::nav::Section::Token);
+    }
+}
+
+fn token_added(s: &mut Shell) {
+    s.refusal = None;
+    s.token_sheet = false;
+    s.token_address.clear();
+    s.token_label.clear();
+    s.token_decimals.clear();
+    s.token_needs_decimals = None;
+    s.refresh();
+}
+
+fn typed_decimals(s: &Shell) -> bool {
+    s.token_needs_decimals.as_ref().is_some_and(|a| *a == s.token_address.trim().to_ascii_lowercase())
+}
+
+fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
+    let Some(row) = s.tokens().into_iter().find(|t| t.address.eq_ignore_ascii_case(addr)) else {
+        go(s, crate::nav::Section::Tokens);
+        return;
+    };
+    let used = crate::kept::held("tokens.used", addr, || crate::tokens::used_in(&s.data, addr));
+    let kind = t(if crate::tokens::builtin(&row) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
+    let where_used = if used.is_empty() { t(Key::StudioRoleNone).to_string() } else { used.iter().map(|u| { let w = u.split(':').next().unwrap_or_default(); Key::of_token_used(w).map_or_else(|| w.to_string(), |k| t(k).to_string()) }).collect::<Vec<_>>().join(" · ") };
+    galeed_ui::card::form(ui, |ui, fm| {
+        fm.summary(ui, galeed_ui::icons::Glyph::Vault, galeed_ui::card::Tint::Blue, &row.label, None, kind, |ui| {
+            if !used.is_empty() {
+                let words = t(Key::DeskProcedureInUse);
+                let w = galeed_ui::mark::pill_w(ui, words, false);
+                ui.allocate_ui_with_layout(egui::vec2(w, 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let _ = galeed_ui::mark::pill(ui, words, galeed_ui::palette::Tone::Blue);
+                });
+            }
+        });
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let typed = [galeed_store::global::DECIMALS_MANUAL, galeed_store::global::DECIMALS_PENDING].contains(&row.decimals_source.as_str());
+    let decimals = decimals_words(&row);
+    let stored = row.decimals.map(|d| d.to_string()).unwrap_or_default();
+    let mut got = None;
+    crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            let _ = fm.info(ui, t(Key::SettingsAddressLabel), galeed_ui::card::Show::Text(&row.label));
+            let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
+            let _ = fm.info(ui, t(Key::SettingsTokensUsed), galeed_ui::card::Show::Text(&where_used));
+            if typed {
+                got = crate::window::desk::common::setting(ui, fm, t(Key::SettingsTokensDecimals), &mut s.decimals_edit, &stored, decimals_typed);
+            } else {
+                let _ = fm.info(ui, t(Key::SettingsTokensDecimals), galeed_ui::card::Show::Text(&decimals));
+            }
+        });
+    });
+    {
+        if let Some(decimals) = got {
+            match crate::desk_action::set_token_decimals(s, addr.to_string(), decimals) {
+                Ok(()) => {
+                    s.decimals_edit.land();
+                    s.refusal = None;
+                    s.refresh();
+                }
+                Err(e) => s.fail(actions::Refusal::named(e)),
+            }
+        }
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::common::details_card(ui, "settings.token.details", &[(t(Key::StudioItemContract), galeed_ui::kv::Val::mono(&row.address))]);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    galeed_ui::card::form(ui, |ui, fm| {
+        if fm.danger(ui, t(Key::RosterBenchDrop)).clicked() {
+            s.refusal = None;
+            s.token_remove = true;
+        }
+    });
+    if !s.token_remove {
+        return;
+    }
+    let rows = vec![(t(Key::SettingsHomeTokens).to_string(), row.label.clone()), (t(Key::IdDeleteEffect).to_string(), t(Key::SettingsTokensRemoveEffectSays).to_string())];
+    let raw = vec![(t(Key::StudioItemContract).to_string(), row.address.clone())];
+    let title = crate::lang::with_detail(t(Key::SettingsTokensRemoveTitle), &row.label);
+    let c = crate::window::desk::sheets::Confirm {
+        id: "settings.tokens.remove",
+        title: &title,
+        rows: &rows,
+        raw: &raw,
+        details: t(Key::ToastDetail),
+        cancel: t(Key::CfBack),
+        go: t(Key::RosterBenchDrop),
+        enabled: true,
+        ..Default::default()
+    };
+    match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
+        Some(true) => {
+            s.token_remove = false;
+            match crate::desk_action::remove_token(s, addr.to_string()) {
+                Ok(()) => {
+                    s.refusal = None;
+                    s.refresh();
+                    go(s, crate::nav::Section::Tokens);
+                }
+                Err(e) => s.fail(actions::Refusal::named(e)),
+            }
+        }
+        Some(false) => s.token_remove = false,
+        None => {}
+    }
+}
+
+fn data_rows(ui: &mut egui::Ui, s: &mut Shell) {
+    use galeed_ui::card::{self, Value};
+    use galeed_ui::mark::Mark;
+    if !MACHINE_SEATS.contains(&s.seat) {
+        return;
+    }
+    let mut retrieve = false;
+    let mut view: Option<String> = None;
+    let asides: Vec<crate::exit::Aside> = s.account().map(|a| crate::exit::asides(&s.data).into_iter().filter(|x| x.address == a).collect()).unwrap_or_default();
+    let behind = s.account().is_some_and(|a| crate::exit::behind(&s.data, &a));
+    let due = behind || s.unfetched;
+    if due || s.retrieved.is_some() {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        crate::window::desk::common::section(ui, t(Key::DoFetchLedger), "", |ui| {
+            card::form(ui, |ui, f| {
+                if due {
+                    f.row_with(ui, Some(Mark::Warn), t(if behind { Key::GreyBehindChain } else { Key::RetrieveDueUnfetched }), "", Value::None, |_| ());
+                    f.free(ui, |ui| {
+                        crate::window::desk::common::field(ui, t(Key::CommonDirPath), None, |ui| super::pick_any(ui, &mut s.pen_path));
+                        if s.pen_path.trim().ends_with(&format!(".{}", crate::backup::EXT)) {
+                            crate::window::desk::common::field(ui, t(Key::BackupPassword), None, |ui| {
+                                super::secret_field(ui, &mut s.retrieve_pw, "");
+                            });
+                        }
+                    });
+                    let has_path = !s.pen_path.trim().is_empty();
+                    f.keys(ui, |ui| {
+                        retrieve = crate::window::desk::keys::key(ui, t(Key::DoFetchLedger), galeed_ui::button::Role::Secondary, has_path).clicked();
+                    });
+                }
+                if let Some((taken, anchored, aside)) = s.retrieved.clone() {
+                    let line = format!("{},{}", crate::lang::fill1(Key::RetrieveTakenN, &(taken).to_string()), crate::lang::fill1(Key::RetrieveAnchoredN, &(anchored).to_string()));
+                    let go = aside.is_some();
+                    if f.row_with(ui, Some(Mark::Ok), &line, if go { t(Key::KeptAsOld) } else { "" }, if go { Value::NavWith(t(Key::RetrieveView)) } else { Value::None }, |_| ()).clicked() {
+                        view = aside;
+                    }
+                }
+            });
+        });
+    }
+    if !asides.is_empty() {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        let cols = [galeed_ui::own::table::Col::new(t(Key::SettingsMachineAsideAt)), galeed_ui::own::table::Col::new(t(Key::ExitNoteSend)), galeed_ui::own::table::Col::new(t(Key::V2StateLanded))];
+        let generation = crate::window::desk::common::gen_of(s, asides.len());
+        if let Some(i) = crate::window::desk::common::section(ui, t(Key::OldDataTitle), "", |ui| crate::window::desk::common::rows(ui, "settings.asides", &cols, true, true, "", generation, asides.len(), |k| { let a = &asides[k]; vec![galeed_ui::own::table::Cell::Mono(s.time_text(a.at)), galeed_ui::own::table::Cell::Text(crate::lang::fill1(Key::U3EntriesCount, &(a.entries).to_string())), galeed_ui::own::table::Cell::Note(a.unanchored.map_or_else(|| t(Key::SetNotRead).to_string(), |n| crate::lang::fill1(Key::HomeJudgeRecentUnanchored, &n.to_string()))), galeed_ui::own::table::Cell::Empty] }).row) {
+            view = asides.get(i).map(|a| a.id.clone());
+        }
+    }
+    if let Some(id) = view {
+        s.settings_aside = Some(id);
+        go(s, crate::nav::Section::OldData);
+        return;
+    }
+    if retrieve {
+        let from = s.pen_path.clone();
+        crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Retrieve { from, replace: false });
+    }
+}
+
+fn aside_view(ui: &mut egui::Ui, s: &mut Shell, id: &str) {
+    let Some(a) = crate::exit::asides(&s.data).into_iter().find(|a| a.id == id) else {
+        go(s, crate::nav::Section::Data);
+        return;
+    };
+    s.reading_old = true;
+    let rows = crate::exit::aside_rows(&s.data, &a);
+    let cols = [galeed_ui::own::table::Col::new(t(Key::ColSeq)), galeed_ui::own::table::Col::new(t(Key::U3RawType)), galeed_ui::own::table::Col::new(t(Key::DataContent))];
+    let generation = crate::window::desk::common::gen_of(s, (id, rows.len()));
+    crate::window::desk::common::rows(ui, "aside.rows", &cols, true, false, t(Key::AsideEmpty), generation, rows.len(), |i| { let r = &rows[i]; vec![galeed_ui::own::table::Cell::Seq(r.seq), galeed_ui::own::table::Cell::Tag(super::ledger::kind_line(&r.entry_type)), galeed_ui::own::table::Cell::Text(if r.title.is_empty() { "—".to_string() } else { r.title.clone() })] });
+}
+
+pub const ARCHIVE_KEYS: [Key; 5] = [Key::SettingsArchiveExport, Key::SettingsArchiveRestore, Key::SettingsArchiveAdopt, Key::SettingsHandOver, Key::SettingsTakeOver];
+
+pub fn backup_rows(ui: &mut egui::Ui, f: &mut galeed_ui::card::Form, s: &mut Shell) {
+    if !MACHINE_SEATS.contains(&s.seat) || s.key().is_none() {
+        return;
+    }
+    for (i, key) in ARCHIVE_KEYS.into_iter().enumerate() {
+        let sub = if i == 0 { t(Key::SettingsArchiveOnlyRecords) } else { "" };
+        if f.go_sub(ui, &t(key), sub).clicked() {
+            s.refusal = None;
+            s.archive_sheet = Some(i);
+            if i == 4 {
+                s.archive_path.clear();
+            }
+            s.archive_found = None;
+        }
+    }
+}
+
+pub fn backup_after(ui: &mut egui::Ui, s: &mut Shell) {
+    if !MACHINE_SEATS.contains(&s.seat) || s.key().is_none() {
+        return;
+    }
+    if let Some(r) = s.restored.clone() {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        crate::window::desk::common::section(ui, &t(Key::SettingsArchiveRestore), "", |ui| galeed_ui::card::card(ui, |ui| restore_lines(ui, &r)));
+    }
+    archive_sheet(ui.ctx(), s);
+    handover_confirm(ui.ctx(), s);
+}
+
+fn handover_confirm(ctx: &egui::Context, s: &mut Shell) {
+    if !s.handover_asked {
+        return;
+    }
+    let rows = vec![(super::member(Key::of_said(WHERE_ROWS[0])).to_string(), s.archive_path.trim().to_string())];
+    let body = vec![t(Key::HandOverSays).to_string()];
+    let go = t(Key::SettingsHandOver);
+    let cf = crate::window::desk::sheets::Confirm { id: "handover.confirm", title: go, body: &body, rows: &rows, raw: &[], details: t(Key::ToastDetail), cancel: t(Key::CfBack), go, enabled: !s.worker.busy(), ..Default::default() };
+    match crate::window::desk::sheets::confirm(ctx, &cf) {
+        Some(true) => {
+            s.handover_asked = false;
+            archive_go(ctx, s, 3);
+        }
+        Some(false) => s.handover_asked = false,
+        None => {}
+    }
+}
+
+fn archive_sheet(ctx: &egui::Context, s: &mut Shell) {
+    let Some(which) = s.archive_sheet else { return };
+    let id = "settings.archive";
+    let mut hit: Option<usize> = None;
+    let mut pick_bundle: Option<String> = None;
+    crate::window::desk::sheet(ctx, id, crate::window::desk::dims::SHEET_WIDTHS[0], |ui| {
+        crate::window::desk::sheet_title(ui, &t(ARCHIVE_KEYS[which]));
+        if which == 0 {
+            galeed_ui::paint::text(ui, &t(Key::SettingsArchiveOnlyRecords), galeed_ui::tokens::Type::Note, c(C::Ink2));
+        }
+        if which == 4 {
+            crate::window::desk::common::field(ui, super::member(Key::of_said(WHERE_ROWS[0])), None, |ui| super::pick_any(ui, &mut s.archive_path));
+        } else {
+            super::pick_field(ui, super::member(Key::of_said(WHERE_ROWS[0])), &mut s.archive_path, crate::platform::Pick::Folder);
+        }
+        if which == 1 && !s.archive_path.trim().is_empty() {
+            let place = s.archive_path.trim().to_string();
+            if s.archive_found.as_ref().is_none_or(|(at, _)| *at != place) {
+                s.archive_found = Some((place.clone(), crate::archive::bundles_for(std::path::Path::new(&place), s.vault.as_ref())));
+            }
+            let found = s.archive_found.as_ref().map(|(_, f)| f.clone()).unwrap_or_default();
+            ui.label(egui::RichText::new(t(Key::RestoreBundles)).font(galeed_ui::own::type_::body_medium()).color(c(C::Ink)));
+            if found.is_empty() {
+                galeed_ui::paint::text(ui, &t(Key::Nothing), galeed_ui::tokens::Type::Note, c(C::Ink3));
+            }
+            for (i, b) in found.iter().enumerate() {
+                let cells = vec![(Key::of_seat(&b.seat).map_or_else(|| b.seat.clone(), |k| t(k).to_string()), false), (crate::window::desk::rail::short(&b.address), true), (crate::lang::fill1(Key::U3EntriesCount, &(b.entries).to_string()), true)];
+                let at = b.at.display().to_string();
+                let chosen = s.restore_from.as_deref() == Some(at.as_str());
+                let shown = cells.iter().map(|(x, _)| x.as_str()).collect::<Vec<_>>().join(" · ");
+                let rect = galeed_ui::card::choice(ui, chosen, |ui| ui.horizontal(|ui| galeed_ui::paint::text(ui, &shown, galeed_ui::tokens::Type::Body, c(C::Ink))).response.rect);
+                if ui.interact(rect, ui.id().with(("restore.bundle", i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    pick_bundle = Some(at);
+                }
+                ui.add_space(galeed_ui::tokens::S2);
+            }
+        }
+        let ready = !s.archive_path.trim().is_empty() && (which != 1 || s.restore_from.is_some()) && match which {
+            0 | 4 => true,
+            3 => s.pen_grey().is_none() || s.pen_grey() == Some(crate::state::GREY_HANDED),
+            _ => s.pen_grey().is_none(),
+        };
+        let role = galeed_ui::button::Role::Primary;
+        hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, &t(Key::CfBack), true), (role, &t(ARCHIVE_KEYS[which]), ready)]);
+    });
+    if crate::window::desk::sheets::sheet_esc(ctx, id) {
+        hit = Some(0);
+    }
+    if let Some(at) = pick_bundle {
+        s.restore_from = Some(at);
+        s.refusal = None;
+        crate::desk_trace::mark(galeed::marks::Feature::H4);
+    }
+    if s.restore_from.as_ref().is_some_and(|b| !std::path::Path::new(b).starts_with(s.archive_path.trim()) || s.archive_path.trim().is_empty()) {
+        s.restore_from = None;
+    }
+    match hit {
+        Some(0) => s.archive_sheet = None,
+        Some(_) if which == 3 => {
+            s.archive_sheet = None;
+            s.handover_asked = true;
+        }
+        Some(_) => {
+            s.archive_sheet = None;
+            archive_go(ctx, s, which);
+        }
+        None => {}
+    }
+}
+
+fn archive_go(ctx: &egui::Context, s: &mut Shell, which: usize) {
+    let Some(addr) = s.account() else { return };
+    let dest = std::path::PathBuf::from(if which == 1 { s.restore_from.clone().unwrap_or_else(|| s.archive_path.trim().to_string()) } else { s.archive_path.trim().to_string() });
+    let (data, registry) = (s.data.clone(), s.wire.registry.clone());
+    match which {
+        0 => {
+            let dest = dest.join(crate::archive::bundle_name(&addr, super::now()));
+            let (addr, dest) = (addr.clone(), dest.clone());
+            crate::desk_action::export(s, Some(ctx), crate::desk_action::ExportHow::Archive, move || {
+                let home = crate::exit::home_wire(&data, &addr, &registry);
+                let w = home.as_ref().map(crate::exit::of).unwrap_or_else(|| crate::exit::nowhere());
+                let got = crate::archive::archive(&data, &addr, &dest, &w);
+                Box::new(move |s: &mut Shell| match got {
+                    Ok(_) => {
+                        s.toast.say_landed(t(Key::DoneArchived), &[dest]);
+                        crate::desk_trace::mark(galeed::marks::Feature::H4);
+                    }
+                    Err(r) => s.fail(r),
+                })
+            });
+        }
+        3 => {
+            let out = crate::archive::handoff_at(std::path::Path::new(s.archive_path.trim()), &addr, crate::window::desk::now());
+            match crate::archive::hand_over(&data, &addr, s.pen_writer(), &s.machine, &out) {
+                Ok(_) => {
+                    s.toast.say_landed(t(Key::DoneHandedOver), &[out]);
+                    s.refresh();
+                }
+                Err(r) => s.fail(r),
+            }
+        }
+        4 => {
+            let at = std::path::PathBuf::from(s.archive_path.trim());
+            let got = if crate::archive::is_handoff(&at) { crate::desk_action::take_over(s, String::new(), at) } else { crate::desk_action::receive_account(s, String::new(), at) };
+            match got {
+                Ok(r) => {
+                    s.toast.say(crate::lang::fill1(Key::DoneTakenOver, &r.entries.to_string()));
+                    s.follow_register();
+                    s.refresh();
+                }
+                Err(r) => s.fail(r),
+            }
+        }
+        2 => match crate::desk_action::adopt(s, addr, std::path::PathBuf::from(s.archive_path.trim())) {
+            Ok(got) => {
+                let not = got.refused.len() + got.foreign.len();
+                s.toast.say(if not == 0 { t(Key::DoneAdopted).to_string() } else { crate::lang::fill1(Key::DoneAdoptedSome, &not.to_string()) });
+                s.refresh();
+            }
+            Err(r) => s.fail(r),
+        },
+        _ => {
+            let data = s.data.clone();
+            if let Err(r) = crate::archive::restore_own(&addr, &dest) {
+                s.fail(r);
+                return;
+            }
+            crate::desk_action::read(s, Some(ctx), true, READ_RESTORE, move || {
+                let got = crate::archive::restore(&data, &addr, &dest, |d, a| crate::audit::wire_of(d, a).and_then(|w| crate::audit::scan_input(d, a, &w).ok()));
+                Box::new(move |s: &mut Shell| {
+                    s.toast.say(t(if got.complete() { Key::RestoreComplete } else { Key::RestoreIncomplete }));
+                    s.restored = Some(got);
+                    crate::desk_trace::mark(galeed::marks::Feature::H4);
+                })
+            });
+        }
+    }
+}
+
+const READ_RESTORE: crate::desk_task::Read = crate::desk_task::Read::ArchiveRestore;
+const NOT_RUN: &str = "not-run";
+
+fn restore_lines(ui: &mut egui::Ui, r: &crate::archive::Restored) {
+    use crate::archive::Step;
+    let rows = [
+        (Key::RestoreStepVersion, &r.version),
+        (Key::RestoreStepVerified, &r.verified),
+        (Key::RestoreStepAnchors, &r.anchors),
+        (Key::RestoreStepAudit, &r.audit),
+    ];
+    for (key, step) in rows {
+        ui.horizontal(|ui| {
+            let lamp = match step {
+                Step::Ok => Lamp::Ok,
+                Step::No(_) => Lamp::Bad,
+                Step::Unread(_) => Lamp::Off,
+            };
+            galeed_ui::mark::mark(ui, crate::window::desk::common::mark_of(lamp));
+            ui.add_space(6.0);
+            galeed_ui::paint::text(ui, &t(key), galeed_ui::tokens::Type::Body, c(C::Ink));
+            match step {
+                Step::Unread(_) => {
+                    galeed_ui::paint::text(ui, &t(Key::RestoreUnread), galeed_ui::tokens::Type::Small, c(C::Ink3));
+                }
+                Step::No(why) if why != NOT_RUN => {
+                    let head = crate::lang::with_detail(t(key), super::refusal_sentence(&actions::Refusal::named(why.clone())));
+                    super::fault(ui, &head, "", why);
+                }
+                Step::No(_) => {}
+                Step::Ok => {}
+            }
+        });
+    }
+    if !r.missing.is_empty() {
+        super::fault(ui, t(Key::RestoreMissing), "", &r.missing.join(" "));
+    }
+    galeed_ui::paint::text(ui, &(t(if r.complete() { Key::RestoreComplete } else { Key::RestoreIncomplete })), galeed_ui::tokens::Type::Body, if r.complete() { c(C::Ok) } else { c(C::Ink2) });
+}
+
+fn keys_rows(ui: &mut egui::Ui, s: &mut Shell) {
+    if s.seat != SEATS[0] {
+        return;
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::desk::seats::status_card(ui, s);
+    let mut payout = None;
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    galeed_ui::card::form(ui, |ui, fm| payout = payout_row(ui, fm, s));
+    if let Some(p) = payout {
+        crate::window::desk::wallet::save_payout(s, p);
+        s.refresh();
+    }
+}
+
+fn payout_row(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, s: &mut Shell) -> Option<String> {
+    let stored = s.stored_payout();
+    crate::window::desk::common::setting(ui, fm, t(Key::WalletPayoutWallet), &mut s.payout_edit, &stored, crate::window::desk::wallet::payout_ok)
+}
+
+fn decimals_typed(typed: &str) -> Result<(), &'static str> {
+    match typed.parse::<u8>() {
+        _ if typed.is_empty() => Err(""),
+        Ok(d) if d <= galeed_store::global::DECIMALS_MAX => Ok(()),
+        _ => Err(t(Key::RefusalTokenDecimalsBad)),
+    }
+}
+
+pub(crate) fn rotate_key(s: &mut Shell) {
+    s.refusal = None;
+    s.rotate_to.clear();
+    s.rotate_request = None;
+    s.rotate_statement.clear();
+    s.rotate_reason = 0;
+    s.rotate_face = 0;
+    s.rotate_steps = None;
+    s.modal = Some(Modal::RotateKey);
+    crate::desk_trace::mark(galeed::marks::Feature::H2);
+}
+
+
+pub const START_BLOCK_BAD: &str = "start-block-bad";
+
+pub const ROTATE_KEY: &str = "settings.rotate";
+
+pub const ADD_PATHS: [&str; 4] = ["settings.add.new", "settings.add.import", "settings.add.restore", "settings.add.derive"];
+
+pub const WHERE_ROWS: [&str; 1] = ["common.dir-path"];
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_settings.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_settings_retrieve_tests.rs"]
+mod desk_settings_retrieve_tests;

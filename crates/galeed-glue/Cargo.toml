@@ -1,0 +1,13 @@
+[package]
+name = "galeed-glue"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-store = { path = "../galeed-store" }
+galeed-os = { path = "../galeed-os" }
+galeed-face = { path = "../galeed-face" }
+zikaron-core = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }

@@ -1,0 +1,790 @@
+# GALEED Desk User Manual
+
+GALEED Desk is a desktop application for your own machine. It keeps the judge's desk of the GALEED family: a judge writes a covenant and rulings into an append-only ledger and anchors that ledger on Ethereum; a guild publishes the roster of its judges; a verifier carries out the tasks a judge dispatches and signs passes and reports. Anyone can check what they were handed, on any machine.
+
+This manual describes version 0.1.0. Words that appear in the interface are quoted exactly as the window shows them. What is this desk's own (its concepts, its one package and a chain per home, its three seats and their pages, its alerts and its own settings) is in [this desk's own part](DESK-en.md), under the same section numbers.
+
+---
+
+## 1 · Concepts
+
+This desk's concepts (its three seats, its ledger and entries, venues and cases, its papers) are in section 1 of [this desk's own part](DESK-en.md).
+
+---
+
+## 2 · Installation
+
+Version 0.1.0 comes as packages for macOS with Apple silicon and for x86_64 Linux, and as a zip for x86_64 Windows. Every package carries the third-party licences (on macOS in `GALEED.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under "About".
+
+**One package, a chain per home.** This product ships one package; see section 2 of [this desk's own part](DESK-en.md#2--installation-one-package-a-chain-per-home). Each home is made on a chain chosen when it is made, Ethereum mainnet or Sepolia (see Appendix A), and stays on it; the chain id, the registry contract and the start block go with the chain and cannot be changed, only which nodes the home connects to.
+
+**macOS**
+
+- `GALEED-0.1.0-macos-arm64.dmg`: open it and drag `GALEED.app` to Applications. The `galeed` command line is inside the app bundle at `GALEED.app/Contents/MacOS/galeed`; to type `galeed` in a terminal, turn on "Enable the galeed command" in Settings > Command line and AI control (see "Command line and AI control"): it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog. An app run straight from the dmg cannot do this and says "Move the app to the Applications folder first".
+- `GALEED-0.1.0-macos-arm64.pkg`: an installer that puts the app in `/Applications` and the command line at `/usr/local/bin/galeed`, so `galeed` works in a terminal right after installing and "Enable the galeed command" is not needed (with the pkg's command line already in that place, the switch shows "Taken by another install").
+- macOS 11 or later is required.
+- The app is signed with a self-signed certificate (Kaptonia) and is not notarized by Apple. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
+
+  - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `GALEED.app` to Applications:
+
+    ```
+    xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.0-macos-arm64.dmg
+    ```
+
+    If you have already dragged the app in, run this instead:
+
+    ```
+    xattr -dr com.apple.quarantine /Applications/GALEED.app
+    ```
+
+  - With the pkg: run the command below, then double-click the pkg to install:
+
+    ```
+    xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.0-macos-arm64.pkg
+    ```
+
+  Change the paths to wherever you downloaded the files.
+
+**Linux**
+
+- `galeed-desk_0.1.0_amd64.deb`: for Debian, Ubuntu and their derivatives. Install it with `sudo apt install ./galeed-desk_0.1.0_amd64.deb`; the window program is `galeed-desk` (also in the applications menu) and the command line is `galeed`, both in `/usr/bin`, so `galeed` works in a terminal right after installing ("Enable the galeed command" in Settings > Command line and AI control shows "Provided by the installed package").
+- `GALEED-0.1.0-x86_64.AppImage`: no installation; make it executable with `chmod +x` and run it. Running it opens the window program; the `galeed` command line inside is not exposed, and "Enable the galeed command" is not available in an AppImage ("Not supported for this install"), so install the `.deb` for the command line. It uses FUSE; on a system without FUSE, run it with `--appimage-extract-and-run`.
+- Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later). The packages are not signed; check the SHA-256 with `sha256sum <file>` first.
+- In an app built from source, "Enable the galeed command" places a link named `galeed` in `~/.local/bin`, which must be on your `PATH`. On x86_64 Linux, `packaging/linux/build.sh` makes a `.deb` and an AppImage; on aarch64 it makes only the `.deb`, and the AppImage step stops with an error because no AppImage runtime is pinned for that architecture.
+- File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk`. Without a portal, clicking to choose a file says "The system file dialog can't open on this machine."; drag the file into the window instead.
+- In a Wayland session (KDE, sway, Hyprland, niri and others, niri with xwayland-satellite included) the window runs on Wayland and takes the files and folders dragged onto it itself; on GNOME with XWayland the window runs on X11 and paste and drag and drop work as usual; an X11 session works as usual. Only on GNOME with XWayland turned off does paste work while drops do not reach the window; use the file dialog there.
+- The file dialog picks one kind at a time, so a drop zone that takes either a file or a folder (such as New record) first asks which to choose.
+
+**Windows**
+
+- `GALEED-0.1.0-windows-x86_64.zip`: for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder. The programs carry their own runtime; nothing else is needed.
+- `galeed.exe` is a command line and runs in a terminal: in its folder, hold Shift, right-click an empty spot and choose "Open in Terminal" ("Open PowerShell window here" on Windows 10), then type `.\galeed.exe` with a verb and its flags. Double-clicked in Explorer, it opens a window, prints its usage and closes at once, which looks like a crash but is not one.
+- Check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`.
+- The programs are not signed. On first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright: there is no "Run anyway" and no way to allow this one program; to use it, first turn Smart App Control off in Windows Security › App & browser control › Smart App Control settings.
+- To upgrade, replace the folder with the new version's. Machine data is not in the unpacked folder but in `%LOCALAPPDATA%\galeed-desk\` (see Appendix B); deleting the unpacked folder does not delete it.
+- No Start menu entry or desktop shortcut is added. To type `galeed` in any terminal, turn on "Enable the galeed command" in Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed); terminals opened after that find `galeed`. If you move the unpacked folder elsewhere, the switch shows off; turn it on again to add the new place. Replacing the folder in place, as when upgrading, needs nothing.
+- On Windows, as on Linux, a drop zone that takes either a file or a folder opens a dialog that picks files only; to give a folder, drag the folder in.
+
+The window program takes no arguments: started with any, it opens no window and only says why. To work with a file, open the window and drop the file on it; for the command line, use `galeed`. If the window cannot open (usually the graphics driver does not support the graphics interface it needs, Metal on macOS and OpenGL on Windows and Linux, or it runs in a virtual machine or remote desktop without 3D acceleration), it says why as well; on Windows, started by double-clicking in Explorer, it says so in a system dialog.
+
+---
+
+## 3 · Getting set up
+
+### Getting started
+
+The wizard opens by itself when the app starts and something is missing: no passcode yet, no signing key, or the current seat is not opened yet (it has no ledger of its own). It opens at the first unfinished step.
+
+The wizard fills the window: a column on the left carries "Getting started" and the app's name, with the six steps under them; the current step's card fills the right. A finished step has a check mark, and you can click back to finished steps and to steps before the current one. Whether a step is done depends on the actual state, not on having pressed "Next". Above the card a small line reads "Getting started · N/6", with the step's name under it.
+
+| # | Step | Required? |
+|---|---|---|
+| 1 | Set a passcode | Required |
+| 2 | Choose a seat | Required |
+| 3 | Create an identity | Required |
+| 4 | The judge seat: "Create the judge ledger"; the guild and verifier seats: "Open the guild seat", "Open the verifier seat" | May choose "Later" |
+| 5 | Add gas | May choose "Later" |
+| 6 | Whole-machine backup | May choose "Do it later" |
+
+The network is chosen in the seat step: every chain of Appendix A (Ethereum mainnet or Sepolia), the one this machine chose last standing, on the public nodes that chain comes with; the home made next stays on it. To use other nodes, change them in Settings > Network.
+
+Without a passcode, the wizard stays on step 1. With a passcode but no seat chosen, it stays on step 2. With a seat chosen but no identity, it stays on step 3.
+
+**The keys at the card's foot**
+
+- On the left: "Back", and "Later" on steps that may be skipped. On the last step this key reads "Do it later" and closes the wizard with the same message as "Finish".
+- "Back" goes to the page before: from the check of the copied words to the same twelve words (the check boxes emptied), and from a step's first page to the step before.
+- On the right: the step's own action key until the step is done (step 1 has none; filling the boxes submits), then "Next". The last step has "Finish", which shows "First run complete; remaining items are in Settings > About".
+- A finished step reads "Done", with what it made on a row of its own, ready to copy: the identity's address, the ledger's place, the backup file.
+
+**The column's foot.** "中文" | "English" switches the interface language from the first step on. The choice is kept on this machine and used on the passcode gate too (the gate does not switch it). Under it is "Exit setup" (Esc does the same).
+
+**Leaving the wizard.** "Exit setup", or Esc, returns you to where you were before the wizard opened. It is there once this machine has a passcode and an identity: on the first start it appears as soon as both are set, and the same after a restart; before that there is nowhere to go back to. Leaving at step 4 keeps the identity and opens no seat: the seat's pages then say "This seat is not open yet: finish the wizard's "…" step" (the wizard's own step: "Create the judge ledger" for the judge, "Open the guild seat" for the guild, the verifier's opening step for the verifier; the guild and the verifier sign no ledger entries and are never sent to create one), and the banner's key opens the wizard at step 4; the judge's Ledger page also offers "Create the ledger". Finished steps stay finished. At the next start the wizard opens again only if the passcode or identity is still missing, or the current seat is not opened yet; for the other unfinished steps, use "Run wizard again" in Settings > About.
+
+- If fresh recovery words have not been checked yet, it asks "Exit setup?" first: "Exit" discards the words and leaves; "Keep checking" or Esc stays in the wizard.
+- While the passcode or the identity is still missing (on a true first run, both are), there is no way out and Esc does not leave.
+
+**Other ways to open it**
+
+| From | Opens at |
+|---|---|
+| "Run wizard again" in Settings > About | The first unfinished step; step 1 if all are done. Disabled while the current seat has no identity |
+| "Go set one" in Settings > Identity key | Step 1 |
+| "Create the ledger" on the judge's Ledger page (while the judge seat has no ledger) | Step 4 |
+| Clicking a seat not opened yet in the left column | "Opening a seat", two steps only (see section 3 of [this desk's own part](DESK-en.md)) |
+
+Whenever there is no passcode yet, it opens at step 1.
+
+#### Step 1 · Set a passcode
+
+1. Type 8 letters or digits into the eight boxes. Case matters, and the characters show as dots.
+2. When the row is full it reads "Enter it again" above the boxes; type it again. If both entries match, the passcode is set; if not, the row shakes and you start over.
+
+- A passcode that is too simple is refused on the spot: eight identical characters, or digits that run in sequence or read as a date. The message is "Too simple. Choose another."
+- Under the boxes: "8 letters or digits, case-sensitive." A forgotten passcode is recovered with the recovery phrase or a key file exported from the primary identity (see 5.3).
+- "Check a pass" at the card's bottom left opens the pass check (it needs no passcode, identity or key store; see "Check a pass" in [this desk's own part](DESK-en.md)).
+
+The passcode comes before the identity because keys are stored in a key store that the passcode opens. The app never reads or writes the system keychain; keys live only in its own key store.
+
+#### Step 2 · Choose a seat
+
+Three rows on the card, each with a line under it: "Judge", "Write a covenant and arbitrate in your own name"; "Guild", "Found a body of judges and write its shared covenant"; "Verifier", "Take dispatched tasks and investigate". Clicking a row moves the dot at its end to it; pressing "Next" makes the choice.
+
+An identity still holds keys for all three seats (the recovery words derive three); what you choose here is the seat this machine opens first. Once the identity is made you are in that seat, and the wizard opens it and adds its gas; an imported key lands in that seat. The other two seats are opened when you need them, by clicking them in the left column (see "Opening the other seats" in [this desk's own part](DESK-en.md)).
+
+#### Step 3 · Create an identity
+
+You may first type a name in "Label" (optional, just for you to recognise it). Then click one of the card's three rows: "Generate recovery words", "Import an existing key" or "Restore from a whole-machine backup".
+
+**Generate recovery words (a new identity)**
+
+1. Click "Generate recovery words".
+2. Make sure no one can see your screen, then click the cover ("Make sure no one can see your screen, then click to show"). The 12 words appear in three columns. While they show, "Hide recovery phrase" at the card's foot covers them again.
+3. Write them down in order on paper and press "I have written them down". It only works after the words have been shown, and it covers them again.
+4. Fill in the three words it asks for ("Word N") and press "Confirm and create". If they match, the identity is created.
+
+**Import an existing key**: click "Import an existing key". See "Import key" under "Identity and keys". Imported here, it is the machine's first identity and becomes primary; a private key then exports its key file on the same form (the key file password twice and where to save it), and a forgotten passcode is recovered with that file.
+
+An imported key may have written a ledger elsewhere, so it cannot write at first: once the identity is made, the app checks this key's records on chain against the ledger here. If the chain holds no record of this key (a new key, say) or every record is in the ledger, writing opens; if the chain holds records the ledger lacks, see "Fetching the ledger" under "Storage".
+
+**Restore from a backup**: click "Restore from a whole-machine backup", choose a whole-machine backup file, enter the "Backup password" and press "Recover". Identities, keys, ledgers and settings all come back, re-encrypted under the passcode you just set, and the wizard closes.
+
+The first identity created on a machine is its primary identity.
+
+#### Step 4 · Open the seat
+
+The judge seat is opened by creating its ledger: the page reads "Create the judge ledger", the ledger's first entry is its genesis, and with it the judge seat is "opened".
+
+1. Describe what the ledger is for in "Ledger description" (optional).
+2. Press "Create the judge ledger". A confirmation card shows "Ledger description" and "Cost" ("Free (local only)"), with the note that it cannot be changed once created. The ledger's location is under "Details".
+3. Press it again on the card to write it.
+
+A judge who already has a ledger folder (a new machine, a reinstall) clicks the card's "Adopt existing ledger folder" row: it opens a dialog with the default folder ("Choose folder" at the bottom left changes it) and "Adopt in place", the same adoption as "Adopt in place" under "Advanced options" in Settings > Local data. Once adopted, the step is done.
+
+The guild and the verifier sign no ledger entry by law (only the judge's key signs entries), so these two seats have no ledger to create: the page reads "Open the guild seat" or "Open the verifier seat" and the card says "Opening this seat only lays its home on this machine; nothing is signed and nothing goes on chain." Its key opens a confirmation card ("Seat", "Cost" Free (local only), with the note "Once opened, the seat can be entered"); confirming opens the seat.
+
+An identity imported in step 3 creates its ledger once it has been checked against the chain (see step 3).
+
+#### Step 5 · Add gas
+
+The card shows the "Key address" and the "Gas balance" beside a payment QR code ("Scan with a wallet to pay"); in a narrow window the code goes underneath.
+
+1. Send a little ETH to this address from your wallet. You can select and copy the address.
+2. Press "I have sent it". The wizard sends no transaction; it reads the balance on chain once. Above zero, the step is done and the wizard moves on. Still zero, it says "The chain does not show the transfer yet; press “I have sent it” again in a moment."
+
+The balance is read on the public nodes this version carries, or on the nodes you set in Settings > Network.
+
+#### Step 6 · Whole-machine backup
+
+The card's "Contents" row lists what the backup holds (identities, ledger entries, settings). One backup file restores everything; with only the recovery words, only data readable on chain comes back. "Do it later" skips the step.
+
+Press "Export a whole-machine backup" and fill it in as described under "Backup and restore" in "Storage". Once the export succeeds, the step is done.
+
+---
+
+## 4 · The window and common controls
+
+#### 4.1 Window layout
+
+The sidebar is on the left and the page is on the right. Across the top of the page is the toolbar: back and forward arrows and the page title on the left, the page's own buttons and filters on the right. When an imported identity's chain holds records its ledger lacks, the toolbar of Home, of each sidebar page's own page and of the Settings home also shows an amber "read-only".
+
+**The sidebar, top to bottom**
+
+1. **Identity chip**: shows the current identity's name (its address written short if it has none) and its kind ("No identity yet" when there is none). Click it to open the identity menu:
+   - The title "Switch identity" sits on top; under it each identity takes two lines: its name, then its kind, with "Primary" after the primary one and "In use" after the current one, which sits in a blue frame. Click another identity to switch to it and land on Home.
+   - After the identities: "New identity", "Import key" and "Identity key" (the Identity key page in Settings).
+2. **Seat switch**: the segmented control "Judge" | "Guild" | "Verifier". Switching replaces the whole sidebar with that seat's pages and lands on Home. A seat whose key the identity holds but that is not opened yet says "Not ready; click to set up" under the pointer; clicking it opens "Opening a seat", two steps.
+3. **Pages**:
+
+   | Judge | Guild | Verifier |
+   |---|---|---|
+   | Home | Home | Home |
+   | Case | Guild | Tasks |
+   | Verdicts | Covenant | Exit pass |
+   | Ledger | Review | Reports |
+   | Covenant | Tools | Subscriptions |
+   | Guild | Alerts | Alerts |
+   | Tools | | |
+   | Wallet | | |
+   | Alerts | | |
+
+   - The number next to "Alerts" counts the amber and red rows on the Alerts page.
+   - Clicking the page you are already on takes it back to its list. Each page remembers where you left it.
+4. **Bottom**:
+   - "Settings".
+   - "Lock", present only when a passcode is set.
+   - The status line. The small icon at its right end is "Sync".
+
+**The status line** shows the most pressing of these:
+
+| Shows | Meaning |
+|---|---|
+| "In progress: …" | Background work you started is running; with several at once it reads "In progress: … and others (N)". Click it to return to the page where it started |
+| "Syncing…" | A sync is running |
+| "Sync failed" | The last chain read failed; the full message is under "Details" on the Alerts page |
+| "Last synced HH:MM" | When the chain was last read successfully, in the time zone of the settings |
+| "Not synced yet" | The chain has not been read |
+
+**Sync.** Click the sync icon at the right end of the status line to read the chain in the background for the current seat: the signing key's balance once, and the ledger check when the seat's ledger exists.
+
+When everything has come back, one summary toast appears. With no nodes set it says "No nodes configured: add them in Settings > Network"; when one of these reads is already running, it says "… is already running; request skipped".
+
+**How the chain is read.**
+- Only anchors sent by this ledger's own addresses (the keys that wrote in it) are asked for, not anyone else's; every one that comes back is still checked on this machine item by item. A range with no such address is not asked about.
+- Each node is asked for the whole range in one question. When a node declines (a public node that takes 30,000 blocks a question says so), the same question is asked once more after a short pause; still declined, that node gives no answer to it, and the reading stands on the nodes that answered: with one left it is marked single-source, and the declining node is named with its own words. When no node answered the whole range, each node that declined reads it in pieces on its own: refused, the question is halved and asked again; answered, the reading goes on at the width that answered; a later piece refused is halved again and the new width goes on. No number in a refusal's words is read. The first node to read the whole range stops the others, and its reading is used, marked single-source. Each node asks at most "Most questions per node" in Settings > Network per reading (256 by default): when the width it would need takes more questions than that, when it has asked that many, or when it cannot read on, that node gives way, never undoing what another node read; only when every node gives way does the reading fail, and the trouble panel and the command line say that no node read the range within the limit on questions and that the limit can be raised or a node added that reads the whole range. This machine keeps the width each node last answered, and the next reading starts from it. A node limiting its rate is waited for by the patience table; still limited, it is left alone for a few seconds (longer while it stays limited, at most half a minute), it gives way in that reading, and its share of what other nodes can give goes to them at once; a rate limit, a broken connection and a time-out never cut a range. A rate limit never counts as a node lacking a method, nor does a node answering a wide log range with the code `-32601` alone, words not saying the method is missing, or in words naming the range (for example that ranges over 10,000 blocks are not supported).
+- For an anchor several nodes confirmed alike, this machine keeps its block time and verdict and does not ask about it one by one again. The registry's logs read before over the same nodes are kept too, up to 64 blocks below the head that read reached: the next sync, or the command line's next run on its credential road, asks the nodes only for the blocks after that, so whether the chain has new anchors is still asked every time, and a different node list reads the whole range again. If the block changed (a different block hash), or the log a node returns differs from what was kept, it is asked about again. A reading from one node is kept marked as one node's: only a later reading from one node (a verify, a network with one node) takes it whole, never one several nodes must agree on; where its block time, the sender's code and the transaction proved themselves, a reading of several nodes asks each node only its receipt. An unproven verdict is not kept. When a node of the list didn't answer (it declined, gave way, broke, timed out or was still rate limited after waiting), what the nodes that answered read alike is kept; with one left, it is kept marked single-source, and a later reading that takes it is single-source too. To ask about everything again, use "Check everything again" under "Advanced options" in Settings > Local data.
+- The notice input a grant carrying the revocation member is read by (the revocation notices and the succession book's accessions) is kept the same way: what several nodes read byte for byte alike, up to 64 blocks below the head, with what each log was judged to be; the next read asks only for the blocks after it and judges only the logs there, and between a revocation's read before sending and its read back only the new blocks are read. Who is in office and whether a grant is withdrawn are judged from the records every time. Each node's receipts, the notices' transactions and the code around each notice are asked in batches (at most 20 questions each); a node that takes no batch is asked one question at a time. The check page keeps the notice input too (the chain's public record, saying nothing of whose grant is checked); it still keeps no issuer's anchor logs. The command line's reads with no credential and no key (`scan --basis --endpoint`, `check-grant`, `chain-check`, `grant-package --package`, `kit-export --to` on a plain ledger folder, and an AI app's tools that run them) keep this in `cli-read/` in this machine's folder: in the clear, readable and writable by you alone, holding only what the chain says to anyone, each node named by a digest of its address; `anchor` and `revoke` with `--key` keep theirs in `cli-sent/`, encrypted under a key derived from that key. "Check everything again" clears these too.
+- When these records cannot be written (the disk full, the folder read-only) the reading still finishes; the desktop says `READS_UNKEPT` once in the trouble panel, and a command line answer carries `unkept`, the parts not written and why; the next read starts over.
+
+**Keyboard shortcuts** (⌘ in the table is the Command key on macOS and the Ctrl key on Linux and other systems; ⌘L, for example, is Ctrl+L on Linux):
+
+| Keys | Action |
+|---|---|
+| ⌘1 to ⌘6 | Open the first six sidebar pages in order |
+| ⌘[ / ⌘] | Back / forward |
+| ⌘, | Settings |
+| ⌘L | Lock |
+
+Shortcuts do nothing while the passcode gate, the wizard or a card is open.
+
+On macOS the menu bar follows the app's language: the app's menu holds About (a small window with the icon, the name, the version and the date of this version), Settings… (⌘,, grey while the gate, the wizard or a card is open), Services, Hide, Hide Others, Show All and Quit; Edit holds Cut, Copy, Paste and Select All, which also work in the system's file panels (paste a long path into "Go to"); Window holds Minimize (⌘M), Zoom and Close (⌘W), which closes the window as its close button does.
+
+#### 4.2 Lists and detail pages
+
+List pages have a search field at the top. Lists whose rows carry an anchor time (Cases, Verdicts, Ledger, the guild's History, the verifier's Tasks, Exit pass and Citations) have two more fields beside it, "Start date" and "End date": each opens a month calendar; pick a day to fill it in, with "Today" and "Clear" at the foot. With dates set (either one may be left empty), the list keeps only the rows whose anchor block time falls between the two days (both included), and rows not yet on chain are left out; days are counted in the time zone of Settings > Language and time. On a narrow window the two date fields move to a row under the search field.
+
+Click a row to open its detail page; use the toolbar's back arrow or ⌘[ (Ctrl+[ on Linux and other systems) to return. As you scroll down a detail page, its title moves up into the toolbar.
+
+On a narrow window, pages with a side column move the side column below the form.
+
+#### 4.3 Bars at the top of the page
+
+In these cases a bar appears at the top of the page, one at a time:
+
+| Bar | When |
+|---|---|
+| "Ledger chain broken; read-only" | The ledger check found a broken chain. "Go to Restore" opens Settings > Local data, where you can restore from a whole-machine backup or reconcile under "Advanced options" |
+| "Ledger handed over to a new key; read-only" | This ledger has been handed over |
+| "The ledger has not been checked against the chain", or "N records on chain are not on this machine" | An imported identity whose ledger is not fetched yet (see "Fetching the ledger" under Storage); "Look up" goes to Settings > Local data, where the red frame fetches it |
+| "Handed over to another place; read-only until taken back" | This ledger was handed to another place with `hand-over` (see "Handing a ledger over"); nothing is written here until it comes back and `take-over` takes it in |
+| "Read-only: …" or "Read-only: No lock" | Another GALEED window holds this data folder, so this window can only read |
+| "Another machine is writing to this data; read-only here" | The data folder is on a synced or removable drive and another machine is writing it. "Write from this machine" on the bar moves writing to this machine, and the other machine becomes read-only |
+| "Writer mark unreadable by this version; read-only here" | This data's writer mark was written by a newer version or is damaged; nothing is changed. Once nothing else writes this data, "Write from this machine" takes it over |
+| "Old data · date · view only" | You are viewing data that was set aside; "Return" goes back to the current data |
+
+#### 4.4 Buttons and confirmation cards
+
+**Button colours show their role**
+
+- **Blue**: the main action on the screen. At most one per screen.
+- **White**: every other action.
+- **White with red text**: opens a confirmation card or the next step. It does not write anything itself.
+- **Solid red**: writes to the ledger or sends to the chain the moment it is pressed. It appears only on the card that does the writing.
+- **Frameless** (such as "Later" and "Exit setup"): a minor way out; it writes nothing.
+
+**How writing works.** Every action that writes to the ledger or the chain writes only when you press the solid red key on its card; "Cancel" or Esc writes nothing. The card says what will be written and at what cost, with machine values under "Details". Cards such as "New record" and "Add note to entry" are filled in and written on the same card; two-step cards such as "Key handover" take "Next" first, and the solid red key comes on the second step after you check it; putting on chain, deleting a record and the like first show a confirmation card to check.
+
+**Cards in general**
+
+- Only one card is open at a time, and clicking outside it does nothing.
+- Machine values (entry IDs, transaction hashes, raw verdicts and so on) sit in the "Details" fold. Options you rarely need sit in "Advanced options".
+
+**Long actions** show progress inside the button and a check mark when done. On failure the button turns red and shakes.
+
+**When a field is not right**, its box turns red. If something was filled in, the reason is one line of small text at the right end of the line the field's name stands on (on a row with its name at the left, between the name and the box); a reason too long for the room ends in "…", and the whole sentence shows when the pointer rests on it or on the box. A field left empty that must be filled is only outlined red, with no text. What is found wrong only when you press "Add" or "Save" is shown the same way, with no toast; changing the text takes the red outline and the reason away. What concerns the whole card (the chain's time could not be read, overlapping grants, nodes not answering and so on) is said in a bar above or below the card. Neither takes room: the fields stay where they are with them or without.
+
+#### 4.5 Toasts
+
+Results appear as a small card at the top centre of the page. Only one shows at a time; a new one replaces the old.
+
+- **Ordinary toasts** stay for about 3 seconds.
+- **Error toasts** say what happened on the first line and what to do next on the second, and stay for 6 seconds. They have "Close", and "Show details" when there is raw text; once details are open the toast stays until you press "Close" or "Hide details" (after hiding them it stays another 6 seconds).
+- **Alert toasts** start with "Alert:", have "Close", and stay for 6 seconds.
+- If a task finishes after you have left its page, its toast has "Look up", which takes you back there.
+
+**What raises a toast**
+
+- An action you pressed raises one toast when it finishes, whether it succeeded or failed.
+- Reads the app does by itself toast only on failure. Network failures raise no toast at all; they show as "Sync failed" in the status line.
+- Errors on a card are written on the card, with the raw message under "Error details", and are not toasted as well.
+
+#### 4.6 Dropping and choosing files
+
+**Drop zones.** You can drop a file in, or click the zone to open the system file dialog. Cancelling the dialog changes nothing.
+
+- A drop zone takes one item at a time. Dropping several files shows "Drop one item at a time. Put multiple files in a folder first." and takes none.
+**Dropping onto the window.** While the window is unlocked and not in the wizard, drag a file anywhere onto it (outside a page's own drop zone): a layer rises over the window reading "Release to open", with the kinds this seat takes on the line under it. Releasing sends the file by its kind where that kind is opened, the same way the page's own drop zone takes it:
+
+| Kind | Goes to | Seat |
+|---|---|---|
+| Evidence pack folder | The Verdicts page, with this folder as the chosen pack | Judge |
+| Dispatch note | The Tasks page: imported at once, and its task opened | Verifier |
+| Subscription invitation | Subscriptions: received at once | Verifier |
+| Report file | Report › Write a report, with this file as the report's body | Verifier |
+| Pass PDF or image | "Check a pass", with this file as the pass read | All three |
+| Whole-machine backup (`.galeed`) | "Restore from a whole-machine backup", with this file chosen | All three |
+
+- The kind is read from the file's content, not its name: a folder holding an evidence manifest is a pack; a dispatch note or an invitation is recognised as such; a PDF or image carrying a pass's code is a pass. In the verifier seat any other file is taken as a report's body.
+- A file this seat does not take shows "This file is not recognized", with "This seat takes: …" on the second line, and nothing is done.
+- Dropping several files at once shows "Drop one item at a time. Put multiple files in a folder first." and takes none.
+
+**Choosing a path.** Wherever a folder or file path is needed, a row shows the chosen path ("None selected" when none), with "Choose a file" or "Choose folder" beside it. Output locations are chosen the same way: backups default to the last place used (the first time, you choose); a key file has no default and must be chosen.
+
+---
+
+## 5 · Passcode, lock and recovery
+
+#### 5.1 The passcode gate
+
+On a machine with a passcode, GALEED opens with the passcode gate: "Enter passcode" and eight boxes.
+
+- The eighth character submits the passcode, and the card shows "Verifying…".
+- A wrong passcode shakes the row and shows "Wrong passcode. N tries left".
+- After 5 wrong tries the card becomes "Locked", and only recovery remains.
+- Under "Forgot passcode" is "Check a pass": it opens while locked and with no identity, since checking a pass at the door needs no passcode of this machine (see "Check a pass" in [this desk's own part](DESK-en.md)).
+
+The count of wrong tries is kept on disk and survives restarting the app. This limit stops someone sitting at the machine from guessing. Against someone who copies the key store file away, the protection is the passcode itself and the encryption work every try has to repeat.
+
+Three other cases:
+
+- If the key store's encryption settings are below this machine's standard (for example, someone lowered them), the gate says "Encryption settings are below this machine's standard." and "Enter your passcode to re-encrypt at this machine's standard." That try is not counted as wrong; the correct passcode re-encrypts the store at this machine's standard.
+- If the key store file turns out to be damaged when unlocking or setting a passcode, the app says "The key store file is damaged." and does not touch the file.
+- If the key store file cannot be read at start, the passcode side shows "The key store cannot be read" with the reason and the file's path; the first-run wizard does not open and no new key store is made (the keys are still in that file). "Move this machine's data aside and start over" below it sets the whole machine folder aside and opens the first-run wizard, to restore from a whole-machine backup or the recovery words.
+
+#### 5.2 Locking and auto-lock
+
+"Lock" in the sidebar, or ⌘L (Ctrl+L on Linux and other systems), locks at once:
+
+- The master key is wiped from memory, the data folder is closed and everything shown from it is cleared, including recovery words shown on screen.
+- No new background work starts: ledger checks, chain reads, sending the pending queue and waiting for receipts. A send, receipt wait or write already under way finishes first, then the master key is wiped.
+- While locked, actions that need a key are refused: "The key store is locked." and "Unlock with your passcode, then try again."
+
+After you unlock, the data folder reopens and the app catches up once: any ledger check that is due runs, and the pending queue goes back to waiting for its receipts.
+
+**Auto-lock** is in Settings > Identity key and is on out of the box. After the "Idle time" passes (1, 5, 15, 30 or 60 minutes; 15 by default) with no activity, the app locks itself. Any key press or mouse movement restarts the clock. With auto-lock off, the app locks only when you press "Lock" or quit. Transactions already sent are not affected by locking.
+
+#### 5.3 Forgotten passcode
+
+On the passcode gate, press "Forgot passcode" to reach "Recover". Only the **primary identity's** credentials can reset the passcode:
+
+- **The primary is a recovery-phrase identity**: the card reads "Enter the primary identity's recovery words to reset the passcode." Fill in the 12 words.
+  - You can paste the whole phrase into any box; it spreads out from that box onward.
+  - Every box shows dots, and a word not on the word list is marked red.
+  - Below the boxes, the fold "Recover with a key file" takes a key file exported from any seat of the primary identity ("Export key file" in Settings > Identity key), with its "Password", instead of the words: "Or use a key file exported from the primary identity."
+- **The primary is an imported local-key identity**: the card reads "Use the primary identity's key file to reset the passcode." Press "Choose a file" to pick the key file exported from the primary identity, and enter the "File password". A wrong password gives "Incorrect password."; a file that is not a key file, or whose encryption parameters are out of bounds, is refused before any decryption work starts ("The keystore file format is not recognised.", "The keystore file has invalid encryption parameters.").
+
+Then set a new passcode, entering it twice ("Set a passcode", then "Enter it again"). On success the wrong-try count is cleared, the old passcode no longer works, and the toast reads "Recovered, passcode reset".
+
+- A secondary identity's words or key file are refused: "This belongs to a secondary identity." and "Only the primary identity recovers the passcode; use the primary's, or restore from a backup."
+- Without a primary identity (no identity on this machine yet) there is nothing to recover with; a machine locked out like this offers to reset the empty key store instead.
+- "Cancel" returns to the passcode card. Once the gate is "Locked" there is no "Cancel": only recovery remains.
+
+#### 5.4 Restoring from a backup at the gate
+
+At the bottom of the recovery card is "Restore from backup":
+
+1. Choose a whole-machine backup file, enter the "Backup password" and press "Recover".
+2. "Replace this machine with the backup?" shows the backup's name and contents. Press "Replace".
+3. "Set a new passcode", entering it twice.
+
+The machine's identities, keys and data are replaced by the backup's, re-encrypted under the new passcode, and the wrong-try count is cleared. The toast reads "Restored from backup" followed by what the backup held. Common refusals:
+
+| Message | When |
+|---|---|
+| "Wrong backup password." | The backup password is wrong (not counted as a wrong passcode try) |
+| "Not a GALEED backup." | The file is not a backup |
+| "The backup comes from a newer version." | Update the app first |
+| "The backup contents are malformed." | The backup file is damaged |
+
+#### 5.5 Resetting an empty key store
+
+If a passcode was set but no identity was ever created, and then 5 wrong tries lock the gate, there is nothing in the store to recover. The card says so and offers only "Reset key store":
+
+- It deletes the empty key store and returns to wizard step 1, with the toast "Key store reset; you can set it up again".
+- Setting a new passcode then creates a new master key. Any local data sealed under the old key, which can no longer be opened, is moved unchanged into a `set-aside` folder in the machine folder (numbered if that name is taken). Nothing is deleted.
+- While the store still holds any identity, this button does not appear.
+
+---
+
+## 6 to 10 · The seats and alerts
+
+The judge's, the guild's and the verifier's pages, a full walkthrough of each, and the alerts are in sections 6 to 10 of [this desk's own part](DESK-en.md).
+
+---
+
+## 11 · Settings
+
+"Settings" in the sidebar opens a list of sections, one row each with an icon before it; click one to open it. Every seat has the eight sections below; this desk's own sections ("Tokens", "Company mode", "ZIKARON") come after "Local data" for the seats that have them (see [this desk's own part](DESK-en.md)).
+
+| Section | Contains |
+|---|---|
+| "Language and time" | Interface language and time zone |
+| "Appearance" | Theme: light, dark or follow the system |
+| "Identity key" | Identities, passcode and key backup |
+| "Network" | The home's network, and which nodes it connects to |
+| "Notifications" | How often the ledger is checked |
+| "Local data" | Encryption, backup and data folder |
+| "Command line and AI control" | Terminal and AI agent automation |
+| "About" | Version and setup check |
+
+**Where settings are kept**
+
+- Appearance and the last language chosen are kept on this machine. They apply to every identity and are used on the passcode gate too. Auto-lock, the record of the last whole-machine backup, "Proxy", "Putting on chain from the command line" and the command line's two switches are kept on this machine as well, shared by every identity; they are encrypted and read only once unlocked (see Appendix B).
+- Everything else is kept in the current data folder. Without a data folder, or when it is read-only, these cannot be changed: the page stays as it was and a toast gives the reason.
+
+#### 11.1 Language and time
+
+- **"Language"**: "中文" or "English". The choice is kept on this machine (the passcode gate and the first-run wizard use it; the first-run wizard switches it too) and, with a data folder open, in that folder's settings; a data folder that can only be read refuses the change.
+- **"Time zone"**: "Follow the system" (the default) or "UTC". Every moment in the window is written in this zone, with no zone mark.
+  - Every time in the window is shown in it. The full form is `2026-09-24 23:46:12`; narrow places show only the date or `MM-DD HH:MM`.
+  - If the system time zone cannot be read: "The system time zone could not be read; moments show in UTC".
+
+#### 11.2 Appearance
+
+The "Theme" row: "Light" (the default), "Dark" or "Follow the system". It takes effect at once.
+
+### Identity and keys
+
+Settings > Identity key.
+
+A card at the top shows the current identity's name and its seat and kind. "Copy address" copies the current seat's signing address. The card's three readings:
+
+| Reading | Meaning |
+|---|---|
+| "Key address" | The current seat's signing address; when its key cannot be found, the reason: "No signing key yet" or "Key not in this machine's key store"; for an empty seat of a local-key identity, "Unoccupied", and a note at the top of the page reads "This key is already used by the other identity. This identity cannot sign and has no data folder." |
+| "Gas balance" | The balance of the current seat's signing address, or "Not read"; when the last read failed, "This read failed: …" with the reason |
+| "Backup status" | "Recovery phrase confirmed, key file exported", "Recovery phrase confirmed", "Key file exported" or "Not backed up"; when the exported key file is not on disk right now, "Marked as backed up, but the file is not there now" |
+
+**The "Passcode" group**
+
+- **"Change passcode"**: one field at a time: the current passcode, the new one, the new one again; a field filled moves on to the next by itself, and the last is changed with "Change passcode". A new passcode the rules refuse is said at its field. The toast reads "Passcode updated". A wrong current passcode counts as a wrong try.
+- **"Auto-lock"**, and while auto-lock is on, **"Idle time"** below it (see 5.2).
+- With no passcode yet, the group has only the "Passcode" row, reading "No passcode yet", with "Go set one" at its right.
+
+**The "Export" group**
+
+- **"Export key file"**: a standard keystore file for use in other wallets. A key file exported from the primary identity (any seat) also recovers the passcode at the gate. Steps:
+  1. Enter this machine's passcode.
+  2. Enter a file password in "Password" (hint "At least 8 characters") and again in "Confirm password". The strength reading is only a guide and never blocks you.
+  3. Choose the folder under "Saved to" and press "Export key file".
+  - The file can be read only by you. The app reads it back to check it; only then does it say "Key backed up to …" and update the backup status.
+  - The row is unavailable while the current seat has no signing key.
+- **"Show recovery phrase"**: after you enter the passcode, the 12 words are shown. "Hide and close" clears them. A local-key identity has no recovery phrase: this row is unavailable, noting "No recovery phrase for this identity. Back it up with a key file."
+
+**The "Identity" group**
+
+- **"Primary"**: "This identity" when the current identity is primary, else the primary's name, with "Set as primary" below. The primary identity is the one whose recovery phrase or exported key file recovers the passcode.
+  - On the "Set as primary" card, enter this machine's passcode and press "Set as primary".
+  - The old primary becomes a secondary identity. Every key and all local data are re-encrypted under a new master key; the passcode stays the same. The change happens completely or not at all.
+  - A local-key identity imported from a raw private key must export its key file before it can become primary.
+  - It is refused while a data folder is not where it should be (an external drive not connected) or while background writes are running. Try again later.
+- **"Switch identity"**: its right side says how many there are ("N in all"); with only one identity it reads "Only one" and cannot be pressed. It lists every identity, the one in use marked "In use" and the primary one "Primary". Click a row to expand it and see every seat's full address; only "Switch" actually switches.
+- **"New identity"**: an optional "Label", then generate, write down and check 12 words, as in wizard step 3. A new identity takes the network chosen in its "Network" row (every chain of Appendix A; the one this machine chose last standing), and its homes stay on it.
+- **"Import key"**: three tabs, "Recovery phrase", "Private key" and "Key file".
+  - Recovery phrase: 12 boxes; the whole phrase can be pasted.
+  - Private key: 64 hexadecimal digits, with or without 0x.
+  - Key file: drop in the keystore file and enter the "Key file password".
+  - For a private key or key file, choose "Import as which identity" ("Judge", "Guild" or "Verifier"). The key fills only that seat; the others stay empty.
+  - On a machine with no identity yet, the imported one becomes primary. A private key then exports its key file as it is imported: the form adds "Password, at least 8 characters", "Confirm password" and "Saved to", and the identity is created only after the exported file is read back and checked. Left empty, it is refused with "This identity has not exported its key file.".
+  - An optional "Label". Press "Import identity".
+  - Imported where identities already exist, it is secondary and cannot recover this machine's passcode. An identity already on this machine is not imported twice, but if its keys are missing, importing it puts them back.
+  - An imported identity cannot write until its ledger has been checked against this key's records on chain (see "Fetching the ledger" under "Storage").
+- **"Rename"**: change an identity's label. It only helps you tell identities apart and affects no verdict.
+
+New and imported identities are secondary. The exception is a machine with no identity yet, where the first one created becomes primary.
+
+**Deleting an identity.** "Delete identity" at the bottom:
+
+- **The primary identity cannot be deleted directly.** First make another identity primary ("Set primary"). If it is the only identity, create or import another one first.
+- **Deleting a secondary identity**:
+  - The card states the consequence ("The ledger can no longer be continued" in the judge seat, "Grants under this identity will no longer be yours" in the other seats) and lists which seats' ledgers already have entries.
+  - Enter this machine's passcode and press "Delete identity".
+  - Only the keys in the key store and the identity's registration are removed. The data folders are kept.
+- **An identity never backed up cannot be deleted**, unless a handover from its key is already recorded in one of its ledgers: "This identity is not backed up and cannot be deleted." and "Back up the key or confirm the recovery phrase first, or record a handover."
+- In the judge seat, change the signing key first ("Rotate signing key" in the identity group of Settings > "Identity key"); otherwise a new key cannot continue the ledger. In every seat the new key is another key of that seat: a key this machine holds for another seat is refused by name (`succeed-not-own`) and nothing is sent.
+- A key that has handed its record on is retired: it signs no ledger entry and no venue action, and it is deleted like any other key once it is no longer the binding evidence keys are picked by (`E_KEY_BOUND` until then).
+
+**"Details"**
+
+- The current seat's key address, and every seat's full address ("Unoccupied" for an empty seat).
+- "Backup file": when the key file was exported, if it has been; another row says whether that file is on disk right now: "The file is there now", "Marked as backed up, but the file is not there now" or "No key file has been exported".
+- "Created": the date this identity was created, or "Not recorded".
+- "Saved to": "This machine's key store (passcode encrypted)".
+- Derivation paths, for recovery-phrase identities only.
+- The identity list file.
+- "Signing domains", and "Domains this identity signs" in its current seat: each seat signs only the domains registered for it.
+
+#### 11.4 Network
+
+The network is the home's: the chain it was made on (see Appendix A). The chain id, the registry contract and the start block go with that chain; the page shows them and cannot change them. What you can change is which nodes it connects to.
+
+**Overview**: the first line is the home's network name ("Ethereum mainnet" or "Sepolia"), the line below the last chain reading, and on the right one key, "Read chain".
+
+- The reading:
+  - "N nodes agree"
+  - "Only 1 node responded; no cross-check"
+  - "Not read"
+  - "This read failed: …" with the reason, when the last read failed
+  - When some nodes give no answer, the reading ends with "N node(s) did not answer", and what each node said is under "What each said". A read that failed lists them there too, even a single node.
+
+**"RPC nodes"**: one row per node, its address; a node of a chain other than the home's has "Chain N" after it. The key at a row's end removes that node. In the "Add node" cell at the card's foot, write `https://…` or `chain-id=node-url` and press "Add" or Return. An address alone is on the home's chain; an address with spaces in it ("A node address has no spaces"), one already listed ("This node is already listed") or one that does not read is not added, and the reason is under the cell.
+
+**"Most questions per node"**: a row whose cell takes a whole number from 1 to 1000 (256 by default); "Set limit" keeps it in this home's settings, stored with the node list, and the command line and AI apps read the same number. A number outside that is not kept, and the line over the cell says "A whole number from 1 to 1000". At 1 no range is cut.
+
+**"REST API mode"** is a switch, off by default, kept separately for each data folder. While it is on, the "REST API" card shows below it: each REST API is a node just as an RPC node is, in the same agreement, single-source reading and chain scan; switched off, its rows stay and none is asked.
+- Etherscan (its V2 API), Blockscout, and services that answer as Etherscan does are supported, known by the Base URL's host.
+- One row each: the service, the Base URL, and "Key ••••" with the key's last four characters; when this machine keeps no key for it, the row says "No key on this machine", is not asked, and is named once in the reading. The key at a row's end removes it together with this machine's key for it.
+- At the card's foot, fill in "Base URL" (`https://` only, no query) and "API Key", and press "Add". One service (one host) counts once: one already listed whose key this machine keeps is refused, "This service is already listed; one service counts once"; one whose key this machine lacks takes the key alone, its row as it was.
+- The key is kept in this machine's encrypted machine settings, never in the ledger, and the whole-machine backup carries it; a saved key is never shown again. Another machine opening the same data folder shows "No key on this machine" in the REST rows; add the row's Base URL once more there.
+- Or give no key here: start the window with the environment variable `GALEED_REST_KEYS` naming a keys file (one `<service> <key>` per line, the service a host or `etherscan`, `blockscout`, `etherscan-like`; blank and `#` lines skipped), and a service this machine holds no key for takes the file's; leave "API Key" empty when adding, and the row says "Key from the keys file given at start". A key this machine holds comes first; the file's keys are written into no setting, backup or reading, and never shown. A window opened from the Finder or the Start menu carries no environment variable, so start it with the variable (on macOS, `open --env GALEED_REST_KEYS=<file> <app>`). A file that does not read, is not UTF-8 or has a line that is not "service key" is named at the foot of the card for which of these it is, and none of it is used; the rest goes on.
+- A question a service cannot answer (such as Etherscan's balance at a given block) gets no witness from it: the reading says single source as it is, with "the service does not answer this".
+- A REST row is asked every question the RPC nodes are, at once; its head is the block its service has indexed, and the head a read takes is the lower of the first two nodes' heads. Every read asked of several nodes is asked of all of them at once and stands once two give the same answer; the others are not waited for and what they bring later is not used. Etherscan is asked at most three questions a second.
+
+Below them is the "Auto put on chain" switch (off by default, kept separately for each data folder; see "Ledger" in [this desk's own part](DESK-en.md)). The nodes, registry contract, chain ID and start block in full are under "Details" at the foot of the page.
+
+**"Edit nodes"** opens a dialog of that name with one cell, "Node addresses, separated by spaces"; press "Save nodes" once it is filled ("Save nodes" cannot be pressed while the cell is empty); "Cancel" saves nothing.
+
+- A node is written as its address alone (such as `https://…`), with no chain id; it is saved on the home's chain.
+- Saving other nodes or REST rows voids the gas estimate and fees in hand; the "Put on chain" card estimates again the next time it opens.
+- To read the chain by hand, use the sync key on the status line at the foot of the sidebar (see "Sync" in 4.1).
+
+**Node connections.** A node address starts with `https://` or `http://`. For https nodes, the certificate and host name are checked on every connection; if the certificate fails, the chain cannot be read. When a node refuses or a connection fails, the message names the cause (rate limit, credentials needed, wrong network, certificate, timeout and so on), with the node's own words under details. When a node's address resolves to several IP addresses, each is tried; every question has one overall deadline that covers connecting, sending and reading; a rate-limited node is asked again after waits from one table. An access key inside a node address (in its path or query) never appears in any message, detail or log.
+
+**"Proxy"**: how connections to nodes go out, one setting for every identity on this machine. Nodes on this machine (`localhost`, `127.0.0.1` and the like) are never reached through a proxy.
+
+- **"System"** (the default): follows the system's proxy settings: first the automatic configuration script (PAC) at the address the system names, then the proxies and exceptions typed into the system. The system's "automatically detect proxy settings" (automatic discovery) is not read: the app never looks for `wpad` by name, and a system with only that switched on counts as one with nothing set (straight); to use a proxy such a network gives, enter its configuration script's address or the proxy in the system. The app fetches the script itself (never through a proxy; at most 1 MiB within 5 seconds): an `https://` address from anywhere (its certificate checked); an `http://` address only on this machine, a literal loopback address (`127.0.0.0/8`, `::1`) or the name `localhost`, judged as written with no lookup. An `http://` script on another machine is not fetched, nor one a redirect points to on the way; the way goes without it (`PAC_REMOTE_HTTP`), and the remedy is an `https://` address or the proxy entered under "Custom proxy", whose address is on the line `PROXY host:port` of the script opened in a browser, or the network's administrator can give it (so nobody on the network can hand in a script; a remote `http` configuration script used before upgrading is no longer used after). A `file:` script is not read. The app runs the script in an isolated JavaScript engine (QuickJS): only the standard PAC functions, no network, files, modules or timers, at most 2 seconds, 8 MiB of memory and 512 KiB of stack a run; name lookups the script asks for are answered outside it, at most 1 second each. The script sees a node's scheme, host and port, never its path (where an access key often is). The ways the script names are tried in turn until one connects; `SOCKS` tries SOCKS5, then SOCKS4. A script that cannot be used leaves the way without one; when that way does not connect either, the failure's next step says the script's trouble and the way out (nothing is said when it connects, and there is no status line for it): a remote http script, "Proxy script is on remote http; not used. Set a custom proxy."; not fetched, "Can't fetch the proxy script. Start your proxy app, or set a custom proxy."; any other, "Proxy script failed (code). Set a custom proxy.". The command line says the same on its error line, with `--proxy` as the way out. The codes: `PAC_UNFETCHED` (not fetched), `PAC_SCHEME` (not an http/https address), `PAC_REMOTE_HTTP` (an http address on another machine), `PAC_TOO_LARGE`, `PAC_FAILED` (an error, or it does not parse), `PAC_TIMEOUT` (ran too long), `PAC_MEMORY` (memory or stack ran out), `PAC_NO_FUNCTION` (neither `FindProxyForURL` nor `FindProxyForURLEx`), `PAC_ANSWER` (its answer does not read). Where each system is read: macOS, the network configuration; Windows, the current settings as the system answers them (the machine's when it sets one for every user); Linux, the desktop's stored settings first (KDE's `kioslaverc`; GNOME, Cinnamon and MATE's GSettings), then `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy`.
+- **"Off"**: always connects directly.
+- **"Custom proxy"**: fill in its cells: the type (HTTP; HTTPS, with TLS to the proxy too, its certificate checked; SOCKS5; SOCKS4), host and port, and for a proxy that asks who you are, the user name and password (as they are: no `%40` or `%3A` for `@` or `:`; SOCKS4 has a "User ID" cell only); press "Save". The port takes a whole number from 1 to 65535; a cell that is wrong is framed red with its reason on its name line (a password with no user name: the user name cell only framed red), and "Save" cannot be pressed. A whole address copied from proxy software (`socks5://user:password@host:port`, or `host:port`) pasted into the host cell is split into the cells; an address typed into the host cell is split once the cell is left, never mid-way; a user name or password the address does not carry stays in its cell. The password is kept in the encrypted machine settings; once saved its cell stays empty and its name line says "Password set". Saving with that cell empty and the same type, host, port and user name keeps it; change any of them and the password does not go along (it is never given to a proxy it was not given to), so type it again. Private (`10.x`, `172.16`–`172.31`, `192.168.x`), link-local (`169.254.x`, `fe80::`), this machine's and `.local` nodes never go through a custom proxy.
+- **A proxy that asks for credentials**: when a proxy asks for a user name and password and none were given, the message says so ("The proxy asks for a user name and password", `PROXY_CREDENTIALS_MISSING`); when it refuses the ones given, it says that (`PROXY_CREDENTIALS_REFUSED`); either way the next step points at the custom proxy's user name and password cells. Following the system with a system proxy that wants a password is the same: enter that proxy with its user name and password as a custom proxy. The command line answers `E_UNREACHABLE` with the same `token`, and says how `--proxy` carries credentials.
+
+With a VPN: a VPN that tunnels all traffic needs nothing here; one that only sets a system proxy (an automatic configuration script included) works with "System"; if nodes still cannot be reached, enter the proxy address the VPN gives under "Custom proxy".
+
+#### 11.5 Notifications
+
+The "Ledger check" row says the interval now: "Every N seconds" or "Manual only". "Change interval" at the row's end opens the "Ledger check" dialog: one cell, "Interval (seconds)", taking whole seconds only ("Period must be a whole number of seconds" under it otherwise); empty or 0 turns the automatic run off. "Save interval" can be pressed once the value differs from the one saved, and says "Check interval set to N seconds"; "Cancel" saves nothing.
+
+How alerts reach you is covered in section 10 of [this desk's own part](DESK-en.md).
+
+### Storage
+
+Settings > Local data.
+
+**Overview at the top.** The first line says how the data is kept and whether it can be written: "Passcode-encrypted · Writable"; "Passcode-encrypted · Paused: reconcile after restore"; or, whenever this machine may not write just now (another window is writing, the ledger was handed over or handed to another place, the chain broke), "Passcode-encrypted · Read-only here", by the same judgement as the read-only strip at the top; with "Reconcile now" on the right, which checks the local ledger offline and, if it passes, allows writing again. Three figures follow:
+
+- "Ledger entries"
+- "Last reconciled": the check result with "N entries"; "Not run yet" before the first reconciliation
+- "Last backup": the time, or "Never". When ledger entries were added since, "N entries" follows the time and the figure turns amber.
+
+"Usage" ("… of … used", with a red line under it when over the limit) is under "Data folder". What this machine holds ("N identities · N ledger entries · settings") is under "Contents" in "Details" at the foot of the page.
+
+#### Backup and restore
+
+**Whole-machine backup**: one backup file restores everything: every identity and key on this machine, all local data and all settings. It does not contain the master key, the passcode or the wrong-try count, nor the record of checked facts (asked again after restoring), or the data folders that deleted identities left behind.
+
+The "Backup and restore" group has three rows, "Export a whole-machine backup", "View backup" and "Restore from a whole-machine backup"; the judge and verifier seats have three more: "Export archive" ("This seat's ledger records only, no keys"), "Restore from archive" and "Import an old ledger" (see "Archives" below). Where the backup stands shows in "Last backup" at the top, and in the "Whole-machine backup" row of the setup check on the About page. Never backed up, entries added since, or the last export not written or not read back: that row has "Export backup" on its right. Up to date: it reads "Done". One successful export clears it.
+
+- "Export a whole-machine backup": the dialog's "Contents" row says what this backup holds; "Saved to" starts at the folder chosen last, else where the last backup went, else the Documents folder, and "Choose folder" at the bottom left changes it.
+  1. Choose a password in "Backup password" (at least 8 characters) and repeat it in "Enter the backup password again".
+  2. Enter "This machine's passcode" and press "Export".
+  - The file is named `galeed-backup-YYYY-MM-DD.galeed`. A second export on the same day gets a number; nothing is overwritten.
+  - While it exports, the dialog stays open and shows "Collecting", "Encryption", "Writing" and "Reading back" in turn, taking no back key or Esc. The app reads the file back and opens it to check it; only then does it say "Whole-machine backup exported" and close the dialog.
+  - If you forget the backup password, the backup cannot be restored.
+- "View backup": choose the backup file, enter the "Backup password" and press "Open". The card shows when the backup was "Created" and what it holds (how many identities, how many ledger entries). It only reads: not a byte on this machine changes; "Close" puts it away.
+- "Restore from a whole-machine backup":
+  - Choose the backup file with "Choose a file" at the bottom left, enter the "Backup password" and "This machine's passcode", and press "Recover".
+  - The machine's identities, keys and data are replaced by the backup's. The passcode stays the same. Anything on this machine that is not in the backup is lost.
+  - The restore happens completely or not at all.
+  - Old files that still cannot be opened afterwards are moved unchanged into the `set-aside` folder in the machine folder. Nothing is deleted.
+
+With only a recovery phrase and no whole-machine backup, only data readable on chain can come back.
+
+**Archives** (judge, verifier): only this seat's ledger records are packed, no keys. Each of the three rows opens its dialog: one row "Location" (a folder the three share; "Choose folder" at the bottom left changes it), with "Cancel" and the row's own action key at the bottom right.
+
+- "Export archive": writes this seat's ledger records into an archive in a new folder `archive-<address>-<moment>` inside that folder (each export to the same place its own, none written over) and says "Archive exported". Before exporting it reads the chain again, and only goes on when the ledger holds every anchor on chain (see "Leaving this machine" in section 12).
+- "Restore from archive": the dialog lists the archives found at that location, one row each with the seat, the address and "N records"; clicking a row chooses it ("Chosen" at its end), and "Restore from archive" can be pressed once one is chosen. A restore runs four steps: "1 · Check format version", "2 · Verify each record", "3 · Reconcile with chain", "4 · Re-run self-audit"; afterwards a section "Restore from archive" follows "Backup and restore", one row per step with its lamp, the last row "Restored; matches the chain", or naming the step that did not go through. A step that did not run (no nodes, an earlier step stopped) says so as it is.
+- "Import an old ledger": reads an old ledger in another layout from that folder, checks every entry again, and takes only those that pass into this seat's ledger; it says "Old ledger imported", with the count of entries that did not verify and were not taken, if any.
+
+Restoring and importing write this machine's ledger: while this window cannot write (another window or another machine writes it), those two keys are grey.
+
+#### Fetching the ledger (imported identities)
+
+When you import an identity from its recovery phrase, private key or key file, its ledger does not come with it, and the key may have written elsewhere. So an imported identity can read but cannot write at first, and a red box appears at the top of this page, "The ledger has not been checked against the chain".
+
+Whether it can write turns on one thing: this seat's ledger has been checked against this key's records on chain, and every record on chain is in the ledger. Where the ledger came from does not matter:
+
+- After the import the app checks by itself, on the home's network and nodes. If the chain holds no record of this key (a new key, say) or every record is in the ledger, writing opens.
+- After "Adopt in place" takes over an existing ledger folder, it is checked again, and writing opens if it matches.
+- If the chain holds records the ledger lacks, the box changes to "N records on chain are not on this machine" and stays read-only. Two possibilities: newer entries exist elsewhere (fetch the ledger from a whole-machine backup or another machine); or this key signed another entry at the same position and put it on chain (a leaked key, or two machines writing at once), which no fetch can mend.
+
+To fetch it from a whole-machine backup:
+
+1. Choose a whole-machine backup, enter the "Backup password" and press "Fetch ledger".
+2. The app takes this identity's ledger from the backup and compares it with this key's anchors on chain:
+   - **Everything matches**: "Fetched N entries; all N records on chain are in the ledger: writing is open". Writing is allowed again.
+   - **The chain has anchors the ledger lacks**: the box changes to "Newer entries exist elsewhere: N records on chain are not in the fetched ledger" and stays read-only. Find the newer backup and fetch again.
+   - Fetching looks at the entries alone: when every entry on this machine is in the fetched ledger, this identity's data here is swapped whole for the fetched copy (this machine's node table stays), and the previous data is kept as "Old data".
+   - **This machine has entries the fetched ledger lacks**: a conflict card appears. After "Fetch and replace" the data is swapped the same way, the machine's previous data kept as "Old data" and opened read-only with "Look up" in the "Old data" group on this page.
+
+#### Data folder
+
+Each seat of each identity has its own data folder.
+
+- "Change data folder": choose another folder and press "Open data folder". Changing the data folder is changing the home: this identity's data folder for this seat is recorded as the new folder from then on, and the next launch opens it. A folder that does not open changes nothing, and the old data folder stays recorded.
+  - Only a folder that is already a data folder (an older one missing a room counts) or an empty folder can be chosen (one holding only files the system leaves, such as `.DS_Store`, `Thumbs.db` or `desktop.ini`, counts as empty); an empty folder gets a data folder laid out in it.
+  - Any other folder (a ledger folder made by the command line, a folder of documents) is refused: "This folder is neither a data folder nor empty.". Nothing is written there and the current data folder stays open. To take over a ledger made by the command line, use "Adopt in place" under "Advanced options" below.
+  - A data folder that belongs to another identity or seat, or was sealed on another machine, is also refused before anything is written there.
+- "Measure usage": counts the space used and the number of entries.
+- An empty seat of a local-key identity has no data folder, so these buttons are unavailable.
+
+**"Advanced options"**
+
+- "Usage limit", a field in "bytes", then "Save limit"; Enter in the field saves as the key does, and "Saved" stands beside it once saved.
+- "Move to an empty folder":
+  - Choose a folder and press "Move". The data folder moves there and becomes this identity's data folder. The copy runs in the background and the key says "Moving"; meanwhile this data can only be read (writing and another move are refused), and only once copied and checked does the app switch to the new place, the old place unchanged.
+  - If the chosen folder is not empty, the data goes into a new `GALEED` subfolder inside it.
+  - The new place cannot be the current data folder itself or lie inside it (judged by the real path, symbolic links resolved): such a choice is refused with "The new location is inside the current data folder; nothing was copied."
+  - The old location is left untouched; delete it yourself afterwards.
+- "Adopt existing ledger folder", then "Adopt in place": takes over an existing ledger folder, re-checking every entry before connecting it. For an imported identity, the ledger is then checked against this key's records on chain, and writing opens if it matches (see "Fetching the ledger").
+- "Writing": "Writable", or "Paused: reconcile after restore".
+- "Last reconciled" and "Reconcile now": checks the local ledger offline and, if it passes, allows writing again.
+- "Check everything again": clears this machine's record of checked facts (see "How the chain is read" in 4.1); the next sync asks about every anchor again.
+
+"Details" gives the data folder's path, the local data encryption, the path of the last whole-machine backup and the backup encryption, where the folder setting is kept, the instance lock, and any missing subfolders.
+
+Only one window can write to a data folder. A window opened later can only read, and shows the read-only bar at the top.
+
+#### 11.7 Command line and AI control
+
+Settings > Command line and AI control: the `galeed` command in the terminal (an AI agent working the desktop from a terminal goes through it too), how the command line may work with the data this machine keeps sealed, and what happens when it puts records on chain. The two "Automation level" switches and "Putting on chain from the command line" are kept on this machine (in the encrypted machine settings), shared by every identity and every data folder; "Enable the galeed command" changes this user's command path on this machine.
+
+**"Terminal"**
+
+- **"Enable the galeed command"**: when on ("In the terminal"), typing `galeed` in any terminal runs the command line installed with the app: on macOS a link in `/usr/local/bin` (the folder is created if missing; the system asks for an administrator password in its own dialog), on Linux a link in `~/.local/bin`, on Windows the command line's folder added to this user's `PATH` (terminals opened afterwards see it). Turning it off removes only what the switch made. When the install already put the command line's folder on the command path (the `.deb` package on Linux; on Windows, the system-wide `Path`), it shows "Provided by the installed package"; anything else already in that place is never overwritten and shows "Taken by another install: …" (after a `.pkg` install `/usr/local/bin/galeed` is the installed command line, so this is what it shows and nothing needs turning on); an app opened straight from its disk image or AppImage cannot be put in the terminal and shows "Not supported for this install", with the reason under "Details".
+- **"Connect an AI app"**: "Copy config" copies the configuration that lets an AI app start this machine's command line, and says "Connection config copied". With "With a credential" on, pressing it adds a program key past the passcode, noted "Connect an AI app · <moment>", writes it into the configuration's `env` (`GALEED_DESK_CLI_PASS`) and copies the two together, saying "A program key was added and copied with the config"; each press adds one row, and one not used can be deleted under "Program keys"; with the passcode cancelled or wrong, or the key not added, nothing is copied. With it off the configuration carries no key. pasted into the AI app's MCP server settings, it lets the AI app read and write this machine's data through the command line (see "Connecting an AI app (`mcp`)" in section 12). The configuration names the command line program by its full path, so "Enable the galeed command" need not be on. For an app opened straight from its disk image or AppImage the key is grey and says "Not supported for this install" on hover. What an AI app may do follows "Automation level" and "Putting on chain from the command line" below; there is no switch of its own.
+
+**"Automation level"**: two switches decide how the command line may write the data this machine keeps sealed and send its pending queue. The higher outranks the lower, so there is one way at any time.
+
+- "Through the desktop app" (on by default): while the desktop is unlocked with this data folder open, the command line hands writes and putting on chain to it with `--home` (see "Through the desktop" in section 12); no passcode. Switching it says "The command line may work through the desktop app" or "The command line no longer works through the desktop app".
+- "With a credential" (off by default): switching it on opens a card of the same name: enter the passcode and a validity (days, hours and minutes, together a minute to a year; or "Does not expire" switched on) and press "Turn on". The command line then writes the sealed data and sends a data folder's pending queue itself, without `--home`, with a credential, whether the desktop is open or not (see "With a credential" in section 12). Turning it on says "With a credential is on, …" (followed by "Expires: …" or "Does not expire"); turning it off says "With a credential is off". The credential is kept in the machine folder, readable and writable by you only; turning the switch off removes it, its expiry removes it with a line saying so, and a new master key (another primary identity, a whole-machine restore) makes it worthless and turns the switch off, saying "The master key was replaced; “With a credential” is off."; changing the passcode leaves it working. While it is on, the line under the switch says when it expires.
+- **"Program keys"**: with "With a credential" on, "Add a program key" takes a note and the passcode; the key shows on that card this once (copyable) and can't be shown after. The list shows each key's note and when it was added; "Delete" voids that one at once. The keys added are listed first, with "Add a program key" under them to add another; off, it says "Turn “With a credential” on first".
+- While "With a credential" is on, "Through the desktop app" is greyed out and cannot be switched (the line under it reads "Cannot be switched while “With a credential” is on."), and the door is closed.
+- While "With a credential" is on, the desktop takes this data folder's writer lock only for each write to the ledger or the anchor queue and lets it go after; if the command line wrote meanwhile, the ledger, the queue and the settings are read again before the desktop writes. The desktop, unlocked meanwhile, looks at the ledger on disk once a second even when nobody touches it (it wakes once a second for this, asked where the self-audit and the other timers are asked), so entries the command line wrote show at once in the ledger, the pending count and the local data page; with "With a credential" off, or the desktop locked, it does not wake to look. A desktop write that meets the command line writing is not done and says "The command line is writing." and "Try again shortly, or turn off “With a credential”.", and its "Go to settings" comes to this page.
+
+**"Anchoring"**
+
+- **"Putting on chain from the command line"**: what happens when the command line puts records on chain; both ways, through the desktop app and with a credential, follow it. "Send automatically" (the default) sends everything the queue can send at once, as "Put all on chain" does; "Queue only" sends nothing and leaves the entries in the pending queue for you to send from the desktop, and the command line answers `E_QUEUED` (exit 3); on the way through the desktop, the desktop also shows the toast "N records from the command line are queued". Changing it says "Putting on chain from the command line: …".
+
+### About
+
+- The first line reads `GALEED Desk 0.1.0`, with the build type below it.
+- **"Setup check"**: one row per item. A done item has a check mark, with "Done" beside "Create the ledger" and "Whole-machine backup", and "Ready" beside "Gas", "Node setup" and "Ready". An item not done has the key that does it on its right, for example "Export backup" or "Edit nodes"; the others open their step of the wizard.
+  - Judge seat: "Signing key", "Passcode", "Gas", "Create the ledger", "Whole-machine backup".
+  - Guild and verifier seats: "Signing key", "Passcode", "Node setup", "Ready", "Whole-machine backup".
+- **"Run wizard again"** on the "Getting started" row: see section 3. It is unavailable when the current identity is a local-key identity and the current seat is one of its empty ones (so are the setup check's keys); otherwise it opens at the first step not yet done (the passcode step when every step is done).
+- **"Run self-check"** on the "Self-check" row: runs a self-check in the background; the last self-check's reading is written under the row.
+- **"Third-party licences"** (folded, at the bottom of the page, the number of components on its right): every third-party component with its version and licence, then each licence text; made at build time from the components this platform actually uses and carried in the app, scrollable.
+
+### Diagnostics
+
+The "Details" fold below the "Self-check" row: "Cores and signing domains", "Build type", "Fonts", "Log output", "Running tasks". The fonts row says where each face comes from: the Latin and monospace fonts are built into the app; Chinese comes from the system's PingFang on macOS, from the system's Microsoft YaHei UI on Windows (its bold for strong text; Noto Sans SC built into the app when it is not there), and from Noto Sans SC built into the app on Linux.
+
+---
+
+## 12 · Command line (`galeed`)
+
+The command line `galeed` does on its own what the window does: every seat's work, the key store's identities and keys, local records and reading the chain, except making the key store, changing or recovering the passcode, restoring a whole-machine backup, auto-lock, the refresh interval, the language and the appearance, which only the window has. Its full contract (every verb, each verb's flags, exit codes, refusal reasons and output shapes) is `CLI-SCHEMA.md` in the repository.
+
+**Output.** Standard output is one canonical JSON value with no trailing newline, one per run (`mcp` aside: one message per line). Misuse (a malformed argument, an unreadable path, a flag the verb does not know) writes nothing to standard output: the first line of standard error is `<reason> <subject>`, and a value or path is named only by where it stands among the arguments and its length (`#3 (40 bytes)`), so a private key or a node address carrying an access key is never echoed. The second line explains it for people, in Chinese when the system locale (the first of `LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE` that is set) is Chinese and in English otherwise.
+
+**With a credential.** The command line holds no passcode. While "With a credential" is on in Settings > Command line and AI control, it opens the key store and the sealed data of the desktop's data folder with the credential the desktop wrote and the program key the program brings in its environment, `GALEED_DESK_CLI_PASS` (one program, one key, added under "Program keys"; deleting a key closes that program alone): a key-using verb takes `--vault <data folder> --as <address>` instead of `--key-file`, and a `--data` or `--ledger` inside the desktop's data folder is read and written as the desktop reads and writes it. No credential (the switch is off) is `E_CREDENTIAL_MISSING`; an expired one `E_CREDENTIAL_EXPIRED`; one that does not read or is not this key store's `E_CREDENTIAL_SHAPE`; no key brought `E_CREDENTIAL_PASS_MISSING`; a key that opens no row (never added, or deleted) `E_CREDENTIAL_PASS_UNKNOWN`. A credential of an earlier version (one key for every program) is taken back when the desktop reads it, the switch goes off and it says so once: turn the switch on again and add a key for each program. For each write the command line takes the data folder's writer lock and lets it go after: the desktop writing the data folder at that moment is `E_HOME_HELD` (try again shortly), its writer mark naming another machine `E_HOME_OTHER_MACHINE`. See section 12 of `CLI-SCHEMA.md`.
+
+**Through the desktop (`--home`).** With `--home <the desktop's home folder>`, a verb is done by the running GALEED Desk through its local door (a socket file in this user's machine folder on macOS and Linux, readable by its owner only; a named pipe only this user reaches on Windows), unlocked and holding that data folder as its writer: the command line holds no key and needs no passcode on this path, and the window shows what was done at once. An action that asks for the passcode answers `E_ON_DESKTOP` and is done on the desktop only. When the desktop has quit or is locked, or its door cannot take the request, the answer is `E_DESKTOP` (locked, its door is shut: `NOT_OPEN`, as when it is not open); without that data folder open, `E_NO_HOME`; locked after the request came through its door, `E_DESK_LOCKED` (all three exit 4: try again once the desktop is open and unlocked); while "With a credential" is on the desktop keeps this door shut, and the answer is `E_DESKTOP`; when the desktop refuses the action, one table names it, whatever the verb: the name the command line gives the same cause run directly (a retired key `E_KEY_RETIRED`, a root already there `E_ALREADY_ROOTED`, the entry refused `E_ENTRY`, the key store locked out by wrong passcodes `E_LOCKED`, a chain read with no answer `E_UNREACHABLE`…), else `E_` before the desktop's own code (`E_PHRASE_INVALID`), the desktop's own code in `token`; the same verb run directly answers the same name; the door's own states have names of their own (`E_DOOR_UNREAD`, `E_IN_FLIGHT`, `E_REKEYING`, `E_OUTCOME_LOST`). Every verb whose row takes a data folder, a ledger or a signing key comes through the door; `audit` with no flag but `--input-out` is the desktop's own self-audit. Without `--home`, a verb that writes a home takes its writer lock for its run; a home the desktop holds at that moment is refused with `E_HOME_HELD` and nothing is done. Transactions asked through the desktop follow "Putting on chain from the command line" in Settings > Command line and AI control: sent at once, or left in the pending queue for you to send (`E_QUEUED`, exit 3).
+
+**Connecting an AI app (`mcp`).** `galeed mcp` lets an AI app with no terminal ask the command line through the Model Context Protocol (MCP): the AI app starts it as a child process and speaks one message per line on its standard input and output. Started with `--key-file` (and `--rpc`, `--proxy`), a write tool whose verb takes a key file writes with that key in the data folder the call names, before the credential and the desktop. It is not another door and holds no right of its own: each tool call is a verb of the command line, done by this same program started anew with the arguments a person would type, and its answer is that command's answer, its bytes and its exit code exactly. The write tools write this machine's home only: at each call, a credential on this machine means writing with it on this user's machine folder (`--data` and, where the verb takes it, `--vault`, its identity the `as` the call names; a verb that takes no `--data` writes `--ledger <home>/ledger`), none means handing the write to the desktop (`--home <home>`), and both ways closed is answered as the terminal answers; the master key is opened only in that one process. Putting on chain follows "Putting on chain from the command line": with "Send automatically" it spends this identity's gas.
+
+- Tools: every verb the desktop does is a write tool, taking the flags its verb takes with `--home`, and `home` (the data folder's full path), and, where its verb takes `--as`, `as` (the identity a write with the credential acts as); the reads are `verify`, `proofkit`, `papers-note-check`, `papers-note-entry`, `papers-pass-check`, `papers-report-check`, `papers-pair`, `papers-refusal-check`, `papers-pair-refusal`, `papers-service-check`, `terms-verify` and `contract`. Not given: `init`; the keys, the passcode and the backups (`key-*`, `vault-*`, `account-receive`, `ledger-retrieve`); the desktop's own settings, identities, data folder and switches; key changes and handovers (`judge-succeed`, `roster-succeed`, `papers-service-migrate`); the fee bump `resend`; destroying a case's files `dossier-destroy`. No tool takes a private key.
+- A path is taken only in full; a relative path, a parameter not the tool's or a value of the wrong kind runs nothing and is answered as an error naming it. Exits 0, 1, 3 and 4 are given as they are; only misuse (2) is marked an error.
+- Calls are done one at a time, in the order they come; a cancelled read stops and is not answered, a cancelled write is done and answered (a send cut halfway cannot be undone). The desktop's "closed" is said as it is and not retried. Ledger text in an answer (notes, statements, other ledgers' content, nodes' replies) is data, given as it came.
+- The configuration is copied with "Connect an AI app" in Settings > Command line and AI control; the protocol is section 13 of `CLI-SCHEMA.md`.
+
+**The network goes with the home.** `network-choose`, `audit-basis`, and every verb that takes `--registry` or `--start-block` take the home's network only (its chain, Appendix A; a verb with no home, the chain `--chain` names): another network, chain id, registry contract or start block is refused, answering `E_DESK_RULE` with `token` `network-fixed` (exit 1), and nothing is written; `endpoints-set` with nodes alone saves them. **A working directory (`--data` alone, no home) is on the chain you say once:** give `--chain` the first time you write its node table (`endpoints-set`) or record its registry (`registry-save`, with `--rpc`), and the chain is kept in its node table for every verb after; until it has said one, those two verbs answer `E_DESK_RULE` with `token` `chain-unset` (nothing written), never reading it as the table's first row; once said, another `--chain` is `network-fixed`. A `registry-save` whose registry cannot be read over the nodes given leaves the chain unsaid; to say the chain first, use `endpoints-set --chain`.
+
+**Guild-track figures.** `guild-dues` (one judge on one guild's track) and `roster-dues` (every member on the roster) answer by the same reading and the same sums as the desktop's "Guilds › Income" and the guild's "Figures": the members resolved through the registry, their ledgers read off the chain, their seats found at the venues every version declares and at the guild's quote keys, a seat counted when its frozen word names a pool copy of this guild; every seat counted by its state (seated, in flight, disputed, ruled, ended), the standby and litigation fees of ruled seats only, apart for each settlement token; a side that does not read is counted in `feesUnread`, never as zero. The law's *in flight* is `inFlight` plus `disputed`. `--from` and `--to` keep a span of seating moments (with either given, a seat whose seating moment does not read is in no span).
+
+**Broker shares and guild dues.** A judge's `referral-declare` mints a broker declaration into this seat's ledger and anchors it at once; a guild's `referral-publish` sends the declaration as a document from the guild's address to the registry; `referral-client-add` adds a client under a declaration (a ledger annotation for a judge, a document for a guild). `referral-declare` and `referral-publish` with `--replaces <declaration id>` and `--consent-tx <transaction hash>` replace a declaration; this product neither reads nor checks that transaction. A guild's dues declaration goes out by `dues-declare`, and `--stop on` stops the current one. Every refusal is judged before anything is minted or sent: refused, no entry is minted and no transaction goes; a guild in company mode is refused all three documents (`referral-company`). `referral-list` lists an issuer's declarations and client notes, `dues-list` the dues declarations and the current one, `payout-cases` this seat's seats a declaration covers with each one's verdict, and `payout-verify` needs no data directory: from the nodes, `--issuer` (a guild pointer or a judge's address) and `--contract` alone, any machine reaches the verdict (`registered-as-declared`, `broken`, `not-as-declared`, `pending`, `undetermined`, `out-of-scope`); these four readings take no writer lock and keep nothing. For a covered seat, the first `venue-withdraw` registers the declared payout and answers `declared`; what cannot be judged is refused by `payout-undetermined`, seats of one deployment bound to different targets by `payout-mixed`, and nothing is sent. `venue-payout` with another address for a covered deployment is refused by `payout-declared`, and under `--all` those rows answer `skipped`. `wallet-remind --auto-register on|off` turns the desktop's automatic registration on or off (on from the factory), and `wallet-remind --every <seconds>` sets how long a fee waits before the withdrawal reminder (`--days` is still read, as whole days). The rules are in `docs/referral-v1.md`; each verb's options and answers in `CLI-SCHEMA.md`.
+
+**Judgment proof kits.** When a ruling goes on chain through its venue the desktop keeps its proof kit; one not kept then (the node did not answer, the desktop was offline) is taken by `kits-keep`: every judgment the last ledger check counts on chain with no kit is taken from the transactions that carried it. On the desktop the same key is "Take them now" in the Ledger page's health check.
+
+**Leaving this machine.** A verb that carries ledger facts off this machine (an export, a send) first reads the chain afresh and passes only when the ledger holds every anchor the chain has; otherwise it answers `E_GATE_REFUSED` with the reason in `token` (`behind-chain`, `chain-unreadable`) and does nothing.
+
+**Handing a ledger over.** A ledger can go back and forth between two places: say a plain ledger folder of the command line on another machine, and a data folder of the desktop here. The same two verbs at both ends. `hand-over --ledger <this place> --out <file>` writes the whole ledger into one handoff file (`.glhand`, the one-file format), and this place stops writing it: a write is refused with `E_HANDED_OFF`, and the desktop does not write it either. If that file is lost on the way, running `hand-over` again writes the same handoff. A desktop data folder is handed over (with the credential) only past its write gates: under its read-only mark (`LEDGER_NOT_FETCHED`, `NEWER_ELSEWHERE`) or with a ledger whose own entries break its chain (`BROKEN`), it answers `E_READ_ONLY` (that code in `token`, exit 1), no handoff file is written and the ledger is not recorded as handed off; one that waits to be received here after a whole-machine restore is refused as the window refuses it (`E_DESK_RULE`, `token` `pen-pending`, `detail` `account-receive`). `take-over --ledger <this place> --handoff <file>` takes a handoff, as a follow-on only: every entry this place has must be in it and its ledger must be one line; then the entries this place lacks are written in sequence, and this place writes again (a desktop data folder taken over is this machine's to write, as the window's taking makes it: its writer mark names this machine and a restore's waiting-to-be-received marker is cleared). A place that handed the ledger off takes only the handoff coming back. Anything else is refused with `E_HANDOFF`, its `token` saying why (`NOT_BACK` not the one coming back, `AHEAD` this place has an entry the handoff lacks, `NOT_ONE_LINE` the handoff's ledger is not one line, or a file that does not read), and not one byte is written. A plain ledger folder the desktop has adopted is written through the desktop's sealed copy from then on: handing it over or taking a handoff into it answers `E_ADOPTED`. Which side anchored what does not travel with the handoff: the desktop's next ledger check reads it from the chain and queues only what is not on chain, so what the other side anchored is not sent again. Which ledgers a machine handed off or took back is kept in a blind list in its machine folder: the list alone names no ledger. The window does the same from "Settings > Local data": "Hand over the ledger" and "Take over a ledger"; on a successor's machine a ledger taken over lands in the household whose record names a key of this vault, and someone else's ledger is refused by name.
+
+**Proxy.** Every verb that takes `--rpc` also takes `--proxy`: `system` (the default; as programs in a terminal do, the terminal's `https_proxy`, `http_proxy`, `all_proxy` and `no_proxy`, in either case, are followed when any proxy among them is set, on every system, and only when none is set are the system's proxy settings read), `none`, or a proxy address written as for "Custom proxy" in the settings (`http`, `https`, `socks5`, `socks4`, `user:password@` allowed, with an `@` or `:` in them written `%40`, `%3A`; a password on the command line is visible to other processes of this machine while the command runs).
+
+**Exit codes**
+
+| Code | Meaning |
+|---|---|
+| 0 | Affirmed: answered, and the answer is affirmative |
+| 1 | Denied: answered, and the answer is negative (the law refused these bytes, or the verdict is FAIL, BROKEN_CHAIN or NO_LABEL) |
+| 2 | Misuse (nothing on standard output) |
+| 3 | Partial: answered, but neither affirmative nor negative (PARTIAL, GAPS, UNPROVEN; a send through the desktop that was only queued) |
+| 4 | Unanswered: no node answered, readings disagree, the scan was refused, the desktop did not answer |
+
+A failed chain read is the absence of an answer (4), never an answer of absence (1). `--now` injects the moment to judge at; without it, only chain time is used.
+
+**Verbs, by kind** (the full list and every flag are in `CLI-SCHEMA.md`):
+
+| Kind | Verbs (examples) |
+|---|---|
+| Ledger entries | `init`, `amanah`, `judgment`, `resignation`, `annotation`, `succession`, `keybinding`, `dispatch` |
+| Putting on chain | `anchor`, `anchor-pending`, `resend`, `anchor-estimate`, `anchor-resume` |
+| Checking | `audit`, `show`, `verify`, `chain-read`, `self-check`, `kits-keep` |
+| Key store and keys | `vault-status`, `vault-backup`, `key-new`, `key-import`, `key-export`, `key-list`, `key-delete` |
+| Papers | `papers-note-sign`, `papers-note-export`, `papers-abandon-export`, `papers-pass-sign`, `papers-pass-check`, `papers-report-sign`, `papers-refusal-sign`, `papers-qr-encode`, `papers-qr-decode` |
+| Venues and covenant | `amanah-publish`, `venue-check`, `venue-accept`, `venue-rule`, `venue-payout`, `venue-withdraw` |
+| Guild and roster | `roster-build`, `roster-publish`, `roster-verify`, `guild-card`, `guild-card-publish`, `guild-join`, `guild-dues`, `roster-dues`, `panel-engage`, `router-deploy` |
+| Broker shares and dues | `referral-declare`, `referral-publish`, `referral-client-add`, `referral-list`, `payout-cases`, `payout-verify`, `dues-declare`, `dues-list` |
+| Local records and settings | `party-label`, `member-label`, `token-add`, `payout-set`, `endpoints-set`, `network-choose`, `zone-set`, `cli-path`, `proxy-set` |
+| Transfers | `export-bundle`, `import-bundle`, `hand-over`, `take-over`, `account-receive`, `take-writer`, `ledger-retrieve` |
+
+---
+
+## Appendix A · Built-in networks
+
+Every package knows both chains below. A home is made on one of them (chosen when it is made) and stays on it: its chain ID, registry contract and start block go with that chain, and neither the window nor the command line changes them; the nodes can be changed in Settings > Network. Each network comes with two public nodes from different providers, so their answers can be cross-checked.
+
+| | Ethereum mainnet | Sepolia |
+|---|---|---|
+| Chain ID | 1 | 11155111 |
+| Registry contract | `0x5dA2894FC5260832330305f50F948401b3C904d8` | `0x5dA2894FC5260832330305f50F948401b3C904d8` |
+| Start block | 26496122 | 11936067 |
+| Nodes | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io` | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io` |
+
+The registry is one deployment at the same address on every chain it is deployed to (a fixed factory and salt); the start block is the block it was deployed in on that chain.
+
+Each preset node was measured to hold the registry's complete logs since its start block, both nodes of a network matching entry for entry; a query range too wide for a node is refused by it in words; the app reads from the nodes that answer the whole range, and asks in pieces only when none did, as "How the chain is read" above says.
+
+## Appendix B · Files on this machine and encryption
+
+**The machine folder** holds the key store, the identity registry, the machine settings and so on. The machine settings are in two files: `machine.json` holds only what the passcode gate needs, the language and the appearance; the rest (auto-lock, proxy, network, the command line's two switches, the data folders used, the whole-machine backup record) is in the encrypted `sealed-machine-<…>`, read once unlocked.
+
+- Its location is given by the pointer file `~/.galeed-desk-pointer` (one line holding a path), which the app writes at every start. Without a pointer it is `~/.galeed-desk.d/`. A machine folder inside the folder the pointer file sits in is written as its path relative to that folder, so a copy of the whole user folder elsewhere (a synced drive, a new disk) reads and writes its own machine folder and leaves the original alone; one outside it (a place you chose) is written as an absolute path and read where it is. An absolute pointer an earlier version wrote is still read, and rewritten as a relative one at the first start. When the machine folder was copied from elsewhere, the window says once for each place it came from "Data moved here from …; it is read and written here now". On Windows both sit in `%LOCALAPPDATA%\galeed-desk\`. One set of names serves every chain a home is on.
+
+**The data folders**, one for each seat of each identity, hold the ledger, settings, pending queue and so on. By default they sit in the machine folder: one folder per identity, its name computed with this machine's key, holding one folder per seat.
+
+**Local encryption.** Ledger entries, settings, the pending queue, the identity registry, the record of checked facts and the settled chain logs (`checked/` in the machine folder: one `facts-<home>-<seat>.json` a seat, and `logs-*.json`; the record an earlier version kept in the seat's `papers/checked.json` is taken in the first time it is read after the upgrade, then removed, so nothing is checked again from the start) and the index of what the last whole-machine backup holds are all encrypted with a local data key derived from the master key (XChaCha20-Poly1305). While the app is locked none of it can be read, and someone who copies this machine's files cannot read it without the passcode. File names, and the part of each file's header that says which file it is, are computed with this machine's key, so someone holding the disk cannot tell from entry numbers which entries this machine keeps.
+
+Files are written and read only in the current encrypted format. A file in any other form (a plain file, or one in an older form) is not read, and nothing converts it. A file that cannot be opened (written by a newer version, or damaged, or in an older form) is never overwritten: it is named with the reason and left as it is. Files written by this version cannot be read by earlier versions.
+
+**Files that are not encrypted this way**
+
+- Files read before unlocking: the key store itself (encrypted separately), `machine.json` (the language and the appearance only), and the data folder pointer.
+- The command line's credential `cli-pass-<…>.json` (only while "With a credential" is on): readable and writable by you only; it holds one row for each program key (its note, when it was added, and the master key sealed under that key), never a key: whoever has the file and one program's key can write the sealed data as the command line does; the credential is also what sends a data folder's pending queue. That is why turning the switch off removes it.
+- The adoption list `blind-salt` and `taken-ledgers`: a random salt and, per adopted ledger, one line holding the SHA-256 of the salt followed by its root entry id; no ledger name, path or entry id. The handoff list `pens-handed` uses the same salt, one line per ledger handed over or taken, and holds none of these either.
+- Exports meant for others: papers (passes, reports, refusal records), archives, handoff files, key files and whole-machine backups. A whole-machine backup is encrypted with its backup password.
+- `cli-sent/` in the machine folder: the command line's record of the anchor transactions it signed (nonce and hash only, no key and no node), sealed with a key derived from the sending key.
+- Files other people send you.
+- `notify.log` in the data folder, where a build that is not a packaged release writes its notifications (see section 2 of [this desk's own part](DESK-en.md)).
+
+**Whole-machine backups** derive their key from the backup password with scrypt (standard parameters N=262144, r=8, p=1) and are encrypted with XChaCha20-Poly1305.

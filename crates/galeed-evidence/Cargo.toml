@@ -1,0 +1,12 @@
+[package]
+name = "galeed-evidence"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The courtevidence/1 core: manifest judgment and digest, recipient form, recipient selection from a judge ledger, age encryption, plus the gev fixture binary."
+
+[dependencies]
+galeed = { path = "../galeed" }
+
+[features]

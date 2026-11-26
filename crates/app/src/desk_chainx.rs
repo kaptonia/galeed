@@ -1,0 +1,219 @@
+use crate::lang::Key;
+use galeed::json::Value;
+use galeed_chain::rpc::{self, Trouble};
+use galeed_chain::errors::{self, ChainError};
+use galeed_chain::said::{self, Refusal};
+
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Known {
+    NoEndpoint,
+    Address,
+    Name,
+    Connect,
+    Handshake,
+    Certificate,
+    Timeout,
+    Overlong,
+    NotJson,
+    Shape,
+    Closed,
+    Status,
+    OtherChain,
+    Node(crate::fault::Known),
+    Behind,
+    OverAsks,
+    NotRecorded,
+    Contradiction,
+    Unreadable,
+}
+
+impl Known {
+    pub const ALL: [Known; 18] = [
+        Known::NoEndpoint,
+        Known::Address,
+        Known::Name,
+        Known::Connect,
+        Known::Handshake,
+        Known::Certificate,
+        Known::Timeout,
+        Known::Overlong,
+        Known::NotJson,
+        Known::Shape,
+        Known::Closed,
+        Known::Status,
+        Known::OtherChain,
+        Known::Behind,
+        Known::OverAsks,
+        Known::NotRecorded,
+        Known::Contradiction,
+        Known::Unreadable,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Known::NoEndpoint => "chain.no-endpoint",
+            Known::Address => "chain.address",
+            Known::Name => "chain.host-name",
+            Known::Connect => "chain.unreachable",
+            Known::Handshake => "chain.tls-protocol",
+            Known::Certificate => "chain.certificate",
+            Known::Timeout => "chain.timeout",
+            Known::Overlong => "chain.overlong",
+            Known::NotJson => "chain.not-json",
+            Known::Shape => "chain.shape",
+            Known::Closed => "chain.closed",
+            Known::Status => "chain.http-status",
+            Known::OtherChain => "chain.chain-mismatch",
+            Known::Node(k) => k.as_str(),
+            Known::Behind => "chain.node-behind",
+            Known::OverAsks => "chain.over-asks",
+            Known::NotRecorded => "chain.not-recorded",
+            Known::Contradiction => "chain.recording-contradicts",
+            Known::Unreadable => "chain.unreadable",
+        }
+    }
+
+    pub fn sentence(self) -> Key {
+        match self {
+            Known::NoEndpoint => Key::ChainNoEndpoint,
+            Known::Address => Key::ChainAddress,
+            Known::Name => Key::ChainHostName,
+            Known::Connect => Key::ChainUnreachable,
+            Known::Handshake => Key::ChainTlsProtocol,
+            Known::Certificate => Key::ChainCertificate,
+            Known::Timeout => Key::ChainTimeout,
+            Known::Overlong => Key::ChainOverlong,
+            Known::NotJson => Key::ChainNotJson,
+            Known::Shape => Key::ChainShape,
+            Known::Closed => Key::ChainClosed,
+            Known::Status => Key::ChainHttpStatus,
+            Known::OtherChain => Key::ChainChainMismatch,
+            Known::Node(k) => k.what(),
+            Known::Behind => Key::ChainNodeBehind,
+            Known::OverAsks => Key::TokScanOverAsks,
+            Known::NotRecorded => Key::ChainNotRecorded,
+            Known::Contradiction => Key::ChainRecordingContradicts,
+            Known::Unreadable => Key::ChainUnreadable,
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Known> {
+        Known::ALL.iter().copied().find(|k| k.key() == key).or_else(|| crate::fault::Known::ALL.iter().copied().find(|k| k.as_str() == key).map(Known::Node))
+    }
+
+    pub fn of(t: &Trouble) -> Known {
+        match t {
+            Trouble::NotServed(_) => Known::NotRecorded,
+            Trouble::Contradiction(_) => Known::Contradiction,
+            Trouble::Transport(_) => match said::refusal(t) {
+                Some(Refusal::Other(_) | Refusal::Coded(_)) => Known::Status,
+                Some(_) => Known::family(t),
+                None => Known::of_transport(t),
+            },
+            Trouble::Node(_) => Known::family(t),
+        }
+    }
+
+    fn family(t: &Trouble) -> Known {
+        crate::chainx::said_fault("", t).which().map_or(Known::Unreadable, Known::Node)
+    }
+
+    fn of_transport(t: &Trouble) -> Known {
+        use galeed_chain::body::Layer;
+        use rpc::Broke;
+        if galeed_chain::endpoints::unread_address(t).is_some() {
+            return Known::Address;
+        }
+        if let Some(l) = Layer::of(t) {
+            return match l {
+                Layer::Name => Known::Name,
+                Layer::Connect => Known::Connect,
+                Layer::Handshake => Known::Handshake,
+                Layer::Certificate => Known::Certificate,
+            };
+        }
+        if galeed_chain::consensus::wrong_chain_of(t).is_some() {
+            return Known::OtherChain;
+        }
+        if galeed_chain::endpoints::is_outside(t) {
+            return Known::NotJson;
+        }
+        match t {
+            Trouble::Transport(Broke::Late { .. }) => Known::Timeout,
+            Trouble::Transport(Broke::Overlong { .. }) => Known::Overlong,
+            Trouble::Transport(Broke::NotJson) => Known::NotJson,
+            Trouble::Transport(Broke::Shapeless { .. }) => Known::Shape,
+            Trouble::Transport(Broke::Closed { .. }) => Known::Closed,
+            other => Known::family(other),
+        }
+    }
+
+    pub fn of_error(e: &ChainError) -> Known {
+        match (&e.why, e.trouble()) {
+            (_, Some(t)) => Known::of(t),
+            (errors::Why::NoEndpoint(_), _) => Known::NoEndpoint,
+            (errors::Why::Behind { .. }, _) => Known::Behind,
+            (errors::Why::OverAsks { .. }, _) => Known::OverAsks,
+            _ => Known::Unreadable,
+        }
+    }
+
+    pub fn of_face(face: &Value) -> Option<Known> {
+        if let Some(t) = ChainError::trouble_of_face(face) {
+            return Some(Known::of(&t));
+        }
+        match face.get(errors::K_KIND)?.as_str()? {
+            errors::KIND_NO_ENDPOINT => Some(Known::NoEndpoint),
+            errors::KIND_BEHIND => Some(Known::Behind),
+            errors::KIND_OVER_ASKS => Some(Known::OverAsks),
+            errors::KIND_UNREADABLE => Some(Known::Unreadable),
+            _ => None,
+        }
+    }
+}
+
+pub fn key_in(face: &Value) -> Option<&'static str> {
+    if let Some(k) = Known::of_face(face) {
+        return Some(k.key());
+    }
+    match face {
+        Value::Obj(m) => m.iter().find_map(|(_, v)| key_in(v)),
+        Value::Arr(a) => a.iter().find_map(key_in),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_trouble_lands_on_one_member_with_a_sentence() {
+        for k in Known::ALL {
+            assert!(!crate::lang::both(k.sentence()).0.is_empty(), "{} 无句", k.key());
+        }
+        let node = |w: &str| Trouble::Node(format!("{{\"code\":-32000,\"message\":\"{w}\"}}"));
+        let family = |t: &Trouble| Known::Node(crate::chainx::said_fault("", t).which().expect("a family member"));
+        for w in ["insufficient funds for gas * price + value", "nonce too low", "something else"] {
+            assert_eq!(Known::of(&node(w)), family(&node(w)), "{w}");
+        }
+        let limited = galeed_chain::rpc::status("http://n", 429);
+        assert_eq!(Known::of(&limited), family(&limited), "429 是网关替节点说的,照来家那一表");
+        assert_eq!(Known::of(&galeed_chain::rpc::late("http://n", std::time::Duration::from_secs(1))), Known::Timeout);
+        assert_eq!(Known::of(&galeed_chain::rpc::status("http://n", 502)), Known::Status);
+        assert_eq!(Known::of(&galeed_chain::endpoints::address_trouble("127.0.0.1:1")), Known::Address);
+        assert_eq!(Known::of(&galeed_chain::consensus::wrong_chain(1, 2)), Known::OtherChain);
+        assert_eq!(Known::of(&Trouble::NotServed("k".into())), Known::NotRecorded);
+        let asks = Trouble::Transport(galeed_chain::rpc::Broke::ProxyCredentials { node: "http://n".into(), given: false, said: "407".into() });
+        let refuses = Trouble::Transport(galeed_chain::rpc::Broke::ProxyCredentials { node: "http://n".into(), given: true, said: "407".into() });
+        assert_eq!(Known::of(&asks), Known::Node(crate::fault::Known::ProxyCredentialsMissing));
+        assert_eq!(Known::of(&refuses), Known::Node(crate::fault::Known::ProxyCredentialsRefused));
+        assert_ne!(Known::of(&Trouble::Transport(galeed_chain::rpc::Broke::Proxy { node: "http://n".into(), said: "down".into() })), Known::Connect);
+        assert_eq!(Known::of_error(&ChainError::no_endpoint(1)), Known::NoEndpoint);
+        let funds = node("insufficient funds");
+        let face = Value::Obj(vec![("errors".into(), Value::Arr(vec![ChainError::of("a", galeed_chain::judge::Missing::Trouble(funds.clone())).face()]))]);
+        assert_eq!(key_in(&face), Some(family(&funds).key()), "答形深处的那一枚错照读");
+        assert_eq!(Known::of_key(family(&funds).key()), Some(family(&funds)), "来家成员按其码读回");
+    }
+}

@@ -1,0 +1,579 @@
+use crate::amanah;
+use galeed::json::Value;
+use galeed_venue::seat::field;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Text,
+    Entry,
+}
+
+impl Key {
+    pub fn name(self) -> &'static str {
+        match self {
+            Key::Text => galeed_cli::names::HIT_TEXT,
+            Key::Entry => galeed_cli::names::HIT_ENTRY_ID,
+        }
+    }
+    pub const ALL: [Key; 2] = [Key::Text, Key::Entry];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub key: Key,
+    pub entry_id: String,
+    pub version: u64,
+    pub track: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Indexed {
+    pub entry_id: String,
+    pub version: u64,
+    pub track: String,
+    pub text_sha256: String,
+    pub offered: bool,
+    pub body: Option<Value>,
+    pub anchored_on: Option<u64>,
+}
+
+pub fn index(versions: &[amanah::Version], offered: &std::collections::BTreeSet<String>, anchored_on: &dyn Fn(&str) -> Option<u64>) -> Vec<Indexed> {
+    versions
+        .iter()
+        .map(|v| Indexed {
+            entry_id: v.entry_id.clone(),
+            version: v.version,
+            track: v.track.clone(),
+            text_sha256: v.text_sha256.clone(),
+            offered: v.track == galeed_cli::names::TRACK_PERSONAL && offered.contains(&v.entry_id.to_ascii_lowercase()),
+            body: Some(v.body.clone()),
+            anchored_on: anchored_on(&v.entry_id),
+        })
+        .collect()
+}
+
+pub fn offered_here(data: &std::path::Path, address: &str) -> Result<std::collections::BTreeSet<String>, String> {
+    offered_on(data, address, &Default::default(), 0)
+}
+
+pub fn offered_on(data: &std::path::Path, address: &str, book: &galeed_roster::Logs, _chain: u64) -> Result<std::collections::BTreeSet<String>, String> {
+    let lineage = crate::ledger::seat_lineage(data, address, address)?;
+    let entries: Vec<Vec<u8>> = crate::ledger::read(data, address).rows().map(|r| r.iter().map(|x| x.bytes.clone()).collect()).unwrap_or_default();
+    let handed = galeed_cli::ledger::handed_keys(&entries);
+    Ok(galeed_cli::v3::provided(book, address, &lineage, &handed, &amanah::stored_docs(data, address)))
+}
+
+pub fn offered_read(data: &std::path::Path, address: &str, wire: &crate::publish::Wire, versions: &[amanah::Version], local: std::collections::BTreeSet<String>) -> Result<std::collections::BTreeSet<String>, String> {
+    let unoffered = versions.iter().any(|v| v.track == galeed_cli::names::TRACK_PERSONAL && !local.contains(&v.entry_id.to_ascii_lowercase()));
+    if !unoffered {
+        return Ok(local);
+    }
+    let (net, eps) = crate::publish::Line::Wire(wire).open(wire.chain_id)?;
+    let logs = if wire.registry.trim().is_empty() {
+        galeed_cli::v4::chain_record_logs(&net, &eps, wire.chain_id, address)
+    } else {
+        galeed_cli::v4::identity_logs(&net, &eps, wire.chain_id, &wire.registry, eps.start(wire.chain_id), &[address.to_string()]).map(|(l, _)| l)
+    };
+    let mut got = offered_on(data, address, &logs.map_err(|f| crate::publish::says_of(&f))?, wire.chain_id)?;
+    got.extend(local);
+    Ok(got)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Frozen {
+    Hit(Hit),
+    NotOffered(Hit),
+    Unknown,
+}
+
+pub fn frozen(index: &[Indexed], amanah_hash: &str) -> Frozen {
+    if amanah_hash.trim().is_empty() || is_zero_word(amanah_hash) {
+        return Frozen::Unknown;
+    }
+    let versions: Vec<galeed_cli::v3::Version> = index.iter().filter_map(|i| galeed_cli::v3::version_of_entry(i.body.as_ref()?, &i.entry_id)).collect();
+    let offered: std::collections::BTreeSet<String> = index.iter().filter(|i| i.offered).map(|i| i.entry_id.to_ascii_lowercase()).collect();
+    let as_hit = |key: Key, v: &galeed_cli::v3::Version| {
+        let at = index.iter().find(|i| i.entry_id.eq_ignore_ascii_case(&v.entry_id));
+        Hit { key, entry_id: at.map_or_else(|| v.entry_id.clone(), |i| i.entry_id.clone()), version: at.map_or(0, |i| i.version), track: v.track.clone() }
+    };
+    match galeed_cli::v3::resolve(amanah_hash, &versions, &offered) {
+        galeed_cli::v3::Frozen::Named(v) => Frozen::Hit(as_hit(Key::Entry, v)),
+        galeed_cli::v3::Frozen::Pool(v) => Frozen::Hit(as_hit(Key::Text, v)),
+        galeed_cli::v3::Frozen::NotOffered(v) => Frozen::NotOffered(as_hit(Key::Entry, v)),
+        galeed_cli::v3::Frozen::Unknown => Frozen::Unknown,
+    }
+}
+
+
+pub fn hit(index: &[Indexed], amanah_hash: &str) -> Option<Hit> {
+    match frozen(index, amanah_hash) {
+        Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
+        Frozen::Unknown => None,
+    }
+}
+
+pub fn is_zero_word(hex: &str) -> bool {
+    let t = hex.trim().trim_start_matches("0x");
+    !t.is_empty() && t.bytes().all(|b| b == b'0')
+}
+
+pub fn effective_chain(anchor_chain: Option<u64>, standard: bool, case_chain: u64) -> Option<u64> {
+    if !standard {
+        return Some(case_chain);
+    }
+    anchor_chain.filter(|n| *n != 0)
+}
+
+pub fn declared_anchor_chain(body: &Value) -> Option<u64> {
+    match body.get(amanah::member::ANCHOR_CHAIN) {
+        Some(Value::Int(n)) if *n != 0 => Some(*n),
+        _ => None,
+    }
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Quote {
+    NotFrozen,
+    Agrees,
+    NoShare,
+    Differs { want: String, got: String },
+}
+
+impl Quote {
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Quote::NotFrozen => "not-frozen",
+            Quote::Agrees => "agrees",
+            Quote::NoShare => "no-share",
+            Quote::Differs { .. } => "differs",
+        }
+    }
+
+    pub fn disagrees(&self) -> bool {
+        matches!(self, Quote::NoShare | Quote::Differs { .. })
+    }
+}
+
+pub fn quote_check(shares: &[Share], chain_id: u64, contract: &str, code_hash: &str, token: &str, quote_hash: &str, quote_keys: &str) -> Quote {
+    if quote_hash.trim().is_empty() || is_zero_word(quote_hash) {
+        return Quote::NotFrozen;
+    }
+    let Some(want) = amanah::want_keys(chain_id, contract, code_hash, token, quote_keys) else { return Quote::NoShare };
+    let Some((_, Some(bytes))) = want.iter().find_map(|k| shares.iter().find(|(key, _)| key == k)) else {
+        return Quote::NoShare;
+    };
+    let got = galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes));
+    if got.eq_ignore_ascii_case(quote_hash.trim()) { Quote::Agrees } else { Quote::Differs { want: quote_hash.trim().to_string(), got } }
+}
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accept {
+    Offer,
+    Agrees,
+    Differs,
+}
+
+impl Accept {
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Accept::Offer => "offer",
+            Accept::Agrees => "agrees",
+            Accept::Differs => "differs",
+        }
+    }
+}
+
+pub fn accept_check(accepted: u64, mode: &str) -> Accept {
+    if accepted == 0 {
+        return if mode == galeed_cli::names::MODE_VENUE { Accept::Differs } else { Accept::Offer };
+    }
+    Accept::Agrees
+}
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub case_id: String,
+    pub seat: u64,
+    pub hit: Option<Hit>,
+    pub not_offered: bool,
+    pub covenant: Option<Value>,
+    pub quote_type: Option<String>,
+    pub extra_type: Option<String>,
+    pub chain: Option<u64>,
+    pub quote: Quote,
+    pub accept: Accept,
+}
+
+impl Resolved {
+    pub fn ready_to_rule(&self) -> bool {
+        self.hit.is_some() && !self.quote.disagrees() && self.accept != Accept::Differs
+    }
+
+    pub fn note(&self) -> Option<&'static str> {
+        (self.hit.is_some() && self.not_offered).then_some(SAYS_NOT_OFFERED)
+    }
+
+    pub fn says(&self) -> Option<&'static str> {
+        if self.hit.is_none() {
+            return Some(SAYS_NO_HIT);
+        }
+        if self.chain.is_none() {
+            return Some(SAYS_NO_CHAIN);
+        }
+        match (&self.quote, self.accept) {
+            (Quote::NoShare, _) => Some(SAYS_NO_SHARE),
+            (Quote::Differs { .. }, _) => Some(SAYS_QUOTE),
+            (_, Accept::Differs) => Some(SAYS_ACCEPT),
+            _ => None,
+        }
+    }
+}
+
+pub const SAYS_NO_HIT: &str = "resolve.no-hit";
+pub const SAYS_NOT_OFFERED: &str = "resolve.version-not-offered";
+pub const SAYS_NO_CHAIN: &str = "resolve.no-chain";
+pub const SAYS_NO_SHARE: &str = "resolve.no-share";
+pub const SAYS_QUOTE: &str = "resolve.quote";
+pub const SAYS_ACCEPT: &str = "resolve.accept";
+
+pub type Share = (String, Option<Vec<u8>>);
+
+pub fn shares_of_draft(quotes: &[amanah::Quote]) -> Vec<Share> {
+    quotes.iter().map(|q| (q.key.clone(), q.encode().ok())).collect()
+}
+
+pub fn shares_of_body(body: &Value) -> Vec<Share> {
+    match body.get(amanah::member::QUOTES) {
+        Some(Value::Obj(rows)) => rows
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().and_then(|h| galeed::hexform::decode_digits(h.strip_prefix("0x")?.as_bytes())).filter(|b| !b.is_empty())))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covenant: Option<&Value>, quote_type: Option<&str>, case_id: &str, seat: u64, seat_face: &Value, chain_id: u64, contract: &str, code_hash: &str, standard: bool) -> Resolved {
+    let s = |k: &str| seat_face.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let n = |k: &str| match seat_face.get(k) {
+        Some(Value::Int(x)) => *x,
+        _ => 0,
+    };
+    let token = s(field::TOKEN);
+    let word = frozen(index, &s(field::AMANAH_HASH));
+    let not_offered = matches!(word, Frozen::NotOffered(_));
+    let got = match word {
+        Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
+        Frozen::Unknown => None,
+    };
+    let own = got.as_ref().and_then(|h| index.iter().find(|i| i.entry_id == h.entry_id));
+    let pool = own.is_some_and(|i| i.track != galeed_cli::names::TRACK_PERSONAL);
+    let shares = if pool { covenant.map(|q| shares_of_body(&Value::Obj(vec![(amanah::member::QUOTES.to_string(), q.clone())]))).unwrap_or_default() } else { shares_for(own, quotes) };
+    let (mode, chain, keys) = match own {
+        Some(i) if i.track != galeed_cli::names::TRACK_PERSONAL => {
+            let mode = guild_mode(pick_share(&shares, chain_id, contract, code_hash, &token, ""), quote_type);
+            (mode.to_string(), effective_chain(i.anchored_on, standard, chain_id), String::new())
+        }
+        _ => {
+            let policy = own.and_then(|i| i.body.as_ref()).unwrap_or(body);
+            (mode_of(policy, contract, code_hash, standard), effective_chain(declared_anchor_chain(policy), standard, chain_id), quote_keys_of(policy, code_hash, standard))
+        }
+    };
+    Resolved {
+        case_id: case_id.to_string(),
+        seat,
+        chain: got.is_some().then_some(chain).flatten(),
+        quote: quote_check(&shares, chain_id, contract, code_hash, &token, &s(field::QUOTE_HASH), &keys),
+        accept: accept_check(n(field::ACCEPTED), &mode),
+        hit: got,
+        not_offered,
+        covenant: if pool { covenant.cloned() } else { None },
+        quote_type: quote_type.map(str::to_string),
+        extra_type: None,
+    }
+}
+
+fn shares_for(own: Option<&Indexed>, quotes: &[amanah::Quote]) -> Vec<Share> {
+    match own.and_then(|i| i.body.as_ref()) {
+        Some(b) => shares_of_body(b),
+        None => shares_of_draft(quotes),
+    }
+}
+
+
+fn guild_mode(share: Option<&[u8]>, quote_type: Option<&str>) -> &'static str {
+    let auto = share.zip(quote_type).and_then(|(bytes, ty)| galeed_venue::quote::cell_of(ty, bytes, &[amanah::field::AUTO_ACCEPT]));
+    if auto.as_deref() == Some(TRUE_CELL) { galeed_cli::names::MODE_VENUE } else { galeed_cli::names::MODE_MANUAL }
+}
+
+
+const TRUE_CELL: &str = "true";
+
+fn pick_share<'a>(shares: &'a [Share], chain_id: u64, contract: &str, code_hash: &str, token: &str, quote_keys: &str) -> Option<&'a [u8]> {
+    let want = amanah::want_keys(chain_id, contract, code_hash, token, quote_keys)?;
+    want.iter().find_map(|k| shares.iter().find(|(key, _)| key == k)).and_then(|(_, b)| b.as_deref())
+}
+
+pub fn quote_keys_of(body: &Value, code_hash: &str, standard: bool) -> String {
+    if !standard {
+        return String::new();
+    }
+    let Some(Value::Arr(items)) = body.get(amanah::member::STANDARDS) else { return String::new() };
+    for it in items {
+        let here = it.get(amanah::member::CODE_HASH).and_then(Value::as_str).unwrap_or_default();
+        if here.eq_ignore_ascii_case(code_hash) {
+            return it.get(amanah::member::QUOTE_KEYS).and_then(Value::as_str).unwrap_or_default().to_string();
+        }
+    }
+    String::new()
+}
+
+pub fn mode_of(body: &Value, contract: &str, code_hash: &str, standard: bool) -> String {
+    let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
+    let Some(Value::Arr(items)) = body.get(key) else { return galeed_cli::names::MODE_MANUAL.to_string() };
+    let want = if standard { code_hash } else { contract };
+    for it in items {
+        let here = it.get(if standard { amanah::member::CODE_HASH } else { amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default();
+        if here.eq_ignore_ascii_case(want) {
+            return it.get(amanah::member::ACCEPTANCE).and_then(|a| a.get(amanah::member::MODE)).and_then(Value::as_str).unwrap_or(galeed_cli::names::MODE_MANUAL).to_string();
+        }
+    }
+    galeed_cli::names::MODE_MANUAL.to_string()
+}
+
+pub fn view_of(body: &Value, contract: &str, code_hash: &str, standard: bool, role: &str) -> Option<(galeed_venue::read::ViewDecl, usize)> {
+    use galeed_cli::names as n;
+    let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
+    let Some(Value::Arr(items)) = body.get(key) else { return None };
+    let want = if standard { code_hash } else { contract };
+    let it = items.iter().find(|it| it.get(if standard { amanah::member::CODE_HASH } else { amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default().eq_ignore_ascii_case(want))?;
+    let Some(Value::Arr(views)) = it.get(n::S_VIEWS) else { return None };
+    let v = views.iter().find(|v| v.get(n::S_ROLE).and_then(Value::as_str) == Some(role) && v.get(n::S_TARGET).and_then(Value::as_str).unwrap_or(n::S_TARGET_VENUE) == n::S_TARGET_VENUE)?;
+    let at = match v.get(n::S_AT) {
+        Some(Value::Int(x)) => *x as usize,
+        _ => 0,
+    };
+    Some((galeed_venue::read::view_decl(v)?, at))
+}
+
+pub fn cap_of(body: &Value, contract: &str, code_hash: &str, standard: bool) -> Option<u64> {
+    let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
+    let Some(Value::Arr(items)) = body.get(key) else { return None };
+    let want = if standard { code_hash } else { contract };
+    for it in items {
+        let here = it.get(if standard { amanah::member::CODE_HASH } else { amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default();
+        if here.eq_ignore_ascii_case(want) {
+            return galeed_cli::v3::max_open(it.get(amanah::member::ACCEPTANCE).unwrap_or(&Value::Null));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use galeed_cli::names as n;
+
+    const GUILD: &str = "galeed:guild:1:0x00000000000000000000000000000000000000aa";
+
+    fn body(text: &str, guild: bool) -> Value {
+        let mut m = vec![(n::B_TEXT_MD.to_string(), Value::Str(text.into())), (n::B_VERSION.to_string(), Value::Int(1))];
+        if guild {
+            m.push((n::B_TRACK.to_string(), Value::Obj(vec![(n::T_KIND.to_string(), Value::Str(n::TRACK_GUILD.into())), (n::T_POINTER.to_string(), Value::Str(GUILD.into()))])));
+        }
+        Value::Obj(m)
+    }
+
+    fn sha(text: &str) -> String {
+        galeed::hexform::encode(&galeed::cryptox::sha256(text.as_bytes()))
+    }
+
+    fn index_of(offered: bool) -> Vec<Indexed> {
+        vec![
+            Indexed { entry_id: "0xe1".into(), version: 1, track: "personal".into(), text_sha256: sha("a"), offered, body: Some(body("a", false)), anchored_on: None },
+            Indexed { entry_id: "0xe2".into(), version: 2, track: GUILD.into(), text_sha256: sha("b"), offered: false, body: Some(body("b", true)), anchored_on: None },
+        ]
+    }
+
+    #[test]
+    fn a_word_binds_a_named_version_the_ledger_carries_or_a_pool_copy_and_nothing_else() {
+        let ix = index_of(true);
+        assert_eq!(hit(&ix, "0xe1").map(|h| (h.key, h.version)), Some((Key::Entry, 1)));
+        assert_eq!(hit(&ix, &sha("b")).map(|h| (h.key, h.track)), Some((Key::Text, GUILD.to_string())));
+        assert_eq!(hit(&ix, &sha("a")), None, "a named seat freezes the entry id, never the text");
+        assert_eq!(hit(&ix, "0xe2"), None, "a pool copy's entry id is no pool word");
+        let unoffered = index_of(false);
+        assert!(matches!(frozen(&unoffered, "0xe1"), Frozen::NotOffered(h) if h.entry_id == "0xe1" && h.version == 1), "no document offered it: marked");
+        assert_eq!(hit(&unoffered, "0xe1").map(|h| h.version), Some(1), "an unoffered version the ledger carries is the seat's version");
+        assert_eq!(hit(&ix, "0xOTHER"), None);
+        assert_eq!(hit(&ix, &format!("0x{}", "0".repeat(64))), None);
+        assert_eq!(hit(&ix, ""), None);
+    }
+
+    #[test]
+    fn the_effective_chain_is_one_chain_one_boundary() {
+        let with = Value::Obj(vec![(amanah::member::ANCHOR_CHAIN.to_string(), Value::Int(1))]);
+        let without = Value::Obj(vec![]);
+        assert_eq!(effective_chain(declared_anchor_chain(&without), false, 31337), Some(31337));
+        assert_eq!(effective_chain(declared_anchor_chain(&with), true, 31337), Some(1));
+        assert_eq!(effective_chain(declared_anchor_chain(&without), true, 31337), None);
+    }
+
+    #[test]
+    fn the_quote_reconciliation_names_which_way_it_disagrees() {
+        let q = amanah::Quote::blank(&amanah::quote_key(1, "0xaa", Some("0xtok")), "(bool autoAccept)");
+        let bytes = q.encode().unwrap();
+        let want = galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes));
+        let qs = vec![q];
+        assert_eq!(quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xtok", &want, ""), Quote::Agrees);
+        assert_eq!(quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xtok", &format!("0x{}", "0".repeat(64)), ""), Quote::NotFrozen);
+        assert_eq!(quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xOTHER", &want, ""), Quote::NoShare);
+        let differs = quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xtok", "0xdead", "");
+        assert!(matches!(differs, Quote::Differs { .. }) && differs.disagrees());
+    }
+
+    #[test]
+    fn a_case_frozen_at_a_published_version_is_reconciled_against_that_version_not_the_draft() {
+        let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
+        let v1 = amanah::Quote::blank(&key, "(bool autoAccept)");
+        let v1_bytes = v1.encode().unwrap();
+        let frozen = galeed::hexform::encode(&galeed::cryptox::keccak256(&v1_bytes));
+        let mut draft = v1.clone();
+        draft.cells = vec!["true".into()];
+        let body_v1 = Value::Obj(vec![(amanah::member::QUOTES.to_string(), Value::Obj(vec![(key.clone(), Value::Str(galeed::hexform::encode(&v1_bytes)))])), (n::B_TEXT_MD.to_string(), Value::Str("a".into()))]);
+        let index = vec![Indexed { entry_id: "0xe1".into(), version: 1, track: galeed_cli::names::TRACK_PERSONAL.into(), text_sha256: sha("a"), offered: true, body: Some(body_v1), anchored_on: None }];
+        let face = Value::Obj(vec![
+            (field::AMANAH_HASH.to_string(), Value::Str("0xe1".into())),
+            (field::TOKEN.to_string(), Value::Str("0xtok".into())),
+            (field::QUOTE_HASH.to_string(), Value::Str(frozen.clone())),
+            (field::ACCEPTED.to_string(), Value::Int(1)),
+        ]);
+        let empty = Value::Obj(vec![]);
+        let r = resolve(&index, &empty, std::slice::from_ref(&draft), None, None, "0xc", 0, &face, 1, "0xaa", "0xcc", false);
+        assert_eq!(r.quote, Quote::Agrees, "按命中的 v1 比,草稿改了也不影响");
+        let bare = vec![Indexed { body: None, ..index[0].clone() }];
+        let r = resolve(&bare, &empty, std::slice::from_ref(&draft), None, None, "0xc", 0, &face, 1, "0xaa", "0xcc", false);
+        assert!(r.hit.is_none(), "a version with no body in hand resolves nothing");
+    }
+
+    #[test]
+    fn a_guild_track_hit_takes_acceptance_from_its_quote_and_the_chain_from_its_anchor() {
+        let key = amanah::quote_key(1, "0xcc", Some("0xtok"));
+        let ty = "(bool autoAccept)";
+        let mut q = amanah::Quote::blank(&key, ty);
+        q.cells = vec!["true".into()];
+        let bytes = q.encode().unwrap();
+        let frozen = galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes));
+        let mut guild_body = body("g", true);
+        if let Value::Obj(m) = &mut guild_body {
+            m.push((amanah::member::QUOTES.to_string(), Value::Obj(vec![(key.clone(), Value::Str(galeed::hexform::encode(&bytes)))])));
+        }
+        let mut personal = body("p", false);
+        if let Value::Obj(m) = &mut personal {
+            m.push((amanah::member::ANCHOR_CHAIN.to_string(), Value::Int(7)));
+        }
+        let index = vec![
+            Indexed { entry_id: "0xp1".into(), version: 1, track: galeed_cli::names::TRACK_PERSONAL.into(), text_sha256: sha("p"), offered: true, body: Some(personal), anchored_on: Some(7) },
+            Indexed { entry_id: "0xg1".into(), version: 1, track: GUILD.into(), text_sha256: sha("g"), offered: false, body: Some(guild_body), anchored_on: Some(5) },
+        ];
+        let face = |accepted: u64| {
+            Value::Obj(vec![
+                (field::AMANAH_HASH.to_string(), Value::Str(sha("g"))),
+                (field::TOKEN.to_string(), Value::Str("0xtok".into())),
+                (field::QUOTE_HASH.to_string(), Value::Str(frozen.clone())),
+                (field::ACCEPTED.to_string(), Value::Int(accepted)),
+            ])
+        };
+        let empty = Value::Obj(vec![]);
+        let covenant = Value::Obj(vec![(key.clone(), Value::Str(galeed::hexform::encode(&bytes)))]);
+        let r = resolve(&index, &empty, &[], Some(&covenant), Some(ty), "0xc", 0, &face(0), 1, "0xaa", "0xcc", true);
+        assert_eq!(r.chain, Some(5), "标准项取行会轨那一版的锚定链");
+        assert_eq!(r.quote, Quote::Agrees);
+        assert_eq!(r.accept, Accept::Differs, "报价 autoAccept 为真即场所侧自动:落座即该接,没接即分歧");
+        let r = resolve(&index, &empty, &[], Some(&covenant), Some(ty), "0xc", 0, &face(9), 1, "0xaa", "0xcc", true);
+        assert_eq!(r.accept, Accept::Agrees);
+        let r = resolve(&index, &empty, &[], Some(&covenant), None, "0xc", 0, &face(0), 1, "0xaa", "0xcc", true);
+        assert_eq!(r.accept, Accept::Offer);
+        let unanchored: Vec<Indexed> = index.iter().cloned().map(|mut i| { i.anchored_on = None; i }).collect();
+        let r = resolve(&unanchored, &empty, &[], Some(&covenant), Some(ty), "0xc", 0, &face(9), 1, "0xaa", "0xcc", true);
+        assert_eq!(r.chain, None);
+    }
+
+    #[test]
+    fn accepted_zero_never_goes_to_the_ruling_queue() {
+        assert_eq!(accept_check(0, galeed_cli::names::MODE_MANUAL), Accept::Offer);
+        assert_eq!(accept_check(0, galeed_cli::names::MODE_DESK), Accept::Offer);
+        assert_eq!(accept_check(0, galeed_cli::names::MODE_VENUE), Accept::Differs);
+        assert_eq!(accept_check(1, galeed_cli::names::MODE_VENUE), Accept::Agrees);
+    }
+
+    #[test]
+    fn a_case_enters_the_ruling_queue_only_when_all_three_agree() {
+        let ok = Resolved {
+            case_id: "0xc".into(),
+            seat: 0,
+            not_offered: false, covenant: None, quote_type: None, extra_type: None, hit: Some(Hit { key: Key::Text, entry_id: "0xe1".into(), version: 1, track: "personal".into() }),
+            chain: Some(1),
+            quote: Quote::Agrees,
+            accept: Accept::Agrees,
+        };
+        assert!(ok.ready_to_rule() && ok.says().is_none());
+        let missed = Resolved { not_offered: false, covenant: None, hit: None, ..ok.clone() };
+        assert!(!missed.ready_to_rule() && missed.says() == Some(SAYS_NO_HIT));
+        let no_share = Resolved { quote: Quote::NoShare, ..ok.clone() };
+        assert!(!no_share.ready_to_rule() && no_share.says() == Some(SAYS_NO_SHARE));
+        let bad_accept = Resolved { accept: Accept::Differs, ..ok.clone() };
+        assert!(!bad_accept.ready_to_rule() && bad_accept.says() == Some(SAYS_ACCEPT));
+        let unoffered = Resolved { not_offered: true, ..ok.clone() };
+        assert!(unoffered.ready_to_rule() && unoffered.says().is_none() && unoffered.note() == Some(SAYS_NOT_OFFERED), "an unoffered version's seat is to rule, its offer a mark");
+        let no_chain = Resolved { chain: None, ..ok };
+        assert!(no_chain.says() == Some(SAYS_NO_CHAIN));
+    }
+
+    #[test]
+    fn the_mode_and_the_cap_come_from_the_item_that_was_declared() {
+        let item = |code: &str, mode: &str, cap: Option<u64>| {
+            let mut acc = vec![(amanah::member::MODE.to_string(), Value::Str(mode.into()))];
+            if let Some(n) = cap {
+                acc.push((amanah::member::MAX_OPEN.to_string(), Value::Int(n)));
+            }
+            Value::Obj(vec![(amanah::member::ACCEPTANCE.to_string(), Value::Obj(acc)), (amanah::member::CODE_HASH.to_string(), Value::Str(code.into()))])
+        };
+        let body = Value::Obj(vec![(amanah::member::STANDARDS.to_string(), Value::Arr(vec![item("0xcc", galeed_cli::names::MODE_DESK, Some(3))]))]);
+        assert_eq!(mode_of(&body, "", "0xcc", true), galeed_cli::names::MODE_DESK);
+        assert_eq!(cap_of(&body, "", "0xcc", true), Some(3));
+        assert_eq!(mode_of(&body, "", "0xOTHER", true), galeed_cli::names::MODE_MANUAL);
+        assert_eq!(cap_of(&body, "", "0xOTHER", true), None);
+    }
+
+    #[test]
+    fn the_amount_cap_view_is_found_on_its_own_item_only() {
+        use galeed_cli::names as n;
+        use galeed_venue::read::view_key as k;
+        let view = |role: &str, target: &str| {
+            Value::Obj(vec![
+                (k::FUNCTION.to_string(), Value::Str("capOf".into())),
+                (k::INPUT.to_string(), Value::Str(k::INPUT_CASE_SEAT.into())),
+                (k::RETURNS.to_string(), Value::Str("(uint256 cap)".into())),
+                (k::LABEL.to_string(), Value::Str("cap".into())),
+                (n::S_ROLE.to_string(), Value::Str(role.into())),
+                (n::S_TARGET.to_string(), Value::Str(target.into())),
+                (n::S_AT.to_string(), Value::Int(0)),
+            ])
+        };
+        let item = |contract: &str, views: Vec<Value>| Value::Obj(vec![(amanah::member::CONTRACT.to_string(), Value::Str(contract.into())), (n::S_VIEWS.to_string(), Value::Arr(views))]);
+        let body = Value::Obj(vec![(
+            amanah::member::VENUES.to_string(),
+            Value::Arr(vec![item("0xAA", vec![view(n::ROLE_PRICE, n::S_TARGET_VENUE), view(n::ROLE_AMOUNT_CAP, n::S_TARGET_VENUE)]), item("0xBB", vec![view(n::ROLE_AMOUNT_CAP, n::S_TARGET_BOOK)])]),
+        )]);
+        let (decl, at) = view_of(&body, "0xaa", "", false, n::ROLE_AMOUNT_CAP).expect("0xAA 声明了");
+        assert_eq!((decl.function.as_str(), at), ("capOf", 0));
+        assert!(view_of(&body, "0xbb", "", false, n::ROLE_AMOUNT_CAP).is_none(), "目标是名单簿的那一条不算");
+        assert!(view_of(&body, "0xcc", "", false, n::ROLE_AMOUNT_CAP).is_none(), "没有那一项");
+        assert!(view_of(&body, "", "0xaa", true, n::ROLE_AMOUNT_CAP).is_none(), "标准项按码找,不拿地址项顶");
+    }
+}

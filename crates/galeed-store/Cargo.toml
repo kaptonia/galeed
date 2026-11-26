@@ -1,0 +1,16 @@
+[package]
+name = "galeed-store"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-os = { path = "../galeed-os" }
+
+[[bin]]
+name = "gls"
+path = "src/bin/gls.rs"
+
+[features]

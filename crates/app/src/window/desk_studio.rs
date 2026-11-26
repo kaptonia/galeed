@@ -1,0 +1,1416 @@
+use galeed_ui::palette::{c, C};
+use crate::amanah::{self, Draft, Form, Quote};
+use crate::lang::{t, fill1, Key};
+use crate::state::Shell;
+use crate::work::Signing;
+use galeed_ui::mark::Mark;
+use galeed_ui::own::table::{Cell, Col};
+
+pub const TABS: [Key; 5] = [Key::StudioAcceptanceTitle, Key::PrecedentVenue, Key::GuildTabFees, Key::StudioTabText, Key::StudioPublishGo];
+pub(crate) const CHANGED_OF: [usize; 5] = [0, 1, 2, 4, 6];
+
+pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
+    if s.draft.is_none() {
+        s.read_studio();
+    }
+    let inner = matches!(s.nav.top(crate::state::Page::Studio), Some(crate::desk_nav::Frame::Venue(_)));
+    let hit = head_keys(ui, s, inner, s.studio_tab == 1 && s.venue_new.open);
+    if hit == Some(1) {
+        s.scroll.open = true;
+    }
+    if let Some(why) = s.cross_said() {
+        let _ = crate::window::desk::common::banner(ui, true, &super::said(why), None);
+    }
+    let Some(mut draft) = s.draft.clone() else {
+        match s.draft_unread {
+            Some(crate::amanah::Unread::NoHome) => {
+                let role = crate::roles::Role::ALL.into_iter().find(|r| r.as_str() == s.seat).unwrap_or(crate::roles::Role::Judge);
+                let step = t(crate::nav::Step::Genesis.title_for(role));
+                if crate::window::desk::common::banner(ui, false, t(Key::StudioNoHome), Some(step)) {
+                    s.go_wanted = Some(crate::state::Go::SetUp);
+                }
+            }
+            Some(crate::amanah::Unread::Unreadable) => {
+                super::fault(ui, t(Key::StudioDraftUnread), "", crate::amanah::DRAFT_UNREAD);
+                galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::SetNotRead));
+            }
+            Some(crate::amanah::Unread::Format) => {
+                super::fault(ui, t(Key::StudioDraftUnreadable), "", crate::amanah::DRAFT_UNREADABLE);
+                galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::SetNotRead));
+            }
+            None => galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::SetNotRead)),
+        }
+        return;
+    };
+    match s.nav.top(crate::state::Page::Studio).cloned() {
+        Some(crate::desk_nav::Frame::Covenant(entry)) => return crate::window::desk::covpages::covenant(ui, s, &entry),
+        Some(crate::desk_nav::Frame::QuoteOf(which)) => return crate::window::desk::covpages::quote(ui, s, &which),
+        _ => {}
+    }
+    let venue = match s.nav.top(crate::state::Page::Studio) {
+        Some(crate::desk_nav::Frame::Venue(key)) => Some(key.clone()),
+        _ => None,
+    };
+    if venue.is_none() {
+        s.venue_edit = None;
+    }
+    let mut venues_save = false;
+    if let Some(key) = venue {
+        match venue_page(ui, s, &mut draft, &key) {
+            VenueAct::Save => venues_save = true,
+            VenueAct::Drop(i) => drop_saved(s, &mut draft, i, |s, d| s.draft = Some(d.clone())),
+            VenueAct::None => {}
+        }
+    } else {
+        tabs(ui, s);
+        match s.studio_tab {
+            0 => acceptance_tab(ui, s, &mut draft),
+            1 => venues_save = venues_tab(ui, s, &mut draft),
+            2 => fees_tab(ui, s, &mut draft),
+            3 => text_tab(ui, s, &mut draft),
+            _ => publish_tab(ui, s, &draft),
+        }
+    }
+    s.draft = Some(draft.clone());
+    if hit == Some(0) || venues_save {
+        if let Err(r) = s.save_draft_here() {
+            s.fail(r);
+        }
+    }
+    if s.scroll.open {
+        let judge = s.key().map(str::to_string).unwrap_or_default();
+        let heads = amanah::ScrollHeads {
+            judge: t(Key::IdSeatAuthor),
+            venues: t(Key::StudioScrollVenues),
+            fees: t(Key::GuildTabFees),
+            data: t(Key::StudioTabData),
+            verifiers: t(Key::IdSeatVerifier),
+            text: t(Key::StudioTabText),
+            digest: t(Key::StudioScrollDigest),
+        };
+        let sections = draft.scroll(&judge, &heads);
+        let words = crate::window::desk::sheets::ScrollWords { close: t(Key::ToastClose), smaller: t(Key::StudioScrollSmaller), larger: t(Key::StudioScrollLarger) };
+        crate::window::desk::sheets::scroll_preview(ui.ctx(), "studio-scroll", &mut s.scroll, t(Key::StudioScrollTitle), &sections, &words);
+    }
+}
+
+fn tabs(ui: &mut egui::Ui, s: &mut Shell) {
+    let changed = match (&s.draft, &s.draft_kept) {
+        (Some(now), Some(kept)) => {
+            let all = tabs_changed(now, kept);
+            CHANGED_OF.map(|i| all[i])
+        }
+        _ => [false; 5],
+    };
+    unsaved_line(ui, s.covenant_unsaved() && !changed.iter().any(|x| *x));
+    let mut at = s.studio_tab;
+    tab_row_marked(ui, &TABS, &mut at, &changed);
+    s.studio_tab = at;
+}
+
+pub(crate) fn tab_row(ui: &mut egui::Ui, keys: &[Key], at: &mut usize) {
+    tab_row_marked(ui, keys, at, &[]);
+}
+
+pub(crate) fn tab_row_marked(ui: &mut egui::Ui, keys: &[Key], at: &mut usize, changed: &[bool]) {
+    let labels: Vec<String> = keys
+        .iter()
+        .enumerate()
+        .map(|(i, k)| if changed.get(i).copied().unwrap_or(false) { format!("{} · {}", t(*k), t(Key::DraftUnsaved)) } else { t(*k).to_string() })
+        .collect();
+    let shown: Vec<&str> = labels.iter().map(String::as_str).collect();
+    crate::window::desk::common::tabs(ui, keys.first().map_or("tabs", |k| k.name()), &shown, &[], at);
+}
+
+pub(crate) fn tabs_changed(now: &Draft, kept: &Draft) -> [bool; 7] {
+    let venue = |i: &amanah::Item| amanah::Item { acceptance: Default::default(), views: Vec::new(), actions: Vec::new(), ..i.clone() };
+    let acceptance = now.items.iter().map(|i| &i.acceptance).ne(kept.items.iter().map(|i| &i.acceptance));
+    let venues = now.items.iter().map(venue).ne(kept.items.iter().map(venue));
+    let fees = now.quotes != kept.quotes || now.one_fee_table != kept.one_fee_table;
+    let data = now.items.iter().map(|i| (&i.views, &i.actions)).ne(kept.items.iter().map(|i| (&i.views, &i.actions)));
+    let text = now.text_md != kept.text_md;
+    let publish = (now.version, &now.name, &now.bench, &now.verifiers, now.anchor_chain_id) != (kept.version, &kept.name, &kept.bench, &kept.verifiers, kept.anchor_chain_id);
+    [acceptance, venues, fees, data, text, false, publish]
+}
+
+pub(crate) fn unsaved_line(ui: &mut egui::Ui, unsaved: bool) {
+    if unsaved {
+        galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Warn, t(Key::DraftUnsaved));
+        ui.add_space(galeed_ui::tokens::S2);
+    }
+}
+
+fn venue_name(s: &Shell, it: &amanah::Item) -> String {
+    let who = it.key_part().trim();
+    if who.is_empty() {
+        return t(Key::StudioItemBlank).to_string();
+    }
+    crate::window::desk::cases::venue_word(s, it.chain_id, who)
+}
+
+fn venue_note(it: &amanah::Item) -> String {
+    t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string()
+}
+
+fn optional(key: Key) -> String {
+    format!("{}（{}）", t(key), t(Key::CommonOptional))
+}
+
+fn input(ui: &mut egui::Ui, value: &mut String, width: f32, mono: bool) -> egui::Response {
+    let w = if width.is_finite() { width } else { ui.available_width() };
+    galeed_ui::input::field(ui, value, "", w, galeed_ui::input::Look { mono, ..Default::default() })
+}
+
+fn acceptance_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
+    let labels: Vec<&str> = amanah::modes().iter().map(|m| Key::of_studio_mode(m).map_or(*m, t)).collect();
+    crate::window::desk::common::section(ui, "", t(Key::StudioAcceptanceFoot), |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            if draft.items.is_empty() {
+                fm.row_with(ui, None, t(Key::GuildFeesNone), "", galeed_ui::card::Value::None, |_| {});
+            }
+            for i in 0..draft.items.len() {
+                let name = venue_name(s, &draft.items[i]);
+                let mut at = amanah::modes().iter().position(|m| *m == draft.items[i].acceptance.mode).unwrap_or(0);
+                fm.row_with(ui, None, &name, "", galeed_ui::card::Value::None, |ui| {
+                    crate::window::desk::common::segmented(ui, &format!("studio.mode.{i}"), &labels, &[], &[], &mut at);
+                });
+                draft.items[i].acceptance.mode = amanah::modes()[at].to_string();
+                draft.align_accept();
+                let mut unlimited = draft.items[i].acceptance.max_open.is_none();
+                let mut n = draft.items[i].acceptance.max_open.map(|n| n.to_string()).unwrap_or_default();
+                let mut flipped = false;
+                fm.row_with(ui, None, t(Key::StudioAcceptanceMaxOpen), "", galeed_ui::card::Value::None, |ui| {
+                    flipped = crate::window::desk::common::flip(ui, &mut unlimited, true);
+                    if unlimited {
+                        galeed_ui::paint::text(ui, &t(Key::StudioAcceptanceUnlimited), galeed_ui::tokens::Type::Note, c(C::Ink2));
+                    } else {
+                        galeed_ui::paint::text(ui, &t(Key::StudioAcceptanceUnit), galeed_ui::tokens::Type::Note, c(C::Ink2));
+                        input(ui, &mut n, galeed_ui::own::trail::W, true);
+                    }
+                });
+                draft.items[i].acceptance.max_open = match (unlimited, flipped) {
+                    (true, _) => None,
+                    (false, true) => Some(1),
+                    (false, false) => Some(n.trim().parse().unwrap_or(0)),
+                };
+            }
+        })
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let to_publish = galeed_ui::card::form(ui, |ui, fm| fm.go(ui, t(Key::StudioToPublish), "", true, "").clicked());
+    if to_publish {
+        s.studio_tab = TABS.len() - 1;
+        crate::window::desk::common::enter_again(ui.ctx());
+    }
+}
+
+
+fn templates_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
+    let rows = s.templates.clone();
+    let cats = amanah::categories(&rows);
+    let mut pick: Option<usize> = None;
+    let mut save = false;
+    let mut cat = s.template_cat.clone();
+    let mut title = s.template_title.clone();
+    crate::window::desk::common::section(ui, t(Key::StudioTemplates), "", |ui| {
+        galeed_ui::card::card(ui, |ui| {
+            let names: Vec<String> = std::iter::once(t(Key::U3FilterAll).to_string()).chain(cats.iter().cloned()).collect();
+            let labels: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut at = cats.iter().position(|c| *c == cat).map_or(0, |i| i + 1);
+            crate::window::desk::common::segmented(ui, "studio.templates.cat", &labels, &[], &[], &mut at);
+            cat = at.checked_sub(1).and_then(|i| cats.get(i).cloned()).unwrap_or_default();
+        });
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        let shown = amanah::of_category(&rows, Some(cat.as_str()).filter(|x| !x.is_empty()));
+        let generation = crate::window::desk::common::gen_of(s, (&cat, shown.len()));
+        if let Some(k) = crate::window::desk::common::rows(ui, "studio.templates", &[Col::new(t(Key::StudioTemplatesTitle)), Col::new(t(Key::U3RawType))], false, true, t(Key::StudioTemplatesNone), generation, shown.len(), |i| vec![Cell::Text(shown[i].title.clone()), Cell::Tag(shown[i].category.clone())]).row {
+            pick = shown.get(k).and_then(|tpl| rows.iter().position(|x| x.sha256() == tpl.sha256()));
+        }
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        galeed_ui::card::card(ui, |ui| {
+            let can = !title.trim().is_empty() && !cat.trim().is_empty() && !draft.text_md.trim().is_empty();
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), galeed_ui::tokens::INPUT_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                save = crate::window::desk::keys::key(ui, t(Key::StudioTemplatesSave), galeed_ui::button::Role::Secondary, can).clicked();
+                ui.add_space(galeed_ui::tokens::S2);
+                let w = ui.available_width();
+                galeed_ui::input::line_w(ui, &mut title, t(Key::StudioTemplatesTitle), w);
+            });
+            if cat.is_empty() {
+                galeed_ui::paint::text(ui, &t(Key::StudioTemplatesPickCat), galeed_ui::tokens::Type::Small, c(C::Ink3));
+            }
+        });
+    });
+    s.template_cat = cat.clone();
+    s.template_title = title.clone();
+    if let Some(i) = pick {
+        if let Some(c) = rows.get(i) {
+            draft.text_md.push_str(&format!("\n\n{}\n", c.text.trim()));
+            s.toast.say(t(Key::StudioTemplatesInserted));
+            crate::desk_trace::mark(galeed::marks::Feature::J2);
+        }
+    }
+    if save {
+        let mut next = rows;
+        next.push(amanah::Clause { category: cat.trim().to_string(), title: title.trim().to_string(), text: draft.text_md.trim().to_string() });
+        if let Some(addr) = s.account() {
+            match crate::desk_action::save_templates(s, addr, next.clone()) {
+                Ok(()) => {
+                    s.templates = next;
+                    s.template_title.clear();
+                    s.toast.say(t(Key::StudioTemplatesSaved));
+                    crate::desk_trace::mark(galeed::marks::Feature::J2);
+                }
+                Err(e) => s.fail(crate::actions::Refusal::named(e)),
+            }
+        }
+    }
+}
+
+fn quote_keys_pick(ui: &mut egui::Ui, value: &mut String) {
+    let words = galeed_cli::v3::QUOTE_KEYS;
+    let labels: Vec<&str> = words.iter().map(|w| Key::of_studio_quote_key(w).map_or(*w, t)).collect();
+    let mut at = words.iter().position(|w| value.trim() == *w).unwrap_or_else(|| words.iter().position(|w| *w == galeed_cli::v3::QUOTE_KEYS_ANY).unwrap_or(0));
+    crate::window::desk::common::segmented(ui, "studio.quote-keys", &labels, &[], &[], &mut at);
+    if let Some(w) = words.get(at) {
+        if value.trim() != *w && !(value.trim().is_empty() && *w == galeed_cli::v3::QUOTE_KEYS_ANY) {
+            *value = (*w).to_string();
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VenueEdit {
+    pub key: String,
+    pub item: amanah::Item,
+    pub quote_type: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VenueNew {
+    pub open: bool,
+    pub item: amanah::Item,
+    pub quote_type: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    New,
+    Edit,
+}
+
+pub(crate) fn venues_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) -> bool {
+    let cols = [Col::new(t(Key::PrecedentVenue)), Col::new(t(Key::U3RawType)), Col::new(t(Key::StudioVenuesQuotes))];
+    let row_of = |i: usize| {
+        let it = &draft.items[i];
+        let quotes = draft.quotes.iter().filter(|q| venue_of(&q.key) == venue_of(&amanah::quote_key(it.chain_id, it.key_part(), None))).count();
+        vec![
+            Cell::Text(venue_name(s, it)),
+            Cell::Tag(t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string()),
+            Cell::Note(quotes_say(quotes)),
+            Cell::Empty,
+        ]
+    };
+    let generation = crate::window::desk::common::gen_of(s, (draft.items.len(), draft.quotes.len()));
+    let open = crate::window::desk::common::section(ui, t(Key::StudioVenuesTitle), "", |ui| crate::window::desk::common::rows(ui, "studio.venues", &cols, true, true, t(Key::GuildFeesNone), generation, draft.items.len(), row_of).row);
+    if let Some(i) = open {
+        let key = venue_key(&draft.items[i]);
+        s.push(crate::desk_nav::Frame::Venue(key));
+        return false;
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let mut add_preset: Option<&'static amanah::kinds::Preset> = None;
+    let mut flip = false;
+    let chain = s.seat_chain().unwrap_or(0);
+    crate::window::desk::common::section(ui, t(Key::StudioVenueAdd), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            for p in amanah::kinds::presets() {
+                let Some((hash, _)) = p.on(chain) else { continue };
+                let added = preset_in(draft, chain, hash);
+                fm.with(ui, p.name(), "", |ui| {
+                    if added {
+                        galeed_ui::states::okline(ui, Mark::Ok, t(Key::StudioPresetAdded));
+                    } else if crate::window::desk::keys::key(ui, t(Key::StudioVenueAdd), galeed_ui::button::Role::Secondary, true).clicked() {
+                        add_preset = Some(p);
+                    }
+                });
+            }
+            flip = fm.switch(ui, t(Key::StudioCustomAdd), "", s.venue_new.open, true);
+        });
+    });
+    if flip {
+        s.venue_new.open = !s.venue_new.open;
+    }
+    let mut save = false;
+    if let Some(p) = add_preset {
+        if add_preset_to(draft, chain, p) {
+            s.toast.say(fill1(Key::SaidRestAdded, p.name()));
+            save = true;
+        }
+    }
+    if s.venue_new.open {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        let mut new = std::mem::take(&mut s.venue_new);
+        let held = new_quote_count(&new.quote_type, None);
+        venue_form(ui, s, &mut new.item, Holder::New, held, true);
+        let ready = filled(&new.item);
+        let mut add = false;
+        crate::window::desk::common::keys_row(ui, |ui| {
+            if !ready {
+                galeed_ui::paint::text(ui, t(if new.item.standard { Key::StudioVenueNeedStandard } else { Key::StudioVenueNeedAddress }), galeed_ui::tokens::Type::Note, c(C::Ink3));
+            }
+            add = crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::StudioVenueAdd), ready).clicked();
+        });
+        if add {
+            if draft.items.iter().any(|it| venue_key(it) == venue_key(&new.item)) {
+                s.fail(crate::actions::Refusal::named(amanah::R_VENUE_EXISTS.to_string()));
+            } else {
+                let mut item = new.item.clone();
+                item.chain_id = chain;
+                item.views = Vec::new();
+                item.submitters = Vec::new();
+                if let Some(qt) = new.quote_type.take() {
+                    draft.quotes.push(amanah::Quote::blank(&amanah::quote_key(item.chain_id, item.key_part(), None), &qt));
+                }
+                draft.items.push(item);
+                s.toast.say(t(Key::StudioVenueAddedToast));
+                save = true;
+                new = VenueNew::default();
+            }
+        }
+        s.venue_new = new;
+    }
+    save
+}
+
+pub(crate) fn head_keys(ui: &mut egui::Ui, s: &mut Shell, inner: bool, form_open: bool) -> Option<usize> {
+    let (save, open) = (t(Key::StudioSave), t(Key::StudioScrollOpen));
+    let white = galeed_ui::button::Role::Secondary;
+    if inner {
+        None
+    } else if form_open {
+        super::head_as(ui, s, &[(open, white), (save, white)]).map(|k| if k == 1 { 0 } else { 1 })
+    } else {
+        super::head_primary(galeed_ui::page::Page::new(), ui, s, save, &[(open, white)])
+    }
+}
+
+fn preset_in(draft: &Draft, chain: u64, hash: &str) -> bool {
+    draft.items.iter().any(|it| it.standard && it.chain_id == chain && it.code_hash.eq_ignore_ascii_case(hash))
+}
+
+pub fn add_preset_to(draft: &mut Draft, chain: u64, p: &amanah::kinds::Preset) -> bool {
+    let Some((hash, first)) = p.on(chain) else { return false };
+    if preset_in(draft, chain, hash) {
+        return false;
+    }
+    let views = amanah::kinds::all().into_iter().find(|k| k.name == p.kind).map(|k| k.views).unwrap_or_default();
+    let item = amanah::Item { chain_id: chain, code_hash: hash.to_string(), from_block: first, standard: p.standard, views, ..amanah::Item::default() };
+    draft.quotes.push(amanah::Quote::blank(&amanah::quote_key(item.chain_id, item.key_part(), None), &p.quote_type));
+    draft.items.push(item);
+    true
+}
+
+fn filled(it: &amanah::Item) -> bool {
+    let hash = galeed::hexform::is_hex32(it.code_hash.trim());
+    if it.standard {
+        hash && it.from_block > 0
+    } else {
+        hash && galeed::hexform::is_hex20(&amanah::canon_addr(&it.contract))
+    }
+}
+
+fn new_quote_count(read: &Option<String>, held: Option<&Quote>) -> Option<usize> {
+    match read {
+        Some(qt) => Some(galeed_venue::abi::tuple_types(qt).map_or(0, |t| t.len())),
+        None => held.map(|q| q.fields().len()),
+    }
+}
+
+fn venue_form(ui: &mut egui::Ui, s: &mut Shell, it: &mut amanah::Item, holder: Holder, columns: Option<usize>, with_kind: bool) {
+    let mut read_code = false;
+    let mut read_type = false;
+    let field = |ui: &mut egui::Ui, value: &mut String, width: f32, bad: bool| {
+        let w = if width.is_finite() { width } else { ui.available_width() };
+        galeed_ui::input::field(ui, value, "", w, galeed_ui::input::Look { mono: true, bad, ..Default::default() })
+    };
+    crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            if with_kind {
+                let labels = [t(Key::StudioItemAddress), t(Key::StudioItemStandard)];
+                let mut at = usize::from(it.standard);
+                fm.row_with(ui, None, t(Key::U3RawType), "", galeed_ui::card::Value::None, |ui| {
+                    if crate::window::desk::common::segmented(ui, "studio.venue.kind", &labels, &[], &[], &mut at).is_some() {
+                        it.standard = at == 1;
+                    }
+                });
+            }
+            let hash_bad = !it.code_hash.trim().is_empty() && !galeed::hexform::is_hex32(it.code_hash.trim());
+            if it.standard {
+                fm.row_with(ui, None, t(Key::StudioItemCodeHash), "", galeed_ui::card::Value::None, |ui| {
+                    crate::window::desk::common::row_control(ui, |ui| {
+                        field(ui, &mut it.code_hash, f32::INFINITY, hash_bad);
+                    });
+                });
+                let mut from = if it.from_block == 0 { String::new() } else { it.from_block.to_string() };
+                let from_bad = !from.trim().is_empty() && from.trim().parse::<u64>().is_err();
+                fm.row_with(ui, None, t(Key::StudioItemFromBlock), "", galeed_ui::card::Value::None, |ui| {
+                    field(ui, &mut from, 160.0, from_bad);
+                });
+                it.from_block = from.trim().parse().unwrap_or(0);
+                fm.row_with(ui, None, &optional(Key::StudioItemReference), "", galeed_ui::card::Value::None, |ui| {
+                    crate::window::desk::common::row_control(ui, |ui| {
+                        let bad = !it.reference.trim().is_empty() && !galeed::hexform::is_hex20(&amanah::canon_addr(&it.reference));
+                        field(ui, &mut it.reference, f32::INFINITY, bad);
+                    });
+                });
+                fm.row_with(ui, None, t(Key::StudioQuoteKey), "", galeed_ui::card::Value::None, |ui| {
+                    quote_keys_pick(ui, &mut it.quote_keys);
+                });
+            } else {
+                let at = amanah::canon_addr(&it.contract);
+                let addr_bad = !at.is_empty() && !galeed::hexform::is_hex20(&at);
+                fm.row_with(ui, None, t(Key::StudioItemContract), "", galeed_ui::card::Value::None, |ui| {
+                    crate::window::desk::common::row_control(ui, |ui| {
+                        field(ui, &mut it.contract, f32::INFINITY, addr_bad);
+                    });
+                });
+                fm.row_with(ui, None, t(Key::StudioItemCodeHash), "", galeed_ui::card::Value::None, |ui| {
+                    crate::window::desk::common::row_control(ui, |ui| {
+                        field(ui, &mut it.code_hash, f32::INFINITY, hash_bad);
+                    });
+                });
+                let said = code_words(s.venue_code.as_ref().filter(|(a, _)| *a == at).map(|(_, got)| got), &it.code_hash);
+                fm.row_with(ui, None, t(Key::StudioCodeCheck), "", galeed_ui::card::Value::None, |ui| {
+                    read_code = crate::window::desk::keys::key(ui, t(Key::StudioCodeCheck), galeed_ui::button::Role::Secondary, galeed::hexform::is_hex20(&at)).clicked();
+                    if let Some((mark, words)) = &said {
+                        galeed_ui::states::okline(ui, *mark, words);
+                    }
+                });
+            }
+        });
+    });
+    if read_code {
+        let (at, wire) = (amanah::canon_addr(&it.contract), super::roster::wire_of(s));
+        crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::VenueCode, move || {
+            let got = crate::publish::venue_code_at(&wire, &at);
+            Box::new(move |s: &mut Shell| s.venue_code = Some((at, got)))
+        });
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::desk::common::section(ui, t(Key::StudioVenueType), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            let line = columns.map_or_else(|| t(Key::StudioVenueTypeNone).to_string(), |n| fill1(Key::StudioVenueTypeN, &n.to_string()));
+            let mark = if columns.is_some() { Mark::Ok } else { Mark::Warn };
+            fm.row_with(ui, None, "", "", galeed_ui::card::Value::None, |ui| {
+                read_type = crate::window::desk::keys::key(ui, t(Key::StudioItemReadType), galeed_ui::button::Role::Secondary, !it.reads_at().trim().is_empty()).clicked();
+                galeed_ui::states::okline(ui, mark, &line);
+            });
+        });
+    });
+    if read_type {
+        let at = it.reads_at().to_string();
+        let wire = super::roster::wire_of(s);
+        crate::desk_action::read(s, Some(ui.ctx()), true, READ_TYPE, move || {
+            let got = crate::publish::read_type_strings(&wire, &at);
+            Box::new(move |s: &mut Shell| match got {
+                Ok((quote_type, _extra)) => {
+                    match holder {
+                        Holder::New => s.venue_new.quote_type = Some(quote_type),
+                        Holder::Edit => {
+                            if let Some(e) = s.venue_edit.as_mut() {
+                                e.quote_type = Some(quote_type);
+                            }
+                        }
+                    }
+                    s.toast.say(t(Key::DoneTypeRead));
+                    crate::desk_trace::mark(galeed::marks::Feature::J2);
+                }
+                Err(e) => s.fail(crate::actions::Refusal::named(e)),
+            })
+        });
+    }
+}
+
+pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, key: &str) -> VenueAct {
+    let Some(i) = draft.items.iter().position(|it| venue_key(it) == key) else {
+        s.venue_edit = None;
+        super::gone(ui);
+        return VenueAct::None;
+    };
+    let it = draft.items[i].clone();
+    let quotes = venue_quotes(draft, i);
+    let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
+    galeed_ui::card::hero(ui, &venue_name(s, &it), &format!("{kind} · {}", quotes_say(quotes.len())), false, &[]);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let held = quotes.first().map(|q| &draft.quotes[*q]);
+    let preset = it.standard && amanah::kinds::preset_for(it.chain_id, &it.code_hash).is_some();
+    let (mut drop, mut save) = (false, false);
+    if preset {
+        s.venue_edit = None;
+        crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
+            galeed_ui::card::form(ui, |ui, fm| {
+                fm.row(ui, t(Key::U3RawType), "", galeed_ui::card::Value::Text(kind));
+                fm.row(ui, t(Key::StudioItemCodeHash), "", galeed_ui::card::Value::Mono(&it.code_hash));
+                fm.row(ui, t(Key::StudioViewsDecl), "", galeed_ui::card::Value::Text(&reads_words(&it)));
+            });
+        });
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        crate::window::desk::common::section(ui, t(Key::StudioVenueType), "", |ui| {
+            galeed_ui::card::form(ui, |ui, fm| {
+                let line = held.map_or_else(|| t(Key::StudioVenueTypeNone).to_string(), |q| fill1(Key::StudioVenueTypeN, &q.fields().len().to_string()));
+                fm.row(ui, &line, "", galeed_ui::card::Value::None);
+            });
+        });
+        ui.add_space(galeed_ui::tokens::CARD_GAP * 2.0);
+        if crate::window::desk::keys::key(ui, t(Key::StudioVenueDrop), galeed_ui::button::Role::Guide, true).clicked() {
+            s.case_confirm = Some(VENUE_DROP);
+        }
+    } else {
+        if s.venue_edit.as_ref().is_none_or(|e| e.key != key) {
+            s.venue_edit = Some(VenueEdit { key: key.to_string(), item: it.clone(), quote_type: None });
+        }
+        let mut e = s.venue_edit.take().unwrap_or_default();
+        let columns = new_quote_count(&e.quote_type, held);
+        venue_form(ui, s, &mut e.item, Holder::Edit, columns, true);
+        let changed = core_of(&e.item) != core_of(&it) || e.quote_type.is_some();
+        let ready = filled(&e.item) && changed;
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        let mut press_save = false;
+        ui.horizontal(|ui| {
+            if crate::window::desk::keys::key(ui, t(Key::StudioVenueDrop), galeed_ui::button::Role::Guide, true).clicked() {
+                s.case_confirm = Some(VENUE_DROP);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                press_save = crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::StudioVenueSave), ready).clicked();
+            });
+        });
+        if press_save {
+            match save_edit(draft, i, key, &mut e) {
+                Ok(moved) => {
+                    if let Some(to) = moved {
+                        s.nav.retop(s.page, crate::desk_nav::Frame::Venue(to));
+                    }
+                    s.toast.say(t(Key::StudioVenueSavedToast));
+                    save = true;
+                }
+                Err(why) => s.fail(crate::actions::Refusal::named(why.to_string())),
+            }
+        }
+        s.venue_edit = Some(e);
+    }
+    if s.case_confirm == Some(VENUE_DROP) {
+        let mut rows = vec![(t(Key::PrecedentVenue).to_string(), venue_name(s, &it)), (t(Key::U3RawType).to_string(), venue_note(&it))];
+        rows.extend(venue_quotes(draft, i).into_iter().map(|q| (t(Key::GuildTabFees).to_string(), quote_title(s, &draft.quotes[q]))));
+        let raw = vec![(t(if it.standard { Key::StudioItemCodeHash } else { Key::StudioItemContract }).to_string(), it.key_part().to_string())];
+        let title = format!("{} · {}", t(Key::StudioVenueDrop), venue_name(s, &it));
+        let c = crate::window::desk::sheets::Confirm { id: "studio.venue.drop", title: &title, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: t(Key::RosterBenchDrop), enabled: true, ..Default::default() };
+        match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
+            Some(true) => {
+                s.case_confirm = None;
+                drop = true;
+            }
+            Some(false) => s.case_confirm = None,
+            None => {}
+        }
+    }
+    if drop {
+        return VenueAct::Drop(i);
+    }
+    if save { VenueAct::Save } else { VenueAct::None }
+}
+
+pub(crate) enum VenueAct {
+    None,
+    Save,
+    Drop(usize),
+}
+
+pub(crate) fn drop_saved(s: &mut Shell, draft: &mut Draft, i: usize, put: impl Fn(&mut Shell, &Draft)) {
+    let kept = draft.clone();
+    drop_venue(draft, i);
+    put(s, draft);
+    match s.save_draft_here() {
+        Ok(()) => {
+            s.venue_edit = None;
+            s.toast.say(t(Key::StudioVenueDropped));
+            s.back();
+        }
+        Err(r) => {
+            *draft = kept;
+            put(s, draft);
+            s.fail(r);
+        }
+    }
+}
+
+pub fn save_edit(draft: &mut Draft, i: usize, key: &str, e: &mut VenueEdit) -> Result<Option<String>, &'static str> {
+    let Some(was) = draft.items.get(i).cloned() else { return Err(amanah::R_VENUE_EXISTS) };
+    let moved_to = venue_key(&e.item);
+    if moved_to != key && draft.items.iter().any(|x| venue_key(x) == moved_to) {
+        return Err(amanah::R_VENUE_EXISTS);
+    }
+    let mut back = e.item.clone();
+    back.views = was.views.clone();
+    back.submitters = was.submitters.clone();
+    if moved_to != key {
+        let gone = venue_quotes(draft, i);
+        draft.quotes = draft.quotes.iter().enumerate().filter(|(q, _)| !gone.contains(q)).map(|(_, q)| q.clone()).collect();
+    }
+    if let Some(qt) = e.quote_type.take() {
+        let qk = amanah::quote_key(back.chain_id, back.key_part(), None);
+        let fresh = amanah::Quote::blank(&qk, &qt);
+        match draft.quotes.iter_mut().find(|q| q.key == qk) {
+            Some(q) => *q = fresh,
+            None => draft.quotes.push(fresh),
+        }
+    }
+    draft.items[i] = back.clone();
+    *e = VenueEdit { key: moved_to.clone(), item: back, quote_type: None };
+    Ok((moved_to != key).then_some(moved_to))
+}
+
+fn core_of(it: &amanah::Item) -> amanah::Item {
+    amanah::Item { views: Vec::new(), submitters: Vec::new(), ..it.clone() }
+}
+
+fn reads_words(it: &amanah::Item) -> String {
+    if it.views.is_empty() {
+        return t(Key::StudioKindEmpty).to_string();
+    }
+    let kinds = amanah::kinds::all();
+    let n = fill1(Key::StudioViewsN, &it.views.len().to_string());
+    match amanah::kinds::which(&it.views).and_then(|k| kinds.get(k)).filter(|k| !k.name.is_empty()) {
+        Some(k) => format!("{} · {n}", fill1(Key::StudioReadAs, &k.name)),
+        None => n,
+    }
+}
+
+fn venue_key(it: &amanah::Item) -> String {
+    venue_of(&amanah::quote_key(it.chain_id, it.key_part(), None))
+}
+
+fn venue_of(key: &str) -> String {
+    key.split(amanah::KEY_SEP).take(2).collect::<Vec<_>>().join(amanah::KEY_SEP)
+}
+
+pub fn venue_quotes(draft: &Draft, i: usize) -> Vec<usize> {
+    let Some(it) = draft.items.get(i) else { return Vec::new() };
+    let v = venue_key(it);
+    (0..draft.quotes.len()).filter(|q| venue_of(&draft.quotes[*q].key).eq_ignore_ascii_case(&v)).collect()
+}
+
+pub fn drop_venue(draft: &mut Draft, i: usize) {
+    let gone = venue_quotes(draft, i);
+    draft.quotes = draft.quotes.iter().enumerate().filter(|(q, _)| !gone.contains(q)).map(|(_, q)| q.clone()).collect();
+    if i < draft.items.len() {
+        draft.items.remove(i);
+    }
+}
+
+const VENUE_DROP: &str = "venue-drop";
+
+const READ_TYPE: crate::desk_task::Read = crate::desk_task::Read::QuoteType;
+
+fn quote_title(s: &Shell, q: &Quote) -> String {
+    let venue = crate::window::desk::cases::venue_of_quote_key(s, &q.key);
+    match q.cell(&[amanah::field::TOKEN]).filter(|x| !amanah::is_zero_address(x)) {
+        Some(tok) => format!("{venue} · {}", crate::tokens::label_in(&s.token_rows, tok).unwrap_or_else(|| crate::window::desk::rail::short(tok))),
+        None if q.has_token_cell() => format!("{venue} · {}", t(Key::StudioTokenPick)),
+        None => venue,
+    }
+}
+
+pub(crate) fn fees_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
+    let one_type = draft.quotes.windows(2).all(|w| w[0].type_string == w[1].type_string);
+    let mut one = draft.one_fee_table && one_type;
+    galeed_ui::card::form(ui, |ui, fm| {
+        fm.row_with(ui, None, t(Key::StudioFeesOneTable), "", galeed_ui::card::Value::None, |ui| {
+            let r = crate::window::desk::common::flip(ui, &mut one, one_type);
+            if r {
+                draft.one_fee_table = one;
+                if one {
+                    union_tokens(draft);
+                }
+            }
+        });
+        if !one_type {
+            galeed_ui::paint::text(ui, t(Key::StudioFeesOneTableDim), galeed_ui::tokens::Type::Small, c(C::Ink3));
+        }
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    if draft.quotes.is_empty() {
+        galeed_ui::card::card(ui, |ui| galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::StudioQuoteNone)));
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
+    let groups: Vec<(String, Vec<usize>)> = if one {
+        vec![(t(Key::StudioFeesAll).to_string(), (0..draft.quotes.len()).collect())]
+    } else {
+        let mut venues: Vec<String> = Vec::new();
+        for q in &draft.quotes {
+            let v = venue_of(&q.key);
+            if !venues.contains(&v) {
+                venues.push(v);
+            }
+        }
+        venues.into_iter().map(|v| {
+            let idx = (0..draft.quotes.len()).filter(|i| venue_of(&draft.quotes[*i].key) == v).collect();
+            let title = crate::window::desk::cases::venue_of_quote_key(s, &v);
+            (title, idx)
+        }).collect()
+    };
+    let mut change: Option<Currency> = None;
+    for (title, idx) in &groups {
+        let Some(&lead) = idx.first() else { continue };
+        let foot = match draft.quotes[lead].form() {
+            Form::Converted => t(Key::StudioQuoteConverted),
+            Form::Direct => "",
+            Form::None => "",
+        };
+        crate::window::desk::common::section(ui, title, foot, |ui| {
+            if draft.quotes[lead].direct_warns(!draft.quotes[lead].has_token_cell()) {
+                crate::window::desk::common::banner(ui, false, t(Key::StudioQuoteDirectWarn), None);
+            }
+            for &qi in idx {
+                for (cell, why) in amanah::check_quote(&draft.quotes[qi]) {
+                    let at = cell_words(&draft.quotes[qi], cell, why);
+                    crate::window::desk::common::fault_line(ui, &at);
+                }
+            }
+            if let Some(c) = venue_card(ui, s, draft, idx, one) {
+                change = Some(c);
+            }
+        });
+        amanah::share_prices(&mut draft.quotes, lead, idx);
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
+    match change {
+        Some(Currency::Add { from, token, all }) => add_token(draft, from, &token, all),
+        Some(Currency::Remove { token, venue }) => remove_token(draft, &token, venue.as_deref()),
+        Some(Currency::Pick { at, token }) => {
+            if let Some(q) = draft.quotes.get_mut(at) {
+                q.set(&[amanah::field::TOKEN], &token);
+                let chain = q.chain();
+                let part = venue_of(&q.key).split(amanah::KEY_SEP).nth(1).unwrap_or_default().to_string();
+                q.key = amanah::quote_key(chain, &part, Some(&token));
+            }
+        }
+        None => {}
+    }
+    guild_offer_hint(ui, s, draft);
+}
+
+enum Currency {
+    Add { from: usize, token: String, all: bool },
+    Remove { token: String, venue: Option<String> },
+    Pick { at: usize, token: String },
+}
+
+fn union_tokens(draft: &mut Draft) {
+    let tokens: Vec<String> = draft.quotes.iter().filter_map(|q| q.cell(&[amanah::field::TOKEN]).filter(|t| !t.is_empty()).map(str::to_ascii_lowercase)).fold(Vec::new(), |mut acc, t| {
+        if !acc.contains(&t) {
+            acc.push(t);
+        }
+        acc
+    });
+    let venues: Vec<usize> = {
+        let mut seen: Vec<String> = Vec::new();
+        (0..draft.quotes.len()).filter(|i| draft.quotes[*i].has_token_cell()).filter(|i| {
+            let v = venue_of(&draft.quotes[*i].key);
+            let first = !seen.contains(&v);
+            seen.push(v);
+            first
+        }).collect()
+    };
+    for from in venues {
+        for token in &tokens {
+            add_token(draft, from, token, false);
+        }
+    }
+}
+
+fn add_token(draft: &mut Draft, from: usize, token: &str, all: bool) {
+    let Some(src) = draft.quotes.get(from).cloned() else { return };
+    let venues: Vec<String> = if all {
+        draft.quotes.iter().filter(|q| q.has_token_cell()).map(|q| venue_of(&q.key)).fold(Vec::new(), |mut acc, v| {
+            if !acc.contains(&v) {
+                acc.push(v);
+            }
+            acc
+        })
+    } else {
+        vec![venue_of(&src.key)]
+    };
+    for v in venues {
+        let Some(first) = draft.quotes.iter().find(|q| venue_of(&q.key) == v).cloned() else { continue };
+        if draft.quotes.iter().any(|q| venue_of(&q.key) == v && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(token))) {
+            continue;
+        }
+        let feed = first.cell(&amanah::field::FEED_TOKEN).unwrap_or_default().to_string();
+        let mut parts = v.split(amanah::KEY_SEP);
+        let chain: u64 = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
+        let part = parts.next().unwrap_or_default().to_string();
+        draft.quotes.push(first.copy_for(token, &feed, &amanah::quote_key(chain, &part, Some(token))));
+    }
+}
+
+fn remove_token(draft: &mut Draft, token: &str, venue: Option<&str>) {
+    let venues: Vec<String> = draft.quotes.iter().map(|q| venue_of(&q.key)).filter(|v| venue.is_none_or(|w| w == v)).collect();
+    for v in venues {
+        let here = draft.quotes.iter().filter(|q| venue_of(&q.key) == v).count();
+        if here <= 1 {
+            continue;
+        }
+        if let Some(i) = draft.quotes.iter().position(|q| venue_of(&q.key) == v && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(token))) {
+            draft.quotes.remove(i);
+        }
+    }
+}
+
+const CARD_ORDER: [&[&str]; 14] = [
+    &amanah::field::PREMIUM,
+    &amanah::field::FEE_FIXED,
+    &amanah::field::FEE_BPS,
+    &amanah::field::FEE_MIN,
+    &amanah::field::FEE_MAX,
+    &amanah::field::AMOUNT_CAP,
+    &amanah::field::FEE_UNIT,
+    &amanah::field::FEED_TOKEN,
+    &amanah::field::FEED_UNIT,
+    &amanah::field::MAX_STALE,
+    &[amanah::field::AUTO_ACCEPT],
+    &[amanah::field::RULING_WINDOW],
+    &[amanah::field::OFFER_WINDOW],
+    &[amanah::field::LAPSE_DEFAULT],
+];
+
+fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize], all: bool) -> Option<Currency> {
+    let lead = idx[0];
+    let fields = draft.quotes[lead].fields();
+    if fields.is_empty() {
+        super::fault(ui, t(Key::StudioQuoteNoType), "", "studio.quote.no-type");
+        return None;
+    }
+    let form = draft.quotes[lead].form();
+    let listed = s.tokens();
+    let mut change = None;
+    let mut others: Vec<usize> = Vec::new();
+    let venue = venue_of(&draft.quotes[lead].key);
+    let mine: Vec<usize> = if all { idx.to_vec() } else { idx.iter().copied().filter(|i| venue_of(&draft.quotes[*i].key) == venue).collect() };
+    let tokens: Vec<(usize, String)> = mine.iter().filter_map(|i| draft.quotes[*i].cell(&[amanah::field::TOKEN]).map(|x| (*i, x.to_ascii_lowercase()))).fold(Vec::new(), |mut acc, (i, t)| {
+        if !acc.iter().any(|(_, x)| *x == t) {
+            acc.push((i, t));
+        }
+        acc
+    });
+    let rows = s.tokens();
+    let token_name = |tok: &str| if tok.is_empty() { t(Key::StudioTokenPick).to_string() } else { crate::tokens::label_in(&rows, tok).unwrap_or_else(|| crate::window::desk::rail::short(tok)) };
+    galeed_ui::card::form(ui, |ui, fm| {
+        if draft.quotes[lead].has_token_cell() {
+            let multi = tokens.len() > 1 || s.studio_multi.contains(&venue);
+            let labels = [t(Key::StudioCurrencyOne), t(Key::StudioCurrencyMany)];
+            let mut at = usize::from(multi);
+            let dim: Vec<usize> = if tokens.len() > 1 { vec![0] } else { Vec::new() };
+            fm.row_with(ui, None, t(Key::StudioCurrencyAccept), "", galeed_ui::card::Value::None, |ui| {
+                crate::window::desk::common::segmented(ui, &format!("studio.currency.{venue}"), &labels, &[], &dim, &mut at);
+            });
+            if at == 1 {
+                s.studio_multi.insert(venue.clone());
+            } else if tokens.len() <= 1 {
+                s.studio_multi.remove(&venue);
+            }
+            let used: Vec<String> = tokens.iter().map(|(_, x)| x.clone()).collect();
+            let free: Vec<&galeed_store::global::TokenRow> = listed.iter().filter(|x| !used.contains(&x.address.to_ascii_lowercase())).collect();
+            fm.row_with(ui, None, t(Key::StudioCurrencyThese), "", galeed_ui::card::Value::None, |ui| {
+                if at == 0 {
+                    let now = tokens.first().map_or_else(|| token_name(""), |(_, x)| token_name(x));
+                    let items: Vec<(String, String)> = listed.iter().map(|x| (x.label.clone(), crate::window::desk::rail::short(&x.address))).collect();
+                    if listed.is_empty() {
+                        galeed_ui::paint::text(ui, &t(Key::StudioTokenNoneOnChain), galeed_ui::tokens::Type::Body, c(C::Ink2));
+                    } else if let Some(k) = super::dropdown(ui, &format!("studio.token.{venue}"), &now, &items) {
+                        change = Some(Currency::Pick { at: lead, token: listed[k].address.to_ascii_lowercase() });
+                    }
+                    return;
+                }
+                for (_, tok) in tokens.iter().rev() {
+                    if galeed_ui::own::chip::currency_chip(ui, &token_name(tok), tokens.len() > 1) {
+                        change = Some(Currency::Remove { token: tok.clone(), venue: (!all).then(|| venue.clone()) });
+                    }
+                }
+                if listed.is_empty() {
+                    galeed_ui::paint::text(ui, &t(Key::StudioTokenNoneOnChain), galeed_ui::tokens::Type::Body, c(C::Ink2));
+                } else if !free.is_empty() {
+                    let items: Vec<(String, String)> = free.iter().map(|x| (x.label.clone(), crate::window::desk::rail::short(&x.address))).collect();
+                    if let Some(k) = super::dropdown(ui, &format!("studio.currency.add.{venue}"), t(Key::LedgerAnnotateGo), &items) {
+                        change = Some(Currency::Add { from: lead, token: free[k].address.to_ascii_lowercase(), all });
+                    }
+                }
+            });
+        }
+        let mut shown: Vec<usize> = Vec::new();
+        for family in CARD_ORDER {
+            let Some(i) = fields.iter().position(|(_, n)| amanah::field::is(n, family)) else { continue };
+            shown.push(i);
+            let name = fields[i].1.clone();
+            let Some(label) = amanah::field_words(&name) else { continue };
+            if amanah::per_token(form, &name) && tokens.len() > 1 {
+                for (qi, tok) in &tokens {
+                    let words = format!("{} · {}", t(label), token_name(tok));
+                    cell_row(ui, fm, s, &mut draft.quotes[*qi], i, &name, &words);
+                }
+            } else {
+                cell_row(ui, fm, s, &mut draft.quotes[lead], i, &name, t(label));
+            }
+        }
+        for (i, (_, name)) in fields.iter().enumerate() {
+            if name != amanah::field::TOKEN && !shown.contains(&i) {
+                others.push(i);
+            }
+        }
+        let _ = fm.fold(ui, &format!("studio.quote.more.{venue}"), t(Key::SetEvidence), "", |ui, f| {
+            for i in &others {
+                let name = fields[*i].1.clone();
+                cell_row(ui, f, s, &mut draft.quotes[lead], *i, &name, &name);
+            }
+            for qi in &mine {
+                let _ = f.info(ui, t(Key::StudioQuoteKeysWritten), galeed_ui::card::Show::Copy(&draft.quotes[*qi].key));
+            }
+            let _ = f.info(ui, t(Key::StudioQuoteType), galeed_ui::card::Show::Copy(&draft.quotes[lead].type_string));
+        });
+    });
+    change
+}
+
+fn cell_row(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, s: &Shell, q: &mut Quote, i: usize, name: &str, label: &str) {
+    if name == amanah::field::AUTO_ACCEPT {
+        let on = matches!(q.cells[i].trim(), "true" | "1");
+        let words = t(if on { Key::GstudioAcceptAuto } else { Key::GstudioAcceptOffer });
+        fm.row(ui, label, t(Key::GstudioAcceptSetThere), galeed_ui::card::Value::Text(words));
+        return;
+    }
+    if name == amanah::field::RULING_WINDOW || name == amanah::field::OFFER_WINDOW {
+        let ruling = name == amanah::field::RULING_WINDOW;
+        let sub = t(if ruling { Key::StudioFieldRulingWindowSub } else { Key::StudioFieldOfferWindowSub });
+        fm.row_with(ui, None, label, sub, galeed_ui::card::Value::None, |ui| crate::window::desk::common::row_control(ui, |ui| clock_cell(ui, &format!("studio.clock.{}.{name}", q.key), &mut q.cells[i])));
+        return;
+    }
+    if name == amanah::field::LAPSE_DEFAULT {
+        fm.row_with(ui, None, label, "", galeed_ui::card::Value::None, |ui| {
+            let words = [t(Key::LapseFirstShort), t(Key::LapseHalfShort), t(Key::LapseLastShort)];
+            let cells = words.map(galeed_ui::seg::Cell::from);
+            let values = amanah::field::LAPSE_VALUES;
+            let cur = values.iter().position(|v| *v == q.cells[i].trim()).unwrap_or(usize::MAX);
+            if cur == usize::MAX {
+                galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Warn, &amanah::lapse_words(&q.cells[i]));
+            }
+            if let Some(k) = galeed_ui::own::segdim::seg_dim(ui, &format!("studio.lapse.{}", q.key), &cells, cur, &[]) {
+                if let Some(v) = values.get(k) {
+                    q.cells[i] = (*v).to_string();
+                }
+            }
+        });
+        return;
+    }
+    if amanah::field::ABSOLUTE.iter().any(|f| amanah::field::is(name, f)) {
+        let token = q.amount_token().unwrap_or_default().to_string();
+        let decimals = crate::money::decimals(&s.token_rows, &token);
+        let shown = if token.is_empty() { String::new() } else { crate::money::name(&s.token_rows, &token) };
+        fm.row_with(ui, None, label, "", galeed_ui::card::Value::None, |ui| {
+            super::amount_trail(ui, &format!("quote.{}.{name}", q.key), &mut q.cells[i], decimals, &shown);
+        });
+        return;
+    }
+    fm.row_with(ui, None, label, "", galeed_ui::card::Value::None, |ui| {
+        galeed_ui::own::trail::field(ui, &mut q.cells[i], "", galeed_ui::fields::Look { mono: true, ..Default::default() });
+    });
+}
+
+pub const CLOCK_PARTS: [(Key, u64, u64); 3] = [(Key::CliLastsDays, 999, 86_400), (Key::CliLastsHours, 23, 3_600), (Key::CliLastsMinutes, 59, 60)];
+
+pub fn clock_parts(secs: u64) -> [String; 3] {
+    if secs == 0 {
+        return [String::new(), String::new(), String::new()];
+    }
+    [(secs / 86_400).to_string(), (secs % 86_400 / 3_600).to_string(), (secs % 3_600 / 60).to_string()]
+}
+
+pub fn clock_secs(parts: &[String; 3]) -> Option<u64> {
+    let most = CLOCK_PARTS.map(|(_, most, unit)| (most, unit));
+    match galeed_ui::lasts::read(parts, &most) {
+        galeed_ui::lasts::Read::Empty => Some(0),
+        galeed_ui::lasts::Read::Over(_) => None,
+        galeed_ui::lasts::Read::Total(n) => Some(n),
+    }
+}
+
+fn clock_cell(ui: &mut egui::Ui, id: &str, cell: &mut String) {
+    let secs: u64 = cell.trim().parse().unwrap_or(0);
+    let key = egui::Id::new(("clock-cell", id));
+    let mut parts = ui.ctx().data(|d| d.get_temp::<(u64, [String; 3])>(key)).filter(|(at, _)| *at == secs).map_or_else(|| clock_parts(secs), |(_, p)| p);
+    let units = CLOCK_PARTS.map(|(k, _, _)| t(k));
+    let bad = match galeed_ui::lasts::read(&parts, &CLOCK_PARTS.map(|(_, most, unit)| (most, unit))) {
+        galeed_ui::lasts::Read::Over(over) => over,
+        _ => vec![false; 3],
+    };
+    let _ = galeed_ui::lasts::boxed(ui, id, &mut parts, &units, "0", &bad, true);
+    for p in parts.iter_mut() {
+        *p = galeed_ui::lasts::digits(p);
+    }
+    if secs % 60 != 0 {
+        ui.label(egui::RichText::new(crate::lang::fill2(Key::StudioClockSecs, &secs.to_string(), &t(Key::CliLastsMinutes).to_lowercase())).font(galeed_ui::tokens::Type::Small.font()).color(c(C::Warn)));
+    }
+    let mut now = secs;
+    if parts != clock_parts(secs) {
+        if let Some(n) = clock_secs(&parts) {
+            now = n;
+            *cell = now.to_string();
+        }
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(key, (now, parts)));
+}
+
+fn guild_offer_hint(ui: &mut egui::Ui, s: &Shell, draft: &Draft) {
+    if s.seat != crate::state::SEATS[1] {
+        return;
+    }
+    let floor = 256 * s.block_interval.map_or(galeed_cli::chain::slot_secs(s.seat_chain().unwrap_or(0)), |i| i.secs);
+    let short = draft.quotes.iter().any(|q| q.cell(&[amanah::field::OFFER_WINDOW]).and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|w| w > 0 && w < floor));
+    if short {
+        galeed_ui::states::hint(ui, &fill1(Key::GuildOfferWindowShort, &s.duration_text(floor)));
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
+}
+
+pub(crate) fn text_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
+    let mut import = false;
+    note_editor_with(ui, "amanah.text", &mut draft.text_md, 400.0, Key::StudioTextChars, None, "", |ui| {
+        import = crate::window::desk::keys::key(ui, t(Key::StudioTextImport), galeed_ui::button::Role::Plain, true).clicked();
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::common::details_card(ui, "studio.text.raw", &[(t(Key::StudioScrollDigest), galeed_ui::kv::Val::mono(amanah::text_sha256(&draft.text_md)))]);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    templates_card(ui, s, draft);
+    if let Some(path) = crate::window::desk::common::pick_at(ui.ctx(), egui::Id::new("studio.text.pick"), import.then_some(crate::platform::Pick::File)) {
+        {
+            match amanah::import_text(std::path::Path::new(&path), &draft.text_md) {
+                Ok(got) => {
+                    draft.text_md = got;
+                    s.toast.say(t(Key::DoneImported));
+                    crate::desk_trace::mark(galeed::marks::Feature::J2);
+                }
+                Err(e) => s.fail(crate::actions::Refusal::named(e)),
+            }
+        }
+    }
+}
+
+pub(crate) fn note_editor(ui: &mut egui::Ui, id: &str, md: &mut String, height: f32, count: Key, max: Option<usize>) {
+    note_editor_with(ui, id, md, height, count, max, "", |_| {});
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn note_editor_with(ui: &mut egui::Ui, id: &str, md: &mut String, height: f32, count: Key, max: Option<usize>, hint: &str, extra: impl FnOnce(&mut egui::Ui)) {
+    galeed_ui::card::card_pad(ui, egui::vec2(0.0, 0.0), |ui| {
+        let tools = TOOL_KEYS.map(|k| t(k));
+        galeed_ui::own::mdedit::md_editor_hinted(ui, id, md, tools, height, hint, extra);
+        galeed_ui::paint::rule(ui, 0.0);
+        let n = amanah::char_count(md);
+        egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 8)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new(fill1(count, &n.to_string())).font(galeed_ui::tokens::Type::Tiny.font()).color(c(if max.is_some_and(|m| n > m) { C::Bad } else { C::Ink3 })));
+        });
+    });
+}
+
+fn quotes_say(n: usize) -> String {
+    if n == 1 {
+        t(Key::StudioVenueQuoteOne).to_string()
+    } else {
+        fill1(Key::StudioVenueQuotes, &n.to_string())
+    }
+}
+
+pub const TOOL_KEYS: [Key; 7] =
+    [Key::StudioToolHeading, Key::StudioToolBold, Key::StudioToolItalic, Key::StudioToolList, Key::StudioToolOrdered, Key::StudioToolQuote, Key::StudioToolCode];
+
+
+const PUBLISH_ASK: &str = "studio-publish";
+
+fn go_key(next: usize) -> Key {
+    match next {
+        1 => Key::StudioGoAnchor,
+        2 => Key::StudioGoDoc,
+        _ => Key::StudioGoRegister,
+    }
+}
+
+
+#[cfg(test)]
+mod go_key_tests {
+    #[test]
+    fn each_step_says_what_it_does() {
+        use crate::lang::{t, Key};
+        assert_eq!([super::go_key(1), super::go_key(2), super::go_key(3)], [Key::StudioGoAnchor, Key::StudioGoDoc, Key::StudioGoRegister]);
+        assert!(t(Key::StudioGoAnchor) != t(Key::StudioGoDoc) && t(Key::StudioGoDoc) != t(Key::StudioGoRegister));
+    }
+}
+
+fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
+    let Some(versions) = super::versions_or_say(ui, s) else { return };
+    let blockers = amanah::publish_blockers(draft, s.rooted());
+    let mut go = false;
+    let mut preview = false;
+
+    let latest = amanah::personal(&versions).last().cloned();
+    let templates = s.account().and_then(|a| amanah::templates_read(&s.data, &a));
+    let unchanged = |v: &amanah::Version| templates.as_deref().is_some_and(|tp| amanah::unchanged(v, draft, tp));
+    let same = s.cross.have_doc && s.cross.entry_matches && latest.as_ref().is_some_and(|l| unchanged(l));
+    let subject = amanah::subject(&versions, &s.pipeline, same, unchanged);
+    let next_version = match subject {
+        amanah::Subject::Publish(n) | amanah::Subject::InFlight(n) | amanah::Subject::Published(n) => n,
+    };
+    let title = match subject {
+        amanah::Subject::Published(n) => fill1(Key::StudioPublishedSame, &(n as usize).to_string()),
+        amanah::Subject::Publish(n) | amanah::Subject::InFlight(n) => fill1(Key::StudioPublishTitle, &(n as usize).to_string()),
+    };
+    let (marks, card_key) = amanah::publish_card(subject, &s.pipeline);
+    let first = card_key == amanah::CardKey::Publish;
+    let mut to_fees = false;
+    if first && !blockers.is_empty() {
+        galeed_ui::card::form(ui, |ui, fm| {
+            for b in &blockers {
+                let (what, at) = match draft.quotes.get(b.item).filter(|_| b.block == amanah::BLOCK_QUOTES) {
+                    Some(q) => {
+                        (cell_words(q, b.row, b.why), quote_title(s, q))
+                    }
+                    None => (super::said(b.why).to_string(), format!("{} · {} · {}", b.item + 1, super::said(b.block), b.row + 1)),
+                };
+                if fm.row_with(ui, Some(Mark::Bad), &what, "", galeed_ui::card::Value::NavWith(&at), |_| {}).clicked() {
+                    to_fees = b.block == amanah::BLOCK_QUOTES;
+                }
+            }
+        });
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
+    if to_fees {
+        s.studio_tab = 2;
+    }
+    let busy = s.worker.busy();
+    crate::window::desk::common::section(ui, &title, "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            for (i, key) in amanah::STEPS.iter().enumerate() {
+                let mark = match marks[i] {
+                    amanah::StepState::Done => Mark::Ok,
+                    amanah::StepState::Failed => Mark::Bad,
+                    amanah::StepState::Running => Mark::Busy,
+                    amanah::StepState::Waiting => Mark::Todo,
+                };
+                fm.row_with(ui, Some(mark), &super::said_in(Key::of_studio_step(key), key), "", galeed_ui::card::Value::None, |_| {});
+            }
+            if matches!(subject, amanah::Subject::InFlight(_)) && s.pipeline.minted.as_deref().is_some_and(|m| m != draft) {
+                fm.note(ui, t(Key::StudioPublishingMinted));
+            }
+            fm.keys(ui, |ui| {
+                match card_key {
+                    amanah::CardKey::Publish => {
+                        if crate::window::desk::keys::write_key(ui, t(Key::SettingsArchivePublish), galeed_ui::button::Role::Guide, !busy && blockers.is_empty()).clicked() {
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(PUBLISH_ASK), true));
+                        }
+                    }
+                    amanah::CardKey::Step(next) => {
+                        go = crate::window::desk::keys::key(ui, t(go_key(next)), galeed_ui::button::Role::Secondary, !busy).clicked();
+                    }
+                    amanah::CardKey::None => {}
+                }
+                preview = crate::window::desk::keys::key(ui, t(Key::StudioScrollOpen), galeed_ui::button::Role::Secondary, true).clicked();
+            });
+            let produced: Vec<(String, String)> = amanah::STEPS
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| marks[*i] == amanah::StepState::Done && !s.pipeline.note[*i].is_empty())
+                .map(|(i, key)| (super::said_in(Key::of_studio_step(key), key), s.pipeline.note[i].clone()))
+                .collect();
+            if !produced.is_empty() {
+                let raw: Vec<(&str, galeed_ui::kv::Val)> = produced.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
+                crate::window::common::details_row(ui, fm, "studio.publish.raw", &raw);
+            }
+        });
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    card_section(ui, s);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    versions_section(ui, s, &versions);
+    if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(PUBLISH_ASK))).unwrap_or(false) {
+        let body = vec![t(Key::StudioPublishSays).to_string(), t(Key::StudioPublishFourSteps).to_string()];
+        let rows = vec![
+            (t(Key::PrecedentVenue).to_string(), fill1(Key::StudioPublishVenues, &(draft.items.len()).to_string())),
+            (t(Key::GuildTabFees).to_string(), quotes_say(draft.quotes.len())),
+            (t(Key::StudioTabText).to_string(), fill1(Key::StudioTextChars, &(amanah::char_count(&draft.text_md)).to_string())),
+        ];
+        let raw = vec![(t(Key::StudioScrollDigest).to_string(), amanah::text_sha256(&draft.text_md))];
+        let title = fill1(Key::StudioPublishConfirm, &(next_version as usize).to_string());
+        let c = crate::window::desk::sheets::Confirm { id: PUBLISH_ASK, title: &title, body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: t(Key::StudioPublishGo), enabled: !s.worker.busy(), ..Default::default() };
+        if let Some(yes) = crate::window::desk::sheets::confirm(ui.ctx(), &c) {
+            ui.ctx().data_mut(|d| d.remove::<bool>(egui::Id::new(PUBLISH_ASK)));
+            if yes && s.pipeline.minted_here() && s.pipeline.done() {
+                s.publish_again();
+            }
+            go = go || yes;
+        }
+    }
+    if preview {
+        s.scroll.open = true;
+    }
+    if let Some(i) = publish_turn(s, go) {
+        crate::desk_trace::mark(galeed::marks::Feature::J3);
+        let started = next_step(ui.ctx(), s, draft, i);
+        publish_started(s, started);
+    }
+}
+
+pub fn publish_turn(s: &mut Shell, pressed: bool) -> Option<usize> {
+    if pressed {
+        s.publishing = true;
+        let running = s.pipeline.state.iter().any(|x| *x == amanah::StepState::Running);
+        return if s.worker.busy() || running { None } else { s.pipeline.next() };
+    }
+    if publish_continues(s) { s.pipeline.next() } else { None }
+}
+
+pub fn publish_started(s: &mut Shell, started: bool) {
+    if !started {
+        s.publishing = false;
+    }
+}
+
+fn versions_section(ui: &mut egui::Ui, s: &mut Shell, versions: &[amanah::Version]) {
+    let cols = [Col::new(t(Key::Version)), Col::new(t(Key::ColSeq)), Col::new(t(Key::StudioVersionsChange))];
+    let n = versions.len();
+    let shown = galeed_ui::own::more::shown(ui, "studio.versions", n, crate::window::desk::common::PAST_FIRST);
+    let row_of = |k: usize| {
+        let i = n - 1 - k;
+        let v = &versions[i];
+        let change = match i.checked_sub(1).and_then(|j| versions.get(j)) {
+            Some(older) => fill1(Key::StudioVersionsChanged, &(amanah::diff(&older.body, &v.body).len()).to_string()),
+            None => t(Key::StudioVersionsFirst).to_string(),
+        };
+        vec![Cell::Text(fill1(Key::GuildVersion, &(v.version as usize).to_string())), Cell::Seq(v.seq), Cell::Note(change)]
+    };
+    let generation = crate::window::desk::common::gen_of(s, (n, shown));
+    crate::window::desk::common::section(ui, t(Key::StudioVersions), "", |ui| {
+        if let Some(k) = crate::window::desk::common::rows(ui, "studio.versions", &cols, true, true, t(Key::StudioBoundNone), generation, shown, row_of).row {
+            if let Some(v) = versions.get(n - 1 - k) {
+                s.push(crate::desk_nav::Frame::Covenant(v.entry_id.clone()));
+            }
+        }
+        let left = galeed_ui::own::more::left(ui, "studio.versions", n, crate::window::desk::common::PAST_FIRST);
+        galeed_ui::own::more::foot(ui, "studio.versions", n, crate::window::desk::common::PAST_FIRST, crate::window::desk::common::PAST_STEP, &fill1(Key::MoreLeft, &left.to_string()), t(Key::MoreLoad));
+    });
+}
+
+pub fn publish_continues(s: &mut Shell) -> bool {
+    let failed = s.pipeline.state.iter().any(|x| *x == amanah::StepState::Failed);
+    if failed || s.pipeline.next().is_none() {
+        s.publishing = false;
+    }
+    let running = s.pipeline.state.iter().any(|x| *x == amanah::StepState::Running);
+    s.publishing && !running && !s.worker.busy() && matches!(s.pipeline.next(), Some(1..=3))
+}
+
+fn next_step(ctx: &egui::Context, s: &mut Shell, draft: &Draft, i: usize) -> bool {
+    let what = s.publish_step(i, draft);
+    let started = crate::desk_action::signing(ctx, s, what);
+    if started {
+        s.pipeline.state[i] = amanah::StepState::Running;
+    }
+    crate::desk_trace::mark(galeed::marks::Feature::J3);
+    started
+}
+
+pub fn sign_job(ctx: &egui::Context, s: &mut Shell, what: Signing) -> bool {
+    crate::desk_action::signing(ctx, s, what)
+}
+
+pub fn batch_job(ctx: &egui::Context, s: &mut Shell, what: Signing) -> bool {
+    crate::desk_action::signing_in_run(ctx, s, what)
+}
+
+pub fn batch_tick(s: &mut Shell) {
+    crate::desk_action::apply(s, None, crate::desk_action::Action::CheckRuns);
+}
+
+pub fn row_field(ui: &mut egui::Ui, label: &str, value: &mut String) {
+    row_field_hinted(ui, label, value, "");
+}
+
+pub fn row_field_hinted(ui: &mut egui::Ui, label: &str, value: &mut String, hint: &str) {
+    crate::window::desk::common::field(ui, label, None, |ui| {
+        galeed_ui::input::line(ui, value, hint);
+    });
+    ui.add_space(galeed_ui::tokens::S3);
+}
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_studio_venues_tests.rs"]
+mod venues_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_studio_unsaved_tests.rs"]
+mod unsaved_tests;
+
+pub(crate) fn code_words(got: Option<&Result<Option<String>, String>>, typed: &str) -> Option<(Mark, String)> {
+    match got? {
+        Ok(Some(h)) if h.eq_ignore_ascii_case(typed.trim()) => Some((Mark::Ok, t(Key::StudioCodeSame).to_string())),
+        Ok(Some(_)) => Some((Mark::Warn, t(Key::StudioCodeDiffers).to_string())),
+        Ok(None) => Some((Mark::Warn, t(Key::StudioCodeNone).to_string())),
+        Err(why) => Some((Mark::Bad, super::refusal_sentence(&crate::actions::Refusal::named(why.clone())))),
+    }
+}
+
+fn cell_words(q: &Quote, cell: usize, why: &str) -> String {
+    let field = q.fields().get(cell).map(|(_, n)| amanah::field_words(n).map_or_else(|| n.clone(), |k| t(k).to_string())).unwrap_or_default();
+    if field.is_empty() {
+        super::said(why).to_string()
+    } else {
+        format!("{field} · {}", super::said(why))
+    }
+}
+
+pub(crate) fn card_section(ui: &mut egui::Ui, s: &mut Shell) {
+    let before = s.card.clone();
+    crate::window::desk::common::section(ui, t(Key::StudioCard), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            fm.row_with(ui, None, t(Key::SettingsAddressLabel), "", galeed_ui::card::Value::None, |ui| {
+                galeed_ui::own::trail::field(ui, &mut s.card.name, "", galeed_ui::fields::Look::default());
+            });
+            fm.row_with(ui, None, t(Key::StudioCardHome), "", galeed_ui::card::Value::None, |ui| {
+                galeed_ui::own::trail::field(ui, &mut s.card.home, "", galeed_ui::fields::Look { mono: true, ..Default::default() });
+            });
+        });
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::desk::common::section(ui, t(Key::StudioCardNote), "", |ui| {
+        note_editor(ui, "studio.card.note", &mut s.card.note_md, 160.0, Key::StudioTextChars, None);
+    });
+    if s.card != before {
+        if let Some(addr) = s.account() {
+            if let Err(e) = s.card.write(&s.data, &addr, &before) {
+                s.fail(crate::actions::Refusal::named(e));
+            }
+        }
+        s.read_studio();
+    }
+    galeed_ui::paint::text(ui, t(Key::StudioCardSay), galeed_ui::tokens::Type::Small, galeed_ui::palette::c(galeed_ui::palette::C::Ink3));
+    for why in s.doc_stale.clone() {
+        galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Warn, &super::said(why));
+    }
+    crate::window::desk::common::keys_row(ui, |ui| {
+        if crate::window::desk::keys::write_key(ui, t(Key::StudioDocRepublish), galeed_ui::button::Role::Guide, s.cross.have_doc && !s.worker.busy()).clicked() {
+            let what = crate::work::Signing::DocRepublish { wire: s.line() };
+            crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Sign { what, key: None, batched: false });
+        }
+    });
+    if let Some(me) = s.account() {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        crate::window::desk::rail::name_card(ui, s, &me);
+    }
+}

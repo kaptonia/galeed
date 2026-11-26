@@ -1,0 +1,15 @@
+[package]
+name = "galeed-anchor"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "Registry client and anchors: one ABI declaration, anchors in two forms, evidence kit capture, codeHash configuration as verification."
+
+[dependencies]
+alloy-primitives = "1.7.3"
+alloy-sol-types = "1.7.3"
+galeed = { path = "../galeed" }
+galeed-chain = { path = "../galeed-chain" }
+
+[features]

@@ -1,0 +1,6 @@
+{
+  "_": "GALEED Desk settings template. The real file lives in the identity directory at <data>/identities/<addr>/settings.json and is laid out by the store; this template holds no absolute paths and no machine-local facts. zikaronDir is a typed override of the ZIKARON machine directory; empty means three-layer automatic discovery. Accepted settlement tokens are judged only by the quote keys this seat has published.",
+  "formatVersion": 1,
+  "payout": null,
+  "zikaronDir": null
+}

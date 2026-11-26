@@ -1,0 +1,685 @@
+use crate::lang::Key;
+use super::*;
+
+impl Shell {
+    pub fn after(&mut self, o: &crate::work::Outcome) {
+        use crate::work::Outcome;
+        self.carried = match o {
+            Outcome::Signed { reread, .. } => reread.clone(),
+            Outcome::Desk(d) => d.reread.clone(),
+            Outcome::Read(_) => None,
+        };
+        self.after_landed(o);
+        if !matches!(o, Outcome::Signed { .. }) {
+            self.carried = None;
+        }
+    }
+
+    fn after_landed(&mut self, o: &crate::work::Outcome) {
+        use crate::work::Outcome;
+        self.probe_now.set(true);
+        self.landings += 1;
+        crate::kept::forget();
+        match o {
+            Outcome::Signed { .. } => {}
+            Outcome::Read(r) => self.took(r),
+            Outcome::Desk(d) => {
+                if d.what == crate::work::DeskWhat::Migrate && d.ok {
+                    self.becomes_current(&d.says);
+                    crate::desk_trace::mark(galeed::marks::Feature::H2);
+                    if let Some(why) = d.gate.as_ref().and_then(|g| g.get(galeed::answer::REFUSED).or_else(|| g.get("move").and_then(|m| m.get(galeed::answer::REFUSED)))).and_then(galeed::json::Value::as_str) {
+                        self.fail(crate::actions::Refusal::named(why.to_string()));
+                    }
+                }
+                self.desk.took(d);
+                self.read_verifier(crate::verifier_books::after_desk(d.what));
+            }
+        }
+        if crate::desk_landing::rereads(o.kind()) {
+            self.refresh();
+        }
+    }
+
+    pub(super) fn took(&mut self, r: &crate::work::Readout) {
+        use crate::work::Readout;
+        match r {
+            Readout::Profiles { guild, profiles } => {
+                if self.key() == Some(guild.as_str()) {
+                    self.quality.profiles = profiles.clone();
+                    crate::desk_trace::mark(galeed::marks::Feature::G7);
+                }
+            }
+            Readout::Door(b) => {
+                if self.door.sent.as_ref() == Some(&b.0) {
+                    self.door.checked = Some(b.1.clone());
+                }
+            }
+        }
+    }
+
+    pub fn signed(&mut self, what: crate::work::SignedKind, step: crate::publish::Step, anchors: Vec<galeed::json::Value>, doc: Vec<u8>, hash: String) {
+        self.signed_landed(what, step, anchors, doc, hash);
+        self.carried = None;
+    }
+
+    fn signed_landed(&mut self, what: crate::work::SignedKind, step: crate::publish::Step, anchors: Vec<galeed::json::Value>, doc: Vec<u8>, hash: String) {
+        use crate::amanah::StepState;
+        use crate::work::SignedKind;
+        self.outcomes.clear();
+        if step.ok && matches!(what, SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::AcceptSeat | SignedKind::RuleSeat | SignedKind::ResignSeat | SignedKind::AdvanceSeat | SignedKind::SetStatus | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::Anchor(_)) {
+            self.key_sent();
+        }
+        if matches!(what, SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::CompanyExecute) {
+            let face = if step.ok { crate::roster::sent_of_line(&hash).map(|x| x.face) } else { galeed::json::read_open(hash.as_bytes()) };
+            if face.as_ref().is_some_and(|f| crate::window::desk::company::landed(self, step.ok, f)) {
+                return;
+            }
+        }
+        if step.ok {
+            for r in rereads(what) {
+                self.reread_after_receipt(*r);
+            }
+        }
+        if what == SignedKind::Succeed {
+            self.read_again(Reread::OwnRecord);
+        }
+        let at = match what {
+            SignedKind::CompanyExecute => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::CompanyExecuted));
+                    crate::window::desk::company::refresh(None, self, false);
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::Annotate => {
+                if step.ok {
+                    self.note_md.clear();
+                    self.read_ledger();
+                    self.recorded(Key::DoneAnnotated);
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::Resend => {
+                self.stuck_offer = None;
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::StuckResent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                self.refresh();
+                return;
+            }
+            SignedKind::RuleSeat => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::VerdictRuled));
+                    self.drop_top(Page::Verdicts);
+                } else {
+                    let got = crate::verdict::classify(&hash, &step.says, false);
+                    self.fail(crate::actions::Refusal::named(got.says().to_string()));
+                    self.refused_rule = Some(got);
+                }
+                return;
+            }
+            SignedKind::SetStatus => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::StatusSent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::ResignSeat => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(if self.resign_declines() { Key::ResignRefused } else { Key::ResignSent }));
+                    let id = step.entry_id.clone();
+                    if !id.is_empty() && !self.exited.contains(&id) {
+                        self.exited.push(id);
+                    }
+                    self.read_ledger();
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::AdvanceSeat => {
+                if step.ok {
+                    self.stamp_read = Some((self.stamp_before.clone(), hash.clone()));
+                    self.toast.say(crate::lang::t(Key::WalletSent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::Anchor(crate::work::AnchorFor::Dispatch) if self.dispatch_in_flight.take().is_some_and(|o| o != self.dispatch_steps.owner) => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::DispatchLandedElsewhere));
+                    self.read_ledger();
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::SignNote | SignedKind::DispatchEntry => {
+                let at = if what == SignedKind::SignNote { 0 } else { 1 };
+                self.dispatch_steps.state[at] = if step.ok { crate::amanah::StepState::Done } else { crate::amanah::StepState::Failed };
+                self.dispatch_steps.note[at] = if step.ok { step.entry_id.clone() } else { step.says.clone() };
+                if step.ok {
+                    if at == 0 {
+                        self.note_hash = step.entry_id.clone();
+                    } else {
+                        self.dispatch_steps.entry_id = step.entry_id.clone();
+                        self.read_ledger();
+                        self.offline_line();
+                    }
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::OpenSealed => {
+                let rows: Vec<(String, Option<String>)> = match galeed::json::read_open(&doc) {
+                    Some(galeed::json::Value::Arr(a)) => a.iter().map(|r| (r.get("name").and_then(galeed::json::Value::as_str).unwrap_or_default().to_string(), r.get("why").and_then(galeed::json::Value::as_str).map(str::to_string))).collect(),
+                    _ => Vec::new(),
+                };
+                self.sealed_rows = Some((hash.clone(), rows));
+                if let Some(addr) = self.account() {
+                    for c in self.submissions.iter_mut().filter(|c| format!("{}{}{}", c.case_id, crate::verdict::PICK_JOIN, c.manifest) == hash) {
+                        crate::verdict::backfill(&self.data, &addr, c);
+                    }
+                }
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::SealedOpened));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::WriteSuccession => {
+                if step.ok {
+                    self.read_ledger();
+                    self.toast.say(crate::lang::t(Key::DoneSuccessionWritten));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::Sweep => {
+                if step.ok {
+                    self.toast.say(crate::moves::settled_said(&doc));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                self.sweep_to.retain(|(k, _)| !k.eq_ignore_ascii_case(&hash));
+                self.sweeps = crate::moves::sweeps_due(&self.data, self.seat_chain().unwrap_or(0));
+                return;
+            }
+            SignedKind::RouterDeploy => {
+                if step.ok {
+                    self.toast.say(crate::lang::with_detail(crate::lang::t(Key::RouterDeployed), &step.says));
+                    if let Some(me) = self.account() {
+                        if let Err(r) = crate::actions::set_router(&self.data, &me, &step.says) {
+                            self.fail(r);
+                        }
+                    }
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::ClearDelegation => {
+                if step.ok {
+                    self.toast.say(if step.says == crate::publish::NOTHING_DELEGATED { crate::lang::t(Key::DelegationNone).to_string() } else { crate::lang::with_detail(crate::lang::t(Key::DelegationCleared), &step.says) });
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::BindKey => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::BindKeyDone));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                self.read_ledger();
+                return;
+            }
+            SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::LampAnchored));
+                } else {
+                    crate::window::desk::referral::refused(self, crate::actions::Refusal::named(step.says.clone()));
+                }
+                if !step.entry_id.is_empty() && matches!(what, SignedKind::ReferralDeclare | SignedKind::ReferralClient) {
+                    self.read_ledger();
+                }
+                crate::window::desk::referral::landed(self, &step.entry_id, step.ok);
+                return;
+            }
+            SignedKind::JoinGuild | SignedKind::LeaveGuild => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(if what == SignedKind::JoinGuild { Key::GuildJoined } else { Key::GuildLeft }));
+                    self.guild_leaving = None;
+                    self.read_ledger();
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                    if !step.entry_id.is_empty() {
+                        self.read_ledger();
+                    }
+                }
+                return;
+            }
+            SignedKind::SetPayout | SignedKind::Withdraw => {
+                if what == SignedKind::SetPayout && self.land_register(&step) {
+                    return;
+                }
+                if step.ok {
+                    self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(Key::WalletSent), crate::window::desk::rail::short(&step.says)));
+                    self.toast.say(crate::lang::t(if what == SignedKind::SetPayout { Key::WalletRegistered } else { Key::WalletWithdrawn }));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::RotateKey | SignedKind::Accede => {
+                if !step.ok {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                    return;
+                }
+                crate::account::forget();
+                self.read_ledger();
+                let face = galeed::json::read_open(&doc).unwrap_or(galeed::json::Value::Null);
+                let to = face.get(galeed_cli::names::RD_TO).and_then(galeed::json::Value::as_str).unwrap_or(&hash).to_ascii_lowercase();
+                if let Some(says) = crate::moves::landing_unread(&face) {
+                    self.fail(crate::actions::Refusal::named(says));
+                    return;
+                }
+                if !crate::moves::landed(&face) {
+                    self.toast.say(crate::lang::fill1(Key::MovePending, &crate::window::desk::rail::short(&to)));
+                    return;
+                }
+                self.toast.say(crate::lang::t(Key::SettingsRotateDone));
+                let after = face.get(crate::publish::K_AFTER);
+                if let Some(r) = after.and_then(|a| a.get(crate::publish::K_REPUBLISHED)).filter(|r| r.get(galeed_cli::names::K_OK) == Some(&galeed::json::Value::Bool(false))) {
+                    let says = r.get("says").and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
+                    self.fail(crate::actions::Refusal::named(crate::lang::with_detail(crate::publish::R_DOC_NOT_REPUBLISHED, says)));
+                }
+                return;
+            }
+            SignedKind::Request => {
+                if step.ok {
+                    self.toast.say_landed(crate::lang::t(Key::MoveRequestWritten), &[std::path::PathBuf::from(&step.says)]);
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::DocRepublish => {
+                if step.ok {
+                    self.read_studio();
+                    if let Some(me) = self.account() {
+                        self.read_name_card(&me);
+                    }
+                    self.toast.say(crate::lang::t(Key::StudioDocRepublished));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::ExitNote => {
+                if step.ok {
+                    self.exit_note.clear();
+                    self.exited.clear();
+                    self.read_ledger();
+                    self.toast.say(crate::lang::t(Key::ExitNoteSent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::RosterPublish => {
+                match (step.ok, crate::roster::sent_of_line(&hash)) {
+                    (true, Some(sent)) => {
+                        if !step.says.is_empty() {
+                            self.fail(crate::actions::Refusal::named(step.says.clone()));
+                        }
+                        if let Some(g) = self.account() {
+                            match crate::roster::Book::read(&self.data, &g) {
+                                Ok(book) => self.roster.book = book,
+                                Err(e) => self.fail(crate::actions::Refusal::named(e)),
+                            }
+                        }
+                        self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { Key::LampAnchored }));
+                        self.roster.shown = None;
+                        self.receipt(what, sent);
+                        crate::desk_trace::mark(galeed::marks::Feature::G2);
+                    }
+                    _ => self.fail(crate::actions::Refusal::named(step.says.clone())),
+                }
+                return;
+            }
+            SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend => {
+                match (step.ok, crate::roster::sent_of_line(&hash)) {
+                    (true, Some(sent)) => {
+                        let (word, fid) = match what {
+                            SignedKind::Succeed => (Key::LampAnchored, galeed::marks::Feature::G5),
+                            SignedKind::Engage => (Key::PanelEngaged, galeed::marks::Feature::G11),
+                            SignedKind::ComplaintAnchor => (Key::ComplaintsAnchoredToast, galeed::marks::Feature::G10),
+                            SignedKind::ReportSend => (Key::SeatreportSent, galeed::marks::Feature::G12),
+                            _ => (Key::PanelEngaged, galeed::marks::Feature::G11),
+                        };
+                        self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { word }));
+                        if what == SignedKind::Succeed {
+                            self.tenure.form = crate::tenure::SucceedForm::default();
+                        }
+                        if what == SignedKind::Engage {
+                            self.panel.last = Some(sent.face.clone());
+                            crate::panel::forget_pool(&mut self.panel);
+                        }
+                        self.receipt(what, sent);
+                        crate::desk_trace::mark(fid);
+                    }
+                    _ => self.fail(crate::actions::Refusal::named(step.says.clone())),
+                }
+                return;
+            }
+            SignedKind::CovenantPublish => {
+                match (step.ok, crate::roster::sent_of_line(&hash)) {
+                    (true, Some(sent)) => {
+                        if let (None, Some(went), Some(a)) = (&sent.calls, self.roster.covenant_sent.take(), self.account()) {
+                            if went.stands(&crate::roster::Draft::read(&self.data, &a)) {
+                                let mut d = went.draft;
+                                match d.write(&self.data, &a) {
+                                    Ok(()) => self.roster_kept = Some(*d),
+                                    Err(e) => self.fail(crate::actions::Refusal::named(e)),
+                                }
+                            }
+                        }
+                        self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { Key::GstudioCovenantSent }));
+                        self.receipt(what, sent);
+                        crate::desk_trace::mark(galeed::marks::Feature::G2);
+                    }
+                    _ => {
+                        self.roster.covenant_sent = None;
+                        self.fail(crate::actions::Refusal::named(step.says.clone()));
+                    }
+                }
+                return;
+            }
+            SignedKind::CardPublish => {
+                match (step.ok, crate::roster::sent_of_line(&hash)) {
+                    (true, Some(sent)) => {
+                        self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { Key::GuildCardSent }));
+                        self.receipt(what, sent);
+                        crate::desk_trace::mark(galeed::marks::Feature::G2);
+                    }
+                    _ => self.fail(crate::actions::Refusal::named(step.says.clone())),
+                }
+                return;
+            }
+            SignedKind::RosterStatus => {
+                match (step.ok, crate::roster::sent_of_line(&hash)) {
+                    (true, Some(sent)) => {
+                        self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { Key::LampAnchored }));
+                        self.receipt(what, sent);
+                        crate::desk_trace::mark(galeed::marks::Feature::G4);
+                    }
+                    _ => self.fail(crate::actions::Refusal::named(step.says.clone())),
+                }
+                return;
+            }
+            SignedKind::AcceptSeat => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::DoneAccepted));
+                    if let Some((case, seat)) = self.accepting.clone() {
+                        self.accept_sent.push((case, seat, step.says.clone()));
+                    }
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                self.accepting = None;
+                return;
+            }
+            SignedKind::MintAmanah => 0,
+            SignedKind::Anchor(crate::work::AnchorFor::Dispatch) => {
+                self.dispatch_steps.state[2] = if step.ok { StepState::Done } else { StepState::Failed };
+                self.dispatch_steps.note[2] = if step.ok { step.entry_id.clone() } else { step.says.clone() };
+                if step.ok {
+                    self.anchors = anchors;
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::Anchor(crate::work::AnchorFor::Studio) => 1,
+            SignedKind::Doc => 2,
+            SignedKind::Register => 3,
+        };
+        self.pipeline.state[at] = if step.ok { StepState::Done } else { StepState::Failed };
+        self.pipeline.note[at] = if step.ok { step.entry_id.clone() } else { step.says.clone() };
+        if step.ok {
+            match what {
+            SignedKind::RuleSeat => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::VerdictRuled));
+                    self.drop_top(Page::Verdicts);
+                } else {
+                    let got = crate::verdict::classify(&hash, &step.says, false);
+                    self.fail(crate::actions::Refusal::named(got.says().to_string()));
+                    self.refused_rule = Some(got);
+                }
+                return;
+            }
+            SignedKind::SetStatus => {
+                if step.ok {
+                    self.read_status();
+                    self.toast.say(crate::lang::t(Key::StatusSent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::ResignSeat => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(if self.resign_declines() { Key::ResignRefused } else { Key::ResignSent }));
+                    let id = step.entry_id.clone();
+                    if !id.is_empty() && !self.exited.contains(&id) {
+                        self.exited.push(id);
+                    }
+                    self.read_ledger();
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::AdvanceSeat => {
+                if step.ok {
+                    self.stamp_read = Some((self.stamp_before.clone(), hash.clone()));
+                    self.toast.say(crate::lang::t(Key::WalletSent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::ExitNote => {
+                if step.ok {
+                    self.exit_note.clear();
+                    self.exited.clear();
+                    self.read_ledger();
+                    self.toast.say(crate::lang::t(Key::ExitNoteSent));
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                return;
+            }
+            SignedKind::AcceptSeat => {}
+                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend => {}
+                SignedKind::MintAmanah => {
+                    self.pipeline.entry_id = step.entry_id.clone();
+                    self.read_ledger();
+                    self.offline_line();
+                }
+                SignedKind::Anchor(_) => self.anchors = anchors,
+                SignedKind::Doc => {
+                    self.doc_bytes = doc;
+                    self.pipeline.amanah_hash = hash;
+                }
+                SignedKind::Register => {
+                    self.pipeline.amanah_hash = hash;
+                    if let (Some(went), Some(a)) = (self.pipeline.minted_from.clone(), self.account()) {
+                        if went.stands(&crate::amanah::Draft::read(&self.data, &a)) {
+                            if let Err(e) = went.draft.write(&self.data, &a) {
+                                self.fail(crate::actions::Refusal::named(e));
+                            }
+                        }
+                    }
+                    self.drop_draft();
+                    self.read_studio();
+                    self.toast.say(crate::lang::t(Key::DonePublishedAmanah));
+                }
+                SignedKind::Annotate => {}
+            }
+        } else {
+            self.fail(crate::actions::Refusal::named(step.says));
+        }
+    }
+}
+
+impl Shell {
+    pub fn publish_step(&mut self, i: usize, draft: &crate::amanah::Draft) -> crate::work::Signing {
+        use crate::work::Signing;
+        match i {
+            0 => {
+                self.pipeline.minted = Some(Box::new(draft.clone()));
+                let disk = self.account().and_then(|a| crate::amanah::Draft::read(&self.data, &a));
+                self.pipeline.minted_from = Some(crate::kept::Sent { draft: Box::new(draft.clone()), disk });
+                Signing::MintAmanah { wire: self.line(), draft: Box::new(draft.clone()) }
+            }
+            1 => Signing::Anchor { wire: self.line(), entry_id: self.pipeline.entry_id.clone(), from: crate::work::AnchorFor::Studio },
+            2 => Signing::Doc {
+                wire: self.line(),
+                draft: self.pipeline.minted.clone().unwrap_or_else(|| Box::new(draft.clone())),
+                card: self.card.clone(),
+                entry_id: self.pipeline.entry_id.clone(),
+                anchors: self.anchors.clone(),
+            },
+            _ => Signing::Register { wire: self.line(), doc: self.doc_bytes.clone() },
+        }
+    }
+
+    pub fn publish_all(&mut self, signer: &crate::account::Signer, draft: &crate::amanah::Draft) -> Vec<(usize, bool, String)> {
+        use crate::work::{Done, Job, Outcome};
+        let _press = crate::exit::press();
+        let mut out = Vec::new();
+        while let Some(i) = self.pipeline.next() {
+            let what = self.publish_step(i, draft);
+            self.pipeline.state[i] = crate::amanah::StepState::Running;
+            match crate::work::run(Job::Signed { data: self.data.clone(), signer: signer.clone(), what }) {
+                Done::Ok(o) => {
+                    self.after(&o);
+                    let Outcome::Signed { what, step, anchors, doc, hash, .. } = o else { break };
+                    let (went, says) = (step.ok, step.says.clone());
+                    self.signed(what, step, anchors, doc, hash);
+                    out.push((i, went, says));
+                    if !went {
+                        break;
+                    }
+                }
+                Done::Refused(r) => {
+                    self.pipeline.state[i] = crate::amanah::StepState::Failed;
+                    out.push((i, false, r.name()));
+                    break;
+                }
+                Done::Broke(why) => {
+                    self.pipeline.state[i] = crate::amanah::StepState::Failed;
+                    out.push((i, false, why));
+                    break;
+                }
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reread {
+    Roster,
+    Card,
+    Status,
+    Seats,
+    OwnRecord,
+}
+
+pub fn rereads(what: crate::work::SignedKind) -> &'static [Reread] {
+    use crate::work::SignedKind as K;
+    match what {
+        K::RosterPublish | K::CovenantPublish | K::RosterStatus | K::Succeed | K::ReferralPublish | K::ReferralClientPublish | K::DuesPublish => &[Reread::Roster],
+        K::CardPublish => &[Reread::Card],
+        K::SetStatus => &[Reread::Status],
+        K::SetPayout | K::Withdraw | K::AcceptSeat | K::RuleSeat | K::ResignSeat | K::AdvanceSeat => &[Reread::Seats],
+        _ => &[],
+    }
+}
+
+impl Reread {
+    pub fn first_read(self) -> crate::desk_task::Read {
+        match self {
+            Reread::Roster => crate::state::READ_ROSTER,
+            Reread::Card => crate::desk_task::Read::GuildCard,
+            Reread::Status => crate::desk_task::Read::SeatStatus,
+            Reread::Seats => crate::window::desk::cases::READ_CHAIN,
+            Reread::OwnRecord => crate::desk_task::Read::OwnRecord,
+        }
+    }
+}
+
+impl Shell {
+    pub(crate) fn read_again(&mut self, r: Reread) {
+        match r {
+            Reread::Roster => self.read_roster_history(false),
+            Reread::Card => self.read_guild_card(),
+            Reread::Status => self.read_status(),
+            Reread::Seats => self.wallet_refresh(None, false),
+            Reread::OwnRecord => {
+                if let Some(at) = self.guild_chain().or_else(|| self.account()) {
+                    crate::window::desk::tenure::read_own(self, &at, false);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod landed_save_tests {
+    use super::*;
+
+    fn land(s: &mut Shell) {
+        let line = galeed::json::canonical_text(&galeed::json::Value::Obj(vec![(galeed_cli::names::K_OK.to_string(), galeed::json::Value::Obj(vec![]))]));
+        s.signed(crate::work::SignedKind::CovenantPublish, crate::publish::Step { ok: true, says: String::new(), entry_id: String::new() }, Vec::new(), Vec::new(), line);
+    }
+
+    #[test]
+    fn a_landed_covenant_keeps_the_draft_that_went_out_only_where_nothing_was_saved_since() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[7u8; 16], "guild");
+        let mut s = Shell::new(d.clone());
+        s.seat = SEATS[1];
+        s.seat_key = Some(me);
+        let g = s.account().expect("the guild's account");
+        let draft = |p: &str| crate::roster::Draft { protocols: p.to_string(), ..crate::roster::Draft::default() };
+        let read = || crate::roster::Draft::read(&d, &g).map(|x| x.protocols);
+        let mut kept = draft("before");
+        kept.write(&d, &g).expect("written");
+        s.roster.covenant_sent = Some(crate::kept::Sent { draft: Box::new(draft("went out")), disk: crate::roster::Draft::read(&d, &g) });
+        land(&mut s);
+        assert_eq!(read(), Some("went out".to_string()), "其间没存:发出的那份即存档");
+
+        s.roster.covenant_sent = Some(crate::kept::Sent { draft: Box::new(draft("second out")), disk: crate::roster::Draft::read(&d, &g) });
+        let mut later = draft("saved while waiting");
+        later.write(&d, &g).expect("written");
+        land(&mut s);
+        assert_eq!(read(), Some("saved while waiting".to_string()), "等回执时另存的不被发出时的快照盖掉");
+    }
+}

@@ -1,0 +1,320 @@
+use crate::lang::Key;
+use super::*;
+
+impl Shell {
+    pub fn offline(&self) -> bool {
+        let Some(addr) = self.account() else { return false };
+        let addr = addr.as_str();
+        crate::audit::wire_of(&self.data, addr).is_none()
+            || self.audit.says.is_some()
+            || crate::audit::State::of(self.audit.report.as_ref()) == crate::audit::State::Unavailable
+            || crate::exit::state(&self.data, addr).unread.is_some()
+    }
+
+    pub(super) fn recorded(&mut self, key: Key) {
+        let line = crate::lang::t(key).to_string();
+        if self.offline() {
+            self.toast.say(format!("{line}\n{}", crate::lang::t(Key::OfflineCheckFirst)));
+        } else {
+            self.toast.say(line);
+        }
+    }
+
+    pub(super) fn offline_line(&mut self) {
+        if self.offline() {
+            self.toast.say(crate::lang::t(Key::OfflineCheckFirst));
+        }
+    }
+
+    pub fn retrieve(&mut self, from: &str, replace: bool, at: u64) {
+        let Some(addr) = self.account() else { return };
+        let (data, registry, from, pw) = (self.data.clone(), self.wire.registry.clone(), from.trim().to_string(), self.retrieve_pw.clone());
+        let ctx = self.reader.ctx.clone();
+        crate::desk_action::read(self, crate::work::of(&ctx), true, crate::desk_task::Read::ExitRetrieve, move || {
+            let home = crate::exit::home_wire(&data, &addr, &registry);
+            let w = home.as_ref().map(crate::exit::of).unwrap_or_else(|| crate::exit::nowhere());
+            let path = std::path::PathBuf::from(&from);
+            let is_backup = path.extension().is_some_and(|e| e.to_string_lossy() == crate::backup::EXT);
+            let source = if is_backup { crate::exit::Source::Backup { file: &path, password: pw.expose().as_bytes() } } else { crate::exit::Source::Bundle(&path) };
+            let got = crate::exit::retrieve(&data, &addr, &source, replace, &w, at);
+            Box::new(move |s: &mut Shell| match got {
+                Ok(crate::exit::Retrieved::Clashes(clashes)) => {
+                    s.refusal = None;
+                    s.modal = Some(Modal::RetrieveClash { from, clashes });
+                }
+                Ok(crate::exit::Retrieved::Placed { taken, anchored, aside }) => {
+                    s.refusal = None;
+                    s.modal = None;
+                    s.swapped = aside.is_some();
+                    s.retrieved = Some((taken, anchored, aside));
+                    s.retrieve_pw.clear();
+                    s.read_ledger();
+                }
+                Err(r) => {
+                    s.modal = None;
+                    s.fail(r);
+                }
+            })
+        });
+    }
+
+    pub fn rotate_verifier(&self, to: &str, steps: Option<crate::work::Steps>) -> Result<crate::work::Job, crate::actions::Refusal> {
+        if self.worker.busy() {
+            return Err(crate::actions::Refusal::Busy);
+        }
+        let from = self.key().map(str::to_string).ok_or(crate::actions::Refusal::named(crate::audit::NO_KEY.into()))?;
+        let to = to.trim().to_ascii_lowercase();
+        if galeed_cli::succession::to_itself(&from, &to) {
+            return Err(crate::actions::Refusal::named(crate::tenure::R_CYCLE.into()));
+        }
+        if !self.seat_keys().iter().any(|k| k.address.eq_ignore_ascii_case(&to)) {
+            return Err(crate::actions::Refusal::named(crate::tenure::R_TO.into()));
+        }
+        let Some(who) = self.signer() else { return Err(crate::actions::Refusal::ScreenLocked) };
+        let wire = crate::served::wire_of(&self.data, &from).map_err(crate::actions::Refusal::named)?;
+        let to = crate::moves::NewKey::Held(crate::account::Signer::of(&self.data, &to));
+        Ok(crate::work::Job::Desk { data: self.data.clone(), signer: who, what: crate::work::DeskJob::ServiceMigrate { wire, to, at: crate::window::desk::now(), out: None, steps } })
+    }
+
+    pub(super) fn bed_and_seed(&mut self, address: &str) {
+        if let Err(r) = crate::archive::bed(&self.data, address) {
+            self.fail(r);
+            return;
+        }
+        if crate::endpoints::family_home(&self.data, address).is_some() {
+            return;
+        }
+        if !crate::endpoints::seed(&self.data, address) {
+            if let Err(why) = crate::endpoints::load(&self.data, address) {
+                self.fail(crate::actions::Refusal::named(why.to_string()));
+            }
+        }
+    }
+
+    pub fn grey(&self) -> Option<&'static str> {
+        if crate::audit::writes_locked(self.audit.report.as_ref()) {
+            return Some(GREY_BROKEN_CHAIN);
+        }
+        let (Some(key), Some(_)) = (self.key(), self.account()) else {
+            return Some(GREY_NO_KEY);
+        };
+        if !self.exit_state().behind.is_empty() {
+            return Some(GREY_BEHIND_CHAIN);
+        }
+        if self.vault.as_ref().is_some_and(|v| v.retired(key)) {
+            return Some(GREY_RETIRED);
+        }
+        self.pen_grey()
+    }
+
+    pub fn pen_grey(&self) -> Option<&'static str> {
+        let current = self.account()?;
+        match crate::pen::standing(self.pen_writer(), &self.data, &current, &self.machine) {
+            _ if self.pen_unread.is_some() => Some(GREY_PEN_UNREAD),
+            _ if self.pen_handed => Some(GREY_HANDED),
+            _ if crate::pen::is_pending(&self.data, &current) => Some(GREY_PENDING),
+            crate::pen::Mode::Writer => None,
+            crate::pen::Mode::Reader => Some(GREY_OTHER_WINDOW),
+            crate::pen::Mode::OtherMachine => Some(GREY_NO_PEN),
+        }
+    }
+
+    pub fn grey_sentence(&self) -> Option<crate::lang::Key> {
+        self.grey().map(|g| crate::lang::Key::of_said(g).unwrap_or(crate::lang::Key::CheckTokenOther))
+    }
+
+
+    pub fn wallet_read(&mut self) {
+        self.wallet_read_async(None, false);
+    }
+
+    pub fn wallet_refresh(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
+        crate::window::desk::cases::read_chain_then(self, ctx, pressed, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
+    }
+
+    pub fn wallet_read_async(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
+        let (Some(me), Some(addr)) = (self.key().map(str::to_string), self.account()) else {
+            self.wallet_rows.clear();
+            self.wallet_pushed.clear();
+            self.wallet_says = Some(crate::audit::NO_KEY);
+            self.wallet_landed = false;
+            return;
+        };
+        let wire = crate::endpoints::read_line(&self.data, &addr, if self.chain_id == 0 { crate::endpoints::listed(&self.data, &addr).first().map_or(0, |(c, _)| *c) } else { self.chain_id });
+        let (seats, items) = (self.seats.clone(), self.seat_items.clone());
+        let data = self.data.clone();
+        let still = crate::wallet::polled(&self.wallet_rows);
+        let settled: Vec<crate::wallet::Row> = self.wallet_rows.iter().filter(|r| !still.contains(r)).cloned().collect();
+        let read_against = self.chain_now;
+        if pressed {
+            self.wallet_reg.tried.clear();
+            self.wallet_reg.said.clear();
+        }
+        crate::desk_action::read(self, ctx, pressed, READ_WALLET, move || {
+            for seat in &seats {
+                crate::money::learn(&data, &addr, &seat.token);
+            }
+            let may = crate::publish::referral::may_be_covered(&data, &addr);
+            let mut says = None;
+            let mut rows = Vec::new();
+            let accounts = crate::wallet::accounts(&seats, &items, &me);
+            let unsettled: Vec<(String, String, String)> = accounts
+                .iter()
+                .filter(|a| !settled.iter().any(|r| r.chain_id == a.item.chain_id && r.contract.eq_ignore_ascii_case(&a.at) && r.token.eq_ignore_ascii_case(&a.token) && r.holder.eq_ignore_ascii_case(&a.holder)))
+                .map(|a| (a.at.clone(), a.holder.clone(), a.token.clone()))
+                .collect();
+            crate::publish::accounts_ahead(&wire, &unsettled);
+            for crate::wallet::Account { item, at, token, holder, seats: list } in accounts {
+                let shown = list.iter().find(|(_, _, st)| !galeed_venue::seat::is_final(st)).or(list.first()).cloned().unwrap_or_default();
+                if let Some(old) = settled.iter().find(|r| r.chain_id == item.chain_id && r.contract.eq_ignore_ascii_case(&at) && r.token.eq_ignore_ascii_case(&token) && r.holder.eq_ignore_ascii_case(&holder)) {
+                    rows.push(crate::wallet::Row { seats: list.clone(), ..old.clone() });
+                    continue;
+                }
+                match crate::publish::account_of(&wire, &at, &holder, &token) {
+                    Ok((payout, claimable)) => rows.push(crate::wallet::Row {
+                        cover: crate::publish::referral::cover_of_row(&data, &addr, &wire, &at, &holder, &payout, &may),
+                        chain_id: item.chain_id,
+                        contract: at.clone(),
+                        item_key: if item.standard { item.code_hash.clone() } else { item.contract.clone() },
+                        standard: item.standard,
+                        token: token.clone(),
+                        payout,
+                        claimable: crate::money::Raw::of(&claimable),
+                        case_id: shown.0,
+                        seat: shown.1,
+                        state_name: shown.2,
+                        holder,
+                        seats: list,
+                        read_at: crate::window::desk::now(),
+                    }),
+                    Err(why) => says = Some(why),
+                }
+            }
+            Box::new(move |s: &mut Shell| {
+                s.wallet_prefs = crate::wallet::read(&s.data, &addr);
+                s.wallet_rows = rows;
+                let open: Vec<String> = s.wallet_rows.iter().filter(|r| !r.registered()).map(crate::wallet::key_of).collect();
+                s.wallet_prefs.registering.retain(|m| open.contains(&m.key) || !s.wallet_rows.iter().any(|r| crate::wallet::key_of(r) == m.key));
+                s.wallet_pushed = crate::wallet::note_read(&mut s.wallet_prefs, &s.wallet_rows, crate::window::desk::now());
+                s.wallet_unwritten = crate::wallet::write(&s.data, &addr, &s.wallet_prefs).err();
+                s.wallet_says = says;
+                s.wallet_landed = true;
+                s.wallet_chain_at = read_against;
+                crate::desk_trace::mark(galeed::marks::Feature::J14);
+                s.wallet_register_due();
+            })
+        });
+    }
+
+    pub fn wallet_register_due(&mut self) {
+        if self.worker.busy() || self.wallet_reg.now.is_some() || self.locked() {
+            return;
+        }
+        let due = self.wallet_rows.iter().find(|r| crate::wallet::register_due(r, &self.wallet_prefs, &self.wallet_reg.tried, self.taken_up(r), true)).map(crate::wallet::key_of);
+        if let Some(key) = due {
+            let _ = self.wallet_register(None, &key, true);
+        }
+    }
+
+    pub fn taken_up(&self, r: &crate::wallet::Row) -> bool {
+        r.seats.iter().any(|(case, seat, _)| self.seats.iter().any(|x| x.case_id.eq_ignore_ascii_case(case) && x.seat == *seat && x.accepted > 0))
+    }
+
+    pub fn wallet_register(&mut self, ctx: Option<&dyn crate::work::Window>, key: &str, auto: bool) -> bool {
+        let Some(r) = self.wallet_rows.iter().find(|r| crate::wallet::key_of(r) == key).cloned() else { return false };
+        if !crate::wallet::register_due(&r, &self.wallet_prefs, if auto { &self.wallet_reg.tried } else { &[] }, self.taken_up(&r), auto) {
+            return false;
+        }
+        let Some(payout) = r.cover.as_ref().filter(|c| c.covered()).map(|c| c.payout.clone()) else { return false };
+        let me = self.account().unwrap_or_default();
+        let say = |s: &mut Shell, why: String| {
+            if auto {
+                s.wallet_reg.tried.push(key.to_string());
+                s.wallet_reg.said.retain(|(k, _)| k != key);
+                s.wallet_reg.said.push((key.to_string(), why));
+            } else {
+                s.fail(crate::actions::Refusal::named(why));
+            }
+        };
+        let wire = match crate::endpoints::press_line(&self.data, &me, r.chain_id, "") {
+            Ok(w) => w,
+            Err(why) => {
+                say(self, why);
+                return false;
+            }
+        };
+        let what = crate::work::Signing::SetPayout { wire, contract: r.contract.clone(), payout, holder: r.holder.clone() };
+        let a = crate::desk_action::Action::Sign { what, key: None, batched: false };
+        if let Some(why) = crate::desk_action::held_back(self, &a) {
+            say(self, why.name());
+            return false;
+        }
+        if self.signer().is_none() {
+            say(self, crate::actions::Refusal::ScreenLocked.name());
+            return false;
+        }
+        self.wallet_prefs.registering.retain(|m| m.key != key);
+        self.wallet_prefs.registering.push(crate::wallet::Registering { key: key.to_string(), tx: String::new(), at: crate::window::desk::now() });
+        self.wallet_unwritten = crate::wallet::write(&self.data, &me, &self.wallet_prefs).err();
+        self.wallet_reg.now = Some((key.to_string(), auto));
+        if auto {
+            self.wallet_reg.tried.push(key.to_string());
+        }
+        let started = crate::desk_action::apply(self, ctx, a).started();
+        if !started {
+            self.wallet_reg.now = None;
+            self.wallet_prefs.registering.retain(|m| m.key != key);
+            self.wallet_unwritten = crate::wallet::write(&self.data, &me, &self.wallet_prefs).err();
+        }
+        started
+    }
+
+    pub fn land_register(&mut self, step: &crate::publish::Step) -> bool {
+        let Some((key, auto)) = self.wallet_reg.now.take() else { return false };
+        let me = self.account().unwrap_or_default();
+        if step.ok {
+            if let Some(m) = self.wallet_prefs.registering.iter_mut().find(|m| m.key == key) {
+                m.tx = step.says.clone();
+            }
+            self.wallet_reg.said.retain(|(k, _)| *k != key);
+            if !auto {
+                self.toast.say(crate::lang::t(Key::WalletRegistered));
+            }
+        } else {
+            self.wallet_prefs.registering.retain(|m| m.key != key);
+            if auto {
+                self.wallet_reg.said.retain(|(k, _)| *k != key);
+                self.wallet_reg.said.push((key.clone(), step.says.clone()));
+            } else {
+                self.fail(crate::actions::Refusal::named(step.says.clone()));
+            }
+        }
+        self.wallet_unwritten = crate::wallet::write(&self.data, &me, &self.wallet_prefs).err();
+        self.wallet_register_due();
+        true
+    }
+}
+
+#[cfg(test)]
+mod wallet_read_tests {
+    use super::*;
+
+    #[test]
+    fn the_wallet_rows_are_marked_against_the_chain_reading_they_started_from() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[9u8; 16], "judge");
+        let mut s = Shell::new(d);
+        s.seat = SEATS[0];
+        s.seat_key = Some(me);
+        s.chain_now = crate::chaintime::ChainNow::at(100);
+        s.wallet_read_async(None, false);
+        s.chain_now = crate::chaintime::ChainNow::at(200);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !s.wallet_landed && std::time::Instant::now() < until {
+            s.settle_reads();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(s.wallet_landed, "the wallet read landed");
+        assert_eq!(s.wallet_chain_at, crate::chaintime::ChainNow::at(100), "记读起点那份,不记落地时那份");
+        assert!(s.wallet_chain_at < s.chain_now, "下次进页即重读");
+    }
+}

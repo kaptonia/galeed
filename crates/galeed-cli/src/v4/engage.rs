@@ -1,0 +1,238 @@
+use super::*;
+
+pub struct EngageIn {
+    pub target: Target,
+    pub standard: Option<String>,
+    pub router: [u8; 20],
+    pub terms_hex: String,
+    pub terms: [u8; 32],
+    pub expires: u64,
+    pub now: u64,
+    pub guild: String,
+    pub logs: ro::Logs,
+    pub chain: u64,
+    pub registry: String,
+    pub book_file: OsString,
+    pub record_rows: Vec<Value>,
+}
+
+pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, g: &ro::Guild, sha: &str) -> Result<Result<Seats, Value>, Misuse> {
+    let of_guild = guild_pointer_test(chain, logs, &g.guild);
+    let mut members: Vec<[u8; 20]> = Vec::new();
+    let mut excluded = Vec::new();
+    let mut rows = Vec::new();
+    let mut roots: Vec<Value> = Vec::new();
+    let _round = galeed_chain::phase::open();
+    galeed_scan::scan::expect(&g.judges.iter().map(|r| r.listed.clone()).collect::<Vec<_>>());
+    for row in &g.judges {
+        let id = &row.walk;
+        let judge = &id.final_addr;
+        let final_bytes: [u8; 20] = hexform::decode_form(judge).try_into().unwrap_or([0u8; 20]);
+        if members.contains(&final_bytes) {
+            excluded.push(cmd::obj(vec![(n::R_FINAL, cmd::s(judge)), (n::R_LISTED, cmd::s(&row.listed)), (n::K_WHY, cmd::s(n::EXCLUDE_SAME_FINAL))]));
+            rows.push(SeatRow { listed: row.listed.clone(), final_addr: judge.clone(), why: Some(n::EXCLUDE_SAME_FINAL) });
+            continue;
+        }
+        let text = sha.to_string();
+        let wants: Wants = std::rc::Rc::new(move |_: &str, bytes: Option<&[u8]>| bytes.is_some_and(|b| covenant_copy(b, &text)));
+        let why = match member_fast(net, logs, chain, registry, &row.listed, id, wants)? {
+            Err(face) if no_lineage(&face) => Some((n::EXCLUDE_NO_LINEAGE, (n::R_LISTED, cmd::s(&row.listed)))),
+            Err(face) if undecided(&face) => Some((n::EXCLUDE_UNDECIDED, (n::R_LISTED, cmd::s(&row.listed)))),
+            Err(face) => return Ok(Err(cmd::refused(crate::codes::Reason::Scan, vec![(n::K_JUDGE, cmd::s(judge)), (n::K_SCAN, face)]))),
+            Ok(f) => {
+                let m = &f.ledger;
+                roots.push(cmd::obj(vec![(n::R_FINAL, cmd::s(judge)), (n::K_ROOT, cmd::s(&m.root))]));
+                seat_why(&m.entries, &m.report, &row.listed, &of_guild, sha)
+            }
+        };
+        match why {
+            Some((w, (k, said))) => {
+                excluded.push(cmd::obj(vec![(n::R_FINAL, cmd::s(judge)), (k, said), (n::K_WHY, cmd::s(w))]));
+                rows.push(SeatRow { listed: row.listed.clone(), final_addr: judge.clone(), why: Some(w) });
+            }
+            None => {
+                members.push(final_bytes);
+                rows.push(SeatRow { listed: row.listed.clone(), final_addr: judge.clone(), why: None });
+            }
+        }
+    }
+    Ok(Ok(Seats { members, rows, excluded, roots }))
+}
+
+pub fn covenant_copy(bytes: &[u8], sha: &str) -> bool {
+    envelope::accept(bytes).ok().is_some_and(|e| e.body_of_type(galeed::body::AMANAH).and_then(|b| str_at(b, n::B_TEXT_MD)).is_some_and(|t| hexform::encode(&cryptox::sha256(t.as_bytes())) == sha))
+}
+
+pub fn seat_why(entries: &[Vec<u8>], report: &Value, listed: &str, of_guild: &dyn Fn(&str) -> bool, sha: &str) -> Option<(&'static str, (&'static str, Value))> {
+    let Some(own) = ledger::of_member(entries, listed) else { return Some((n::EXCLUDE_NO_LINEAGE, (n::R_LISTED, cmd::s(listed)))) };
+    let track = pool_entry(&own, report, of_guild, sha);
+    (str_at(&track, n::K_STATE) != Some(n::GT_ANCHORED_CURRENT)).then_some((n::EXCLUDE_UNANCHORED, (n::K_GUILD_TRACK, track)))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seats {
+    pub members: Vec<[u8; 20]>,
+    pub rows: Vec<SeatRow>,
+    pub excluded: Vec<Value>,
+    pub roots: Vec<Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatRow {
+    pub listed: String,
+    pub final_addr: String,
+    pub why: Option<&'static str>,
+}
+
+pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut dyn FnMut(&[Value]) -> Result<(), Misuse>) -> Verb {
+    let (target, standard) = (&a.target, &a.standard);
+    let (terms_hex, terms, expires, now, guild, logs, chain, registry, book_file) = (a.terms_hex.clone(), a.terms, a.expires, a.now, a.guild.clone(), &a.logs, a.chain, &a.registry, &a.book_file);
+    let prior = match engagements_of(book_file)? {
+        Ok(rows) => rows,
+        Err(refusal) => return Ok(refusal),
+    };
+    cmd::write(book_file, &cmd::canon(&cmd::obj(vec![(n::K_ENGAGEMENTS, Value::Arr(prior.clone()))]))?)?;
+    let _ = now;
+    let g = match ro::guild_of(logs, chain, &guild) {
+        Ok(g) => g,
+        Err(e) => return Ok(cmd::refused(crate::codes::Reason::RosterUnresolved, vec![(n::K_ERROR, cmd::s(e.name()))])),
+    };
+    let Some(sha) = g.current_covenant().map(|c| c.sha256.clone()) else {
+        return Ok(cmd::refused(crate::codes::Reason::NoCovenant, vec![(n::K_GUILD, cmd::s(&g.guild))]));
+    };
+    let word: [u8; 32] = hexform::decode_form(&sha).try_into().unwrap_or([0u8; 32]);
+    let line = conn.open()?;
+    let (net, eps) = (line.net(), line.eps());
+    let Seats { members, excluded, roots, .. } = match pool_seats(&net, logs, chain, registry, &g, &sha)? {
+        Ok(seats) => seats,
+        Err(refusal) => return Ok(refusal),
+    };
+    let words = vec![word; members.len()];
+    let members_face = Value::Arr(members.iter().map(|m| Value::Str(hexform::encode(m))).collect());
+    if let Some(why) = panel_refusal(&members, &words, expires, now) {
+        return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::K_EXCLUDED, Value::Arr(excluded)), (n::K_MEMBER_ROOTS, Value::Arr(roots)), (n::K_MEMBERS, members_face), (n::K_WHY, cmd::s(why))]));
+    }
+    let roster_hex = logs.candidate_of(&g.guild, ro::Kind::Roster).map_or_else(|| hexform::encode(&[0u8; 32]), |p| lower(&p.word));
+    let roster: [u8; 32] = hexform::decode_form(&roster_hex).try_into().unwrap_or([0u8; 32]);
+    let rows = prior.clone();
+    let mut calls: Vec<Value> = Vec::new();
+    let (target_addr, target_key, target_code) = match target {
+        Target::Venue { contract, code_hash } => {
+            let recognised = deployment::recognise(&net.wire, &eps, chain, contract, code_hash);
+            if !venue_recognised(&recognised) {
+                return Ok(cmd::refused(crate::v3::unrecognised(&recognised), vec![(n::K_RECOGNISED, recognised.face())]));
+            }
+            (contract.clone(), n::K_VENUE, Some(code_hash.clone()))
+        }
+        Target::Book { book } => {
+            match code_at(&net, &eps, chain, book) {
+                Ok(true) => {}
+                Ok(false) => return Ok(cmd::refused(crate::codes::Reason::PanelBookCode, vec![(n::K_BOOK, cmd::s(book))])),
+                Err(refusal) => return Ok(refusal),
+            }
+            (book.clone(), n::K_BOOK, standard.clone())
+        }
+    };
+    let in_record: Vec<Value> = prior.iter().chain(&a.record_rows).cloned().collect();
+    if let Some(in_force) = expires_early(&in_record, &target_addr, &terms_hex, expires, now) {
+        return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::R_EXPIRES, Value::Int(in_force)), (n::K_WHY, cmd::s(n::PANEL_EXPIRES_EARLY))]));
+    }
+    if !quoted_target(g.current_covenant().and_then(|c| c.quotes.as_ref()), chain, &target_addr, target_code.as_deref()) && quote_wanted(&net, &eps, chain, &target_addr, target_key) {
+        return Ok(cmd::refused(crate::codes::Reason::TargetNotQuoted, vec![(n::K_GUILD, cmd::s(&g.guild)), (target_key, cmd::s(&target_addr))]));
+    }
+    let target_bytes: [u8; 20] = hexform::decode_form(&target_addr).try_into().map_err(|_| Misuse::flags(&[n::O_VENUE, n::O_PANEL_BOOK], crate::out::Said::NotHex20))?;
+    let view = galeed_venue::abi::RouteViewIn { terms, members: members.clone(), block_time: now, chain_id: chain, venue: target_bytes, ..Default::default() };
+    let warnings = match router_gate(&net, &eps, chain, &a.router, &target_addr, &view) {
+        Ok(w) => w,
+        Err(refusal) => return Ok(refusal),
+    };
+    let data = write::Account::Engage { terms, members: members.clone(), amanahs: words, roster, expires, router: a.router }.data();
+    let (sent, receipt) = match send_engage(signer, &net, &eps, chain, &g.guild, tx::Call::Venue { venue: target_bytes, data })? {
+        Routed::Sent { face, receipt } => (face, receipt),
+        Routed::Calldata { call, face } => {
+            calls.push(call);
+            (face, None)
+        }
+    };
+    on_calls(&calls)?;
+    let recorded = if matches!(sent.get(n::K_OK), Some(Value::Bool(true))) {
+        let row = cmd::obj(vec![
+            (n::K_AMANAH_HASHES, Value::Arr(vec![cmd::s(&sha); members.len()])),
+            (n::K_BLOCK, receipt.as_ref().and_then(|r| r.get(n::L_BLOCK_NUMBER).cloned()).unwrap_or(Value::Null)),
+            (n::R_EXPIRES, Value::Int(expires)),
+            (n::K_GUILD, cmd::s(&g.guild)),
+            (n::K_KIND, cmd::s(n::ENGAGEMENT_ENGAGE)),
+            (n::K_MEMBERS, members_face.clone()),
+            (n::K_ROSTER_HASH, cmd::s(&roster_hex)),
+            (n::K_ROUTE, sent.get(n::K_ROUTE).cloned().unwrap_or(Value::Null)),
+            (n::K_ROUTER, cmd::s(&hexform::encode(&a.router))),
+            (n::K_TERMS_HASH, cmd::s(&terms_hex)),
+            (n::K_TX_HASH, sent.get(n::K_TX_HASH).cloned().unwrap_or(Value::Null)),
+            (n::K_EXCLUDED, Value::Arr(excluded.clone())),
+            (target_key, cmd::s(&target_addr)),
+        ]);
+        match signer {
+            Signer::Company(c) => {
+                c.defer(book_file, row);
+                Value::Null
+            }
+            _ => Value::Int(record_engagement(book_file, rows, row)?),
+        }
+    } else {
+        Value::Null
+    };
+    Ok(cmd::obj(vec![
+        (n::K_ENGAGEMENTS, recorded),
+        (n::K_EXCLUDED, Value::Arr(excluded)),
+        (n::K_MEMBER_ROOTS, Value::Arr(roots)),
+        (n::K_MEMBERS, members_face),
+        (n::K_SENT, sent),
+        (n::K_WARNINGS, Value::Arr(warnings)),
+        (target_key, cmd::s(&target_addr)),
+    ]))
+}
+
+fn send_engage(signer: &Signer, net: &Net, eps: &Endpoints, chain: u64, guild: &str, call: tx::Call) -> Result<Routed, Misuse> {
+    route_with(signer, net, eps, chain, guild, call)
+}
+
+
+pub fn engage_part(face: &Value, gathered: &[([u8; 20], Vec<u8>)], a: &EngageIn) -> Result<company::Part, Value> {
+    let refused = face.get(n::K_OK) == Some(&Value::Bool(false)) || face.get(n::K_SENT).and_then(|x| x.get(n::K_OK)) == Some(&Value::Bool(false));
+    if refused {
+        return Err(face.clone());
+    }
+    let call = company::gathered(gathered)?;
+    let members = arr_at(face, n::K_MEMBERS).len();
+    let roster = company::engaged_roster(&a.logs, a.chain, &a.guild).ok_or_else(|| cmd::refused(crate::codes::Reason::RosterUnresolved, vec![]))?;
+    Ok(company::part_engage(call, &roster, members, a.expires))
+}
+
+fn quote_wanted(net: &Net, eps: &Endpoints, chain: u64, target: &str, target_key: &str) -> bool {
+    if target_key != n::K_VENUE {
+        return true;
+    }
+    wants_quote(read::type_strings(&net.wire, eps, chain, target).ok().map(|t| t.value.0).as_deref())
+}
+
+fn wants_quote(quote_type: Option<&str>) -> bool {
+    quote_type.is_none_or(|t| !t.is_empty())
+}
+
+#[cfg(test)]
+mod quote_wanted_tests {
+    #[test]
+    fn a_venue_reading_no_quote_wants_none_and_an_unread_type_is_not_empty() {
+        assert!(!super::wants_quote(Some("")));
+        assert!(super::wants_quote(Some("(uint16 premiumBps)")));
+        assert!(super::wants_quote(None));
+    }
+}
+
+pub fn record_key(book: bool, standard: &str, word: [u8; 32]) -> Option<[u8; 32]> {
+    if !book {
+        return Some(word);
+    }
+    hexform::decode(&standard.to_ascii_lowercase()).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+}
+

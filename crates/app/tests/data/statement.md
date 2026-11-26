@@ -1,0 +1,1 @@
+This seat hears disputes over goods sold through declared venues.

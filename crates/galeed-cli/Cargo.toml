@@ -1,0 +1,24 @@
+[package]
+name = "galeed-cli"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-papers = { path = "../galeed-papers" }
+galeed-evidence = { path = "../galeed-evidence" }
+galeed-roster = { path = "../galeed-roster" }
+galeed-store = { path = "../galeed-store" }
+galeed-glue = { path = "../galeed-glue" }
+galeed-anchor = { path = "../galeed-anchor" }
+galeed-scan = { path = "../galeed-scan" }
+galeed-chain = { path = "../galeed-chain" }
+galeed-venue = { path = "../galeed-venue" }
+galeed-os = { path = "../galeed-os" }
+galeed-seal = { path = "../galeed-seal" }
+galeed-send = { path = "../galeed-send" }
+
+[features]
+wire-fixture = []

@@ -1,0 +1,821 @@
+use galeed_ui::palette::{c, C};
+use crate::lang::{t, fill1, Key, fill2};
+use crate::panel;
+use crate::roster;
+use crate::state::Shell;
+use galeed::json::Value;
+use galeed_cli::names as n;
+use galeed_ui::own::table::{Cell, Col};
+use galeed_ui::palette::Tone;
+
+const READ_POOL: crate::desk_task::Read = crate::desk_task::Read::PanelPool;
+const READ_PAPER: crate::desk_task::Read = crate::desk_task::Read::PanelPaper;
+const READ_LANDED: crate::desk_task::Read = crate::desk_task::Read::PanelLanded;
+
+pub fn pool_now(ui: &egui::Ui, s: &mut Shell, guild: &str, judges: &[roster::Judge]) -> Option<Result<Vec<(String, roster::Standing)>, String>> {
+    let chain = s.wire.chain_id;
+    let got = panel::pool_ready(&s.panel, &s.data, guild, chain, judges);
+    if got.is_none() && !judges.is_empty() {
+        start_pool_read(s, Some(ui.ctx()), false, guild, judges);
+    }
+    got
+}
+
+pub fn start_pool_read(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool, guild: &str, judges: &[roster::Judge]) {
+    let chain = s.wire.chain_id;
+    let (data, g, judges, w, acct) = (s.data.clone(), guild.to_string(), judges.to_vec(), s.line().with_kits(crate::guildaudit::kits(&s.data, guild)), s.account().unwrap_or_default());
+    crate::desk_action::read(s, ctx, pressed, READ_POOL, move || {
+        let read = panel::read_pool(&data, &g, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, &judges);
+        let blocks: Vec<u64> = panel::engagements(&data, &g).unwrap_or_default().iter().filter_map(panel::row_block).collect();
+        let known = (!blocks.is_empty()).then(|| crate::blocktime::settle_wire(&data, &acct, &w, &blocks));
+        Box::new(move |s: &mut Shell| {
+            if let Some(k) = known {
+                s.moments.merge(k);
+            }
+            panel::keep_pool(&mut s.panel, chain, &judges, read)
+        })
+    });
+}
+
+pub fn histories_now(ui: &egui::Ui, s: &mut Shell, guild: &str, judges: &[roster::Judge]) {
+    if let Some(Err(why)) = pool_now(ui, s, guild, judges) {
+        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+    }
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or_default()
+}
+
+fn short(a: &str) -> String {
+    crate::window::desk::rail::short(a)
+}
+
+fn member_name(labels: &[(String, String)], a: &str) -> String {
+    labels.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map_or_else(|| short(a), |(_, l)| l.clone())
+}
+
+fn int_str(v: &Value, k: &str) -> String {
+    match v.get(k) {
+        Some(Value::Int(x)) => x.to_string(),
+        Some(Value::Str(x)) => x.clone(),
+        _ => "—".to_string(),
+    }
+}
+
+pub fn engage_section(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draft) {
+    let engaged = engaged_rows(s, guild);
+    if let Some(crate::desk_nav::Frame::Engaged(target)) = s.nav.top(crate::state::Page::Guild).cloned() {
+        let _ = pool_now(ui, s, guild, &draft.judges);
+        return engaged_page(ui, s, guild, &engaged, &target);
+    }
+    pool_card(ui, s, guild, draft);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    engaged_table(ui, s, &engaged);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    engage_card(ui, s, guild, draft, &engaged);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    router_card(ui, s);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    super::company::proposals_card(ui, s, &[galeed_cli::v4::company::TAG_ENGAGE]);
+}
+
+fn engaged_rows(s: &Shell, guild: &str) -> Result<Vec<Value>, String> {
+    let data = s.data.clone();
+    crate::kept::held("panel.engagements", guild, || panel::engagements(&data, guild))
+}
+
+fn target_row(s: &Shell, r: &Value) -> Vec<Cell> {
+    let target = str_of(r, panel::key::TARGET);
+    let expires = match r.get(panel::key::EXPIRES) {
+        Some(Value::Int(x)) => s.time_text(*x),
+        _ => int_str(r, panel::key::EXPIRES),
+    };
+    vec![Cell::Text(target_name(s, target)), Cell::Tag(crate::window::desk::member(crate::lang::Key::of_panel_kind(str_of(r, panel::key::KIND))).to_string()), Cell::Mono(int_str(r, panel::key::MEMBERS)), Cell::Mono(expires)]
+}
+
+fn target_name(s: &Shell, target: &str) -> String {
+    let chain = s.seat_chain().unwrap_or(0);
+    crate::amanah::kinds::presets().iter().find(|p| p.panel_on(chain).is_some_and(|b| b.eq_ignore_ascii_case(target))).map_or_else(|| crate::window::desk::cases::venue_word(s, chain, target), |p| p.name().to_string())
+}
+
+fn pool_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draft) {
+    let chain = s.wire.chain_id;
+    let pool = pool_now(ui, s, guild, &draft.judges);
+    let labels = roster::labels(&s.data, guild).unwrap_or_default();
+    let count = match &pool {
+        Some(Ok(r)) => panel::ready_of(r).len().to_string(),
+        _ => "—".to_string(),
+    };
+    let raw: Vec<(String, String)> = draft
+        .judges
+        .iter()
+        .map(|j| {
+            let a = roster::written_address(&j.addr);
+            (member_name(&labels, &a), a)
+        })
+        .collect();
+    let wire = super::roster::wire_of(s);
+    let row_of = |i: usize| {
+        let a = &raw[i].1;
+        let standing = match &pool {
+            Some(Ok(r)) => r.iter().find(|(x, _)| x == a).map(|(_, st)| *st),
+            _ => None,
+        };
+        let why = panel::pool_seats_of(&s.panel, chain, &draft.judges).and_then(|g| g.as_ref().ok()).and_then(|seats| panel::seat_reasons(seats).into_iter().find(|(l, _, _)| l == a).map(|(_, _, w)| w));
+        let (mark, word) = match standing {
+            Some(roster::Standing::Confirmed) => (galeed_ui::mark::Mark::Ok, t(Key::PanelSeatIn).to_string()),
+            Some(roster::Standing::Pending) => (galeed_ui::mark::Mark::Warn, why.map_or_else(|| t(Key::RosterPending).to_string(), |w| t(exclude_words(w)).to_string())),
+            Some(roster::Standing::Unread) | None => (galeed_ui::mark::Mark::Todo, t(Key::SetNotRead).to_string()),
+        };
+        let fin = s.quality.profiles.iter().find(|p| p.listed.eq_ignore_ascii_case(a)).map(|p| p.final_addr()).unwrap_or_else(|| a.clone());
+        vec![Cell::Text(raw[i].0.clone()), Cell::Lamp(mark, word), Cell::Text(crate::guildaudit::cell(&crate::guildaudit::state(&wire, &fin)))]
+    };
+    let states = crate::guildaudit::cell_states();
+    let cols = [Col::new(t(Key::GhomeColMember)), Col::new(t(Key::ColState)), Col::new(t(Key::AuditDo)).fitting(&states)];
+    let generation = crate::window::desk::common::gen_of(s, (guild, raw.len(), pool.as_ref().map(|p| p.as_ref().map(|r| r.len()).ok())));
+    crate::window::desk::common::section(ui, &fill1(Key::PanelPool, &count), "", |ui| {
+        if let Some(Err(why)) = &pool {
+            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        }
+        let _ = crate::window::desk::common::rows(ui, "panel.pool", &cols, true, false, t(Key::PanelPoolNone), generation, raw.len(), row_of);
+    });
+    if !raw.is_empty() {
+        ui.add_space(galeed_ui::tokens::S2);
+        let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
+        crate::window::common::details_card(ui, "panel.pool.details", &rows);
+    }
+    let (audit, audit_on) = super::quality::audit_face(s);
+    let reading = s.reading_now(READ_POOL);
+    let mut audit_pressed = false;
+    let again = crate::window::desk::common::keys_row(ui, |ui| {
+        let r = crate::window::desk::keys::key(ui, t(if reading { Key::PeekReading } else { Key::PanelPoolReread }), galeed_ui::button::Role::Secondary, !draft.judges.is_empty() && !reading).clicked();
+        audit_pressed = super::quality::audit_key(ui, audit, audit_on);
+        r
+    });
+    if again {
+        panel::forget_pool(&mut s.panel);
+        start_pool_read(s, Some(ui.ctx()), true, guild, &draft.judges);
+    }
+    if audit_pressed {
+        super::quality::ask_audits(s, ui.ctx(), guild);
+    }
+}
+
+fn engaged_table(ui: &mut egui::Ui, s: &mut Shell, engaged: &Result<Vec<Value>, String>) {
+    let targets = engaged.as_ref().map(|r| panel::dispatched_targets(r)).unwrap_or_default();
+    let cols = [Col::new(t(Key::PanelColTarget)), Col::new(t(Key::U3RawType)), Col::new(t(Key::PanelColMembers)), Col::new(t(Key::RosterColExpires))];
+    let generation = crate::window::desk::common::gen_of(s, targets.len());
+    let open = crate::window::desk::common::section(ui, &fill1(Key::PanelEngagements, &targets.len().to_string()), "", |ui| {
+        if let Err(why) = engaged {
+            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        }
+        crate::window::desk::common::rows(ui, "panel.engaged", &cols, true, true, t(Key::TenureCostNone), generation, targets.len(), |i| target_row(s, &targets[i])).row
+    });
+    if let Some(i) = open {
+        s.push(crate::desk_nav::Frame::Engaged(str_of(&targets[i], panel::key::TARGET).to_string()));
+    }
+}
+
+fn in_force(engaged: &Result<Vec<Value>, String>, target: &str) -> bool {
+    engaged.as_ref().is_ok_and(|rows| panel::dispatched_targets(rows).iter().any(|r| str_of(r, panel::key::TARGET).eq_ignore_ascii_case(target) && r.get(panel::key::EXPIRES).and_then(Value::as_int).is_none_or(|e| e > super::now())))
+}
+
+fn engage_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draft, engaged: &Result<Vec<Value>, String>) {
+    let chain = s.wire.chain_id;
+    let now = s.guild_covenant(chain, guild);
+    let covenant = now.covenant().cloned();
+    let failed = s.panel.pool.as_ref().and_then(|(_, _, r)| r.as_ref().err().cloned());
+    let items = panel::standard_items(&s.data, guild, draft, covenant.as_ref(), chain);
+    uncounted(ui, s, guild, draft);
+    let declared = |hash: &str| items.iter().any(|(_, it)| str_of(it, n::S_CODE_HASH).eq_ignore_ascii_case(hash));
+    let mut pick: Option<(String, String)> = None;
+    let mut flip = false;
+    crate::window::desk::common::section(ui, t(Key::PanelForm), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            for p in crate::amanah::kinds::presets() {
+                let (Some((hash, _)), Some(book)) = (p.on(s.seat_chain().unwrap_or(0)), p.panel_on(s.seat_chain().unwrap_or(0))) else { continue };
+                let said = match (&now, &failed) {
+                    (panel::CovenantNow::Unread, Some(why)) => super::refusal_sentence(&crate::actions::Refusal::named(why.clone())),
+                    (panel::CovenantNow::Unread, None) => t(Key::PeekReading).to_string(),
+                    _ => t(if declared(hash) { Key::PanelDeclared } else { Key::PanelUndeclared }).to_string(),
+                };
+                let sub = format!("{} · {said}", t(Key::StudioItemStandard));
+                fm.with(ui, p.name(), &sub, |ui| {
+                    if in_force(engaged, book) {
+                        galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Ok, t(Key::PanelEngaged));
+                    } else if crate::window::desk::keys::write_key(ui, t(Key::PanelFormGo), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked() {
+                        pick = Some((hash.to_string(), book.to_string()));
+                    }
+                });
+            }
+            flip = fm.switch(ui, t(Key::PanelEngageCustom), "", s.panel.custom_open, true);
+        });
+    });
+    if flip {
+        s.panel.custom_open = !s.panel.custom_open;
+    }
+    if let Some((hash, book)) = pick {
+        s.panel.form = panel::EngageForm { book: true, panel_book: book, standard_code_hash: hash.clone(), router: String::new(), expires: String::new(), ..panel::EngageForm::default() };
+        s.panel.item = items.iter().find(|(_, it)| str_of(it, n::S_CODE_HASH).eq_ignore_ascii_case(&hash)).cloned();
+        s.panel.confirming = true;
+    }
+    if !s.panel.custom_open {
+        return;
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let mut read_code = false;
+    let mut read_type = false;
+    let field = |ui: &mut egui::Ui, value: &mut String, bad: bool| {
+        let w = ui.available_width();
+        galeed_ui::input::field(ui, value, "", w, galeed_ui::input::Look { mono: true, bad, ..Default::default() })
+    };
+    let hex20 = |x: &str| galeed::hexform::is_hex20(&crate::amanah::canon_addr(x));
+    let hex32 = |x: &str| galeed::hexform::is_hex32(x.trim());
+    crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            let labels = [t(Key::StudioItemAddress), t(Key::StudioItemStandard)];
+            let mut at = usize::from(s.panel.form.book);
+            fm.row_with(ui, None, t(Key::U3RawType), "", galeed_ui::card::Value::None, |ui| {
+                if crate::window::desk::common::segmented(ui, "panel.custom.kind", &labels, &[], &[], &mut at).is_some() {
+                    s.panel.form.book = at == 1;
+                }
+            });
+            let f = &mut s.panel.form;
+            if f.book {
+                fm.row_with(ui, None, t(Key::StudioItemCodeHash), "", galeed_ui::card::Value::None, |ui| {
+                    let bad = !f.standard_code_hash.trim().is_empty() && !hex32(&f.standard_code_hash);
+                    crate::window::desk::common::row_control(ui, |ui| field(ui, &mut f.standard_code_hash, bad));
+                });
+                fm.row_with(ui, None, t(Key::PanelBook), "", galeed_ui::card::Value::None, |ui| {
+                    let bad = !f.panel_book.trim().is_empty() && !hex20(&f.panel_book);
+                    crate::window::desk::common::row_control(ui, |ui| field(ui, &mut f.panel_book, bad));
+                });
+            } else {
+                fm.row_with(ui, None, t(Key::StudioItemContract), "", galeed_ui::card::Value::None, |ui| {
+                    let bad = !f.venue.trim().is_empty() && !hex20(&f.venue);
+                    crate::window::desk::common::row_control(ui, |ui| field(ui, &mut f.venue, bad));
+                });
+                fm.row_with(ui, None, t(Key::StudioItemCodeHash), "", galeed_ui::card::Value::None, |ui| {
+                    let bad = !f.venue_code_hash.trim().is_empty() && !hex32(&f.venue_code_hash);
+                    crate::window::desk::common::row_control(ui, |ui| field(ui, &mut f.venue_code_hash, bad));
+                });
+                let at = crate::amanah::canon_addr(&f.venue);
+                let said = super::studio::code_words(s.venue_code.as_ref().filter(|(a, _)| *a == at).map(|(_, got)| got), &s.panel.form.venue_code_hash);
+                fm.row_with(ui, None, t(Key::StudioCodeCheck), "", galeed_ui::card::Value::None, |ui| {
+                    read_code = crate::window::desk::keys::key(ui, t(Key::StudioCodeCheck), galeed_ui::button::Role::Secondary, hex20(&at)).clicked();
+                    if let Some((mark, words)) = &said {
+                        galeed_ui::states::okline(ui, *mark, words);
+                    }
+                });
+            }
+        });
+    });
+    if read_code {
+        let (at, wire) = (crate::amanah::canon_addr(&s.panel.form.venue), super::roster::wire_of(s));
+        crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::VenueCode, move || {
+            let got = crate::publish::venue_code_at(&wire, &at);
+            Box::new(move |s: &mut Shell| s.venue_code = Some((at, got)))
+        });
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let venue = crate::amanah::canon_addr(&s.panel.form.venue);
+    let quoted = covenant.as_ref().is_some_and(|c| crate::state::reads::quote_bytes(c.raw.get(crate::amanah::member::QUOTES).unwrap_or(&Value::Null)).iter().any(|(k, _)| k.to_ascii_lowercase().contains(&venue)));
+    crate::window::desk::common::section(ui, t(Key::StudioVenueType), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            let (mark, line) = match &s.panel.custom_type {
+                Some(Ok(qt)) => (galeed_ui::mark::Mark::Ok, format!("{} · {}", fill1(Key::StudioVenueTypeN, &galeed_venue::abi::tuple_types(qt).map_or(0, |t| t.len()).to_string()), t(if quoted { Key::PanelQuoteIn } else { Key::PanelQuoteOut }))),
+                Some(Err(why)) => (galeed_ui::mark::Mark::Bad, super::refusal_sentence(&crate::actions::Refusal::named(why.clone()))),
+                None => (galeed_ui::mark::Mark::Warn, t(Key::StudioVenueTypeNone).to_string()),
+            };
+            fm.row_with(ui, None, "", "", galeed_ui::card::Value::None, |ui| {
+                read_type = crate::window::desk::keys::key(ui, t(Key::StudioItemReadType), galeed_ui::button::Role::Secondary, !s.panel.form.book && hex20(&venue)).clicked();
+                galeed_ui::states::okline(ui, mark, &line);
+            });
+        });
+    });
+    if read_type {
+        let wire = super::roster::wire_of(s);
+        let at = venue.clone();
+        crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::QuoteType, move || {
+            let got = crate::publish::read_type_strings(&wire, &at).map(|(qt, _)| qt);
+            Box::new(move |s: &mut Shell| s.panel.custom_type = Some(got))
+        });
+    }
+    let f = &s.panel.form;
+    let filled = if f.book { hex32(&f.standard_code_hash) && hex20(&f.panel_book) } else { hex20(&f.venue) && hex32(&f.venue_code_hash) };
+    let mut go = false;
+    crate::window::desk::common::keys_row(ui, |ui| {
+        if !filled {
+            galeed_ui::paint::text(ui, t(if f.book { Key::PanelNeedStandard } else { Key::StudioVenueNeedAddress }), galeed_ui::tokens::Type::Note, c(C::Ink3));
+        }
+        go = crate::window::desk::keys::write_key(ui, t(Key::PanelFormGo), galeed_ui::button::Role::Guide, filled && panel::pool_open(draft.judges.len()) && !s.worker.busy()).clicked();
+    });
+    if go {
+        if s.panel.form.book {
+            let hash = s.panel.form.standard_code_hash.trim().to_ascii_lowercase();
+            s.panel.item = items.iter().find(|(_, it)| str_of(it, n::S_CODE_HASH).eq_ignore_ascii_case(&hash)).cloned();
+        }
+        s.panel.confirming = true;
+    }
+}
+
+pub fn address_typed(typed: &str) -> Result<(), &'static str> {
+    if typed.is_empty() || galeed::hexform::is_hex20(&crate::amanah::canon_addr(typed)) {
+        Ok(())
+    } else {
+        Err(t(Key::RefAddrShape))
+    }
+}
+
+fn router_card(ui: &mut egui::Ui, s: &mut Shell) {
+    let me = s.account().unwrap_or_default();
+    let stored = crate::actions::router_of(&s.data, &me).unwrap_or_default();
+    let mut typed = None;
+    let mut pick = false;
+    crate::window::desk::common::section(ui, t(Key::PanelRouterCard), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            typed = crate::window::desk::common::setting(ui, fm, t(Key::PanelRouterAddr), &mut s.router_edit, &stored, address_typed);
+            let shown = if s.panel.router_rules.trim().is_empty() { t(Key::RouterRulesAny).to_string() } else { galeed_ui::width::file_name(&s.panel.router_rules) };
+            pick = fm.act_path(ui, t(Key::RouterRules), &shown, galeed_ui::button::Key::new(t(Key::SettingsWhereChange), galeed_ui::button::Role::Secondary)).clicked();
+        });
+    });
+    if let Some(r) = typed {
+        match crate::actions::set_router(&s.data, &me, &r) {
+            Ok(()) => {
+                s.router_edit.land();
+            }
+            Err(e) => s.fail(e),
+        }
+    }
+    if let Some(path) = crate::window::desk::common::pick_at(ui.ctx(), egui::Id::new("panel.router.rules"), pick.then_some(crate::platform::Pick::File)) {
+        s.panel.router_rules = path;
+    }
+    if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::write_key(ui, t(Key::RouterDeploy), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked()) {
+        s.panel.router_confirming = true;
+    }
+}
+
+fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<Vec<Value>, String>, target: &str) {
+    let rows = engaged.as_ref().map(|r| r.as_slice()).unwrap_or_default();
+    let (Some(face), Some(row)) = (panel::dispatched_targets(rows).into_iter().find(|r| str_of(r, panel::key::TARGET).eq_ignore_ascii_case(target)), panel::latest_row(rows, target).cloned()) else {
+        return super::gone(ui);
+    };
+    let book = str_of(&face, panel::key::KIND) == n::K_BOOK;
+    let kind = t(if book { Key::StudioItemStandard } else { Key::StudioItemAddress });
+    let expires = match face.get(panel::key::EXPIRES) {
+        Some(Value::Int(x)) => s.time_text(*x),
+        _ => int_str(&face, panel::key::EXPIRES),
+    };
+    let router = face.get(panel::key::ROUTER).and_then(Value::as_str).map_or_else(|| t(Key::PanelRouterOwn).to_string(), |x| if crate::amanah::is_zero_address(x) { t(Key::PanelRouterOwn).to_string() } else { short(x) });
+    let pills = if panel::row_handed_out(&row) { vec![galeed_ui::card::HeroPill { words: t(Key::PanelPendingSign).to_string(), tone: Tone::Warn, live: false }] } else { Vec::new() };
+    galeed_ui::card::hero(ui, &target_name(s, target), kind, false, &pills);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let raw = [(t(Key::PanelColTarget).to_string(), target.to_string()), (t(Key::RosterSentTx).to_string(), int_str(&face, panel::key::TX))];
+    let landed_at = panel::row_block(&row).map(|b| super::chain_at(s.zone(), super::block_at(s, s.wire.chain_id, Some(b))));
+    crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            fm.row(ui, t(Key::U3RawType), "", galeed_ui::card::Value::Text(kind));
+            fm.row(ui, t(if book { Key::PanelBook } else { Key::StudioItemContract }), "", galeed_ui::card::Value::Mono(&short(target)));
+            fm.row(ui, t(Key::PanelFormRouter), "", galeed_ui::card::Value::Text(&router));
+            fm.row(ui, t(Key::RosterColExpires), "", galeed_ui::card::Value::Text(&expires));
+            if let Some(at) = &landed_at {
+                fm.row(ui, t(Key::PanelEngagedAt), "", galeed_ui::card::Value::Text(at));
+            }
+            let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
+            crate::window::common::details_row(ui, fm, "panel.engaged.details", &rows);
+        });
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let labels = roster::labels(&s.data, guild).unwrap_or_default();
+    let members = panel::row_members(&row);
+    let generation = crate::window::desk::common::gen_of(s, (target, members.len()));
+    crate::window::desk::common::section(ui, &fill1(Key::PanelColMembers, ""), "", |ui| {
+        let _ = crate::window::desk::common::rows(ui, "panel.engaged.members", &[Col::new(t(Key::GhomeColMember))], false, false, t(Key::PanelPoolNone), generation, members.len(), |i| vec![Cell::Two(member_name(&labels, &members[i]), short(&members[i]))]);
+    });
+    if panel::row_handed_out(&row) {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        landed_card(ui, s, guild);
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    draws_card(ui, s, guild);
+    ui.add_space(galeed_ui::tokens::CARD_GAP * 2.0);
+    if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::write_key(ui, t(Key::PanelReengage), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked()) {
+        let code = s.panel.item.as_ref().map(|(_, it)| str_of(it, n::S_CODE_HASH).to_string()).unwrap_or_default();
+        s.panel.form = if book {
+            let hash = crate::amanah::kinds::presets().iter().find(|p| p.panel_on(s.seat_chain().unwrap_or(0)).is_some_and(|b| b.eq_ignore_ascii_case(target))).and_then(|p| p.on(s.seat_chain().unwrap_or(0))).map_or(code, |(h, _)| h.to_string());
+            panel::EngageForm { book: true, panel_book: target.to_string(), standard_code_hash: hash, ..panel::EngageForm::default() }
+        } else {
+            panel::EngageForm { book: false, venue: target.to_string(), venue_code_hash: row.get(n::K_CODE_HASH).and_then(Value::as_str).unwrap_or_default().to_string(), ..panel::EngageForm::default() }
+        };
+        s.panel.form.router = face.get(panel::key::ROUTER).and_then(Value::as_str).filter(|x| !crate::amanah::is_zero_address(x)).unwrap_or_default().to_string();
+        s.panel.confirming = true;
+    }
+}
+
+fn draws_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
+    let d = match s.draws_shown(guild) {
+        Ok(d) => d,
+        Err(why) => {
+            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+            return;
+        }
+    };
+    let count = d.cases.len().to_string();
+    let mut line = match &d.last {
+        Some((_, Some(block), _)) => fill2(Key::PanelDrawLine, &count, &block.to_string()),
+        _ => fill1(Key::PanelDrawNever, &count),
+    };
+    if !d.unread.is_empty() {
+        line = format!("{line} · {}", fill1(Key::PanelDrawUnread, &d.unread.len().to_string()));
+    }
+    if let Some(why) = &d.said {
+        line = format!("{line} · {}", super::refusal_sentence(&crate::actions::Refusal::named(why.clone())));
+    }
+    let mut typed = None;
+    crate::window::desk::common::section(ui, t(Key::PanelDraw), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            fm.row(ui, t(Key::PanelDraw), "", galeed_ui::card::Value::Text(&line));
+            typed = crate::window::desk::common::setting(ui, fm, t(Key::PanelDrawer), &mut s.drawer_edit, &d.drawer, |x| if x.is_empty() || galeed::hexform::is_hex20(&x.to_ascii_lowercase()) { Ok(()) } else { Err(t(Key::RefAddrShape)) });
+        });
+    });
+    if let Some(x) = typed {
+        match s.keep_drawer(guild, &x.to_ascii_lowercase()) {
+            Ok(()) => {
+                s.drawer_edit.land();
+            }
+            Err(why) => s.fail(crate::actions::Refusal::named(why)),
+        }
+    }
+    if !s.panel.draw_rows.is_empty() {
+        let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::ColState))];
+        let row_of = |i: usize| {
+            let r = &s.panel.draw_rows[i];
+            let said = match (&r.sent, &r.why) {
+                (Some(x), _) => fill1(Key::PanelDrawRowSent, &short(&x.tx)),
+                (None, Some(why)) => super::refusal_sentence(&crate::actions::Refusal::named(why.clone())),
+                (None, None) => t(Key::PanelDrawRowNone).to_string(),
+            };
+            vec![Cell::Mono(short(&r.case)), Cell::Text(said)]
+        };
+        ui.add_space(galeed_ui::tokens::S2);
+        let generation = crate::window::desk::common::gen_of(s, s.panel.draw_rows.len());
+        let _ = crate::window::desk::common::rows(ui, "panel.draw.rows", &cols, true, false, "", generation, s.panel.draw_rows.len(), row_of);
+    }
+}
+
+fn landed_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
+    let typed = galeed::hexform::is_hex32(&s.panel.landed_tx.trim().to_ascii_lowercase());
+    let mut read = false;
+    crate::window::desk::common::section(ui, t(Key::PanelPendingSign), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            fm.row_with(ui, None, t(Key::PanelLandedTx), "", galeed_ui::card::Value::None, |ui| {
+                crate::window::desk::common::row_control(ui, |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        read = crate::window::desk::keys::key(ui, t(Key::PanelLandedRead), galeed_ui::button::Role::Secondary, typed).clicked();
+                        ui.add_space(galeed_ui::tokens::S2);
+                        let w = ui.available_width();
+                        let _ = galeed_ui::input::field(ui, &mut s.panel.landed_tx, "", w, galeed_ui::input::Look { mono: true, ..Default::default() });
+                    });
+                });
+            });
+            match &s.panel.landed {
+                Some(Ok(k)) => {
+                    let _ = fm.row_with(ui, Some(galeed_ui::mark::Mark::Ok), &fill1(Key::PanelLandedDone, &k.to_string()), "", galeed_ui::card::Value::None, |_| {});
+                }
+                Some(Err(why)) => {
+                    let _ = fm.row_with(ui, Some(galeed_ui::mark::Mark::Bad), &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", galeed_ui::card::Value::None, |_| {});
+                }
+                None => {}
+            }
+        });
+    });
+    if read {
+        let (data, g, w, tx) = (s.data.clone(), guild.to_string(), super::roster::wire_of(s), s.panel.landed_tx.clone());
+        crate::desk_action::read(s, Some(ui.ctx()), true, READ_LANDED, move || {
+            let got = panel::landed_by_tx(&data, &g, &crate::publish::Line::Wire(&w), w.chain_id, &tx);
+            Box::new(move |s: &mut Shell| {
+                if got.is_ok() {
+                    s.panel.landed_tx.clear();
+                }
+                s.panel.landed = Some(got);
+            })
+        });
+    }
+}
+
+pub fn exclude_words(why: &str) -> Key {
+    match why {
+        w if w == n::EXCLUDE_SAME_FINAL => Key::PanelExcludeSameFinal,
+        w if w == n::EXCLUDE_UNANCHORED => Key::PanelExcludeUnanchored,
+        w if w == n::EXCLUDE_UNDECIDED => Key::RefusalLedgerUndecided,
+        _ => Key::RosterPending,
+    }
+}
+
+pub fn engage_rows(s: &Shell) -> Vec<(String, String)> {
+    let Some(draft) = s.roster.draft.as_ref() else { return Vec::new() };
+    let guild = s.account().unwrap_or_default();
+    let labels = roster::labels(&s.data, &guild).unwrap_or_default();
+    match panel::pool_seats_of(&s.panel, s.wire.chain_id, &draft.judges) {
+        Some(Ok(seats)) => {
+            let mut rows: Vec<(String, String)> = seats.members.iter().map(|m| (t(Key::PanelSeatIn).to_string(), member_name(&labels, &galeed::hexform::encode(m)))).collect();
+            rows.extend(panel::seat_reasons(seats).into_iter().map(|(l, _, w)| (t(exclude_words(w)).to_string(), member_name(&labels, &l))));
+            rows
+        }
+        Some(Err(why)) => vec![(t(Key::PanelPoolSeats).to_string(), super::refusal_sentence(&crate::actions::Refusal::named(why.clone())))],
+        None => vec![(t(Key::PanelPoolSeats).to_string(), t(Key::SetNotRead).to_string())],
+    }
+}
+
+pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
+    if !s.panel.confirming {
+        return;
+    }
+    if s.roster.draft.is_none() {
+        s.panel.confirming = false;
+        s.panel.fee_asked = false;
+        return;
+    }
+    if !s.panel.fee_asked {
+        s.panel.fee_asked = true;
+        s.panel.fee = None;
+        let (data, g, wire, form, at) = (s.data.clone(), guild.to_string(), super::roster::wire_of(s), s.panel.form.clone(), super::now());
+        crate::desk_action::read(s, None, false, READ_ENGAGE_ESTIMATE, move || {
+            let got = panel::engage_estimate(&data, &g, &wire, &form, at);
+            Box::new(move |s: &mut Shell| {
+                if s.panel.fee_asked {
+                    s.panel.fee = Some(got);
+                }
+            })
+        });
+    }
+    let fee = match &s.panel.fee {
+        Some(Ok((_, total, _))) => fill1(Key::SetGasSay, &crate::window::common::eth_cap(*total)),
+        got => super::roster::fee_not_figured(got.as_ref().and_then(|r| r.as_ref().err()).map(String::as_str), s.reading_now(READ_ENGAGE_ESTIMATE)),
+    };
+    let fallback = matches!(s.panel.fee, Some(Ok((_, _, true))));
+    let book = s.panel.form.book;
+    let target = roster::written_address(if book { &s.panel.form.panel_book } else { &s.panel.form.venue });
+    let me = s.account().unwrap_or_default();
+    let ours = crate::actions::router_of(&s.data, &me).filter(|r| galeed::hexform::is_hex20(r));
+    let word = s.guild_covenant(s.wire.chain_id, guild).covenant().map(|c| c.sha256.clone());
+    let mut rows = vec![
+        (t(Key::PanelColTarget).to_string(), target_name(s, &target)),
+        (t(Key::U3RawType).to_string(), t(if book { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string()),
+        (t(if book { Key::PanelBook } else { Key::StudioItemContract }).to_string(), short(&target)),
+        (t(Key::GuildTabTerms).to_string(), word.as_ref().map_or_else(|| t(Key::PanelNoCovenant).to_string(), |w| short(w))),
+    ];
+    rows.extend(engage_rows(s));
+    let mut raw = vec![(t(Key::PanelColTarget).to_string(), target.clone()), (t(Key::TenureSucceedFrom).to_string(), s.guild_chain().unwrap_or_else(|| roster::written_address(guild)))];
+    if let Some(w) = &word {
+        raw.push((t(Key::PanelFormTerms).to_string(), w.clone()));
+    }
+    let code = s.panel.form.standard_code_hash.trim().to_ascii_lowercase();
+    if book && !code.is_empty() {
+        raw.push((t(Key::StudioItemCodeHash).to_string(), code));
+    }
+    let body = super::company::confirm_lines(s, true);
+    let zone = s.zone();
+    let busy = s.worker.busy();
+    let mut hit = None;
+    crate::window::desk::sheet(ctx, "panel-engage", crate::window::desk::dims::SHEET_WIDTHS[1], |ui| {
+        crate::window::desk::sheet_title(ui, t(Key::PanelForm));
+        for line in &body {
+            galeed_ui::paint::text(ui, line, galeed_ui::tokens::Type::Note, c(C::Ink2));
+        }
+        galeed_ui::card::form(ui, |ui, fm| {
+            for (k, v) in &rows {
+                fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+            }
+            let words: Vec<String> = std::iter::once(t(Key::PanelRouterOwn).to_string()).chain(ours.iter().map(|r| fill1(Key::PanelRouterGuild, &short(r)))).collect();
+            let labels: Vec<&str> = words.iter().map(String::as_str).collect();
+            let mut at = usize::from(ours.is_some() && !s.panel.form.router.trim().is_empty());
+            fm.row_with(ui, None, t(Key::PanelFormRouter), "", galeed_ui::card::Value::None, |ui| {
+                if crate::window::desk::common::segmented(ui, "panel.engage.router", &labels, &[], &[], &mut at).is_some() {
+                    s.panel.form.router = if at == 1 { ours.clone().unwrap_or_default() } else { String::new() };
+                }
+            });
+            fm.row_with(ui, None, t(Key::RosterExpires), "", galeed_ui::card::Value::None, |ui| {
+                crate::window::desk::common::moment(ui, zone, "panel.form.expires", &mut s.panel.form.expires);
+            });
+            fm.row(ui, t(Key::U3GasEstimate), "", galeed_ui::card::Value::Text(&fee));
+            if fallback {
+                fm.note(ui, t(Key::RosterFeeFallback));
+            }
+            let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
+            crate::window::common::details_row(ui, fm, "panel.engage.details", &rows);
+        });
+        let go = super::company::go_word(s, Key::PanelFormGo);
+        hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Commit, go, !busy && panel::form_whole(&s.panel.form))]).map(|i| i == 1);
+    });
+    if crate::window::desk::sheets::sheet_esc(ctx, "panel-engage") {
+        hit = Some(false);
+    }
+    match hit {
+        Some(true) => {
+            s.panel.confirming = false;
+            s.panel.fee_asked = false;
+            let wire = super::roster::wire_of(s);
+            let (form, at) = (s.panel.form.clone(), super::now());
+            super::company::job(ctx, s, move |ask| crate::work::Signing::Engage { wire: wire.clone(), form: form.clone(), now: at, ask });
+            crate::desk_trace::mark(galeed::marks::Feature::G11);
+        }
+        Some(false) => {
+            s.panel.confirming = false;
+            s.panel.fee_asked = false;
+        }
+        None => {}
+    }
+}
+
+pub const READ_ENGAGE_ESTIMATE: crate::desk_task::Read = crate::desk_task::Read::EngageEstimate;
+
+pub fn router_table(rules: &str) -> Result<Vec<u8>, String> {
+    let given = if rules.trim().is_empty() {
+        None
+    } else {
+        let b = crate::desk_action::read_picked(rules).map_err(|r| r.name())?;
+        Some(galeed::json::read_open(&b).ok_or_else(|| galeed_anchor::router::R_RULES_SHAPE.to_string())?)
+    };
+    galeed_cli::v4::router::table_given(given.as_ref()).map_err(|face| crate::publish::token_says(&face))
+}
+
+pub fn confirm_router(ctx: &egui::Context, s: &mut Shell) {
+    if !s.panel.router_confirming {
+        return;
+    }
+    let rules = s.panel.router_rules.trim().to_string();
+    let table = if rules.is_empty() { t(Key::RouterRulesAny).to_string() } else { galeed_ui::width::file_name(&rules) };
+    let from = s.seat_key.clone().unwrap_or_default();
+    let rows = vec![(t(Key::RouterRules).to_string(), table), (t(Key::TenureSucceedFrom).to_string(), short(&from))];
+    let raw = vec![(t(Key::RouterRules).to_string(), rules.clone()), (t(Key::TenureSucceedFrom).to_string(), from)];
+    let words = crate::window::desk::sheets::Confirm {
+        id: "router-deploy",
+        title: t(Key::RouterDeploy),
+        rows: &rows,
+        raw: &raw,
+        details: t(Key::ToastDetail),
+        note: Some((t(Key::RouterDeployNote), false)),
+        cancel: t(Key::CfBack),
+        go: t(Key::RouterDeploy),
+        enabled: !s.worker.busy(),
+        ..Default::default()
+    };
+    match crate::window::desk::sheets::confirm(ctx, &words) {
+        Some(true) => {
+            s.panel.router_confirming = false;
+            match router_table(&rules) {
+                Ok(table) => {
+                    let what = crate::work::Signing::RouterDeploy { wire: super::roster::wire_of(s), table };
+                    crate::desk_action::apply(s, Some(ctx), crate::desk_action::Action::Sign { what, key: None, batched: false });
+                }
+                Err(e) => s.fail(crate::actions::Refusal::named(e)),
+            }
+        }
+        Some(false) => s.panel.router_confirming = false,
+        None => {}
+    }
+}
+
+pub fn pointer_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draft) {
+    let got = engaged_rows(s, guild);
+    let tracks = match pool_now(ui, s, guild, &draft.judges) {
+        Some(Ok(r)) => r.len(),
+        _ => 0,
+    };
+    let at = s.guild_chain().unwrap_or_else(|| roster::written_address(guild));
+    let pointer = galeed_roster::pointer_string(s.wire.chain_id, &at);
+    let unread = got.as_ref().err().cloned();
+    let said = match got.ok().map(|rows| panel::pointer_counts(&rows, tracks)) {
+        Some((venues, members)) => fill2(Key::PanelPointerVenues, &venues.to_string(), &members.to_string()),
+        None => t(Key::SetNotRead).to_string(),
+    };
+    crate::window::desk::common::section(ui, t(Key::IdSeatGrantee), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            let _ = fm.info(ui, t(Key::GstudioScrollGuild), galeed_ui::card::Show::Short(&at));
+            let _ = fm.info(ui, t(Key::GuildPointerShort), galeed_ui::card::Show::Copy(&pointer));
+            let _ = fm.info(ui, t(Key::PanelPointerCounts), galeed_ui::card::Show::Text(&said));
+        });
+        if let Some(e) = unread {
+            super::or_say::<()>(ui, Err(e));
+        }
+    });
+}
+
+pub fn verifiers_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Draft) {
+    super::subscriptions::card(ui, s, Some(draft));
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    ledger_card(ui, s, guild, draft);
+}
+
+fn uncounted(ui: &mut egui::Ui, s: &Shell, guild: &str, draft: &roster::Draft) {
+    let n = panel::unaudited(&s.data, guild, &draft.judges);
+    if n > 0 {
+        galeed_ui::paint::text(ui, &crate::lang::fill1(Key::AuditMembersUncounted, &n.to_string()), galeed_ui::tokens::Type::Body, c(C::Ink2));
+    }
+}
+
+fn ledger_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draft) {
+    let chain = s.chain_now.known().then(|| s.chain_now.secs());
+    let rows = match crate::quality::ledger_at(&s.data, guild, &draft.judges, chain) {
+        Ok(Some(r)) => r,
+        Ok(None) => {
+            galeed_ui::card::card(ui, |ui| {
+                galeed_ui::paint::text(ui, t(Key::SetNotRead), galeed_ui::tokens::Type::Body, c(C::Ink2));
+            });
+            return;
+        }
+        Err(e) => {
+            galeed_ui::card::card(ui, |ui| {
+                super::or_say::<()>(ui, Err(e));
+            });
+            return;
+        }
+    };
+    let mut import: Option<bool> = None;
+    let mut open_claim = false;
+    let mut close_claim = false;
+    let raw: Vec<(String, String)> = rows.iter().map(|r| (t(Key::IdSeatVerifier).to_string(), str_of(r, panel::key::VERIFIER).to_string())).collect();
+    let cols = [Col::new(t(Key::IdSeatVerifier)), Col::new(t(Key::GuildColInFlight)), Col::new(t(Key::PanelColOntime)), Col::new(t(Key::PanelColClaims))];
+    let row_of = |i: usize| {
+        let r = &rows[i];
+        let (on_time, due) = (int_str(r, panel::key::ON_TIME), int_str(r, panel::key::DUE));
+        vec![Cell::Short(short(str_of(r, panel::key::VERIFIER))), Cell::Mono(int_str(r, panel::key::IN_FLIGHT)), Cell::Mono(format!("{on_time}/{due}")), Cell::Mono(int_str(r, panel::key::CLAIMS))]
+    };
+    let generation = crate::window::desk::common::gen_of(s, rows.len());
+    crate::window::desk::common::section(ui, t(Key::PanelLedger), "", |ui| crate::window::desk::common::rows(ui, "panel.ledger", &cols, true, false, t(Key::PanelLedgerNone), generation, rows.len(), row_of));
+    uncounted(ui, s, guild, draft);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    galeed_ui::card::card(ui, |ui| {
+        super::pick_field(ui, t(Key::PanelPaperPath), &mut s.panel.paper_path, crate::platform::Pick::File);
+        galeed_ui::card::grid2(ui, "panel.claim.cells", 2, |ui, i| match i {
+            0 => super::studio::row_field(ui, t(Key::IdSeatVerifier), &mut s.panel.claim_verifier),
+            _ => super::studio::row_field(ui, t(Key::DeskTaskHash), &mut s.panel.claim_note),
+        });
+        super::studio::row_field(ui, t(Key::StudioCardNote), &mut s.panel.claim_memo);
+        super::roster::details(ui, "panel.ledger.details", &raw);
+    });
+    let paper = !s.panel.paper_path.trim().is_empty();
+    let ok = !s.panel.claim_verifier.trim().is_empty() && !s.panel.claim_note.trim().is_empty();
+    crate::window::desk::common::keys_row(ui, |ui| {
+        if crate::window::desk::keys::key(ui, t(Key::DeskImport), galeed_ui::button::Role::Secondary, paper).clicked() {
+            import = Some(false);
+        }
+        if crate::window::desk::keys::key(ui, t(Key::PanelPaperReport), galeed_ui::button::Role::Secondary, paper).clicked() {
+            import = Some(true);
+        }
+        if crate::window::desk::keys::key(ui, t(Key::PanelClaimOpen), galeed_ui::button::Role::Secondary, ok).clicked() {
+            open_claim = true;
+        }
+        if crate::window::desk::keys::key(ui, t(Key::PanelClaimClose), galeed_ui::button::Role::Secondary, ok).clicked() {
+            close_claim = true;
+        }
+    });
+    if let Some(report) = import {
+        let from = std::path::PathBuf::from(s.panel.paper_path.trim());
+        let (data, g) = (s.data.clone(), guild.to_string());
+        crate::desk_action::read(s, Some(ui.ctx()), true, READ_PAPER, move || {
+            let read = if report { panel::arrival(&data, &g, &crate::endpoints::Named::default(), &crate::actions::read_handed(&from).unwrap_or_default()) } else { Ok(None) };
+            Box::new(move |s: &mut Shell| match read.and_then(|read| crate::desk_action::import_panel_paper(s, g, report, from, read)) {
+                Ok(_) => {
+                    s.toast.say(t(Key::DeskImported));
+                    s.panel.paper_path.clear();
+                }
+                Err(e) => s.fail(crate::actions::Refusal::named(e)),
+            })
+        });
+    }
+    if open_claim || close_claim {
+        let (verifier, note, memo) = (s.panel.claim_verifier.clone(), s.panel.claim_note.trim().to_string(), s.panel.claim_memo.clone());
+        if let Err(e) = crate::desk_action::claim_engagement(s, guild.to_string(), verifier, note, memo, close_claim) {
+            s.fail(crate::actions::Refusal::named(e));
+        }
+    }
+}
+
+pub fn venues_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
+    let engaged = engaged_rows(s, guild);
+    let targets = engaged.as_ref().map(|r| panel::dispatched_targets(r)).unwrap_or_default();
+    let cols = [Col::new(t(Key::PanelColTarget)), Col::new(t(Key::U3RawType)), Col::new(t(Key::PanelColMembers)), Col::new(t(Key::RosterColExpires))];
+    let generation = crate::window::desk::common::gen_of(s, (guild, targets.len()));
+    crate::window::desk::common::section(ui, t(Key::PanelDispatched), "", |ui| {
+        if let Err(why) = &engaged {
+            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        }
+        let _ = crate::window::desk::common::rows(ui, "panel.venues", &cols, true, false, t(Key::TenureCostNone), generation, targets.len(), |i| target_row(s, &targets[i]));
+    });
+}
+
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_panel_reads_tests.rs"]
+mod desk_panel_reads_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_panel_router_tests.rs"]
+mod desk_panel_router_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_panel_engage_tests.rs"]
+mod engage_tests;

@@ -1,0 +1,189 @@
+use crate::publish::Line;
+use galeed_venue::seat::Outcome;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    Rungs { min: u64, max: u64 },
+    Rung(u64),
+    Advance,
+    Phase,
+}
+
+pub const MAX_RUNGS: u64 = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Read {
+    pub roles: Vec<String>,
+    pub rows: Vec<(Option<u64>, Result<Outcome, Miss>)>,
+    pub phase: Option<u64>,
+}
+
+impl Read {
+    pub fn at(&self, rung: Option<u64>) -> Option<&Result<Outcome, Miss>> {
+        self.rows.iter().find(|(r, _)| *r == rung).map(|(_, o)| o)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Miss {
+    Unread(String),
+    NotAnswered(String),
+}
+
+impl Miss {
+    fn of(e: galeed_venue::read::ReadError) -> Miss {
+        let said = crate::publish::says_of(&e.face());
+        match e {
+            galeed_venue::read::ReadError::Unread { .. } => Miss::Unread(said),
+            galeed_venue::read::ReadError::Shape { .. } | galeed_venue::read::ReadError::Refused { .. } => Miss::NotAnswered(said),
+            galeed_venue::read::ReadError::Undeployed { .. } => Miss::NotAnswered(galeed_chain::logs::UNDEPLOYED.to_string()),
+        }
+    }
+
+    pub fn reason(&self) -> &str {
+        match self {
+            Miss::Unread(w) | Miss::NotAnswered(w) => w,
+        }
+    }
+
+    pub fn word(&self) -> &'static str {
+        crate::lang::t(match self {
+            Miss::Unread(_) => crate::lang::Key::OutcomeUnread,
+            Miss::NotAnswered(_) => crate::lang::Key::OutcomeNotAnswered,
+        })
+    }
+}
+
+pub fn key(contract: &str, case_id: &str, seat: u64, ask: Ask) -> String {
+    let what = match ask {
+        Ask::Rungs { min, max } => format!("rungs:{min}-{max}"),
+        Ask::Rung(r) => format!("rung:{r}"),
+        Ask::Advance => "advance".to_string(),
+        Ask::Phase => "phase".to_string(),
+    };
+    format!("{}/{}/{seat}/{what}", contract.to_ascii_lowercase(), case_id.to_ascii_lowercase())
+}
+
+pub fn read_on(line: &Line, chain: u64, contract: &str, case_id: &str, seat: u64, ask: Ask) -> Result<Read, Miss> {
+    let case: [u8; 32] = galeed::hexform::decode(case_id).and_then(|b| b.try_into().ok()).ok_or_else(|| Miss::NotAnswered(crate::publish::SHAPE.to_string()))?;
+    let (net, eps) = line.open(chain).map_err(Miss::Unread)?;
+    let said = Miss::of;
+    if ask == Ask::Phase {
+        let phase = galeed_venue::read::draw_status(&net.wire, &eps, chain, contract).map_err(said)?.value.phase;
+        return Ok(Read { roles: Vec::new(), rows: Vec::new(), phase: Some(phase) });
+    }
+    let roles = galeed_venue::read::party_roles(&net.wire, &eps, chain, contract).map_err(said)?.value;
+    let n = roles.len();
+    let rung = |r: u64| (Some(r), galeed_venue::read::outcome_of(&net.wire, &eps, chain, contract, &case, seat, r, &[], n).map(|o| o.value).map_err(said));
+    let rows = match ask {
+        Ask::Rungs { min, max } => (min..=max.min(min.saturating_add(MAX_RUNGS - 1))).map(rung).collect(),
+        Ask::Rung(r) => vec![rung(r)],
+        Ask::Advance => vec![(None, galeed_venue::read::advance_of(&net.wire, &eps, chain, contract, &case, seat, n).map(|o| o.value).map_err(said))],
+        Ask::Phase => Vec::new(),
+    };
+    Ok(Read { roles, rows, phase: None })
+}
+
+pub fn role_word(role: &str) -> String {
+    use crate::lang::{t, Key};
+    match role {
+        ROLE_BUYER => t(Key::RoleBuyer).to_string(),
+        ROLE_SELLER => t(Key::RoleSeller).to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub const ROLE_BUYER: &str = "buyer";
+pub const ROLE_SELLER: &str = "seller";
+
+pub fn lines(roles: &[String], o: &Outcome, show: &dyn Fn(&crate::money::Raw) -> String) -> Vec<(String, String)> {
+    use crate::lang::{fill1, fill2, t, Key};
+    let raw = |h: &str| crate::money::Raw::of(h);
+    let mut out = Vec::new();
+    for (i, role) in roles.iter().enumerate() {
+        let word = role_word(role);
+        out.push((fill1(Key::OutcomeRoleGets, &word), o.shares.get(i).map_or_else(|| t(Key::SetNotRead).to_string(), |h| show(&raw(h)))));
+        out.push((fill1(Key::OutcomeRoleBears, &word), o.ruling_fee_from.get(i).map_or_else(|| t(Key::SetNotRead).to_string(), |h| show(&raw(h)))));
+    }
+    out.push((t(Key::VerdictJudgeGets).to_string(), fill2(Key::VerdictJudgeGetsLine, &show(&raw(&o.standby_fee)), &show(&raw(&o.ruling_fee)))));
+    out
+}
+
+pub fn one_line(roles: &[String], o: &Outcome, show: &dyn Fn(&crate::money::Raw) -> String) -> String {
+    lines(roles, o, show).into_iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ")
+}
+
+pub fn want(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Window>, contract: &str, case_id: &str, seat: u64, ask: Ask, again: bool) -> Option<Result<Read, Miss>> {
+    let k = key(contract, case_id, seat, ask);
+    if again {
+        s.outcomes.retain(|(x, _)| *x != k);
+    } else if let Some((_, got)) = s.outcomes.iter().find(|(x, _)| *x == k) {
+        return Some(got.clone());
+    }
+    let Some(acct) = s.account() else { return Some(Err(Miss::Unread(galeed_cli::names::R_NO_KEY.to_string()))) };
+    let w = crate::endpoints::read_line(&s.data, &acct, s.chain_id);
+    let (contract, case_id) = (contract.to_string(), case_id.to_string());
+    let run = move || -> crate::work::Apply {
+        let got = read_on(&Line::Wire(&w), w.chain_id, &contract, &case_id, seat, ask);
+        Box::new(move |s: &mut crate::state::Shell| {
+            s.outcomes.retain(|(x, _)| *x != k);
+            s.outcomes.push((k, got));
+        })
+    };
+    if again {
+        crate::desk_action::read_again(s, ctx, crate::desk_task::Read::Outcome, run);
+    } else {
+        crate::desk_action::read(s, ctx, false, crate::desk_task::Read::Outcome, run);
+    }
+    None
+}
+
+pub fn ruled_rows(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Window>, contract: &str, case_id: &str, seat: u64, rung: u64, token: &str) -> Vec<(String, String)> {
+    use crate::lang::{t, Key};
+    let got = want(s, ctx, contract, case_id, seat, Ask::Rung(rung), false);
+    let money = |raw: &crate::money::Raw| crate::money::show(&s.token_rows, token, raw);
+    match got {
+        None => vec![(t(Key::RailVerdicts).to_string(), t(Key::OutcomeReading).to_string())],
+        Some(Ok(read)) => match read.at(Some(rung)) {
+            Some(Ok(o)) => lines(&read.roles, o, &money),
+            Some(Err(Miss::Unread(_))) => vec![(t(Key::RailVerdicts).to_string(), t(Key::OutcomeUnread).to_string())],
+            _ => vec![(t(Key::RailVerdicts).to_string(), "\u{2014}".to_string())],
+        },
+        Some(Err(Miss::Unread(_))) => vec![(t(Key::RailVerdicts).to_string(), t(Key::OutcomeUnread).to_string())],
+        Some(Err(Miss::NotAnswered(_))) => vec![(t(Key::RailVerdicts).to_string(), "\u{2014}".to_string())],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn outcome() -> Outcome {
+        Outcome { state: 2, shares: vec!["0x3".into(), "0x7".into()], ruling_fee_from: vec!["0x1".into(), "0x0".into()], standby_fee: "0x5".into(), ruling_fee: "0x1".into() }
+    }
+
+    #[test]
+    fn an_outcome_reads_one_row_pair_per_role_and_the_judges_two_fees() {
+        let show = |r: &crate::money::Raw| r.value().map_or_else(|| "?".to_string(), |v| v.to_string());
+        let roles = vec![ROLE_BUYER.to_string(), "escrowagent".to_string()];
+        let got = lines(&roles, &outcome(), &show);
+        assert_eq!(got.len(), 5);
+        assert!(got[0].0.contains(&role_word(ROLE_BUYER)) && got[0].1 == "3");
+        assert!(got[2].0.contains("escrowagent") && got[2].1 == "7", "认不得的角色词照原词");
+        assert_eq!(got[4].1, crate::lang::fill2(crate::lang::Key::VerdictJudgeGetsLine, "5", "1"));
+        assert_eq!(key("0xAA", "0xBB", 1, Ask::Advance), "0xaa/0xbb/1/advance");
+        assert_ne!(key("0xaa", "0xbb", 1, Ask::Rung(0)), key("0xaa", "0xbb", 1, Ask::Rungs { min: 0, max: 0 }));
+    }
+
+    #[test]
+    fn a_chain_not_read_and_a_venue_giving_no_figure_are_two_words() {
+        use galeed_venue::read::ReadError;
+        let unread = Miss::of(ReadError::Unread { what: "outcomeOf", reading: "unreachable".into(), who: Vec::new() });
+        let refused = Miss::of(ReadError::Refused { what: "outcomeOf", said: galeed_venue::read::REVERTED });
+        let shape = Miss::of(ReadError::Shape { what: "outcomeOf" });
+        assert!(matches!(unread, Miss::Unread(_)), "读不成归读不成");
+        assert!(matches!(refused, Miss::NotAnswered(_)) && matches!(shape, Miss::NotAnswered(_)), "场所回退或答形不解归场所不答");
+        assert_ne!(unread.word(), refused.word(), "两句不同");
+        assert!(!unread.reason().is_empty() && !refused.reason().is_empty(), "各带拒名");
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "galeed-face"
+version.workspace = true
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+zikaron-core = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }
+
+[[bin]]
+name = "glf"
+path = "src/bin/glf.rs"

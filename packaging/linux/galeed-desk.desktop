@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=GALEED
+Comment=The judge's desk of the GALEED family
+Exec=galeed-desk
+Icon=galeed-desk
+Terminal=false
+Categories=Office;Utility;
+StartupWMClass=galeed-desk

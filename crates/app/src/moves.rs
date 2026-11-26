@@ -1,0 +1,716 @@
+use crate::account::Signer;
+use crate::roles::Role;
+use galeed::json::Value;
+use galeed_cli::names as n;
+use std::path::{Path, PathBuf};
+
+pub const R_TO_NOT_HELD: &str = "to-not-held";
+pub const R_CERTIFICATE_UNWRITTEN: &str = "certificate-unwritten";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewKey {
+    Held(Signer),
+    Request(Vec<u8>),
+    Declared(Vec<u8>),
+}
+
+impl NewKey {
+    pub fn address(&self) -> Option<String> {
+        match self {
+            NewKey::Held(s) => Some(s.key().to_string()),
+            NewKey::Request(b) | NewKey::Declared(b) => galeed::json::read_open(b).and_then(|v| v.get(n::RD_TO).and_then(Value::as_str).map(str::to_ascii_lowercase)),
+        }
+    }
+}
+
+pub enum Ready {
+    Key(galeed::cryptox::Privkey),
+    Request(galeed_cli::succession::Request),
+    Elsewhere(String),
+}
+
+impl Ready {
+    pub fn taker(&self) -> galeed_cli::v4::Taker<'_> {
+        match self {
+            Ready::Key(k) => galeed_cli::v4::Taker::Key(k),
+            Ready::Request(r) => galeed_cli::v4::Taker::Request(r),
+            Ready::Elsewhere(to) => galeed_cli::v4::Taker::Elsewhere(to),
+        }
+    }
+
+    pub fn to(&self) -> String {
+        self.taker().to()
+    }
+}
+
+pub fn ready(data: &Path, new: &NewKey, chain: u64) -> Result<Ready, String> {
+    match new {
+        NewKey::Held(s) => crate::publish::key_for(data, s, crate::publish::Effect::KeyOwn).map(Ready::Key).map_err(|r| {
+            let said = r.name();
+            if said == n::R_NO_KEY {
+                R_TO_NOT_HELD.to_string()
+            } else {
+                said
+            }
+        }),
+        NewKey::Request(b) | NewKey::Declared(b) => {
+            let book = galeed_cli::chain::book_at(chain).and_then(|(a, _)| galeed::hexform::decode(&a)).and_then(|v| <[u8; 20]>::try_from(v.as_slice()).ok()).ok_or_else(|| n::R_BOOK_ABSENT.to_string())?;
+            let r = galeed_cli::succession::read_request(b, chain, &book).map_err(str::to_string)?;
+            Ok(if matches!(new, NewKey::Declared(_)) { Ready::Elsewhere(r.to) } else { Ready::Request(r) })
+        }
+    }
+}
+
+pub fn own_key(ids: &[galeed_cli::vault_own::Ident], seat: &str, address: &str) -> bool {
+    ids.iter().any(|i| i.seat == seat && i.address.eq_ignore_ascii_case(address))
+}
+
+pub fn own(new: &NewKey, seat: &str) -> Result<(), Value> {
+    let NewKey::Held(s) = new else { return Ok(()) };
+    let port = galeed_cli::vault_own::port();
+    if s.handed().is_some() || !port.is_open() {
+        return Ok(());
+    }
+    let ids = port.identities()?;
+    if own_key(&ids, seat, s.key()) {
+        Ok(())
+    } else {
+        Err(galeed::answer::refused(crate::tenure::R_NOT_OWN, vec![]))
+    }
+}
+
+pub fn landed(face: &Value) -> bool {
+    face.get(n::K_LANDED) == Some(&Value::Bool(true))
+}
+
+pub fn landing_unread(face: &Value) -> Option<String> {
+    face.get(n::K_LANDED).filter(|l| l.as_obj().is_some()).map(crate::publish::says_of)
+}
+
+pub fn stands(face: &Value) -> bool {
+    face.get(n::K_OK) == Some(&Value::Bool(true))
+}
+
+pub fn declared(face: &Value) -> bool {
+    face.get(n::K_LANDED).is_some() && !matches!(face.get(n::K_DECLARE).and_then(|d| d.get(n::K_OK)), Some(Value::Bool(false)))
+}
+
+pub fn certificate(face: &Value, chain: u64, out: Option<&Path>) -> Result<Option<Vec<u8>>, String> {
+    if !declared(face) || landed(face) {
+        return Ok(None);
+    }
+    let text = |k: &str| face.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let tx = face.get(n::K_DECLARE).and_then(|d| d.get(n::K_TX_HASH)).and_then(Value::as_str).unwrap_or_default().to_string();
+    let bytes = galeed_cli::succession::certificate(&text(n::K_HOLDER), &text(n::RD_TO), chain, &tx).map_err(|t| t.name().to_string())?;
+    if let Some(p) = out {
+        galeed_store::local::write(p, &bytes).map_err(|e| crate::lang::with_detail(R_CERTIFICATE_UNWRITTEN, e.to_string()))?;
+    }
+    Ok(Some(bytes))
+}
+
+pub fn certificate_on_book(line: &crate::publish::Line, chain: u64, holder: &str, to: &str, out: &Path) -> Result<(), String> {
+    let (net, eps) = line.open(chain)?;
+    if galeed_cli::v4::declare_ready(&net, &eps, chain, holder, to).ok().flatten().as_deref() != Some(to) {
+        return Ok(());
+    }
+    let bytes = galeed_cli::succession::certificate(holder, to, chain, "").map_err(|t| t.name().to_string())?;
+    galeed_store::local::write(out, &bytes).map_err(|e| crate::lang::with_detail(R_CERTIFICATE_UNWRITTEN, e.to_string()))
+}
+
+pub fn move_of(v: &Value) -> Option<Value> {
+    let is_move = |m: &Value| m.get(n::K_LANDED).is_some();
+    [Some(v), v.get("move"), v.get(n::K_SENT), v.get(n::K_GATE), v.get(n::K_GATE).and_then(|g| g.get("move"))].into_iter().flatten().find(|m| is_move(m)).cloned()
+}
+
+pub fn leave_certificate(wire: &crate::publish::Wire, holder: &str, new: &NewKey, face: Option<&Value>, out: &Path) -> Result<(), String> {
+    match face.and_then(move_of) {
+        Some(mv) => certificate(&mv, wire.chain_id, Some(out)).map(|_| ()),
+        None => match new.address() {
+            Some(to) => certificate_on_book(&crate::publish::Line::Wire(wire), wire.chain_id, holder, &to, out),
+            None => Ok(()),
+        },
+    }
+}
+
+
+pub fn successor(data: &Path, key: &str) -> Option<String> {
+    let key = key.to_ascii_lowercase();
+    let keys = record_of(data, &crate::account::root_of(data, &key));
+    let at = keys.iter().position(|k| *k == key)?;
+    keys.get(at + 1).cloned()
+}
+
+
+pub fn in_office(data: &Path, key: &str) -> String {
+    let key = key.to_ascii_lowercase();
+    let keys = record_of(data, &crate::account::root_of(data, &key));
+    if keys.contains(&key) { keys.last().cloned().unwrap_or(key) } else { key }
+}
+
+pub fn retired_key(data: &Path, key: &str) -> Option<Option<String>> {
+    successor(data, key)?;
+    let office = in_office(data, key);
+    Some(held_here(&office).then_some(office))
+}
+
+fn held_here(key: &str) -> bool {
+    crate::key::Address::parse(key).is_some_and(|a| crate::keybox::present(&crate::places::key_slot(&a)).unwrap_or(false))
+}
+
+fn advance(from: &str, to: &str) -> Result<bool, String> {
+    let (Some(old), Some(new)) = (crate::key::Address::parse(from), crate::key::Address::parse(to)) else { return Ok(false) };
+    let held = held_here(to);
+    crate::register::change_listed(|reg| {
+        let Some((id, seat, generation)) = reg.rows.iter().find_map(|r| Role::ALL.into_iter().find(|s| r.current(*s) == Some(old)).map(|s| (r.id.clone(), s, r.office(s).map_or(0, |o| o.generation)))) else { return Ok(false) };
+        let this_seat = reg.rows.iter().any(|r| r.address(seat) == Some(new) || r.current(seat) == Some(new));
+        let moves = held && this_seat;
+        if moves {
+            crate::identity::put_office(reg, &id, seat, generation + 1, new)?;
+        }
+        Ok(true)
+    })
+    .map(|o| o.unwrap_or(false))
+    .map_err(|f| crate::actions::Refusal::of(&f).name())
+}
+
+pub fn house(household: &str, key: &str) -> Result<bool, String> {
+    let (Some(h), Some(k)) = (crate::key::Address::parse(household), crate::key::Address::parse(key)) else { return Ok(false) };
+    if h == k {
+        return Ok(false);
+    }
+    let said = |f: crate::fault::Fault| crate::actions::Refusal::of(&f).name();
+    let records = crate::desk_port::seat_records().map_err(said)?;
+    let mut was_current = None;
+    let made = crate::register::change_listed(|reg| {
+        if reg.rows.iter().any(|r| Role::ALL.into_iter().any(|s| r.address(s) == Some(h))) {
+            return Ok(None);
+        }
+        let Some((from, seat)) = reg.rows.iter().find_map(|r| Role::ALL.into_iter().find(|s| r.address(*s) == Some(k)).map(|s| (r.clone(), s))) else { return Ok(None) };
+        let id = h.hex();
+        let home = crate::home::identity_home(&id, seat)?.display().to_string();
+        let at = |r: Role| if r == seat { home.clone() } else { crate::identity::UNSEATED.to_string() };
+        let office = Some(crate::identity::Office { generation: 1, current: k.0, next: None, former: Vec::new() });
+        let at_office = |r: Role| if r == seat { office.clone() } else { None };
+        let row = crate::identity::Row {
+            judge_home: at(Role::Judge),
+            guild_home: at(Role::Guild),
+            verifier_home: at(Role::Verifier),
+            id: id.clone(),
+            keys: crate::identity::Keys::One { seat, addr: h },
+            reroot_of: None,
+            judge_office: at_office(Role::Judge),
+            guild_office: at_office(Role::Guild),
+            verifier_office: at_office(Role::Verifier),
+            backed_words: false,
+            backed_file: false,
+            backup_at: crate::identity::NO_BACKUP_AT.to_string(),
+            label: from.label.clone(),
+            created: from.created.clone(),
+            network: from.network.clone(),
+            unread_network: from.unread_network.clone(),
+        };
+        was_current = Some(reg.current.clone());
+        reg.rows.push(row);
+        reg.current = Some((id, seat));
+        Ok(Some((from.home(seat), PathBuf::from(home), seat)))
+    })
+    .map_err(said)?
+    .flatten();
+    let Some((was, home, seat)) = made else { return Ok(false) };
+    let fresh = !home.exists();
+    let given = (|| -> Result<(), String> {
+        crate::home::lay(&home).map_err(said)?;
+        if let Some(was) = &was {
+            copy_home(was, &home)?;
+        }
+        crate::desk_port::taken_as(&h.hex(), seat.as_str()).map_err(said)?;
+        if seat != Role::Judge {
+            crate::desk_port::open_unsigned(&h.hex()).map_err(said)?;
+        }
+        Ok(())
+    })();
+    if let Err(why) = given {
+        let id = h.hex();
+        let current = was_current.flatten();
+        let _ = crate::register::change_listed(|reg| {
+            reg.rows.retain(|r| r.id != id);
+            reg.current = current.clone();
+            Ok(())
+        });
+        let _ = crate::desk_port::put_back_seat_records(&records);
+        if fresh {
+            let _ = std::fs::remove_dir_all(&home);
+            if let Some(up) = home.parent() {
+                let _ = std::fs::remove_dir(up);
+            }
+        }
+        crate::account::forget();
+        return Err(why);
+    }
+    crate::account::forget();
+    Ok(true)
+}
+
+fn copy_home(from: &Path, to: &Path) -> Result<(), String> {
+    use crate::local::Doc;
+    let uncopied = |f: crate::fault::Fault| crate::lang::with_detail(R_HOUSE_UNCOPIED, f.tail().to_string());
+    let mut files = Vec::new();
+    crate::local::walk(from, "", &mut files);
+    for (path, rel) in files {
+        let Some(doc @ (Doc::Settings | Doc::Desk)) = crate::local::home_doc(&rel) else { continue };
+        let Some(plain) = crate::local::read(&path, doc).map_err(uncopied)? else { continue };
+        let at = to.join(&rel);
+        let (Some(dir), Some(name)) = (at.parent(), at.file_name()) else { continue };
+        galeed_store::local::create_dir_all(dir).map_err(|e| crate::lang::with_detail(R_HOUSE_UNCOPIED, e.to_string()))?;
+        crate::local::put(dir, &name.to_string_lossy(), doc, &plain).map_err(uncopied)?;
+    }
+    Ok(())
+}
+
+pub const R_HOUSE_UNCOPIED: &str = "house-uncopied";
+
+fn of_vault(key: &str) -> bool {
+    let Some(a) = crate::key::Address::parse(key) else { return false };
+    crate::register::read().ok().flatten().is_some_and(|reg| reg.rows.iter().any(|r| Role::ALL.into_iter().any(|s| r.address(s) == Some(a) || r.current(s) == Some(a))))
+}
+
+pub fn accede(data: &Path, who: &Signer, line: &crate::publish::Line, chain: u64, holder: &str) -> Value {
+    if let Err(why) = one_record(data, who.key(), holder) {
+        return galeed_cli::cmd::refused_by(galeed_cli::codes::Reason::SuccessionRefused, &why, vec![(n::RD_TO, galeed_cli::cmd::s(&who.key().to_ascii_lowercase()))]);
+    }
+    let key = match crate::publish::signing_key(data, who) {
+        Ok(k) => k,
+        Err(r) => return galeed::answer::refused(&r.name(), vec![]),
+    };
+    let (net, eps) = match line.open(chain) {
+        Ok(x) => x,
+        Err(e) => return galeed::answer::refused(&e, vec![]),
+    };
+    if let Ok(Some(cm)) = crate::company::mode_read(data, who.account()) {
+        return company_accede(data, who.account(), &cm, &key, (&net, &eps), chain, holder);
+    }
+    let household = crate::account::root_of(data, holder);
+    let mut face = galeed_cli::v4::move_record(&net, &eps, chain, holder, None, &galeed_cli::v4::Taker::Key(&key));
+    if landed(&face) {
+        galeed::marks::mark(galeed::marks::Feature::V3);
+        let to = galeed::hexform::encode(&key.address());
+        match settle_landed(data, &household, holder, &to) {
+            Ok(retired) => face = galeed_cli::cmd::with(face, "retired", retired),
+            Err(e) => return galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(e)),
+        }
+        let resigned = crate::served::resign_landed(data, &household, &key, line);
+        if !matches!(&resigned, Value::Arr(rows) if rows.is_empty()) {
+            return galeed_cli::cmd::with(face, "resigned", resigned);
+        }
+    }
+    face
+}
+
+pub fn settle_landed(data: &Path, household: &str, from: &str, to: &str) -> Result<Value, String> {
+    let ours = of_vault(from);
+    keep_moved(data, household, from, to)?;
+    advance(from, to)?;
+    crate::account::forget();
+    Ok(if ours { Value::Bool(true) } else { Value::Null })
+}
+
+
+pub fn request(data: &Path, who: &Signer, line: &crate::publish::Line, chain: u64, holder: &str, out: &Path) -> Result<Vec<u8>, String> {
+    one_record(data, who.key(), holder)?;
+    let key = crate::publish::signing_key(data, who).map_err(|r| r.name())?;
+    let (net, eps) = line.open(chain)?;
+    let bytes = galeed_cli::v4::request_signed(&net, &eps, chain, &key, holder).map_err(|f| crate::publish::says_of(&f))?;
+    galeed_store::local::write(out, &bytes).map_err(|e| crate::lang::with_detail(R_CERTIFICATE_UNWRITTEN, e.to_string()))?;
+    Ok(bytes)
+}
+
+pub fn keep_moved(data: &Path, household: &str, from: &str, to: &str) -> Result<(), String> {
+    if galeed_store::local::seat_dir(data, household) == Some(None) {
+        house(household, to)?;
+    }
+    let mut keys = galeed_store::identity::record_keys(data, household);
+    for k in [household, from, to] {
+        let k = k.to_ascii_lowercase();
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    galeed_store::identity::keep_record(data, household, &keys)?;
+    crate::account::forget();
+    Ok(())
+}
+
+pub fn of_record(data: &Path, household: &str, addr: &str) -> bool {
+    addr.eq_ignore_ascii_case(household) || galeed_store::identity::record_keys(data, household).iter().any(|k| k.eq_ignore_ascii_case(addr))
+}
+
+pub const RAILS_ALIGNED: &str = "aligned";
+pub const RAILS_WAITING: &str = "waiting";
+pub const RAILS_CONFLICT: &str = "conflict";
+pub const RAILS_NONE: &str = "none";
+
+pub fn rails(entries: &[Vec<u8>], logs: &galeed_roster::Logs, key: &str) -> &'static str {
+    let key = key.to_ascii_lowercase();
+    let ledger_to = entries
+        .iter()
+        .filter_map(|b| galeed::entry::check(b).ok())
+        .filter(|e| e.kind == galeed::tokens::EntryType::Succession && e.author.eq_ignore_ascii_case(&key))
+        .max_by_key(|e| e.seq)
+        .and_then(|e| e.body.get(n::B_TO).and_then(Value::as_str).map(str::to_ascii_lowercase));
+    let book = galeed_roster::Book::of(logs);
+    let current = book.current(&key);
+    let book_to = (current != key).then(|| current.clone()).or_else(|| book.pending(&key).map(|d| d.to.clone()));
+    match (ledger_to, book_to) {
+        (None, None) => RAILS_NONE,
+        (Some(l), Some(b)) if l == b => if current == l { RAILS_ALIGNED } else { RAILS_WAITING },
+        (Some(_), Some(_)) => RAILS_CONFLICT,
+        _ => RAILS_WAITING,
+    }
+}
+
+pub fn moved_on(w: &crate::publish::Wire, key: &str) -> Option<String> {
+    let (net, eps) = crate::publish::net_with_wire(w).ok()?;
+    moved_on_net(&net, &eps, w.chain_id, key)
+}
+
+fn moved_on_net(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &str) -> Option<String> {
+    let current = galeed_cli::v4::current_of(net, eps, chain, key).ok()?;
+    (!current.eq_ignore_ascii_case(key)).then_some(current)
+}
+
+pub fn record_of(data: &Path, household: &str) -> Vec<String> {
+    let mut keys = vec![household.to_ascii_lowercase()];
+    for k in galeed_store::identity::record_keys(data, household) {
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    keys
+}
+
+pub fn last_kept(data: &Path, household: &str) -> String {
+    galeed_store::identity::record_keys(data, household).last().cloned().unwrap_or_else(|| household.to_ascii_lowercase())
+}
+
+pub fn own_current(data: &Path, household: &str, w: Option<&crate::publish::Wire>) -> galeed_papers::current::Current {
+    let Some(w) = w else { return galeed_papers::current::Current::Unresolved };
+    match crate::publish::net_with_wire(w) {
+        Ok((net, eps)) => own_current_on(data, household, &net, &eps, w.chain_id),
+        Err(_) => galeed_papers::current::Current::Unresolved,
+    }
+}
+
+
+pub fn declared_to(w: &crate::publish::Wire, key: &str) -> Result<Option<String>, String> {
+    let (net, eps) = crate::publish::net_with_wire(w)?;
+    galeed_cli::v4::declared_to(&net, &eps, w.chain_id, key).map_err(|v| String::from_utf8_lossy(&galeed::json::canonical(&v).unwrap_or_default()).into_owned())
+}
+
+pub fn own_current_here(data: &Path, household: &str) -> galeed_papers::current::Current {
+    own_current(data, household, crate::served::wire_of(data, household).ok().as_ref())
+}
+
+pub fn own_current_on(data: &Path, household: &str, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64) -> galeed_papers::current::Current {
+    let last = last_kept(data, household);
+    match galeed_cli::v4::current_of(net, eps, chain, &last) {
+        Ok(current) => galeed_papers::current::Current::Key(current.to_ascii_lowercase()),
+        Err(_) => galeed_papers::current::Current::Unresolved,
+    }
+}
+
+fn company_accede(data: &Path, account: &str, cm: &crate::company::Setting, key: &galeed::cryptox::Privkey, (net, eps): (&galeed_cli::net::Net, &galeed_chain::endpoints::Endpoints), chain: u64, holder: &str) -> Value {
+    if let Err(refusal) = galeed_cli::v4::accede_ready(net, eps, chain, holder, &cm.company) {
+        return refusal;
+    }
+    let book = match galeed_cli::v4::book_for_send(net, eps, chain) {
+        Ok(b) => b,
+        Err(refusal) => return refusal,
+    };
+    let Some(holder_b) = galeed::hexform::decode(&holder.to_ascii_lowercase()).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()) else {
+        return galeed::answer::refused(n::R_REQUEST_FORM, vec![]);
+    };
+    let c = galeed_cli::v4::Collect::new(Some(key));
+    if let Err(m) = galeed_cli::v4::route_with(&galeed_cli::v4::Signer::Company(&c), net, eps, chain, &cm.company, galeed_anchor::tx::Call::Accede { book, holder: holder_b }) {
+        return galeed::answer::refused(&m.text(), vec![]);
+    }
+    match galeed_cli::v4::company::gathered(&c.take()) {
+        Ok(call) => crate::company::export(data, account, cm, Some(key), net, eps, chain, galeed_cli::v4::company::part_accede(call, holder, &cm.company), crate::company::Ask::Export, crate::window::desk::now()),
+        Err(refusal) => refusal,
+    }
+}
+
+pub fn read_paper(path: &str) -> Result<Vec<u8>, String> {
+    galeed_store::local::read(Path::new(path)).map_err(|e| crate::lang::with_detail(n::R_REQUEST_FORM, e.to_string()))
+}
+
+pub fn certificate_at(dir: &Path, to: &str) -> PathBuf {
+    dir.join(format!("declaration-{}.json", to.trim().to_ascii_lowercase()))
+}
+
+pub fn write_certificate(dir: &Path, holder: &str, to: &str, chain: u64) -> Result<std::path::PathBuf, String> {
+    let at = certificate_at(dir, to);
+    let bytes = galeed_cli::succession::certificate(holder, to, chain, "").map_err(|t| t.name().to_string())?;
+    galeed_store::local::write(&at, &bytes).map_err(|e| crate::lang::with_detail(R_CERTIFICATE_UNWRITTEN, e.to_string()))?;
+    Ok(at)
+}
+
+pub fn kept_book(data: &Path, household: &str, chain: u64) -> Option<std::path::PathBuf> {
+    galeed_cli::v4::kept_book_path(data, household, chain)
+}
+
+pub fn successions_kept(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, registry: &str, judges: &[crate::roster::Judge]) -> Result<galeed_roster::Logs, String> {
+    let Some(kept) = kept_book(data, household, chain) else { return crate::tenure::successions_on(line, chain, registry, judges) };
+    let (net, eps) = line.open(chain)?;
+    let who: Vec<String> = judges.iter().map(|j| crate::amanah::canon_addr(&j.addr)).collect();
+    let got = galeed_cli::v4::identity_logs_kept(&net, &eps, chain, &crate::amanah::canon_addr(registry), 0, &who, &kept).map(|(l, _)| l).map_err(|face| crate::roster::reason_of(&face));
+    galeed::marks::mark(galeed::marks::Feature::G6);
+    got
+}
+
+pub const SWEPT: &str = "swept.json";
+
+fn swept_at(data: &Path, household: &str) -> Option<PathBuf> {
+    galeed_store::places::seat_file(data, &household.to_ascii_lowercase(), SWEPT)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Settled {
+    Sent { value: u128, to: String, tx: String },
+    Short { held: u128, cost: u128 },
+    Left { held: Option<u128> },
+}
+
+type Kept = ((u64, String, String), Settled);
+
+fn settled_of(v: &Value) -> Option<Settled> {
+    let int = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| s.parse::<u128>().ok());
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+    match v.get(n::K_SETTLED)?.as_str()? {
+        x if x == n::K_SENT => Some(Settled::Sent { value: int(n::K_VALUE)?, to: text(n::K_PAYOUT)?, tx: text(n::K_TX_HASH)? }),
+        x if x == n::K_SHORT => Some(Settled::Short { held: int(n::K_HAVE)?, cost: int(n::K_NEED)? }),
+        x if x == SETTLED_LEFT => Some(Settled::Left { held: int(n::K_HAVE) }),
+        _ => None,
+    }
+}
+
+pub const SETTLED_LEFT: &str = "left";
+
+fn read_swept(data: &Path, household: &str) -> Vec<Kept> {
+    let Some(p) = swept_at(data, household) else { return Vec::new() };
+    let Some(Value::Arr(rows)) = galeed_store::local::read(&p).ok().and_then(|b| galeed::json::read_open(&b)) else { return Vec::new() };
+    rows.iter().filter_map(|r| Some(((r.get(n::RD_CHAIN_ID)?.as_int()?, r.get(n::RD_FROM)?.as_str()?.to_string(), r.get(n::RD_TO)?.as_str()?.to_string()), settled_of(r)?))).collect()
+}
+
+fn keep_settled(data: &Path, household: &str, chain: u64, from: &str, to: &str, s: &Settled) -> Result<(), String> {
+    let mut rows = read_swept(data, household);
+    let key = (chain, from.to_ascii_lowercase(), to.to_ascii_lowercase());
+    if rows.iter().any(|(k, _)| *k == key) {
+        return Ok(());
+    }
+    rows.push((key, s.clone()));
+    let st = |x: &str| Value::Str(x.to_string());
+    let v = Value::Arr(
+        rows.into_iter()
+            .map(|((c, f, t), s)| {
+                let Value::Obj(mut o) = settled_face(&s) else { unreachable!("a settlement's face is an object") };
+                o.extend([(n::RD_CHAIN_ID.to_string(), Value::Int(c)), (n::RD_FROM.to_string(), st(&f)), (n::RD_TO.to_string(), st(&t))]);
+                o.sort_by(|a, b| a.0.cmp(&b.0));
+                Value::Obj(o)
+            })
+            .collect(),
+    );
+    let p = swept_at(data, household).ok_or_else(|| R_SWEEP_UNKEPT.to_string())?;
+    galeed_store::local::write(&p, &galeed::json::canon_bytes(&v)).map_err(|e| crate::lang::with_detail(R_SWEEP_UNKEPT, e.to_string()))
+}
+
+pub fn settled(data: &Path, household: &str, chain: u64, from: &str, to: &str) -> Option<Settled> {
+    let key = (chain, from.to_ascii_lowercase(), to.to_ascii_lowercase());
+    read_swept(data, household).into_iter().find(|(k, _)| *k == key).map(|(_, s)| s)
+}
+
+pub fn settled_face(s: &Settled) -> Value {
+    let st = |x: &str| Value::Str(x.to_string());
+    let mut o = match s {
+        Settled::Sent { value, to, tx } => vec![(n::K_SETTLED, st(n::K_SENT)), (n::K_VALUE, st(&value.to_string())), (n::K_PAYOUT, st(to)), (n::K_TX_HASH, st(tx))],
+        Settled::Short { held, cost } => vec![(n::K_SETTLED, st(n::K_SHORT)), (n::K_HAVE, st(&held.to_string())), (n::K_NEED, st(&cost.to_string()))],
+        Settled::Left { held } => std::iter::once((n::K_SETTLED, st(SETTLED_LEFT))).chain(held.map(|h| (n::K_HAVE, st(&h.to_string())))).collect(),
+    };
+    o.sort_by(|a, b| a.0.cmp(b.0));
+    Value::Obj(o.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+}
+
+pub fn settled_said(doc: &[u8]) -> String {
+    use crate::lang::{fill1, fill2, t, Key};
+    let eth = |wei: u128| galeed_cli::units::figure(&wei.to_string(), Some(18), galeed_cli::units::Form::Full, &crate::money::words());
+    match galeed::json::read_open(doc).as_ref().and_then(settled_of) {
+        Some(Settled::Sent { value, .. }) => fill1(Key::SweepSent, &eth(value)),
+        Some(Settled::Short { held, cost }) => fill2(Key::SweepShort, &eth(held), &eth(cost)),
+        Some(Settled::Left { .. }) => t(Key::SweepLeft).to_string(),
+        None => String::new(),
+    }
+}
+
+pub const R_SWEEP_UNKEPT: &str = "sweep-unkept";
+pub const K_SWEPT: &str = n::K_SWEPT;
+
+pub fn swept_said(r: Result<Settled, String>) -> Value {
+    match r {
+        Ok(s) => settled_face(&s),
+        Err(why) => galeed::answer::refused(&why, vec![]),
+    }
+}
+pub const R_SWEEP_NOT_MOVED: &str = "sweep-not-moved";
+pub const R_SWEEP_UNSETTLED: &str = "sweep-unsettled";
+
+fn address20(a: &str) -> Option<[u8; 20]> {
+    galeed::hexform::decode(&a.trim().to_ascii_lowercase()).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok())
+}
+
+pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, key: &galeed::cryptox::Privkey, to: &str, pay_to: &str) -> Result<Settled, String> {
+    let from = galeed::hexform::encode(&key.address());
+    if let Some(s) = settled(data, household, chain, &from, to) {
+        return Ok(s);
+    }
+    let pay = address20(pay_to).ok_or_else(|| n::R_REQUEST_FORM.to_string())?;
+    let (net, eps) = line.open(chain)?;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    let says = |f: Value| crate::publish::says_of(&f);
+    let cleared = galeed_cli::v1::clear_delegation_on(&net, &eps, chain, key);
+    if cleared.get(n::K_OK) != Some(&Value::Bool(true)) {
+        return Err(crate::lang::with_detail(&says(cleared), from.clone()));
+    }
+    let settled = match galeed_cli::succession::sweep_reading(&net, &eps, chain, &key.address(), &pay, &mut weakest).map_err(says)? {
+        galeed_cli::succession::Sweep::Short { held, cost } => Settled::Short { held, cost },
+        galeed_cli::succession::Sweep::Unsettled { .. } => return Err(R_SWEEP_UNSETTLED.to_string()),
+        galeed_cli::succession::Sweep::Send { value, fees, .. } => {
+            let tx = galeed_cli::succession::sweep_send(&net, &eps, chain, key, &pay, value, fees, &mut weakest).map_err(says)?;
+            Settled::Sent { value, to: galeed::hexform::encode(&pay), tx }
+        }
+    };
+    keep_settled(data, household, chain, &from, to, &settled)?;
+    Ok(settled)
+}
+
+pub fn sweep_leave(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, from: &str, to: &str) -> Result<Settled, String> {
+    if let Some(s) = settled(data, household, chain, from, to) {
+        return Ok(s);
+    }
+    let held = address20(from).and_then(|f| {
+        let (net, eps) = line.open(chain).ok()?;
+        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+        match galeed_cli::succession::sweep_reading(&net, &eps, chain, &f, &f, &mut weakest).ok()? {
+            galeed_cli::succession::Sweep::Send { held, .. } | galeed_cli::succession::Sweep::Short { held, .. } | galeed_cli::succession::Sweep::Unsettled { held } => Some(held),
+        }
+    });
+    let s = Settled::Left { held };
+    keep_settled(data, household, chain, from, to, &s)?;
+    Ok(s)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SheetAfter {
+    Close,
+    Stay,
+}
+
+pub fn sheet_after(mark: Option<u64>, refusals_now: u64) -> SheetAfter {
+    match mark {
+        Some(m) if refusals_now > m => SheetAfter::Stay,
+        _ => SheetAfter::Close,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Due {
+    pub household: String,
+    pub from: String,
+    pub to: String,
+    pub pay_to: String,
+}
+
+pub fn sweeps_due(data: &Path, chain: u64) -> Vec<Due> {
+    let Some(reg) = crate::register::read().ok().flatten() else { return Vec::new() };
+    let mut out: Vec<Due> = Vec::new();
+    for r in &reg.rows {
+        for s in Role::ALL {
+            let Some(o) = r.office(s) else { continue };
+            let keys = std::iter::once(r.address(s).map(|a| a.0)).flatten().chain(o.former.iter().copied()).chain(std::iter::once(o.current));
+            for k in keys {
+                let from = crate::key::Address(k).hex();
+                if !held_here(&from) || out.iter().any(|d| d.from == from) {
+                    continue;
+                }
+                let Some(to) = successor(data, &from) else { continue };
+                let household = crate::account::root_of(data, &from);
+                if settled(data, &household, chain, &from, &to).is_none() {
+                    out.push(Due { pay_to: in_office(data, &from), household, from, to });
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_declared_on_the_book_is_declared_whatever_its_accession_did() {
+        let face = |declare: Value, accede: Value| Value::Obj(vec![(n::K_ACCEDE.to_string(), accede), (n::K_DECLARE.to_string(), declare), (n::K_LANDED.to_string(), Value::Bool(false)), (n::K_OK.to_string(), Value::Bool(false))]);
+        let said = |ok: bool| Value::Obj(vec![(n::K_OK.to_string(), Value::Bool(ok))]);
+        assert!(declared(&face(said(true), said(false))), "declared, the accession failed");
+        assert!(declared(&face(Value::Null, said(false))), "already pending for this key");
+        assert!(!declared(&face(said(false), Value::Null)), "the declaration failed");
+        assert!(!declared(&Value::Obj(vec![(n::K_OK.to_string(), Value::Bool(false))])), "refused before anything was sent");
+    }
+
+    #[test]
+    fn the_two_rails_read_aligned_waiting_conflict_and_none() {
+        let (x, y) = ("0x2222222222222222222222222222222222222222", "0x3333333333333333333333333333333333333333");
+        let (key, succession) = crate::retire::signed_succession(0x31, x);
+        let entries = vec![succession];
+        let moved_to = |to: &str, accede: bool| {
+            let mut l = galeed_roster::Logs::default();
+            l.declarations.push(galeed_roster::Declaration { emitter: key.clone(), block_number: 5, log_index: 0, to: to.to_string() });
+            if accede {
+                l.accessions.push(galeed_roster::Accession { emitter: to.to_string(), block_number: 6, log_index: 0, holder: key.clone(), root: key.clone() });
+            }
+            l
+        };
+        assert_eq!(rails(&entries, &moved_to(x, true), &key), RAILS_ALIGNED, "both rails name x");
+        assert_eq!(rails(&entries, &moved_to(x, false), &key), RAILS_WAITING, "the book has x pending only");
+        assert_eq!(rails(&entries, &galeed_roster::Logs::default(), &key), RAILS_WAITING, "the ledger moved, the book not");
+        assert_eq!(rails(&entries, &moved_to(y, true), &key), RAILS_CONFLICT, "the ledger names x, the book y");
+        assert_eq!(rails(&[], &galeed_roster::Logs::default(), &key), RAILS_NONE, "neither rail moved");
+        assert_eq!(rails(&[], &moved_to(y, true), &key), RAILS_WAITING, "the book moved, the ledger not");
+    }
+}
+
+pub fn book_roots<const N: usize>(name: &str, keys: [crate::key::Address; N]) -> [Option<crate::key::Address>; N] {
+    let Some(d) = crate::deploy::named(name) else { return [None; N] };
+    let Some((book, _)) = galeed_cli::chain::book_at(d.chain_id) else { return [None; N] };
+    let Ok((net, eps)) = crate::publish::net_with_wire(&crate::endpoints::Wire::of_nodes(d.chain_id, &d.nodes)) else { return [None; N] };
+    keys.map(|k| {
+        let views = galeed_cli::v4::book_views(&net, &eps, d.chain_id, &book, &k.hex()).ok()?;
+        crate::key::Address::parse(&views.root).filter(|r| *r != k)
+    })
+}
+
+pub fn office_trouble(shell: &crate::shell::Shell) -> Option<crate::fault::Fault> {
+    let reg = shell.identities.as_ref()?;
+    let (row, seat) = crate::identity::now_row(reg)?;
+    let current = row.current(seat)?;
+    successor(&crate::actions::data_dir(), &current.hex()).map(|_| crate::fault::Fault::unknown(galeed_cli::names::R_KEY_RETIRED))
+}
+
+pub fn one_record(data: &Path, key: &str, holder: &str) -> Result<(), String> {
+    let key = key.to_ascii_lowercase();
+    let household = crate::account::root_of(data, holder);
+    let served = record_of(data, &household).contains(&key) && !key.eq_ignore_ascii_case(holder);
+    let of_own = galeed_cli::succession::opened_here(Some(data), &key) || galeed_store::identity::record_keys(data, &key).len() > 1;
+    match galeed_cli::succession::to_refusal(&key, if served { std::slice::from_ref(&key) } else { &[] }, of_own) {
+        Some(r) => Err(r.name().to_string()),
+        None => Ok(()),
+    }
+}

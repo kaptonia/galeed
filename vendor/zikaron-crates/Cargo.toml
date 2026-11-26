@@ -1,0 +1,10 @@
+# GALEED's wiring manifest for the read-only ZIKARON core snapshot (see README.md). Not a member of the root workspace
+# (the root `Cargo.toml` excludes `vendor`); building here on its own is for checking the snapshot, see README.md.
+[workspace]
+resolver = "3"
+members = ["crates/zikaron"]
+
+[profile.release]
+strip = "symbols"
+lto = "thin"
+overflow-checks = true

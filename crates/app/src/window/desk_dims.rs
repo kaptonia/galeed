@@ -1,0 +1,15 @@
+pub const PASSCODE_CARD_WIDTH: f32 = 440.0;
+pub const SEED_CARD_WIDTH: f32 = 520.0;
+pub const PASSCODE_LEN: usize = 8;
+pub const PASSCODE_GAP: f32 = 8.0;
+pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(1180.0, 760.0);
+pub const TOOLBAR_KEY: f32 = 28.0;
+pub const TOOLBAR_LINE_AT: f32 = 4.0;
+pub const TITLE_COLLAPSE: f32 = 44.0;
+pub const PICK_WIDE_W: f32 = 560.0;
+pub const FOCUS_RING: f32 = 3.0;
+pub const SCROLL_HEIGHT: f32 = 520.0;
+pub const NAV_ITEM: f32 = 36.0;
+pub const SWITCH: egui::Vec2 = egui::vec2(galeed_ui::tokens::SWITCH_W, galeed_ui::tokens::SWITCH_H);
+pub const SHEET_WIDTHS: [f32; 3] = [super::sheets::NARROW, super::sheets::STANDARD, super::sheets::WIDE];
+pub const STATE_CARD: f32 = 150.0;

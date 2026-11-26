@@ -1,0 +1,166 @@
+use super::*;
+
+fn frame(ctx: &egui::Context, s: &mut Shell) -> egui::FullOutput {
+    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))), ..Default::default() };
+    ctx.run_ui(raw, |ui| show(&ui.ctx().clone(), s))
+}
+
+fn words(out: &egui::FullOutput) -> Vec<String> {
+    crate::window::faces::texts_of(out).into_iter().map(|d| d.text).collect()
+}
+
+#[test]
+fn the_key_change_sheet_stays_and_says_its_step_until_the_move_lands() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[5u8; 16], "judge");
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[0];
+    s.seat_key = Some(me);
+    s.modal = Some(Modal::RotateKey);
+    let steps = crate::work::Steps::default();
+    s.rotate_steps = Some(steps.clone());
+    s.worker.hold_for_test(crate::desk_task::Kind::Signed);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    for at in 0..crate::publish::ROTATE_STEPS.len() {
+        steps.at(at as u8);
+        let mut out = frame(&ctx, &mut s);
+        for _ in 0..6 {
+            if words(&out).iter().any(|x| x == t(crate::publish::ROTATE_STEPS[at])) {
+                break;
+            }
+            out = frame(&ctx, &mut s);
+        }
+        assert!(s.modal.is_some(), "the sheet stays while the move runs");
+        let w = words(&out);
+        assert!(w.iter().any(|x| x == t(crate::publish::ROTATE_STEPS[at])), "step {at} is said: {w:?}");
+    }
+    s.worker = crate::work::Worker::default();
+    let _ = frame(&ctx, &mut s);
+    assert!(s.modal.is_none() && s.rotate_steps.is_none(), "landed, the sheet closes");
+}
+
+#[test]
+fn the_key_change_sheet_opens_on_no_step_left_by_an_earlier_one() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[8u8; 16], "judge");
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[0];
+    s.seat_key = Some(me);
+    s.rotate_steps = Some(crate::work::Steps::default());
+    crate::window::desk::settings::rotate_key(&mut s);
+    assert!(s.rotate_steps.is_none(), "开单即清");
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let _ = frame(&ctx, &mut s);
+    assert_eq!(s.modal, Some(Modal::RotateKey), "单子不一闪即关");
+}
+
+#[test]
+fn the_three_seats_change_keys_on_one_sheet() {
+    crate::lang::set(crate::lang::Lang::Zh);
+    for (seat, word, says) in [(crate::roles::Role::Judge, Key::IdSeatAuthor, Key::SettingsRotateSaysJudge), (crate::roles::Role::Guild, Key::IdSeatGrantee, Key::SettingsRotateSaysGuild), (crate::roles::Role::Verifier, Key::IdSeatVerifier, Key::SettingsRotateSaysVerifier)] {
+        let name = match seat {
+            crate::roles::Role::Judge => "judge",
+            crate::roles::Role::Guild => "guild",
+            crate::roles::Role::Verifier => "verifier",
+        };
+        let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x39u8; 16], name);
+        let mut w = crate::window::desk_frames::walk::Walk::new(seat);
+        crate::window::desk::settings::rotate_key(&mut w.p.shell().desk);
+        w.idle(4);
+        assert_eq!(w.p.shell().desk.modal, Some(Modal::RotateKey), "{name}:从设置打开的是换钥单");
+        assert!(w.shows(&crate::lang::fill1(Key::SettingsRotateTitleOf, t(word))) && w.shows(t(says)), "{name}:单的标题与这一席的话:{:?}", w.painted());
+        assert!(w.shows(t(Key::SettingsRotateFaceHand)) && w.shows(t(Key::SettingsRotateFaceTake)), "{name}:两面");
+        if seat == crate::roles::Role::Guild {
+            close(&mut w.p.shell().desk);
+            w.p.shell().desk.go(crate::state::Page::Guild);
+            w.p.stand();
+            w.p.shell().desk.roster.section = crate::window::desk::roster::SECTION_STATUS;
+            w.idle(4);
+            assert!(!w.shows(t(Key::TenureSucceed)), "行会状态里不再有更换行会地址");
+        }
+    }
+}
+
+#[test]
+fn a_verifier_key_change_ticks_its_three_steps_on_the_sheet() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[6u8; 16], "verifier");
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[2];
+    s.seat_key = Some(me);
+    s.modal = Some(Modal::RotateKey);
+    let steps = crate::work::Steps::default();
+    s.rotate_steps = Some(steps.clone());
+    s.worker.hold_for_test(crate::desk_task::Kind::Desk);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    assert_eq!(crate::publish::VERIFIER_STEPS.len(), 3);
+    for at in 0..crate::publish::VERIFIER_STEPS.len() {
+        steps.at(at as u8);
+        let mut out = frame(&ctx, &mut s);
+        for _ in 0..6 {
+            if words(&out).iter().any(|x| x == t(crate::publish::VERIFIER_STEPS[at])) {
+                break;
+            }
+            out = frame(&ctx, &mut s);
+        }
+        assert!(s.modal.is_some(), "the sheet stays while the move runs");
+        let w = words(&out);
+        assert!(w.iter().any(|x| x == t(crate::publish::VERIFIER_STEPS[at])), "step {at} is said: {w:?}");
+        assert!(!w.iter().any(|x| x == t(crate::publish::ROTATE_STEPS[4])), "a verifier's sheet names no judge document: {w:?}");
+    }
+    s.worker = crate::work::Worker::default();
+    let _ = frame(&ctx, &mut s);
+    assert!(s.modal.is_none() && s.rotate_steps.is_none(), "landed, the sheet closes");
+}
+
+#[test]
+fn an_old_keys_row_says_the_balance_it_would_send_and_says_so_when_unread() {
+    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-sweep-{}", std::process::id())));
+    let from = "0x00000000000000000000000000000000000000a1";
+    assert_eq!(sweep_balance(&s, from), t(Key::PeekReading));
+    s.sweep_balances.push((from.to_string(), Ok(1_500_000_000_000_000_000)));
+    assert_eq!(sweep_balance(&s, &from.to_ascii_uppercase().replace("0X", "0x")), crate::window::common::eth_held(1_500_000_000_000_000_000));
+    s.sweep_balances[0].1 = Err("chain-read".into());
+    assert_eq!(sweep_balance(&s, from), t(Key::SaidChainNone));
+}
+
+#[test]
+fn an_old_keys_balance_belongs_to_one_opening_of_the_key_change_sheet() {
+    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-sweep-open-{}", std::process::id())));
+    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = dead.local_addr().unwrap().port();
+    drop(dead);
+    s.line_over = Some(crate::endpoints::Wire::of_nodes(1, &[&format!("http://127.0.0.1:{port}/")]));
+    let from = "0x00000000000000000000000000000000000000a1";
+    s.sweeps = vec![crate::moves::Due { household: String::new(), from: from.to_string(), to: String::new(), pay_to: String::new() }];
+    let ctx = egui::Context::default();
+    let ask = |s: &mut Shell| {
+        let _ = ctx.run_ui(egui::RawInput::default(), |root| {
+            egui::CentralPanel::default().show_inside(root, |ui| read_sweep_balances(ui, s));
+        });
+    };
+    let land = |s: &mut Shell| {
+        for _ in 0..2000 {
+            s.settle_reads();
+            if !s.reading_now(crate::desk_task::Read::SweepBalances) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the balance read never landed");
+    };
+    let unread = |s: &Shell| s.sweep_balances.iter().any(|(k, r)| k == from && r.is_err());
+    ask(&mut s);
+    land(&mut s);
+    assert!(unread(&s), "a node that does not answer: the row says unread");
+    close(&mut s);
+    assert!(s.sweep_balances.is_empty(), "closing the sheet lets the reading go");
+    ask(&mut s);
+    assert!(s.reading_now(crate::desk_task::Read::SweepBalances), "the sheet opened again reads again");
+    close(&mut s);
+    land(&mut s);
+    assert!(s.sweep_balances.is_empty(), "a reading that lands after its opening closed is not kept for the next one");
+    ask(&mut s);
+    land(&mut s);
+    assert!(unread(&s), "the next opening reads for itself");
+}

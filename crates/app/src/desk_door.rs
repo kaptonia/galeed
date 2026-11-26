@@ -1,0 +1,729 @@
+use crate::shell::Shell;
+use galeed::json::Value;
+use galeed_cli::names as n;
+use galeed_glue::door::{Reply, Request};
+use std::sync::mpsc::Receiver;
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Ask {
+    pub verb: String,
+    pub args: Vec<(String, String)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Way {
+    OnDesktop,
+    Send,
+    Run,
+}
+
+pub fn way(verb: &str) -> Option<Way> {
+    let flags = galeed_cli::desk_own::home_flags(verb)?;
+    if galeed_cli::desk_own::ON_DESKTOP.contains(&verb) {
+        return Some(Way::OnDesktop);
+    }
+    Some(if crate::cover::sends(verb) || flags.contains(&n::O_SENDS_OUT) { Way::Send } else { Way::Run })
+}
+
+pub fn turn_of(_shell: &Shell, q: &Request) -> Option<Result<crate::door::Turn, crate::fault::Fault>> {
+    if crate::door::verbs().iter().any(|(v, _)| *v == q.verb) {
+        return None;
+    }
+    way(&q.verb)?;
+    Some(Ok(crate::door::Turn::Act(crate::action::Action::Desk(Ask { verb: q.verb.clone(), args: q.args.clone() }))))
+}
+
+fn line_filled(shell: &Shell, ask: &Ask) -> Vec<(&'static str, String)> {
+    let needs: Vec<&'static str> = galeed_cli::verbs::required(&ask.verb, false).iter().filter_map(|need| match need {
+        galeed_cli::verbs::Need::Flag(f) => Some(*f),
+        _ => None,
+    }).collect();
+    let wanted = |f: &str| needs.contains(&f) && !ask.args.iter().any(|(k, _)| k == f);
+    let w = shell.desk.line();
+    let mut out = Vec::new();
+    if wanted(n::O_RPC) {
+        out.extend(w.endpoint.split([',', ' ', '\t', '\n']).map(str::trim).filter(|x| !x.is_empty()).map(|e| (n::O_RPC, e.to_string())));
+    }
+    if wanted(n::O_REGISTRY) && !w.registry.trim().is_empty() {
+        out.push((n::O_REGISTRY, w.registry.trim().to_string()));
+    }
+    out
+}
+
+fn filled(shell: &Shell) -> Vec<(&'static str, String)> {
+    let d = &shell.desk;
+    let data = d.data.display().to_string();
+    let mut out = vec![(n::O_DATA, data.clone()), (n::O_VAULT, data)];
+    if let Some(k) = d.key() {
+        out.push((n::O_AS, k.to_string()));
+    }
+    if let Some(a) = d.account() {
+        out.push((n::O_ROOT, a));
+    }
+    out
+}
+
+fn key_behind(shell: &Shell) -> bool {
+    let d = &shell.desk;
+    !d.pinned && d.worker.busy() && shell.anchor.is_some_and(|a| d.key().is_none_or(|k| !k.eq_ignore_ascii_case(&a.hex())))
+}
+
+pub fn apply(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    crate::window::desk_window::follow(shell);
+    if key_behind(shell) && galeed_cli::desk_own::writes_home(&ask.verb) {
+        return Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(&crate::actions::Refusal::Busy.name()) });
+    }
+    match way(&ask.verb) {
+        None => Applied::Desk(Reply::Refused { code: "E_ARGS".into(), tail: ask.verb, network: false, zh: String::new(), en: String::new(), own: None }),
+        Some(Way::OnDesktop) => Applied::Desk(Reply::OnDesktop),
+        Some(Way::Send) if shell.machine.cli_anchor != crate::machine::CliAnchor::Send => Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(R_NOT_QUEUED) }),
+        Some(_) if ask.verb == n::V_AUDIT && ask.args.iter().all(|(f, _)| f == n::O_INPUT_OUT) => self_audit(shell, ask),
+        Some(_) if crate::cli_app::presses(&ask.verb) && !ask.args.iter().any(|(f, _)| f == n::O_ALL) => press(shell, ask),
+        Some(_) if crate::cli_family::VERBS.contains(&ask.verb.as_str()) => family(shell, ask),
+        Some(_) if ask.verb == n::A_ENDPOINTS_SET => endpoints_set(shell, ask),
+        Some(_) if ask.verb == n::A_ACCOUNT_RECEIVE => receive_account(shell, ask),
+        Some(_) if ask.verb == n::A_ACCOUNT_TAKE_OVER => take_over_account(shell, ask),
+        Some(_) if ask.verb == n::A_ACCOUNT_HAND_OVER => hand_over_account(shell, ask),
+        Some(_) => run(shell, ask),
+    }
+}
+
+fn endpoints_set(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let o = match opts_of(shell, &ask) {
+        Ok(o) => o,
+        Err(body) => return Applied::Desk(Reply::Answer { body }),
+    };
+    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id) {
+        Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
+        Ok(None) => {}
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    }
+    let found = match (shell.settings.chain_id, o.get(n::O_CHAIN)) {
+        (Some(c), _) => Some(c),
+        (None, Some(_)) => match galeed_cli::cmd::chain(&o) {
+            Ok(c) => Some(c),
+            Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+        },
+        (None, None) => None,
+    };
+    let Some(open_chain) = crate::cli_app::chain_taken(found) else { return Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(galeed_cli::chain::R_CHAIN_UNSET) }) };
+    let (account, section) = match crate::cli_app::endpoints_asked(&o, |_| open_chain) {
+        Ok(x) => x,
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    let open = shell.home.as_ref().map(|h| h.root().to_path_buf());
+    let theirs = crate::endpoints::family_home(&shell.desk.data, &crate::account::root_of(&shell.desk.data, &account)).map(|h| h.root().to_path_buf());
+    if open.is_none() || open != theirs {
+        return run(shell, ask);
+    }
+    let body = match crate::endpoints::checked(&section) {
+        Err(why) => crate::cli_app::ruled(&why),
+        Ok(table) => {
+            let mut next = shell.settings.clone();
+            crate::endpoints::into_family(&mut next, &table, &section);
+            let kept = if (next.chain_id, next.from_block) == (shell.settings.chain_id, shell.settings.from_block) {
+                Ok(())
+            } else {
+                shell.commit_settings(|st| {
+                    st.chain_id = next.chain_id;
+                    st.from_block = next.from_block;
+                })
+            };
+            match kept.map(|()| crate::action::apply(shell, crate::action::Action::SetEndpoints { specs: next.endpoints.join(" ") })) {
+                Ok(crate::action::Applied::Endpoints(_)) => galeed_cli::cmd::obj(vec![(n::K_OK, Value::Bool(true))]),
+                Ok(crate::action::Applied::Trouble(f)) | Err(f) => crate::cli_app::ruled(&crate::actions::Refusal::of(&f).name()),
+                Ok(_) => crate::cli_app::ruled(crate::fault::Known::OutcomeLost.as_str()),
+            }
+        }
+    };
+    Applied::Desk(Reply::Answer { body })
+}
+
+fn receive_account(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let o = match opts_of(shell, &ask) {
+        Ok(o) => o,
+        Err(body) => return Applied::Desk(Reply::Answer { body }),
+    };
+    let asked = o.req(n::O_ROOT).and_then(|r| galeed_cli::cmd::address(r)).and_then(|a| o.req(n::O_DIR).and_then(|d| galeed_cli::cmd::path(d)).map(|d| (a, d)));
+    let (addr, from) = match asked {
+        Ok((a, d)) => (crate::account::root_of(&shell.desk.data, &a), d),
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    let press = crate::desk_action::Action::Record(crate::desk_action::Record::ReceiveAccount { addr: addr.clone(), from: from.clone() });
+    let got = match crate::desk_action::held_back(&shell.desk, &press) {
+        Some(r) => Err(r),
+        None => {
+            let (writer, machine) = (shell.desk.pen_writer(), shell.desk.machine.clone());
+            crate::archive::receive(&shell.desk.data, &addr, writer, &machine, &from)
+        }
+    };
+    if got.is_ok() {
+        shell.desk.follow_register();
+    }
+    shell.desk.refresh();
+    let body = crate::cli_app::received(got).unwrap_or_else(|m| misused(&m));
+    Applied::Desk(Reply::Answer { body })
+}
+
+fn take_over_account(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let o = match opts_of(shell, &ask) {
+        Ok(o) => o,
+        Err(body) => return Applied::Desk(Reply::Answer { body }),
+    };
+    let file = match o.req(n::O_HANDOFF).and_then(|f| galeed_cli::cmd::path(f)) {
+        Ok(f) => f,
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    let addr = match o.get(n::O_ROOT).map(|r| galeed_cli::cmd::address(r)).transpose() {
+        Ok(a) => a.map(|a| crate::account::root_of(&shell.desk.data, &a)).unwrap_or_default(),
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    let press = crate::desk_action::Action::Record(crate::desk_action::Record::TakeOver { addr: addr.clone(), file: file.clone() });
+    let got = match crate::desk_action::held_back(&shell.desk, &press) {
+        Some(r) => Err(r),
+        None => {
+            let (writer, machine) = (shell.desk.pen_writer(), shell.desk.machine.clone());
+            crate::archive::take_over(&shell.desk.data, &addr, writer, &machine, &file)
+        }
+    };
+    if got.is_ok() {
+        shell.desk.follow_register();
+    }
+    shell.desk.refresh();
+    let body = crate::cli_app::received(got).unwrap_or_else(|m| misused(&m));
+    Applied::Desk(Reply::Answer { body })
+}
+
+fn hand_over_account(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let o = match opts_of(shell, &ask) {
+        Ok(o) => o,
+        Err(body) => return Applied::Desk(Reply::Answer { body }),
+    };
+    let out = match o.req(n::O_OUT).and_then(|f| galeed_cli::cmd::path(f)) {
+        Ok(f) => f,
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    let addr = match o.get(n::O_ROOT).map(|r| galeed_cli::cmd::address(r)).transpose() {
+        Ok(Some(a)) => Ok(crate::account::root_of(&shell.desk.data, &a)),
+        Ok(None) => crate::archive::only_account(&shell.desk.data),
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    let press = crate::desk_action::Action::HandOver { run: Box::new(|| -> crate::work::Apply { Box::new(|_: &mut crate::state::Shell| {}) }) };
+    let got = addr.and_then(|addr| match crate::desk_action::held_back(&shell.desk, &press) {
+        Some(r) => Err(r),
+        None => {
+            let (writer, machine) = (shell.desk.pen_writer(), shell.desk.machine.clone());
+            crate::archive::hand_over(&shell.desk.data, &addr, writer, &machine, &out)
+        }
+    });
+    shell.desk.refresh();
+    let body = crate::cli_app::handed(got, &out).unwrap_or_else(|m| misused(&m));
+    Applied::Desk(Reply::Answer { body })
+}
+
+fn run(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    {
+        {
+            let fill = [filled(shell), line_filled(shell, &ask)].concat();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let wake = shell.door_waker.clone();
+            let Ask { verb, args } = ask;
+            let started = crate::desk_task::start_named("door-verb", move || {
+                let body = {
+                    let _round = galeed_chain::phase::open();
+                    galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
+                    let imports = verb == galeed_cli::names::V_IMPORT;
+                    let run = || galeed_cli::desk_own::run_in(&verb, &args, &fill);
+                    if imports { crate::desk_port::importing(run) } else { run() }
+                };
+                let body = galeed_cli::verbs::unkept_into(body);
+                let _ = tx.send(Reply::Answer { body });
+                if let Some(w) = wake {
+                    w();
+                }
+            });
+            match started {
+                Ok(_) => {
+                    shell.desk.door_runs.serial += 1;
+                    let id = shell.desk.door_runs.serial;
+                    shell.desk.door_runs.waiting.push((id, rx));
+                    Applied::DeskLater(id)
+                }
+                Err(e) => Applied::Trouble(crate::fault::Fault::known(crate::fault::Known::DoorShut, e.to_string())),
+            }
+        }
+    }
+}
+
+fn self_audit(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let data = shell.desk.data.clone();
+    let Some(addr) = shell.desk.account() else { return Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(n::R_NO_KEY) }) };
+    let Some(w) = crate::audit::wire_of(&data, &addr) else { return Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(crate::audit::NO_WIRE) }) };
+    let input_out = ask.args.iter().find(|(f, _)| f == n::O_INPUT_OUT).map(|(_, v)| std::ffi::OsString::from(v));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let wake = shell.door_waker.clone();
+    let started = crate::desk_task::start_named("door-audit", move || {
+        let (body, report) = {
+            let _round = galeed_chain::phase::open();
+            galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
+            crate::audit::door_run(&data, &addr, &w, input_out.as_deref())
+        };
+        let body = galeed_cli::verbs::unkept_into(body);
+        let _ = tx.send((Reply::Answer { body }, report));
+        if let Some(w) = wake {
+            w();
+        }
+    });
+    match started {
+        Ok(_) => {
+            shell.desk.door_runs.serial += 1;
+            let id = shell.desk.door_runs.serial;
+            shell.desk.door_runs.audits.push((id, rx));
+            Applied::DeskLater(id)
+        }
+        Err(e) => Applied::Trouble(crate::fault::Fault::known(crate::fault::Known::DoorShut, e.to_string())),
+    }
+}
+
+fn family(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let Some(verb) = crate::cli_family::VERBS.iter().copied().find(|v| *v == ask.verb) else { return Applied::Desk(Reply::OnDesktop) };
+    let o = match opts_of(shell, &ask) {
+        Ok(o) => o,
+        Err(body) => return Applied::Desk(Reply::Answer { body }),
+    };
+    match crate::cli_app::network_fixed(verb, &o, shell.settings.chain_id) {
+        Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
+        Ok(None) => {}
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    }
+    let action = match crate::cli_family::action_of(verb, &o) {
+        Some(Ok(a)) => crate::cli_family::fill(shell, a),
+        Some(Err(m)) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+        None => return Applied::Desk(Reply::OnDesktop),
+    };
+    let faults = shell.faults.len();
+    match crate::action::apply(shell, action) {
+        Applied::Started(kind) => {
+            shell.desk.door_runs.serial += 1;
+            let id = shell.desk.door_runs.serial;
+            shell.desk.door_runs.tasks.push((id, verb, kind, faults));
+            Applied::DeskLater(id)
+        }
+        got => Applied::Desk(Reply::Answer { body: crate::cli_family::answer_of(verb, shell, &got) }),
+    }
+}
+
+pub const R_NOT_QUEUED: &str = "door.not-queued";
+
+fn opts_of(shell: &Shell, ask: &Ask) -> Result<galeed_cli::cmd::Opts, Value> {
+    let Some((spec, _)) = galeed_cli::rows_own::row(&ask.verb) else { return Err(galeed_cli::cmd::refused(galeed_cli::codes::Reason::Args, vec![(n::K_DETAIL, galeed_cli::cmd::s(&ask.verb))])) };
+    let (single, multi) = spec.accepts();
+    let takes = |f: &str| single.contains(&f) || multi.contains(&f);
+    let argv: Vec<std::ffi::OsString> = filled(shell)
+        .into_iter()
+        .filter(|(f, _)| takes(f))
+        .map(|(f, v)| (f.to_string(), v))
+        .chain(ask.args.iter().cloned())
+        .flat_map(|(f, v)| [std::ffi::OsString::from(format!("{}{f}", n::OPTION_PREFIX)), std::ffi::OsString::from(v)])
+        .collect();
+    galeed_cli::cmd::Opts::parse(&argv, spec).map_err(|m| misused(&m))
+}
+
+fn misused(m: &galeed_cli::cmd::Misuse) -> Value {
+    let (first, said) = m.lines();
+    galeed_cli::cmd::refused(m.reason, vec![(n::K_DETAIL, galeed_cli::cmd::s(&format!("{first} {said}")))])
+}
+
+fn press(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
+    use crate::action::Applied;
+    let o = match opts_of(shell, &ask) {
+        Ok(o) => o,
+        Err(body) => return Applied::Desk(Reply::Answer { body }),
+    };
+    let action = match crate::cli_app::press(&ask.verb, &o) {
+        Ok(crate::cli_app::Press::Sign(what)) => crate::desk_action::Action::Sign { what, key: None, batched: false },
+        Ok(crate::cli_app::Press::Desk(what)) => crate::desk_action::Action::Desk { what },
+        Err(Ok(body)) => return Applied::Desk(Reply::Answer { body }),
+        Err(Err(m)) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    };
+    match crate::desk_action::apply(&mut shell.desk, None, action) {
+        crate::desk_action::Applied::Started(_) => {
+            shell.desk.door_runs.serial += 1;
+            let id = shell.desk.door_runs.serial;
+            shell.desk.door_runs.jobs.push(id);
+            shell.desk.door_job = Some(id);
+            Applied::DeskLater(id)
+        }
+        crate::desk_action::Applied::Refused(r) => Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(&r.name()) }),
+        _ => Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(&crate::actions::Refusal::Busy.name()) }),
+    }
+}
+
+#[derive(Default)]
+pub struct Runs {
+    serial: u64,
+    waiting: Vec<(u64, Receiver<Reply>)>,
+    tasks: Vec<(u64, &'static str, crate::task::Kind, usize)>,
+    jobs: Vec<u64>,
+    audits: Vec<(u64, Receiver<(Reply, Option<Value>)>)>,
+    settling: Vec<(u64, Reply)>,
+}
+
+impl Runs {
+    pub fn running(&self) -> bool {
+        !self.waiting.is_empty() || !self.audits.is_empty()
+    }
+}
+
+pub fn landed(shell: &mut Shell, id: u64, landed: &[crate::task::Outcome]) -> Option<Reply> {
+    if let Some(at) = shell.desk.door_runs.tasks.iter().position(|(i, ..)| *i == id) {
+        shell.desk.probe_now.set(true);
+        let (_, verb, kind, _) = shell.desk.door_runs.tasks[at];
+        let got = match crate::cli_family::taken(shell, kind, landed) {
+            Some(t) => t,
+            None if shell.tasks.in_flight(kind) || shell.tasks.flying().contains(&kind) => return None,
+            None => crate::cli_family::Taken::Failed(crate::fault::Fault::known(crate::fault::Known::OutcomeLost, kind.as_str().to_string())),
+        };
+        shell.desk.door_runs.tasks.remove(at);
+        return Some(Reply::Answer { body: crate::cli_family::answer_taken(verb, shell, &got) });
+    }
+    if let Some(at) = shell.desk.door_runs.jobs.iter().position(|i| *i == id) {
+        let reply = match shell.desk.door_done.iter().position(|(i, _)| *i == id) {
+            Some(d) => Reply::Answer { body: shell.desk.door_done.remove(d).1 },
+            None if shell.desk.door_job == Some(id) => return None,
+            None => crate::door::refused(&crate::fault::Fault::known(crate::fault::Known::OutcomeLost, id.to_string())),
+        };
+        shell.desk.door_runs.jobs.remove(at);
+        shell.desk.refresh();
+        return Some(reply);
+    }
+    if let Some(at) = shell.desk.door_runs.audits.iter().position(|(i, _)| *i == id) {
+        let (reply, report) = match shell.desk.door_runs.audits[at].1.try_recv() {
+            Ok(got) => got,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => (crate::door::refused(&crate::fault::Fault::known(crate::fault::Known::OutcomeLost, id.to_string())), None),
+        };
+        shell.desk.door_runs.audits.remove(at);
+        if let Some(r) = report {
+            shell.desk.audit.took(r);
+        }
+        shell.desk.refresh();
+        return Some(reply);
+    }
+    if let Some(at) = shell.desk.door_runs.settling.iter().position(|(i, _)| *i == id) {
+        if shell.tasks.in_flight(crate::task::Kind::Seat) {
+            return None;
+        }
+        crate::window::desk_window::follow(shell);
+        return Some(shell.desk.door_runs.settling.remove(at).1);
+    }
+    let runs = &mut shell.desk.door_runs;
+    let at = runs.waiting.iter().position(|(i, _)| *i == id)?;
+    let got = match runs.waiting[at].1.try_recv() {
+        Ok(r) => r,
+        Err(std::sync::mpsc::TryRecvError::Empty) => return None,
+        Err(std::sync::mpsc::TryRecvError::Disconnected) => crate::door::refused(&crate::fault::Fault::known(crate::fault::Known::OutcomeLost, id.to_string())),
+    };
+    runs.waiting.remove(at);
+    shell.desk.refresh();
+    shell.desk.read_verifier(crate::verifier_books::AFTER_READ_OR_DOOR);
+    shell.desk.follow_roster_disk();
+    crate::window::desk_window::follow(shell);
+    crate::window::desk_window::follow(shell);
+    if shell.tasks.in_flight(crate::task::Kind::Seat) {
+        shell.desk.door_runs.settling.push((id, got));
+        return None;
+    }
+    Some(got)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn this_desks_verbs_come_only_while_unlocked() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        sh.door_sync();
+        assert!(sh.unlocked() && sh.door.is_some(), "unlocked and writing its home: the door is open");
+        let ask = || crate::action::Action::Desk(Ask { verb: galeed_cli::names::KEY_LIST.to_string(), args: Vec::new() });
+        assert_eq!(crate::action::held_back(&sh, &ask()), None, "unlocked: taken");
+        crate::keybox::lock();
+        sh.after_lock();
+        sh.door_sync();
+        assert!(!sh.unlocked() && sh.door.is_none(), "locked: the door is closed");
+        assert_eq!(crate::action::held_back(&sh, &ask()), Some(crate::fault::Known::Locked), "locked: held back");
+        assert!(matches!(crate::action::apply(&mut sh, ask()), crate::action::Applied::Trouble(_)), "and not run");
+        assert!(sh.desk.door_runs.waiting.is_empty(), "nothing started");
+    }
+
+    #[test]
+    fn the_door_writes_the_open_homes_nodes_through_the_shell_and_receives_under_its_pen() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        sh.door_sync();
+        let answer = |got: crate::action::Applied| match got {
+            crate::action::Applied::Desk(Reply::Answer { body }) => body,
+            other => panic!("answered at once: {other:?}"),
+        };
+        let set = answer(apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_RPC.to_string(), "http://127.0.0.1:9/".to_string())] }));
+        assert_eq!(set.get(n::K_OK), Some(&Value::Bool(true)), "{set:?}");
+        assert!(sh.settings.endpoints.iter().any(|e| e.ends_with("http://127.0.0.1:9/")), "the shell holds the new nodes: {:?}", sh.settings.endpoints);
+        let disk = crate::settings::Settings::read(sh.home.as_ref().unwrap()).unwrap();
+        assert_eq!(disk.endpoints, sh.settings.endpoints, "memory and file are one");
+        let got = answer(apply(&mut sh, Ask { verb: n::A_ACCOUNT_RECEIVE.to_string(), args: vec![(n::O_DIR.to_string(), "/nonexistent-galeed-bundle".to_string())] }));
+        let token = got.get(n::K_TOKEN).and_then(Value::as_str).unwrap_or_default().to_string();
+        assert!(got.get(n::K_OK) == Some(&Value::Bool(false)) && token != crate::desk_fault::Name::PenElsewhere.as_str(), "the bundle's own refusal, never another writer: {got:?}");
+    }
+}
+
+pub fn home_arg(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
+    let flag = format!("{}{}", galeed_cli::names::OPTION_PREFIX, galeed_cli::names::O_HOME);
+    let Some(at) = argv.iter().position(|a| a.to_str() == Some(flag.as_str())).map(|i| i + 1).filter(|i| *i < argv.len()) else { return argv };
+    if let Some(open) = open_home_for(std::path::Path::new(&argv[at])) {
+        argv[at] = open.into_os_string();
+    }
+    argv
+}
+
+fn open_home_for(given: &std::path::Path) -> Option<std::path::PathBuf> {
+    let (machine, _) = galeed_os::machine::here().ok()?;
+    let user = galeed_os::user_home()?;
+    let same = |a: &std::path::Path, b: &std::path::Path| std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(x, y)| x == y);
+    if !(same(given, &machine) || same(given, &galeed_os::app_data_dir(&user)) || same(given, &user)) {
+        return None;
+    }
+    let dirs = |at: &std::path::Path| -> Vec<std::path::PathBuf> { std::fs::read_dir(at).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default() };
+    dirs(&machine).iter().flat_map(|d| dirs(d)).find(|home| galeed_os::door::connect(&galeed_glue::door::place(&machine, home)).is_ok())
+}
+
+#[cfg(test)]
+mod office_tests {
+    use super::*;
+    use crate::roles::Role;
+
+    fn as_of(sh: &Shell) -> Option<String> {
+        filled(sh).into_iter().find(|(f, _)| *f == n::O_AS).map(|(_, k)| k)
+    }
+
+    fn open_on(entropy: &[u8], seat: &'static str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, Shell) {
+        let (turn, data, me) = crate::desk_port::bench::vault(entropy, seat);
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let role = Role::ALL.into_iter().find(|r| r.as_str() == seat).expect("a seat");
+        let _ = crate::action::apply(&mut sh, crate::action::Action::SwitchRole { to: role });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while sh.tasks.in_flight(crate::task::Kind::Seat) && std::time::Instant::now() < until {
+            let _ = sh.drain();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let _ = sh.drain();
+        crate::window::desk_window::follow(&mut sh);
+        assert_eq!(sh.desk.key(), Some(me.as_str()), "{seat}: the open desk works as its key");
+        assert_eq!(as_of(&sh).as_deref(), Some(me.as_str()), "{seat}: the door names it");
+        (turn, data, me, sh)
+    }
+
+    fn landed(sh: &mut Shell) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        for _ in 0..3 {
+            crate::window::desk_window::follow(sh);
+            while sh.tasks.in_flight(crate::task::Kind::Seat) && std::time::Instant::now() < until {
+                let _ = sh.drain();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let _ = sh.drain();
+        }
+        crate::window::desk_window::follow(sh);
+    }
+
+    fn standing(sh: &Shell) -> (Option<String>, Option<String>) {
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id);
+        let listed = crate::register::view().ok().as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id);
+        (held, listed)
+    }
+
+    #[test]
+    fn a_ledger_the_desk_found_forked_holds_every_anchor_as_it_holds_every_write() {
+        let (_turn, _data, _me, sh) = open_on(&[0x5a; 16], "judge");
+        let account = sh.desk.account().expect("the open desk has an account");
+        assert!(crate::onchain::broken_gate(&sh).is_ok(), "no report, no lock");
+        let report = Value::Obj(vec![("label".to_string(), Value::Str(galeed::audit::LABEL_BROKEN_CHAIN.to_string()))]);
+        crate::audit::keep(&sh.desk.data, &account, &report).expect("the report is kept");
+        assert!(!sh.broken(), "the shell's own reconciliation never ran: only the desk's audit found the fork");
+        let held = sh.may_anchor().expect_err("a forked ledger is anchored");
+        assert_eq!(held.which(), Some(crate::fault::Known::Broken), "{held:?}");
+        assert!(crate::audit::write_blocked_at(&sh.desk.data, &account).is_some(), "the one judgment a write through the door asks");
+        crate::audit::keep(&sh.desk.data, &account, &Value::Obj(Vec::new())).expect("the report is kept");
+        assert!(crate::onchain::broken_gate(&sh).is_ok(), "the lock goes with the fork");
+    }
+
+    #[test]
+    fn a_key_change_landed_on_an_open_desk_is_the_key_the_next_write_signs_with() {
+        for (entropy, seat, role, scalar) in [([7u8; 16], "judge", Role::Judge, 0x71u8), ([8u8; 16], "guild", Role::Guild, 0x72), ([9u8; 16], "verifier", Role::Verifier, 0x73)] {
+            for (form, form_b, after) in [("A", false, false), ("B", true, false), ("C", false, true)] {
+                let (_turn, data, me, mut sh) = open_on(&entropy, seat);
+                let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+                let back = || crate::register::change(|reg| crate::identity::switch(reg, &held, role)).expect("switched back to the identity held");
+                let to = if form_b {
+                    let port = galeed_cli::vault_own::port();
+                    let to = port.add_existing(&[scalar; 32], seat, "next", 2).expect("the new key comes in");
+                    back();
+                    port.mark_retired(&me, &to).expect("lands");
+                    to
+                } else {
+                    let k = crate::key::Secret::take([scalar; 32]).expect("a key");
+                    let to = crate::register::change(|reg| crate::identity::add_existing(reg, &k, role, true, "next")).expect("comes in").address(role).expect("the seat").hex();
+                    if !after {
+                        back();
+                    }
+                    let household = crate::account::root_of(&data, &me);
+                    crate::moves::settle_landed(&data, &household, &me, &to).expect("lands");
+                    if after {
+                        back();
+                    }
+                    to
+                };
+                let before = sh.desk.context_gen;
+                for _ in 0..100 {
+                    crate::window::desk_window::follow(&mut sh);
+                }
+                assert_eq!(standing(&sh), (Some(held.clone()), Some(held.clone())), "{seat} {form}: the same identity, on the window and in the register");
+                assert_eq!(sh.desk.key(), Some(to.as_str()), "{seat} {form}: the desk works as the key in office");
+                assert_eq!(as_of(&sh).as_deref(), Some(to.as_str()), "{seat} {form}: the door's --as is the new key");
+                assert_eq!(sh.anchor.map(|a| a.hex()).as_deref(), Some(to.as_str()), "{seat} {form}: the family's anchor too");
+                assert_eq!(sh.desk.context_gen - before, 1, "{seat} {form}: changed once over a hundred frames");
+                let signed = crate::publish::key_for(&data, &sh.desk.signer().expect("a signer"), crate::publish::Effect::Write).expect("the write gate lets it sign");
+                assert_eq!(galeed::hexform::encode(&signed.address()), to, "{seat} {form}: signed by the new key");
+                match crate::publish::key_for(&data, &crate::account::Signer::of(&data, &me), crate::publish::Effect::Write) {
+                    Err(r) => assert_eq!(r.name(), crate::lang::with_detail(galeed_cli::names::R_KEY_RETIRED, &me), "{seat} {form}"),
+                    Ok(_) => panic!("{seat} {form}: the old key's write signed"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_key_added_on_an_open_desk_is_followed_whole_and_switched_back_by_hand() {
+        let (_turn, _data, me, mut sh) = open_on(&[7u8; 16], "judge");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        let to = galeed_cli::vault_own::port().add_words(&[0x21u8; 16], "judge", "next", 2).expect("the new key comes in");
+        let made = crate::register::view().ok().as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the register names the new identity");
+        assert_ne!(made, held, "the add made its own identity current");
+        landed(&mut sh);
+        assert_eq!(standing(&sh), (Some(made.clone()), Some(made.clone())), "followed whole: the window and the register on the new identity");
+        assert_eq!(as_of(&sh).as_deref(), Some(to.as_str()), "the desk works as the new key");
+        let _ = crate::action::apply(&mut sh, crate::action::Action::SwitchIdentity { id: held.clone() });
+        landed(&mut sh);
+        assert_eq!(standing(&sh), (Some(held.clone()), Some(held)), "switched back by hand: both on the identity it stood on");
+        assert_eq!(as_of(&sh).as_deref(), Some(me.as_str()), "the desk works as the old key again");
+    }
+
+    #[test]
+    fn a_register_changed_on_another_thread_is_followed() {
+        let (_turn, data, me, mut sh) = open_on(&[7u8; 16], "judge");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        let (d, m, h) = (data.clone(), me.clone(), held.clone());
+        let to = std::thread::scope(|scope| scope.spawn(move || {
+            let k = crate::key::Secret::take([0x71u8; 32]).expect("a key");
+            let to = crate::register::change(|reg| crate::identity::add_existing(reg, &k, Role::Judge, true, "next")).expect("comes in").address(Role::Judge).expect("the seat").hex();
+            crate::register::change(|reg| crate::identity::switch(reg, &h, Role::Judge)).expect("switched back");
+            let household = crate::account::root_of(&d, &m);
+            crate::moves::settle_landed(&d, &household, &m, &to).expect("lands");
+            to
+        })
+        .join())
+        .expect("the other thread");
+        for _ in 0..100 {
+            crate::window::desk_window::follow(&mut sh);
+        }
+        assert_eq!(sh.desk.key(), Some(to.as_str()), "the key in office changed on another thread: the desk works as it");
+        assert_eq!(as_of(&sh).as_deref(), Some(to.as_str()), "the door's --as is the new key");
+        drop(sh);
+        drop(_turn);
+        let (_turn, _data, _me, mut sh) = open_on(&[7u8; 16], "judge");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        let h = held.clone();
+        std::thread::scope(|scope| scope.spawn(move || crate::register::change(|reg| crate::identity::switch(reg, &h, Role::Guild)).map(|_| ())).join()).expect("the other thread").expect("the seat switched");
+        landed(&mut sh);
+        assert_eq!(sh.desk.seat, "guild", "the seat switched on another thread: the desk on the guild seat");
+        drop(sh);
+        drop(_turn);
+        let (_turn, _data, _me, mut sh) = open_on(&[7u8; 16], "judge");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        let to = std::thread::scope(|scope| scope.spawn(|| galeed_cli::vault_own::port().add_words(&[0x21u8; 16], "judge", "next", 2)).join()).expect("the other thread").expect("the new key comes in");
+        landed(&mut sh);
+        let (window, listed) = standing(&sh);
+        assert!(window.is_some() && window == listed && window != Some(held), "a new identity made current on another thread: the window on it");
+        assert_eq!(as_of(&sh).as_deref(), Some(to.as_str()), "the desk works as the new identity's key");
+    }
+
+    #[test]
+    fn a_seat_switched_by_another_process_is_followed_and_not_put_back() {
+        let (_turn, _data, _me, mut sh) = open_on(&[7u8; 16], "judge");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        crate::register::change(|reg| crate::identity::switch(reg, &held, Role::Guild)).expect("another process switches the seat");
+        landed(&mut sh);
+        let seat_of = |r: Option<&crate::identity::Registry>| r.and_then(crate::identity::now_row).map(|(row, seat)| (row.id, seat));
+        let listed = crate::register::view().ok();
+        assert_eq!(seat_of(listed.as_ref()), Some((held.clone(), Role::Guild)), "the register stays where the writer put it");
+        assert_eq!(seat_of(sh.identities.as_ref()), Some((held, Role::Guild)), "the window followed it to the guild seat");
+        assert_eq!(sh.desk.seat, "guild", "the desk on the guild seat");
+    }
+
+    #[test]
+    fn an_identity_is_named_by_any_of_its_seats_addresses() {
+        let (_turn, _data, me, sh) = open_on(&[8u8; 16], "guild");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        assert_ne!(held, me, "the identity's name is not the guild seat's address");
+        assert_eq!(crate::cli_family::identity_named(&me), held, "the guild seat's address names the identity");
+        assert_eq!(crate::cli_family::identity_named(&me.to_ascii_uppercase().replace("0X", "0x")), held, "in any case");
+        assert_eq!(crate::cli_family::identity_named(&held), held, "its name names it");
+        let stranger = "0x00000000000000000000000000000000000000c1";
+        assert_eq!(crate::cli_family::identity_named(stranger), stranger, "an address the register does not hold, as given");
+    }
+
+    #[test]
+    fn a_register_that_does_not_read_is_said_once() {
+        let (_turn, _data, _me, mut sh) = open_on(&[7u8; 16], "judge");
+        let at = crate::register::path().expect("the register's place");
+        std::fs::write(&at, b"not a register").expect("written over");
+        let before = sh.faults.len();
+        for _ in 0..10 {
+            crate::window::desk_window::follow(&mut sh);
+        }
+        assert_eq!(sh.faults.len() - before, 1, "said once: {:?}", &sh.faults[before..]);
+    }
+
+    #[test]
+    fn a_write_while_the_key_could_not_follow_is_answered_busy() {
+        let (_turn, data, me, mut sh) = open_on(&[7u8; 16], "guild");
+        sh.desk.worker.hold_for_test(crate::desk_task::Kind::Signed);
+        let k = crate::key::Secret::take([0x74; 32]).expect("a key");
+        let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");
+        let to = crate::register::change(|reg| crate::identity::add_existing(reg, &k, Role::Guild, true, "next")).expect("comes in").address(Role::Guild).expect("the seat").hex();
+        crate::register::change(|reg| crate::identity::switch(reg, &held, Role::Guild)).expect("switched back");
+        crate::moves::settle_landed(&data, &crate::account::root_of(&data, &me), &me, &to).expect("lands");
+        let verb = galeed_cli::desk_own::home_verbs().into_iter().map(|(v, _)| v).find(|v| galeed_cli::desk_own::writes_home(v) && !crate::cli_app::presses(v)).expect("a writing verb run as the command line runs it");
+        match apply(&mut sh, Ask { verb: verb.to_string(), args: Vec::new() }) {
+            crate::action::Applied::Desk(Reply::Answer { body }) => assert_eq!(body, crate::cli_app::ruled(&crate::actions::Refusal::Busy.name()), "{verb}"),
+            _ => panic!("{verb}: not answered busy"),
+        }
+        assert!(sh.desk.door_runs.waiting.is_empty(), "nothing started under the old key");
+        assert_eq!(sh.desk.key(), Some(me.as_str()), "the job still runs: the old key held");
+        sh.desk.worker = crate::work::Worker::default();
+        crate::window::desk_window::follow(&mut sh);
+        assert_eq!(as_of(&sh).as_deref(), Some(to.as_str()), "the job gone: the next frame works as the new key");
+    }
+}

@@ -1,0 +1,236 @@
+use crate::amanah;
+use crate::watch::Seat;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    ByHand,
+    SendNow,
+    CapReached { open: u64, cap: u64 },
+    VenueSide,
+    NoQuote { token: String },
+    Unread,
+    NotAnOffer,
+}
+
+impl Decision {
+    pub fn button_on(&self) -> bool {
+        matches!(self, Decision::ByHand | Decision::CapReached { .. })
+    }
+    pub const fn action(&self) -> &'static str {
+        match self {
+            Decision::ByHand | Decision::CapReached { .. } => ACTION_BY_HAND,
+            Decision::SendNow => ACTION_SEND_NOW,
+            _ => ACTION_NONE,
+        }
+    }
+    pub fn says(&self) -> &'static str {
+        match self {
+            Decision::ByHand => SAYS_BY_HAND,
+            Decision::SendNow => SAYS_SEND_NOW,
+            Decision::CapReached { .. } => SAYS_CAP,
+            Decision::VenueSide => SAYS_VENUE_SIDE,
+            Decision::NoQuote { .. } => SAYS_NO_QUOTE,
+            Decision::Unread => SAYS_UNREAD,
+            Decision::NotAnOffer => SAYS_NOT_OFFER,
+        }
+    }
+}
+
+pub const ACTION_NONE: &str = "none";
+pub const ACTION_BY_HAND: &str = "by-hand";
+pub const ACTION_SEND_NOW: &str = "send-now";
+
+pub const SAYS_BY_HAND: &str = "offers.by-hand";
+pub const SAYS_SEND_NOW: &str = "offers.send-now";
+pub const SAYS_CAP: &str = "offers.cap";
+pub const SAYS_VENUE_SIDE: &str = "offers.venue-side";
+pub const SAYS_NO_QUOTE: &str = "offers.no-quote";
+pub const SAYS_UNREAD: &str = "offers.covenant-unread";
+pub const SAYS_NOT_OFFER: &str = "offers.not-offer";
+
+pub fn decide(seat: &Seat, mode: &str, open: u64, cap: Option<u64>, quotes: &[amanah::Quote], chain_id: u64, contract: &str, code_hash: &str, quote_keys: &str) -> Decision {
+    if seat.accepted != 0 {
+        return Decision::NotAnOffer;
+    }
+    if !quoted(quotes, chain_id, contract, code_hash, &seat.token, quote_keys) {
+        return Decision::NoQuote { token: seat.token.clone() };
+    }
+    if mode == galeed_cli::names::MODE_VENUE {
+        return Decision::VenueSide;
+    }
+    if mode == galeed_cli::names::MODE_DESK {
+        return match cap {
+            Some(c) if galeed_cli::v3::cap_reached(open, cap) => Decision::CapReached { open, cap: c },
+            _ => Decision::SendNow,
+        };
+    }
+    Decision::ByHand
+}
+
+pub fn frozen_material(versions: &[amanah::Version], word: &str, covenant: &dyn Fn(&str) -> Result<Option<galeed::json::Value>, String>) -> Result<Option<(galeed::json::Value, galeed::json::Value)>, String> {
+    use galeed::json::Value;
+    let index = crate::resolve::index(versions, &Default::default(), &|_: &str| None);
+    let Some(hit) = crate::resolve::hit(&index, word) else { return Ok(None) };
+    let body = versions.iter().find(|v| v.entry_id.eq_ignore_ascii_case(&hit.entry_id)).map_or(Value::Null, |v| v.body.clone());
+    let quotes = if hit.track == galeed_cli::names::TRACK_PERSONAL { body.get(amanah::member::QUOTES).cloned().unwrap_or(Value::Null) } else { covenant(&hit.track)?.unwrap_or(Value::Null) };
+    Ok(Some((body, quotes)))
+}
+
+pub fn keys_of(quotes: &galeed::json::Value) -> Vec<amanah::Quote> {
+    quotes.as_obj().unwrap_or_default().iter().map(|(k, _)| amanah::Quote { key: k.clone(), ..Default::default() }).collect()
+}
+
+pub fn frozen_quotes_token(body: &galeed::json::Value, quotes: &galeed::json::Value, chain_id: u64, contract: &str, code_hash: &str, standard: bool, token: &str) -> bool {
+    let keys = keys_of(quotes);
+    quoted(&keys, chain_id, contract, code_hash, token, &crate::resolve::quote_keys_of(body, code_hash, standard))
+}
+
+fn quoted(quotes: &[amanah::Quote], chain_id: u64, contract: &str, code_hash: &str, token: &str, quote_keys: &str) -> bool {
+    amanah::pick(quotes, chain_id, contract, code_hash, token, quote_keys).is_some()
+}
+
+
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fees {
+    pub standby: Option<crate::money::Raw>,
+    pub litigation: Option<crate::money::Raw>,
+    pub litigation_says: &'static str,
+    pub token: String,
+    pub cap_in_token: Option<crate::money::Raw>,
+}
+
+pub const LITIGATION_READ: &str = "offers.litigation.read";
+pub const LITIGATION_UNREAD: &str = "offers.litigation.unread";
+
+pub fn fees(seat: &Seat, cap_in_token: Option<String>) -> Fees {
+    let read = |r: &crate::money::Raw| r.word().map(|_| r.clone());
+    let litigation = read(&seat.ruling_credited);
+    let says = if litigation.is_some() { LITIGATION_READ } else { LITIGATION_UNREAD };
+    Fees { standby: read(&seat.standby_credited), litigation, litigation_says: says, token: seat.token.clone(), cap_in_token: cap_in_token.as_deref().map(crate::money::Raw::of) }
+}
+
+
+pub fn countdown(window_end: u64, chain_now: crate::chaintime::ChainNow) -> Option<u64> {
+    if window_end == 0 {
+        return None;
+    }
+    Some(window_end.saturating_sub(chain_now.secs()))
+}
+
+
+pub fn open_count(seats: &[Seat]) -> u64 {
+    seats.iter().filter(|s| is_open(s)).count() as u64
+}
+
+fn is_open(s: &Seat) -> bool {
+    s.accepted > 0 && (s.state_name == galeed_venue::seat::STATES[0] || s.disputed())
+}
+
+pub fn open_on_item(seats: &[Seat], items: &[crate::watch::Item], item: &crate::watch::Item) -> u64 {
+    let same = |x: &crate::watch::Item| x.chain_id == item.chain_id && x.standard == item.standard && if item.standard { x.code_hash.eq_ignore_ascii_case(&item.code_hash) } else { x.contract.eq_ignore_ascii_case(&item.contract) };
+    seats.iter().zip(items).filter(|(s, x)| same(x) && is_open(s)).count() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_amounts_are_the_seats_two_credited_fields() {
+        let full = format!("0x{}", "f".repeat(64));
+        let seat = Seat { standby_credited: crate::money::Raw::of(&full), ruling_credited: crate::money::Raw::of("0x0"), ..offer("0xtok") };
+        let f = fees(&seat, Some("50000".into()));
+        assert_eq!(f.standby, Some(crate::money::Raw::of(&full)), "满字照读");
+        assert_eq!(f.litigation, Some(crate::money::Raw::of("0x0")));
+        assert_eq!(f.litigation_says, LITIGATION_READ);
+        assert_eq!(f.cap_in_token, Some("50000".into()));
+        let bare = fees(&offer("0xtok"), None);
+        assert_eq!((bare.standby, bare.litigation, bare.litigation_says), (None, None, LITIGATION_UNREAD), "脸上没有即未读");
+    }
+
+    fn quote(bps: &str) -> amanah::Quote {
+        let mut q = amanah::Quote::blank(&amanah::quote_key(1, "0xaa", Some("0xtok")), "(address token,uint16 premiumBps)");
+        q.cells = vec!["0x1111111111111111111111111111111111111111".into(), bps.into()];
+        q
+    }
+
+    fn offer(token: &str) -> Seat {
+        Seat { case_id: "0xc".into(), seat: 0, at: String::new(), amanah_hash: String::new(), accepted: 0, rungs: 0, rung_min: 0, rung_max: 0, state: 0, state_name: galeed_venue::seat::STATES[0].into(), window_end: 0, window_start: None, amount: "10000".into(), standby_credited: Default::default(), ruling_credited: Default::default(), token: token.into(), parties: Vec::new(), block: None, judge: String::new(), sourcing: None }
+    }
+
+    #[test]
+    fn the_accept_key_judges_the_frozen_keys_as_the_send_does() {
+        let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
+        let raw = galeed::json::Value::Obj(vec![(key, galeed::json::Value::Str("0x01".into()))]);
+        let typed: Vec<amanah::Quote> = Vec::new();
+        assert_eq!(decide(&offer("0xtok"), galeed_cli::names::MODE_MANUAL, 0, None, &typed, 1, "0xaa", "0xcc", ""), Decision::NoQuote { token: "0xtok".into() }, "the typed reading is empty while the type did not read");
+        let by_keys = decide(&offer("0xtok"), galeed_cli::names::MODE_MANUAL, 0, None, &keys_of(&raw), 1, "0xaa", "0xcc", "");
+        assert_eq!(by_keys, Decision::ByHand, "the keys quote the token");
+        assert!(frozen_quotes_token(&galeed::json::Value::Null, &raw, 1, "0xaa", "0xcc", false, "0xtok"), "and the send judges it so");
+        assert_eq!(Decision::Unread.says(), SAYS_UNREAD);
+        assert!(!Decision::Unread.button_on());
+    }
+
+    #[test]
+    fn a_token_with_no_quote_is_refused_before_anything_else() {
+        let qs = vec![quote("150")];
+        let got = decide(&offer("0xOTHER"), galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", "");
+        assert_eq!(got, Decision::NoQuote { token: "0xOTHER".into() });
+        assert!(!got.button_on());
+    }
+
+    #[test]
+    fn the_three_modes_each_answer_their_own_way() {
+        let qs = vec![quote("150")];
+        let s = offer("0xtok");
+        assert_eq!(decide(&s, galeed_cli::names::MODE_MANUAL, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::ByHand);
+        assert_eq!(decide(&s, galeed_cli::names::MODE_VENUE, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::VenueSide);
+        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 0, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
+        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
+        assert!(Decision::CapReached { open: 2, cap: 2 }.button_on());
+        assert_eq!(Decision::CapReached { open: 2, cap: 2 }.action(), ACTION_BY_HAND);
+        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 99, None, &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
+        let seated = Seat { accepted: 1, ..s };
+        assert_eq!(decide(&seated, galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::NotAnOffer);
+    }
+
+    #[test]
+    fn a_window_of_zero_has_no_clock() {
+        assert_eq!(countdown(0, crate::chaintime::ChainNow::at(100)), None, "场所不端出窗口的种类,窗口为零即无钟可数");
+        assert_eq!(countdown(500, crate::chaintime::ChainNow::at(100)), Some(400));
+        assert_eq!(countdown(100, crate::chaintime::ChainNow::at(500)), Some(0), "已过即零,不是一个负数");
+    }
+
+    #[test]
+    fn the_open_count_is_seated_or_disputed_and_accepted() {
+        let s = |accepted: u64, name: &str| Seat { accepted, state_name: name.into(), ..Seat::default() };
+        let all = vec![s(1, galeed_venue::seat::STATES[0]), s(1, galeed_venue::seat::STATES[1]), s(0, galeed_venue::seat::STATES[0]), s(1, galeed_venue::seat::STATES[2])];
+        assert_eq!(open_count(&all), 2, "接了单且在飞的才算未结");
+    }
+
+    #[test]
+    fn an_items_cap_counts_its_own_seats_and_no_cap_is_never_reached() {
+        let item = |contract: &str| crate::watch::Item { chain_id: 1, contract: contract.into(), ..Default::default() };
+        let open = |at: &str| Seat { accepted: 1, state_name: galeed_venue::seat::STATES[0].into(), at: at.into(), ..Seat::default() };
+        let seats = vec![open("0xa"), open("0xa"), open("0xb")];
+        let items = vec![item("0xa"), item("0xa"), item("0xb")];
+        assert_eq!(open_on_item(&seats, &items, &item("0xA")), 2, "只数本项的");
+        assert_eq!(open_on_item(&seats, &items, &item("0xb")), 1);
+        let qs = vec![quote("150")];
+        let s = offer("0xtok");
+        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
+        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 1, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow, "B 未满照接");
+        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 0, Some(0), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 0, cap: 0 }, "写零即一件不接");
+        assert_eq!(galeed_cli::v3::max_open(&galeed::json::Value::Obj(vec![])), None, "不写即无上限");
+        let written = |v: galeed::json::Value| galeed::json::Value::Obj(vec![(galeed_cli::names::S_MAX_OPEN.to_string(), v)]);
+        for odd in [galeed::json::Value::Str("3".into()), galeed::json::Value::Null, galeed::json::Value::Bool(true)] {
+            assert_eq!(galeed_cli::v3::max_open(&written(odd.clone())), Some(0), "{odd:?} 读不出,不接");
+            assert!(galeed_cli::v3::cap_unreadable(&written(odd)));
+            assert!(galeed_cli::v3::cap_reached(0, Some(0)));
+        }
+        assert!(!galeed_cli::v3::cap_unreadable(&written(galeed::json::Value::Int(3))));
+        assert_eq!(galeed_cli::v3::max_open(&written(galeed::json::Value::Int(3))), Some(3));
+        assert!(!galeed_cli::v3::cap_reached(99, None));
+    }
+}

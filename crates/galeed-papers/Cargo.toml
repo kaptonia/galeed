@@ -1,0 +1,13 @@
+[package]
+name = "galeed-papers"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The galeed.papers/1 core: the paper law §1 to §10 (with the bench covenant and the served relation), plus the gpp fixture binary."
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-roster = { path = "../galeed-roster" }
+
+[features]

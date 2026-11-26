@@ -1,0 +1,21 @@
+[package]
+name = "galeed-seal"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-store = { path = "../galeed-store" }
+galeed-glue = { path = "../galeed-glue" }
+galeed-os = { path = "../galeed-os" }
+chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
+hkdf = "0.12"
+hmac = "0.12"
+sha2 = "0.10"
+scrypt = { version = "0.11", default-features = false }
+aes = "0.8"
+ctr = "0.9"
+
+[features]

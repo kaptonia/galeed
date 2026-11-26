@@ -1,0 +1,16 @@
+# Build output
+target/
+**/target/
+
+# Rebuildable output of the base/ checks (forge builds, Python caches)
+base/**/out/
+base/**/cache/
+base/**/__pycache__/
+
+# OS noise
+.DS_Store
+Thumbs.db
+.localized
+
+# Packaging output
+dist/

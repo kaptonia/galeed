@@ -178,6 +178,14 @@ fn write_book(data: &Path, guild: &str, rows: &[Complaint]) -> Result<(), String
     crate::kept::rewrite(&path, &obj(vec![(key::ROWS, Value::Arr(rows.iter().map(Complaint::face).collect()))]))
 }
 
+pub fn filed_line(data: &Path, guild: &str, bytes: &[u8], first: crate::publish::Wire) -> crate::publish::Wire {
+    let set = crate::endpoints::home_chains(data, guild).unwrap_or_default();
+    match file::read(bytes).ok().map(|f| f.chain_id) {
+        Some(c) if c != first.chain_id && set.len() > 1 && set.contains(&c) => crate::endpoints::chain_line(data, guild, c).unwrap_or(first),
+        _ => first,
+    }
+}
+
 pub fn received_id(bytes: &[u8]) -> String {
     galeed::hexform::encode(&galeed::cryptox::sha256(bytes))
 }
@@ -510,7 +518,7 @@ pub fn carry_removal(draft: &mut Draft, c: &Complaint, keys_of: &dyn Fn(&str) ->
 
 pub fn carry(data: &Path, guild: &str, mut draft: Draft, c: &Complaint, keys_of: &dyn Fn(&str) -> Vec<String>) -> Result<Draft, String> {
     carry_removal(&mut draft, c, keys_of)?;
-    draft.write(data, &roster::written_address(guild))?;
+    crate::desk_action::drafts::keep_roster(data, &roster::written_address(guild), &mut draft)?;
     Ok(draft)
 }
 

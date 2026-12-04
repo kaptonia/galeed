@@ -289,6 +289,7 @@ pub fn after_desk(what: crate::work::DeskWhat) -> &'static [Book] {
         DeskWhat::Sign | DeskWhat::Commit => &[Book::Reports, Book::Inbox],
         DeskWhat::Service => &[Book::Subscriptions],
         DeskWhat::Migrate => ALL,
+        DeskWhat::Align | DeskWhat::Carry => &[Book::Subscriptions],
     }
 }
 

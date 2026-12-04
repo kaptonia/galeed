@@ -264,11 +264,17 @@ pub fn build(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note_h
     Ok(Built { gate, evidence, files, extra, report, pack })
 }
 
+pub fn gate_refusal(gate: &Gate) -> Option<&'static str> {
+    if all_green(gate) {
+        return None;
+    }
+    Some(if gate.pick.get("pick").and_then(Value::as_str) == Some(galeed_evidence::Pick::NONE) { R_NO_BINDING } else { R_GATE })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn sign_pack(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note_hash: &str, draft: &Draft, kit: &Kit, settings_dir: Option<&str>, now: u64, dir: Option<&Path>) -> Result<(PathBuf, Built), Value> {
     let built = build(data, verifier, key, note_hash, draft, kit, settings_dir, now)?;
-    if !all_green(&built.gate) {
-        let name = if built.gate.pick.get("pick").and_then(Value::as_str) == Some(galeed_evidence::Pick::NONE) { R_NO_BINDING } else { R_GATE };
+    if let Some(name) = gate_refusal(&built.gate) {
         return Err(Value::Obj(vec![("gate".to_string(), gate_face(&built.gate)), ("ok".to_string(), Value::Bool(false)), ("refused".to_string(), Value::Str(name.to_string()))]));
     }
     let named = |r: String| Value::Obj(vec![("ok".to_string(), Value::Bool(false)), ("refused".to_string(), Value::Str(r))]);
@@ -511,7 +517,7 @@ mod export_tests {
 
     #[test]
     fn the_report_written_out_is_the_latest_the_book_holds_for_the_note() {
-        let data = std::env::temp_dir().join(format!("gl-t38-report-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gl-t65-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let me = "0x3333333333333333333333333333333333333333";
         let note = "0x".to_string() + &"ab".repeat(32);
@@ -530,7 +536,7 @@ mod export_tests {
 
     #[test]
     fn a_report_written_out_is_named_by_its_note_whatever_key_sealed_it() {
-        let base = std::env::temp_dir().join(format!("gl-t39-report-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("gl-t66-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let note = "0x".to_string() + &"ef".repeat(32);
         let (one, two) = (base.join("one"), base.join("two"));

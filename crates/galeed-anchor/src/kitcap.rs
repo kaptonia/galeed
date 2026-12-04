@@ -271,6 +271,7 @@ fn ahead_of_landed(rpc: &Nodes, eps: &Endpoints, chain_id: u64, number: u64, sen
         },
         || None,
         galeed_chain::endpoints::every,
+        |_| false,
     );
     got.into_iter().flatten().flatten().next()
 }

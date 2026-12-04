@@ -74,7 +74,60 @@ fn holds_a_key(value: &Value, root: &str, keys: &[String]) -> bool {
 
 
 fn scan_at(net: &Net, root: &str, parts: &[Value]) -> Result<Result<(String, Value, ledger::Scanned), Value>, Misuse> {
-    let basis = match crate::basisgen::with_heads(net, parts)? {
+    let asked = crate::basisgen::chain_ids_of(parts);
+    let more = crate::net::reader_rows();
+    let _ = crate::basisgen::narrowed_take();
+    let got = if asked.len() > 1 && !more.is_empty() { scan_lifted(&Net::of_rows(&more)?, root, parts) } else { scan_lifted(net, root, parts) };
+    if asked.len() > 1 {
+        let read: Vec<u64> = match &got {
+            Ok(Ok((_, basis, _))) => crate::basisgen::chain_ids_of(std::slice::from_ref(basis)),
+            _ => Vec::new(),
+        };
+        let said = crate::basisgen::narrowed_take();
+        let unread = asked.iter().filter(|c| !read.contains(c)).map(|c| (*c, said.iter().find(|(x, _)| x == c).map_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string(), |(_, w)| w.clone()))).collect();
+        reader_chains_put(ReaderChains { read: read.into_iter().collect(), unread });
+    }
+    got
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReaderChains {
+    pub read: std::collections::BTreeSet<u64>,
+    pub unread: std::collections::BTreeMap<u64, String>,
+}
+
+impl ReaderChains {
+    pub fn merge(&mut self, got: ReaderChains) {
+        self.read.extend(got.read.iter().copied());
+        for (c, why) in got.unread {
+            self.unread.entry(c).or_insert(why);
+        }
+        let unread: Vec<u64> = self.unread.keys().copied().collect();
+        self.read.retain(|c| !unread.contains(c));
+    }
+
+    pub fn face(&self) -> Value {
+        let unread = self.unread.iter().map(|(c, why)| Value::Obj(vec![(n::K_CHAIN.to_string(), Value::Int(*c)), (n::K_WHY.to_string(), cmd::s(why))])).collect();
+        Value::Obj(vec![(n::K_READ.to_string(), Value::Arr(self.read.iter().map(|c| Value::Int(*c)).collect())), (n::K_UNREAD_ON.to_string(), Value::Arr(unread))])
+    }
+}
+
+thread_local! {
+    static READER_CHAINS: std::cell::RefCell<Option<ReaderChains>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn reader_chains_put(got: ReaderChains) {
+    READER_CHAINS.with(|r| {
+        r.borrow_mut().get_or_insert_with(ReaderChains::default).merge(got);
+    });
+}
+
+pub fn reader_chains_take() -> Option<ReaderChains> {
+    READER_CHAINS.with(|r| r.borrow_mut().take())
+}
+
+fn scan_lifted(net: &Net, root: &str, parts: &[Value]) -> Result<Result<(String, Value, ledger::Scanned), Value>, Misuse> {
+    let basis = match crate::basisgen::heads_narrowed(net, parts)? {
         Ok(b) => b,
         Err(face) => return Ok(Err(face)),
     };
@@ -116,7 +169,7 @@ fn member_read(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &
 }
 
 fn member_entries(input: &audit::Input, root: &str) -> Option<Vec<Vec<u8>>> {
-    ledger::of_member(&ledger::by_seq(audit::carried(input).into_iter().map(<[u8]>::to_vec).collect()), root)
+    ledger::of_member(&ledger::by_seq(audit::kept_carried(input).into_iter().map(<[u8]>::to_vec).collect()), root)
 }
 
 pub type Wants = std::rc::Rc<dyn Fn(&str, Option<&[u8]>) -> bool>;
@@ -225,8 +278,12 @@ pub fn latest_anchor(report: &Value) -> Option<u64> {
     arr_at(report, n::K_ANCHORED).iter().flat_map(|r| arr_at(r, n::J_ANCHORS).iter().filter_map(|a| a.get(n::L_BLOCK_TIMESTAMP).and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }))).max()
 }
 
-fn latest_block(report: &Value) -> Option<u64> {
-    arr_at(report, n::K_ANCHORED).iter().flat_map(|r| arr_at(r, n::J_ANCHORS).iter().filter_map(|a| a.get("blockNumber").and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }))).max()
+fn latest_block(report: &Value, chain: u64) -> Option<u64> {
+    let on = |a: &Value| match a.get("chainId") {
+        Some(Value::Int(c)) => *c == chain,
+        _ => true,
+    };
+    arr_at(report, n::K_ANCHORED).iter().flat_map(|r| arr_at(r, n::J_ANCHORS).iter().filter(|a| on(a)).filter_map(|a| a.get("blockNumber").and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }))).max()
 }
 
 pub fn latest_next(report: &Value, lineage: &std::collections::BTreeSet<String>, entries: &[Vec<u8>], untested: &[galeed_scan::scan::Candidate], tested: &std::collections::BTreeSet<String>) -> Latest {
@@ -234,15 +291,20 @@ pub fn latest_next(report: &Value, lineage: &std::collections::BTreeSet<String>,
     let mut ours: std::collections::BTreeSet<String> = entries.iter().map(|b| hexform::encode(&cryptox::sha256(b))).collect();
     ours.extend(untested.iter().filter(|c| c.bytes.as_deref().is_some_and(signed_by_lineage)).map(|c| c.hash.to_ascii_lowercase()));
     let mut newest: Vec<&galeed_scan::scan::Candidate> = untested.iter().filter(|c| ours.contains(&c.hash.to_ascii_lowercase())).collect();
-    newest.sort_by(|a, b| b.block_number.cmp(&a.block_number).then_with(|| b.tx.cmp(&a.tx)));
-    let Some(top) = newest.first().map(|c| c.block_number) else { return Latest::Read(latest_anchor(report)) };
-    if latest_block(report).is_some_and(|b| b >= top) {
-        return Latest::Read(latest_anchor(report));
+    newest.sort_by(|a, b| a.chain_id.cmp(&b.chain_id).then_with(|| b.block_number.cmp(&a.block_number)).then_with(|| b.tx.cmp(&a.tx)));
+    let mut chains: Vec<u64> = newest.iter().map(|c| c.chain_id).collect();
+    chains.dedup();
+    for chain in chains {
+        let on: Vec<&&galeed_scan::scan::Candidate> = newest.iter().filter(|c| c.chain_id == chain).collect();
+        let Some(top) = on.first().map(|c| c.block_number) else { continue };
+        if latest_block(report, chain).is_some_and(|b| b >= top) {
+            continue;
+        }
+        if let Some(c) = on.into_iter().find(|c| !tested.contains(&c.hash.to_ascii_lowercase())) {
+            return Latest::Test(c.hash.to_ascii_lowercase());
+        }
     }
-    match newest.into_iter().find(|c| !tested.contains(&c.hash.to_ascii_lowercase())) {
-        Some(c) => Latest::Test(c.hash.to_ascii_lowercase()),
-        None => Latest::Read(latest_anchor(report)),
-    }
+    Latest::Read(latest_anchor(report))
 }
 
 pub fn member_latest(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity, f: &MemberFast) -> Result<Result<Option<u64>, Value>, Misuse> {
@@ -357,8 +419,8 @@ pub(super) fn track_face(state: &str, entry_id: Option<&String>, version: Value)
     cmd::obj(vec![(n::K_ENTRY_ID, entry_id.map_or(Value::Null, |i| cmd::s(i))), (n::K_STATE, cmd::s(state)), (n::J_VERSION, version)])
 }
 
-pub fn guild_pointer_test<'a>(chain: u64, logs: &'a ro::Logs, guild: &'a str) -> impl Fn(&str) -> bool + 'a {
-    move |p: &str| ro::pointer(p).is_some_and(|(c, a)| c == chain && { let id = ro::resolve_identity(logs, a); id.final_addr == guild })
+pub fn guild_pointer_test<'a>(chains: Vec<u64>, logs: &'a ro::Logs, guild: &'a str) -> impl Fn(&str) -> bool + 'a {
+    move |p: &str| ro::pointer(p).is_some_and(|(c, a)| chains.contains(&c) && { let id = ro::resolve_identity(logs, a); id.final_addr == guild })
 }
 
 
@@ -465,6 +527,40 @@ mod port_tests {
     }
 
     #[test]
+    fn an_entry_the_retired_key_signs_and_carries_after_retiring_is_not_the_member_s() {
+        let m = Privkey::from_bytes(&[9u8; 32]).unwrap();
+        let ma = hexform::encode(&m.address());
+        let mb = hexform::encode(&Privkey::from_bytes(&[10u8; 32]).unwrap().address());
+        let sign = |b: &[u8]| galeed::sign::sign_as(&m, b, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| hexform::encode(&s.sig));
+        let genesis = envelope::assemble(&ma, galeed::body::GENESIS, 0, None, Value::Obj(vec![("statement_md".into(), Value::Str("席".into()))]), sign).unwrap().unwrap();
+        let note = |seq: u64, prev: &[u8], text: &str| {
+            let pid = hexform::encode(&cryptox::sha256(prev));
+            envelope::assemble(&ma, galeed::body::ANNOTATION, seq, Some(&pid), Value::Obj(vec![("note_md".into(), Value::Str(text.into())), ("subject".into(), Value::Str(pid.clone()))]), sign).unwrap().unwrap()
+        };
+        let before = note(1, &genesis, "before");
+        let hand = {
+            let pid = hexform::encode(&cryptox::sha256(&before));
+            let body = galeed::json::read_open(format!(r#"{{"to":"{mb}","kind":"keyrotation","effective":0,"statement_md":""}}"#).as_bytes()).unwrap();
+            envelope::assemble(&ma, galeed::body::SUCCESSION, 2, Some(&pid), body, sign).unwrap().unwrap()
+        };
+        let after = note(3, &hand, "after");
+        let record = |entry: &[u8], at: u64, verdict: audit::Verdict| audit::Record { chain_id: CHAIN, block_number: at, block_timestamp: at, tx: format!("0x{:064x}", at * 10 + entry.len() as u64), sender: ma.clone(), hash: hexform::encode(&cryptox::sha256(entry)), verdict, entry: Some(entry.to_vec()) };
+        let counted = audit::Verdict::Counted;
+        for (form, before_at, hand_at, after_at, want) in [
+            ("signed and carried a slot after the hand-off", 20, 30, 31, vec![genesis.clone(), before.clone(), hand.clone()]),
+            ("carried in the hand-off's second, past the retiring seq", 20, 30, 30, vec![genesis.clone(), before.clone(), hand.clone()]),
+            ("carried in the hand-off's second, below the retiring seq", 30, 30, 31, vec![genesis.clone(), before.clone(), hand.clone()]),
+        ] {
+            let input = audit::Input { root: ma.clone(), anchors: vec![record(&genesis, 10, counted), record(&before, before_at, counted), record(&hand, hand_at, counted), record(&after, after_at, counted)], basis: Value::Null };
+            assert_eq!(super::member_entries(&input, &ma).as_ref(), Some(&want), "{form}");
+            let report = audit::audit(&input);
+            assert_eq!(report.get("entries"), Some(&Value::Int(want.len() as u64)), "{form}: the audit counts the same entries");
+        }
+        let input = audit::Input { root: ma.clone(), anchors: vec![record(&genesis, 10, audit::Verdict::Void), record(&before, 20, counted), record(&hand, 30, counted), record(&after, 31, counted)], basis: Value::Null };
+        assert_eq!(super::member_entries(&input, &ma), Some(vec![genesis.clone(), before.clone(), hand.clone()]), "a void genesis still stands while the retired key's later entry falls away");
+    }
+
+    #[test]
     fn a_ledger_with_no_genesis_is_left_out_of_the_pool() {
         let m = Privkey::from_bytes(&[7u8; 32]).unwrap();
         let ma = hexform::encode(&m.address());
@@ -480,7 +576,7 @@ mod port_tests {
             Value::Obj(vec![(n::K_ANCHORED.into(), Value::Arr(rows))])
         };
         let none = ro::Logs::default();
-        let of_guild = guild_pointer_test(CHAIN, &none, A);
+        let of_guild = guild_pointer_test(vec![CHAIN], &none, A);
         let lone = [pool_copy.clone()];
         let why = super::seat_why(&lone, &anchored(&[&pool_copy]), &ma, &of_guild, &sha);
         assert_eq!(why.map(|(w, (k, said))| (w, k, said)), Some((n::EXCLUDE_NO_LINEAGE, n::R_LISTED, Value::Str(ma.clone()))), "无创世:立不起世系,具名排除");
@@ -489,9 +585,17 @@ mod port_tests {
     }
 
     #[test]
+    fn one_pointer_test_takes_the_guilds_chain_set() {
+        let logs = succeeded(A, B, 3);
+        let of_guild = guild_pointer_test(vec![CHAIN, 1], &logs, B);
+        assert!(of_guild(&ro::pointer_string(1, A)) && of_guild(&ro::pointer_string(CHAIN, B)), "集合里的两条链都认");
+        assert!(!of_guild(&ro::pointer_string(42, B)), "集合外的链不认");
+    }
+
+    #[test]
     fn a_pool_copy_made_before_a_hand_over_is_the_guild_s() {
         let logs = succeeded(A, B, 3);
-        let of_guild = guild_pointer_test(CHAIN, &logs, B);
+        let of_guild = guild_pointer_test(vec![CHAIN], &logs, B);
         assert!(of_guild(&ro::pointer_string(CHAIN, A)), "交接前的指针");
         assert!(of_guild(&ro::pointer_string(CHAIN, B)));
         assert!(!of_guild(&ro::pointer_string(CHAIN, C)));
@@ -518,5 +622,145 @@ mod port_tests {
         assert_eq!(got.get("x-tool"), Some(&Value::Int(1)));
         let judges = json::canonical_text(got.get("judges").unwrap());
         assert!(judges.contains("x-note") && judges.contains(C), "{judges}");
+    }
+}
+
+#[cfg(test)]
+mod latest_by_chain_tests {
+    use super::*;
+
+    fn cand(chain: u64, block: u64, hash: &str) -> galeed_scan::scan::Candidate {
+        galeed_scan::scan::Candidate { chain_id: chain, block_number: block, tx: String::new(), log_index: None, sender: String::new(), hash: hash.into(), bytes: None }
+    }
+
+    fn report(anchors: &[(u64, u64)]) -> Value {
+        Value::Obj(vec![(n::K_ANCHORED.to_string(), Value::Arr(vec![Value::Obj(vec![(n::J_ANCHORS.to_string(), Value::Arr(anchors.iter().map(|(c, b)| Value::Obj(vec![("blockNumber".to_string(), Value::Int(*b)), ("chainId".to_string(), Value::Int(*c))])).collect()))])]))])
+    }
+
+    #[test]
+    fn a_block_on_one_chain_is_never_weighed_against_a_block_on_another() {
+        let lineage = std::collections::BTreeSet::new();
+        let ours = |h: &str| galeed::hexform::encode(&galeed::cryptox::sha256(h.as_bytes()));
+        let entries: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec()];
+        let untested = vec![cand(1, 50, &ours("a")), cand(10, 900, &ours("b"))];
+        let r = report(&[(1, 60), (10, 800)]);
+        assert_eq!(latest_next(&r, &lineage, &entries, &untested, &Default::default()), Latest::Test(ours("b")), "chain 10's own newest is past chain 10's anchor");
+        let r = report(&[(1, 60), (10, 900)]);
+        assert!(matches!(latest_next(&r, &lineage, &entries, &untested, &Default::default()), Latest::Read(_)), "each chain is read to its own top");
+        let one = vec![cand(1, 50, &ours("a"))];
+        assert_eq!(latest_next(&report(&[(1, 40)]), &lineage, &entries, &one, &Default::default()), Latest::Test(ours("a")), "a ledger on one chain answers as before");
+    }
+}
+
+#[cfg(test)]
+mod reader_chains_tests {
+    use super::*;
+
+    #[test]
+    fn reads_on_several_chains_merge_and_a_chain_missed_by_any_read_stays_named() {
+        let _ = reader_chains_take();
+        reader_chains_put(ReaderChains { read: [1].into_iter().collect(), unread: [(10, "sourcing.unavailable".to_string())].into_iter().collect() });
+        reader_chains_put(ReaderChains { read: [1, 10].into_iter().collect(), unread: Default::default() });
+        reader_chains_put(ReaderChains { read: [1].into_iter().collect(), unread: [(42, "x".to_string())].into_iter().collect() });
+        let got = reader_chains_take().expect("recorded");
+        assert_eq!(got.read.iter().copied().collect::<Vec<_>>(), vec![1], "链 10 有一本账没读到,不算读了");
+        assert_eq!(got.unread.keys().copied().collect::<Vec<_>>(), vec![10, 42]);
+        assert_eq!(reader_chains_take(), None, "taken once");
+        let face = got.face();
+        assert_eq!(face.get(n::K_READ), Some(&Value::Arr(vec![Value::Int(1)])));
+        assert_eq!(galeed::json::canonical_text(face.get(n::K_UNREAD_ON).unwrap()), r#"[{"chain":10,"why":"sourcing.unavailable"},{"chain":42,"why":"x"}]"#);
+    }
+
+    fn counting_node(chain: u64, head: u64, seen: std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let url = format!("http://{}/", l.local_addr().expect("addr"));
+        std::thread::spawn(move || {
+            for st in l.incoming().flatten() {
+                let seen = seen.clone();
+                std::thread::spawn(move || {
+                    let mut st = st;
+                    let mut raw = Vec::new();
+                    let mut buf = [0u8; 65536];
+                    let body = loop {
+                        match st.read(&mut buf) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => raw.extend_from_slice(&buf[..n]),
+                        }
+                        let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                        let head_text = String::from_utf8_lossy(&raw[..i]).to_string();
+                        let len: usize = head_text.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                        if raw.len() >= i + 4 + len {
+                            break raw[i + 4..i + 4 + len].to_vec();
+                        }
+                    };
+                    let answer = |q: &Value| -> Value {
+                        let id = q.get("id").cloned().unwrap_or(Value::Null);
+                        let hex = |n: u64| Value::Str(format!("0x{n:x}"));
+                        let result = match q.get("method").and_then(Value::as_str).unwrap_or_default() {
+                            "eth_chainId" => hex(chain),
+                            "eth_blockNumber" => hex(head),
+                            "eth_getBlockByNumber" => Value::Obj(vec![("hash".into(), Value::Str(format!("0x{}", "ab".repeat(32)))), ("number".into(), hex(head)), ("timestamp".into(), hex(1_700_000_000))]),
+                            "eth_getLogs" => {
+                                let from = q.get("params").and_then(|p| match p {
+                                    Value::Arr(a) => a.first().and_then(|f| f.get("fromBlock")).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()),
+                                    _ => None,
+                                });
+                                seen.lock().unwrap().push((chain, from.unwrap_or(0)));
+                                Value::Arr(Vec::new())
+                            }
+                            _ => Value::Null,
+                        };
+                        Value::Obj(vec![("id".into(), id), ("jsonrpc".into(), Value::Str("2.0".into())), ("result".into(), result)])
+                    };
+                    let out = match json::read_open(&body) {
+                        Some(Value::Arr(qs)) => Value::Arr(qs.iter().map(answer).collect()),
+                        Some(q) => answer(&q),
+                        None => Value::Null,
+                    };
+                    let text = json::canonical_text(&out);
+                    let _ = st.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).as_bytes());
+                });
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_wide_read_over_two_chains_asks_no_log_below_each_chains_own_start_block() {
+        let _ = reader_chains_take();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (one, ten) = (counting_node(424_281, 5_000, seen.clone()), counting_node(424_282, 9_000, seen.clone()));
+        let rows = vec![crate::net::Row { chain: 424_281, nodes: vec![one.clone()], start: Some(4_000) }, crate::net::Row { chain: 424_282, nodes: vec![ten.clone()], start: Some(8_500) }];
+        let wide = Net::of_rows(&rows).unwrap();
+        let eps = wide.endpoints(&[424_281, 424_282]).unwrap();
+        assert_eq!((eps.start(424_281), eps.start(424_282)), (4_000, 8_500), "each chain's own start block, not one for all");
+        let _reader = crate::net::reader_rows_in(rows);
+        let key = "0x00000000000000000000000000000000000000bb".to_string();
+        let reg = "0x00000000000000000000000000000000000000aa";
+        let parts = [crate::basisgen::reader_window(424_281, reg, std::slice::from_ref(&key), 0), crate::basisgen::reader_window(424_282, reg, std::slice::from_ref(&key), 0)];
+        let first = Net::of_rows(&[crate::net::Row { chain: 424_281, nodes: vec![one], start: Some(4_000) }]).unwrap();
+        let _ = scan_at(&first, &key, &parts);
+        let asked = seen.lock().unwrap().clone();
+        assert!(asked.iter().any(|(c, _)| *c == 424_281) && asked.iter().any(|(c, _)| *c == 424_282), "both chains' logs were asked: {asked:?}");
+        for (c, from) in &asked {
+            let start = if *c == 424_281 { 4_000 } else { 8_500 };
+            assert!(*from >= start, "chain {c} asked from {from}, below its start {start}: {asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_scan_asking_two_chains_names_each_chain_it_could_not_read_and_one_chain_leaves_no_record() {
+        let _ = reader_chains_take();
+        let net = Net::of_rows(&[crate::net::Row { chain: 1, nodes: vec!["http://127.0.0.1:9/".to_string()], start: None }]).unwrap();
+        let key = "0x00000000000000000000000000000000000000bb".to_string();
+        let one = crate::basisgen::reader_window(1, "0x00000000000000000000000000000000000000aa", std::slice::from_ref(&key), 0);
+        let _ = scan_at(&net, &key, std::slice::from_ref(&one));
+        assert_eq!(reader_chains_take(), None, "one chain asked: the answer keeps its shape");
+        let ten = crate::basisgen::reader_window(10, "0x00000000000000000000000000000000000000aa", std::slice::from_ref(&key), 0);
+        let _ = scan_at(&net, &key, &[one, ten]);
+        let got = reader_chains_take().expect("two chains asked: recorded");
+        assert!(got.read.is_empty(), "{got:?}");
+        assert_eq!(got.unread.keys().copied().collect::<Vec<_>>(), vec![1, 10], "{got:?}");
     }
 }

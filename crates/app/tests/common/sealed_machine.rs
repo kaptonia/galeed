@@ -114,7 +114,7 @@ fn fixture_sealed_machine() {
     for a in &all {
         if let Some(home) = app::endpoints::family_home(&dir_of(), a) {
             let mut s = app::settings::Settings::read(&home).ok().expect("the seat's home settings read");
-            s.chain_id = Some(galeed_cli::chain::first().id);
+            s.put_write(galeed_cli::chain::first().id, app::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
             s.write(&home).ok().expect("the seat's home settings written");
         }
     }

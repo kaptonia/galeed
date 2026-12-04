@@ -1,4 +1,3 @@
-use galeed_ui::palette::{c, C};
 use galeed_ui::mark::Mark;
 use galeed_ui::own::table::{Cell, Col};
 use crate::lang::{t, fill1, Key};
@@ -76,7 +75,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let row_of = |i: usize| {
         let x = &s.seats[i];
         let mark = if x.disputed() { Mark::Warn } else if galeed_venue::seat::is_final(&x.state_name) { Mark::Todo } else { Mark::Ok };
-        let state = state_word(x, s.chain_now);
+        let state = state_word(x, s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id)));
         let deadline = if x.window_end == 0 { "—".to_string() } else { s.time_text(x.window_end) };
         vec![Cell::Text(parties_line(&labels, x)), Cell::Mono(super::chain_at(zone, at[i])), Cell::Mono(deadline), { let a = amount_line(s, x); Cell::Money(a.shown, a.whole) }, crate::window::desk::common::pill(mark, state), Cell::Empty]
     };
@@ -198,8 +197,14 @@ pub fn venue_named(s: &Shell, chain: u64, key: &str) -> Option<String> {
     crate::venues::named(&party_labels(s).unwrap_or_default(), chain, key)
 }
 
+pub fn venue_titled(s: &Shell, chain: u64, key: &str) -> String {
+    let acct = s.account().unwrap_or_default();
+    let home = crate::kept::held("venue.home.chains", &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
+    crate::venues::on_chain(venue_word(s, chain, key), &home, || crate::kept::held("venue.chain.word", &format!("{acct}:{chain}"), || crate::own::chain_word(&s.data, &acct, chain)))
+}
+
 pub fn venue_of_quote_key(s: &Shell, key: &str) -> String {
-    crate::venues::of_quote_key(&party_labels(s).unwrap_or_default(), key)
+    crate::venues::key_parts(key).map(|(chain, v)| venue_titled(s, chain, v)).unwrap_or_default()
 }
 
 pub fn noted(labels: &[(String, String)], case_id: &str) -> Option<String> {
@@ -266,14 +271,19 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let offer = x.accepted == 0 && !fin;
     let disputed = !offer && !fin && x.disputed();
     let state_tone = if disputed { galeed_ui::palette::Tone::Warn } else if fin { galeed_ui::palette::Tone::Grey } else { galeed_ui::palette::Tone::Ok };
-    let open_window = offers::countdown(x.window_end, s.chain_now).is_some_and(|l| l > 0 && !fin);
+    let now = s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id));
+    let open_window = offers::countdown(x.window_end, now).is_some_and(|l| l > 0 && !fin);
     let window = (x.window_end != 0).then(|| crate::lang::with_detail(t(Key::CasesDetailWindow), s.time_text(x.window_end)));
     let pill = match (offer && open_window, &window) {
         (true, Some(w)) => w.clone(),
-        _ => state_word(&x, s.chain_now),
+        _ => state_word(&x, now),
     };
     let hero_sub = crate::lang::fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string());
-    galeed_ui::card::hero(ui, &parties_line(&labels, &x), &hero_sub, false, &[galeed_ui::card::HeroPill { words: pill.to_string(), tone: state_tone, live: false }]);
+    let mut pills = vec![galeed_ui::card::HeroPill { words: pill.to_string(), tone: state_tone, live: false }];
+    if let Some(word) = chain_pill(s, i) {
+        pills.insert(0, galeed_ui::card::HeroPill { words: word, tone: galeed_ui::palette::Tone::Grey, live: false });
+    }
+    galeed_ui::card::hero(ui, &parties_line(&labels, &x), &hero_sub, false, &pills);
     if let Some(e) = &labels_bad {
         super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", e);
     }
@@ -291,9 +301,9 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     } else if offer {
         (galeed_ui::icons::Glyph::Inbox, galeed_ui::card::Tint::Blue, t(Key::WatchGroupOffers).to_string())
     } else if disputed {
-        (galeed_ui::icons::Glyph::Warn, galeed_ui::card::Tint::Warn, state_word(&x, s.chain_now))
+        (galeed_ui::icons::Glyph::Warn, galeed_ui::card::Tint::Warn, state_word(&x, now))
     } else if fin {
-        (galeed_ui::icons::Glyph::Check, galeed_ui::card::Tint::Blue, state_word(&x, s.chain_now))
+        (galeed_ui::icons::Glyph::Check, galeed_ui::card::Tint::Blue, state_word(&x, now))
     } else {
         (galeed_ui::icons::Glyph::Folder, galeed_ui::card::Tint::Ok, t(Key::GuildColInFlight).to_string())
     };
@@ -343,7 +353,7 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let mut locked = false;
     let version = s.resolved.get(i).and_then(|r| r.hit.as_ref()).map(|h| fill1(Key::GuildVersion, &(h.version as usize).to_string()));
     let can_label = s.key().is_some() && labels_bad.is_none();
-    let state = state_word(&x, s.chain_now);
+    let state = state_word(&x, now);
     let credited = |r: &crate::money::Raw| if r.word().is_some() { crate::money::show(&s.token_rows, &x.token, r) } else { t(Key::SetNotRead).to_string() };
     let (standby, ruling_fee) = (credited(&x.standby_credited), credited(&x.ruling_credited));
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| galeed_ui::card::form(ui, |ui, fm| {
@@ -573,11 +583,24 @@ pub const NO_VENUES: &str = "cases.no-venues";
 pub const NOT_PUBLISHED: &str = "cases.not-published";
 pub const LINEAGE_UNREAD: &str = crate::ledger::LINEAGE_UNREAD;
 
+pub fn chain_pill(s: &Shell, i: usize) -> Option<String> {
+    if s.chain_words.len() < 2 {
+        return None;
+    }
+    let chain = s.seat_items.get(i)?.chain_id;
+    s.chain_words.iter().find(|(c, _)| *c == chain).map(|(_, w)| w.clone())
+}
+
 pub fn is_state(why: &str) -> bool {
     crate::desk_fault::is_state(why)
 }
 
 pub fn say_chain(ui: &mut egui::Ui, s: &mut Shell) {
+    if s.chain_says.is_none() {
+        for (_, name, why) in s.chains_unread.clone() {
+            galeed_ui::states::hint(ui, &crate::lang::fill2(Key::CasesChainOff, &name, &super::refusal_sentence(&crate::actions::Refusal::named(why))));
+        }
+    }
     let Some(why) = s.chain_says.clone() else { return };
     if !is_state(&why) {
         if s.chain_by_person {
@@ -633,8 +656,6 @@ fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: 
             subs.retain(|i| i.standard || i.contract.eq_ignore_ascii_case(at));
         }
     };
-    let at_only = only.clone();
-    let keep_seat = move |venue: &str| at_only.as_deref().is_none_or(|at| venue.eq_ignore_ascii_case(at));
     s.chain_by_person = pressed;
     s.chain_status_said = None;
     if s.draft.is_none() {
@@ -673,6 +694,7 @@ fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: 
         let body = draft.body();
         let ctx2 = ctx.map(|c| c.handle());
         let keeps = !s.desk.reading_only && only.is_none();
+        let only_k = only.clone();
         crate::desk_action::read(s, ctx, pressed, READ_CHAIN, move || {
             let got = crate::watch::from_registry(&data, &who, over.as_ref()).and_then(|crate::watch::Rebuilt { versions, docs, keys }| {
                 let mut subs = crate::watch::subscriptions(&versions);
@@ -682,26 +704,11 @@ fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: 
                 }
                 let offered = docs.iter().map(|(id, _)| id.to_ascii_lowercase()).collect();
                 let index = crate::resolve::index(&versions, &offered, &|_: &str| None);
-                let wire = match over.clone() {
-                    Some(w) => w,
-                    None => crate::endpoints::press_line(&data, who.account(), subs[0].chain_id, "")?,
-                };
-                let record = crate::checked::Checked::open(&data, who.account());
-                let found = crate::publish::discover(&wire, &keys, &subs, &crate::publish::Binding { index: &index, body: &body, quotes: &draft.quotes, registry: (!wire.registry.is_empty()).then_some(wire.registry.as_str()) }, Some(&record));
-                record.save_said();
-                found.map(|mut f| {
-                    f.seats.retain(|(item, seat, _)| keep_seat(seat.venue_at(item)));
-                    let blocks: Vec<u64> = f.seats.iter().filter(|(item, _, _)| item.chain_id == wire.chain_id).filter_map(|(_, seat, _)| seat.block).collect();
-                    let known = crate::blocktime::settle_wire(&data, who.account(), &wire, &blocks);
-                    if keeps {
-                        let net = crate::publish::net_with_wire(&wire).ok();
-                        crate::publish::referral::keep_found(&data, who.account(), wire.chain_id, net.as_ref().map(|(n, e)| (n, e)), &f, &known);
-                    }
-                    (f, wire.chain_id, known)
-                })
+                let addr = who.account().to_string();
+                Ok(found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data, addr, keys, subs, index, body, quotes: draft.quotes, keeps, only: only_k }))
             });
             Box::new(move |s: &mut Shell| {
-                land(s, got);
+                land_each(s, got);
                 if let Some(next) = then {
                     next(s, crate::work::of(&ctx2), pressed);
                 }
@@ -740,6 +747,14 @@ fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: 
     };
     let versions = s.all_versions();
     let anchored: Vec<(String, Option<u64>)> = versions.iter().map(|v| (v.entry_id.clone(), crate::ledger::anchored_on(&s.data, &addr, &v.entry_id))).collect();
+    let set = crate::endpoints::home_chains(&s.data, &addr).unwrap_or_default();
+    let on_chains: Vec<(String, Vec<u64>)> = match s.audit.report.as_ref() {
+        Some(r) if set.len() > 1 => {
+            let per: Vec<(u64, std::collections::BTreeSet<String>)> = set.iter().map(|c| (*c, crate::auditx::anchored_on(r, *c))).collect();
+            versions.iter().map(|v| (v.entry_id.clone(), per.iter().filter(|(_, ids)| ids.contains(&v.entry_id.to_ascii_lowercase())).map(|(c, _)| *c).collect())).collect()
+        }
+        _ => Vec::new(),
+    };
     let keys = match crate::ledger::seat_lineage(&s.data, &addr, &key) {
         Ok(k) => k,
         Err(why) => {
@@ -751,42 +766,17 @@ fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: 
     };
     let draft = s.draft.clone().unwrap_or_default();
     let body = draft.body();
-    let wire = match over {
-        Some(w) => w,
-        None => match crate::endpoints::press_line(&s.data, &addr, subs.first().map_or(0, |i| i.chain_id), "") {
-            Ok(w) => w,
-            Err(why) => {
-                s.chain_says = Some(why);
-                return;
-            }
-        },
-    };
+    let first = over.clone().unwrap_or_else(|| s.line_first());
     let ctx2 = ctx.map(|c| c.handle());
     let data = s.data.clone();
     let keeps = !s.desk.reading_only && only.is_none();
     crate::desk_action::read(s, ctx, pressed, READ_CHAIN, move || {
-        let found = crate::resolve::offered_read(&data, &addr, &wire, &versions, offered).and_then(|offered| {
-            let index = crate::resolve::index(&versions, &offered, &|id: &str| anchored.iter().find(|(e, _)| e == id).and_then(|(_, a)| *a));
-            let record = crate::checked::Checked::open(&data, &addr);
-            let found = crate::publish::discover(&wire, &keys, &subs, &crate::publish::Binding { index: &index, body: &body, quotes: &draft.quotes, registry: (!wire.registry.is_empty()).then_some(wire.registry.as_str()) }, Some(&record));
-            record.save_said();
-            found
-        });
-        let got = found.map(|mut f| {
-            f.seats.retain(|(item, seat, _)| keep_seat(seat.venue_at(item)));
-            for (_, seat, _) in &f.seats {
-                crate::money::learn(&data, &addr, &seat.token);
-            }
-            let blocks: Vec<u64> = f.seats.iter().filter(|(item, _, _)| item.chain_id == wire.chain_id).filter_map(|(_, seat, _)| seat.block).collect();
-            let known = crate::blocktime::settle_wire(&data, &addr, &wire, &blocks);
-            if keeps {
-                let net = crate::publish::net_with_wire(&wire).ok();
-                crate::publish::referral::keep_found(&data, &addr, wire.chain_id, net.as_ref().map(|(n, e)| (n, e)), &f, &known);
-            }
-            (f, wire.chain_id, known)
+        let got = crate::resolve::offered_read(&data, &addr, &first, &versions, offered).map(|offered| {
+            let index = crate::resolve::index_on(&versions, &offered, &|id: &str| anchored.iter().find(|(e, _)| e == id).and_then(|(_, a)| *a), &|id: &str| on_chains.iter().find(|(e, _)| e == id).map(|(_, c)| c.clone()).unwrap_or_default());
+            found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data: data.clone(), addr: addr.clone(), keys, subs, index, body, quotes: draft.quotes, keeps, only })
         });
         Box::new(move |s: &mut Shell| {
-            land(s, got);
+            land_each(s, got);
             if let Some(next) = then {
                 next(s, crate::work::of(&ctx2), pressed);
             }
@@ -794,13 +784,123 @@ fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: 
     });
 }
 
+type Landed = (crate::publish::Found, u64, crate::blocktime::Known);
+
+pub struct Ask {
+    pub lines: Vec<(u64, Result<crate::publish::Wire, String>)>,
+    pub data: std::path::PathBuf,
+    pub addr: String,
+    pub keys: Vec<String>,
+    pub subs: Vec<crate::watch::Item>,
+    pub index: Vec<crate::resolve::Indexed>,
+    pub body: galeed::json::Value,
+    pub quotes: Vec<crate::amanah::Quote>,
+    pub keeps: bool,
+    pub only: Option<String>,
+}
+
+pub fn lines_of(data: &std::path::Path, addr: &str, subs: &[crate::watch::Item], over: Option<&crate::publish::Wire>) -> Vec<(u64, Result<crate::publish::Wire, String>)> {
+    if let Some(w) = over {
+        return vec![(w.chain_id, Ok(w.clone()))];
+    }
+    let set = crate::endpoints::home_chains(data, addr).unwrap_or_default();
+    let mut chains: Vec<u64> = set.iter().copied().filter(|c| subs.iter().any(|i| i.chain_id == *c)).collect();
+    for i in subs {
+        if !chains.contains(&i.chain_id) {
+            chains.push(i.chain_id);
+        }
+    }
+    chains
+        .into_iter()
+        .map(|c| {
+            let line = if set.is_empty() || set.contains(&c) { crate::endpoints::press_line(data, addr, c, "") } else { Err(crate::align::R_NOT_ADDED.to_string()) };
+            (c, line)
+        })
+        .collect()
+}
+
+pub type Each = Vec<(u64, Result<Landed, (String, usize)>)>;
+
+pub fn found_each(ask: Ask) -> Each {
+    let ask = std::sync::Arc::new(ask);
+    let asked = |c: u64| ask.subs.iter().filter(|i| i.chain_id == c).count();
+    let mut out: Each = ask.lines.iter().filter_map(|(c, l)| l.as_ref().err().map(|e| (*c, Err((e.clone(), asked(*c)))))).collect();
+    let lines: Vec<(u64, crate::publish::Wire)> = ask.lines.iter().filter_map(|(c, l)| l.as_ref().ok().map(|w| (*c, w.clone()))).collect();
+    let a = ask.clone();
+    let got = crate::endpoints::together(lines, move |_, wire: crate::publish::Wire| found_on(&a, &wire));
+    for (c, g) in got {
+        out.push((c, match g {
+            crate::endpoints::Got::Read(x) => Ok(x),
+            other => Err((crate::endpoints::said_of(&other).unwrap_or_default(), asked(c))),
+        }));
+    }
+    let order: Vec<u64> = ask.lines.iter().map(|(c, _)| *c).collect();
+    out.sort_by_key(|(c, _)| order.iter().position(|x| x == c));
+    out
+}
+
+fn found_on(a: &Ask, wire: &crate::publish::Wire) -> Result<Landed, String> {
+    let record = crate::checked::Checked::open(&a.data, &a.addr);
+    let found = crate::publish::discover(wire, &a.keys, &a.subs, &crate::publish::Binding { index: &a.index, body: &a.body, quotes: &a.quotes, registry: (!wire.registry.is_empty()).then_some(wire.registry.as_str()) }, Some(&record));
+    record.save_said();
+    let mut f = found?;
+    f.seats.retain(|(item, seat, _)| a.only.as_deref().is_none_or(|at| seat.venue_at(item).eq_ignore_ascii_case(at)));
+    for (_, seat, _) in &f.seats {
+        crate::money::learn(&a.data, &a.addr, &seat.token);
+    }
+    let blocks: Vec<u64> = f.seats.iter().filter(|(item, _, _)| item.chain_id == wire.chain_id).filter_map(|(_, seat, _)| seat.block).collect();
+    let known = crate::blocktime::settle_wire(&a.data, &a.addr, wire, &blocks);
+    if a.keeps {
+        let net = crate::publish::net_with_wire(wire).ok();
+        crate::publish::referral::keep_found(&a.data, &a.addr, wire.chain_id, net.as_ref().map(|(n, e)| (n, e)), &f, &known);
+    }
+    Ok((f, wire.chain_id, known))
+}
+
 pub fn case_at(s: &Shell, i: usize) -> super::OnChain {
     let chain = s.seat_items.get(i).map_or(s.chain_id, |x| x.chain_id);
     super::block_at(s, chain, s.seats.get(i).and_then(|x| x.block))
 }
 
-fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate::blocktime::Known), String>) {
+fn land_each(s: &mut Shell, got: Result<Each, String>) {
+    let each = match got {
+        Ok(each) => each,
+        Err(why) => return land(s, Err(why), Vec::new()),
+    };
+    let failed: Vec<(u64, String)> = each.iter().filter_map(|(c, r)| r.as_ref().err().map(|(e, _)| (*c, e.clone()))).collect();
+    let missed: usize = each.iter().filter_map(|(_, r)| r.as_ref().err().map(|(_, n)| *n)).sum();
+    let mut read: Vec<Landed> = each.into_iter().filter_map(|(_, r)| r.ok()).collect();
+    if read.is_empty() {
+        let why = failed.first().map(|(_, w)| w.clone()).unwrap_or_else(|| NO_VENUES.to_string());
+        return land(s, Err(why), failed);
+    }
+    let first = s.first_chain();
+    let at = read.iter().position(|(_, c, _)| *c == first).unwrap_or(0);
+    let (mut found, chain, mut known) = read.remove(at);
+    found.unqueried += missed;
+    let mut times = vec![(chain, found.now)];
+    for (f, c, k) in read {
+        times.push((c, f.now));
+        known.merge(k);
+        found.seats.extend(f.seats);
+        found.caps.extend(f.caps);
+        found.rows.extend(f.rows);
+        found.unqueried += f.unqueried;
+        found.not_ours += f.not_ours;
+        found.guilds.extend(f.guilds);
+    }
+    land(s, Ok((found, chain, known)), failed);
+    s.cases_unqueried_off = missed;
+    for (c, t) in times {
+        s.keep_time(c, t, None);
+    }
+}
+
+fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate::blocktime::Known), String>, failed: Vec<(u64, String)>) {
     clear_chain(s);
+    let acct = s.account().unwrap_or_default();
+    s.chain_words = crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default().into_iter().map(|c| (c, crate::own::chain_word(&s.data, &acct, c))).collect();
+    s.chains_unread = failed.into_iter().map(|(c, why)| (c, crate::own::chain_word(&s.data, &acct, c), why)).collect();
     match got {
         Ok((found, chain, known)) => {
             s.chain_says = None;
@@ -850,9 +950,12 @@ pub const NO_LEDGER_HERE: &str = "cases.no-ledger";
 pub const NO_LEDGER_HERE_BODY: &str = "cases.no-ledger.body";
 
 pub(crate) fn clear_chain(s: &mut Shell) {
+    s.chains_unread.clear();
     s.desk.referral.cases = None;
+    s.desk.referral.cases_unread.clear();
     s.cases_read = false;
     s.cases_unqueried = 0;
+    s.cases_unqueried_off = 0;
     s.wallet_landed = false;
     s.watch_rows.clear();
     s.seats.clear();
@@ -1035,7 +1138,7 @@ mod tests {
 }
 
 fn send_accept(ctx: &egui::Context, s: &mut Shell, seat: &watch::Seat, contract: &str) {
-    let wire = match crate::endpoints::press_line(&s.data, &s.account().unwrap_or_default(), s.chain_id, "") {
+    let wire = match crate::endpoints::press_line(&s.data, &s.account().unwrap_or_default(), s.case_chain(&seat.case_id, contract), "") {
         Ok(w) => w,
         Err(why) => {
             s.fail(crate::actions::Refusal::named(why));
@@ -1064,7 +1167,7 @@ fn resolve_pointer(ctx: &egui::Context, s: &mut Shell, pointer: &str) {
         return;
     }
     s.dispatch_pointer = Some((pointer.to_string(), Err(String::new())));
-    let (wire, pointer) = (super::roster::wire_of(s), pointer.to_string());
+    let (wire, pointer) = (s.line_on(s.dispatch_draft.chain_id), pointer.to_string());
     crate::desk_action::read(s, Some(ctx), false, crate::desk_task::Read::DispatchPointer, move || {
         let got = dispatching::pointer_candidates(&crate::publish::Line::Wire(&wire), &wire.registry, &pointer);
         Box::new(move |s: &mut Shell| s.dispatch_pointer = Some((pointer, got)))
@@ -1072,7 +1175,7 @@ fn resolve_pointer(ctx: &egui::Context, s: &mut Shell, pointer: &str) {
 }
 
 fn check_then_sign(ctx: &egui::Context, s: &mut Shell, seat: String) {
-    let (wire, verifier) = (super::roster::wire_of(s), s.dispatch_draft.verifier.trim().to_ascii_lowercase());
+    let (wire, verifier) = (s.line_on(s.dispatch_draft.chain_id), s.dispatch_draft.verifier.trim().to_ascii_lowercase());
     let ctx2 = ctx.clone();
     crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::DispatchServing, move || {
         let got = dispatching::sign_at_once(&crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, &verifier, &seat);
@@ -1140,10 +1243,7 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
                         }
                     }
                     if list.is_empty() {
-                        fm.free(ui, |ui| {
-                            galeed_ui::paint::text(ui, &(super::said(frozen.says())), galeed_ui::tokens::Type::Small, c(C::Ink2));
-                            galeed_ui::paint::text(ui, t(Key::DispatchCandidatesNone), galeed_ui::tokens::Type::Small, c(C::Ink2));
-                        });
+                        fm.note(ui, &format!("{}\n{}", super::said(frozen.says()), t(Key::DispatchCandidatesNone)));
                         fm.field(ui, t(Key::DispatchVerifier), None, None, |ui, _| galeed_ui::input::line(ui, &mut d.verifier, ""));
                     }
                     for c in &list {
@@ -1272,7 +1372,7 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }
     if export {
-        let (data, me, note, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.note_hash.clone(), s.line());
+        let (data, me, note, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.note_hash.clone(), s.line_first());
         crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::NoteExport, move || {
             let got = crate::dispatching::export_note_out(&data, &me, &note, None, &crate::exit::of(&wire));
             Box::new(move |s: &mut Shell| match got {

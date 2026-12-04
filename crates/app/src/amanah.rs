@@ -552,6 +552,54 @@ pub fn quote_key(chain_id: u64, addr_or_code: &str, token: Option<&str>) -> Stri
 }
 
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeftQuote {
+    pub chain: u64,
+    pub key: String,
+    pub token: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QuoteTo {
+    Carried { key: String, token: Option<String> },
+    Left(LeftQuote),
+}
+
+pub fn carry_quote(q: &Quote, to: u64, id_to: &str) -> Option<Result<Quote, LeftQuote>> {
+    let key = match quote_to(&q.key, to, id_to)? {
+        QuoteTo::Carried { key, .. } => key,
+        QuoteTo::Left(l) => return Some(Err(l)),
+    };
+    let from = q.chain();
+    let mut out = Quote { key, type_string: q.type_string.clone(), cells: q.cells.clone() };
+    for (i, (ty, _)) in q.fields().iter().enumerate() {
+        let Some(cell) = out.cells.get(i).filter(|_| ty == "address").cloned() else { continue };
+        if is_zero_address(&cell) {
+            continue;
+        }
+        match crate::tokens::same_on(from, &cell, to) {
+            Some(x) => out.cells[i] = x,
+            None => return Some(Err(LeftQuote { chain: to, key: q.key.clone(), token: cell.to_ascii_lowercase() })),
+        }
+    }
+    Some(Ok(out))
+}
+
+pub fn quote_to(key: &str, to: u64, id_to: &str) -> Option<QuoteTo> {
+    let parts: Vec<&str> = key.split(KEY_SEP).collect();
+    let from = parts.first()?.parse::<u64>().ok()?;
+    if from == to || parts.len() < 2 {
+        return None;
+    }
+    Some(match parts.get(2) {
+        None => QuoteTo::Carried { key: quote_key(to, id_to, None), token: None },
+        Some(t) => match crate::tokens::same_on(from, t, to) {
+            Some(x) => QuoteTo::Carried { key: quote_key(to, id_to, Some(&x)), token: Some(x) },
+            None => QuoteTo::Left(LeftQuote { chain: to, key: key.to_string(), token: t.to_ascii_lowercase() }),
+        },
+    })
+}
+
 pub fn pick<'a>(quotes: &'a [Quote], chain_id: u64, contract: &str, code_hash: &str, token: &str, quote_keys: &str) -> Option<&'a Quote> {
     want_keys(chain_id, contract, code_hash, token, quote_keys)?.iter().find_map(|k| quotes.iter().find(|q| &q.key == k))
 }

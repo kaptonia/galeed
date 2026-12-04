@@ -16,6 +16,7 @@ pub mod codes;
 pub mod codes_own;
 pub mod desk;
 pub mod desk_own;
+pub mod deskport;
 pub mod door_fast;
 pub mod rows_own;
 pub mod exit;

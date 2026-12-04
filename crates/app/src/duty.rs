@@ -153,6 +153,7 @@ pub struct Row {
     pub amount: Option<(String, crate::money::Raw)>,
     pub key: String,
     pub case: Option<(String, Option<u64>)>,
+    pub chain: Option<u64>,
 }
 
 impl Row {
@@ -162,11 +163,16 @@ impl Row {
             Some(d) => join(&[item.name(), &subject, &d.to_string()]),
             None => join(&[item.name(), &subject]),
         };
-        Row { item, subject, due, count, source, detail: detail.into(), amount: None, key, case: None }
+        Row { item, subject, due, count, source, detail: detail.into(), amount: None, key, case: None, chain: None }
     }
 
     fn on_case(mut self, case_id: &str, seat: Option<u64>) -> Row {
         self.case = Some((case_id.to_string(), seat));
+        self
+    }
+
+    fn on_chain(mut self, chain: u64) -> Row {
+        self.chain = (chain != 0).then_some(chain);
         self
     }
 
@@ -258,13 +264,14 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
         let who = join(&[&x.case_id, &x.seat.to_string()]);
         let seated = x.state_name == galeed_venue::seat::STATES[0];
         let window = (x.window_end != 0).then_some(x.window_end);
-        if crate::seat_desk::past_window(x.window_end, s.chain_now) {
+        let chain = s.seat_items.get(i).map_or(0, |it| it.chain_id);
+        if crate::seat_desk::past_window(x.window_end, s.now_on(chain)) {
         } else if seated && x.accepted == 0 {
-            out.push(Row::new(Item::Offer, &who, window, 0, source::SEAT_OF, x.state_name.clone()).on_case(&x.case_id, Some(x.seat)));
+            out.push(Row::new(Item::Offer, &who, window, 0, source::SEAT_OF, x.state_name.clone()).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
         } else if x.disputed() || seated {
             let kind = if x.disputed() { "ruling" } else { "moves-clock" };
             if let Some(w) = window {
-                out.push(Row::new(Item::Window, &who, Some(w), 0, source::SEAT_OF, kind).on_case(&x.case_id, Some(x.seat)));
+                out.push(Row::new(Item::Window, &who, Some(w), 0, source::SEAT_OF, kind).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
             }
         }
         let cap = s.amount_cap.get(i).cloned().flatten();
@@ -445,10 +452,10 @@ fn subscriptions(s: &Shell, me: &str) -> Vec<Row> {
         .collect()
 }
 
-pub fn notes(rows: &[Row], chain: Option<u64>, tokens: &[galeed_store::global::TokenRow]) -> Vec<Note> {
+pub fn notes(rows: &[Row], chain: Option<u64>, times: &[(u64, u64)], tokens: &[galeed_store::global::TokenRow]) -> Vec<Note> {
     rows.iter()
         .filter(|r| match r.due {
-            Some(d) => chain.is_some_and(|now| now >= d),
+            Some(d) => r.chain.and_then(|c| times.iter().find(|(x, _)| *x == c).map(|(_, t)| *t)).or(chain).is_some_and(|now| now >= d),
             None => true,
         })
         .map(|r| Note {
@@ -519,13 +526,13 @@ mod tests {
         let names = crate::panel::pool_names(&s.roster.draft.clone().unwrap().judges);
         let pool_rows = |s: &Shell| -> Vec<(String, String)> { super::guild(s, &g, None).into_iter().filter(|r| r.item == Item::PoolCheck).map(|r| (r.subject, r.detail)).collect() };
         assert!(pool_rows(&s).is_empty(), "未判即无行");
-        s.panel.seats = Some((names.clone(), chain, Err("chain-read".into())));
+        s.panel.seats = vec![(names.clone(), chain, Err("chain-read".into()))];
         assert_eq!(pool_rows(&s), vec![(POOL_UNREAD.to_string(), "chain-read".to_string())], "判不成即具名一行");
         let row = |why| galeed_cli::v4::SeatRow { listed: judge.into(), final_addr: judge.into(), why };
         let seats = |why| galeed_cli::v4::Seats { members: Vec::new(), rows: vec![row(why)], excluded: Vec::new(), roots: Vec::new() };
-        s.panel.seats = Some((names.clone(), chain, Ok(seats(Some(galeed_cli::names::EXCLUDE_UNANCHORED)))));
+        s.panel.seats = vec![(names.clone(), chain, Ok(seats(Some(galeed_cli::names::EXCLUDE_UNANCHORED))))];
         assert_eq!(pool_rows(&s), vec![("pool".to_string(), "0".to_string())], "判过而无人上面板即一行");
-        s.panel.seats = Some((names, chain, Ok(seats(None))));
+        s.panel.seats = vec![(names, chain, Ok(seats(None)))];
         if crate::panel::pool_open(1) {
             assert!(pool_rows(&s).is_empty(), "有人上面板即无行");
         }
@@ -548,10 +555,21 @@ mod tests {
 
     #[test]
     fn a_deadline_is_said_only_when_chain_time_has_reached_it() {
-        assert!(notes(&[row(Some(100))], Some(99), &[]).is_empty(), "未到");
-        assert_eq!(notes(&[row(Some(100))], Some(100), &[]).len(), 1, "到了那一秒即说");
-        assert!(notes(&[row(Some(100))], None, &[]).is_empty(), "没有链时即不判到期");
-        assert_eq!(notes(&[row(None)], None, &[]).len(), 1, "没有期限的一件出现即说");
+        assert!(notes(&[row(Some(100))], Some(99), &[], &[]).is_empty(), "未到");
+        assert_eq!(notes(&[row(Some(100))], Some(100), &[], &[]).len(), 1, "到了那一秒即说");
+        assert!(notes(&[row(Some(100))], None, &[], &[]).is_empty(), "没有链时即不判到期");
+        assert_eq!(notes(&[row(None)], None, &[], &[]).len(), 1, "没有期限的一件出现即说");
+    }
+
+    #[test]
+    fn a_case_rows_deadline_reads_the_time_of_its_own_chain() {
+        let on = |c: u64| row(Some(100)).on_chain(c);
+        let times = [(1, 99), (10, 100)];
+        assert!(notes(&[on(1)], Some(100), &times, &[]).is_empty(), "the case's own chain has not reached it");
+        assert_eq!(notes(&[on(10)], Some(99), &times, &[]).len(), 1, "the case's own chain has");
+        assert_eq!(notes(&[on(11)], Some(100), &times, &[]).len(), 1, "a chain with no time of its own falls to the first");
+        assert!(notes(&[on(11)], None, &times, &[]).is_empty());
+        assert_eq!(notes(&[row(Some(100))], Some(100), &times, &[]).len(), 1, "a row with no chain reads the first");
     }
 
     #[test]

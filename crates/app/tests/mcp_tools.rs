@@ -19,16 +19,12 @@ fn homed(verb: &str) -> bool {
 #[test]
 fn the_tool_table_names_only_verbs_and_flags_of_the_verb_table() {
     app::desk_port::install();
-    for v in T.not_writes {
-        assert!(homed(v), "{v} is a row of verbs::HOME");
-    }
-    let mut tools: Vec<&str> = verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !T.not_writes.contains(v)).collect();
+    let tools: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| galeed_cli::mcp::given(&T, v)).collect();
     for &(verb, withheld) in T.reads {
         let flags = row(verb, false);
         for f in withheld {
             assert!(flags.contains(f), "{verb} withholds --{f}, a flag of its row");
         }
-        tools.push(verb);
     }
     for v in T.writes_too.iter().chain(T.home_optional).chain(T.sends) {
         assert!(tools.contains(v), "{v} is a tool");
@@ -90,7 +86,7 @@ fn a_session_answers_as_the_contract_says() {
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"contract","arguments":{}}}"#,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"verify","arguments":{"entry":"relative/entry.json"}}}"#,
-        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"key-export","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"key-words","arguments":{}}}"#,
         "not json",
     ]);
     assert_eq!(code, 0, "the input closed: the session ends");
@@ -100,10 +96,12 @@ fn a_session_answers_as_the_contract_says() {
 
     let Some(Value::Arr(tools)) = by_id(&out, 2).member("result").and_then(|r| r.member("tools")) else { panic!("tools/list") };
     let names: Vec<&str> = tools.iter().filter_map(|t| t.member("name").and_then(Value::as_str)).collect();
-    let mut want: Vec<&str> = verbs::HOME.iter().map(|(v, _)| *v).filter(|v| !T.not_writes.contains(v) && !T.reads.iter().any(|(r, _)| r == v)).collect();
-    want.extend(T.reads.iter().map(|(r, _)| *r));
-    assert_eq!(names, want, "the tools are the table's");
-    for gone in ["key-export", "key-new", "vault-backup", "identity-switch", "cli-anchor", "judge-succeed", "resend", "dossier-destroy", "init"] {
+    let mut want: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| *v != "mcp" && !galeed_cli::verbs_own::at_desk(v) && !T.withheld.contains(v)).collect();
+    let mut sorted = names.clone();
+    sorted.sort_unstable();
+    want.sort_unstable();
+    assert_eq!(sorted, want, "the tools are every verb but the rule's three kinds");
+    for gone in ["mcp", "key-words", "key-primary", "vault-reseal"] {
         assert!(!names.contains(&gone), "{gone} is no tool");
     }
 
@@ -293,4 +291,28 @@ fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
         }
     }
     assert!(described > 0, "some parameter takes a path");
+}
+
+#[test]
+fn the_rule_withholds_only_its_three_kinds_and_no_tool_takes_a_key_as_text() {
+    app::desk_port::install();
+    for v in galeed_cli::verbs_own::AT_DESK.iter().chain(T.withheld) {
+        assert!(verbs::VERBS.contains(v), "{v} is a verb");
+    }
+    assert!(verbs::VERBS.contains(&"mcp"));
+    let list = galeed_cli::mcp::listed(&T);
+    let tools = list.member("tools").and_then(Value::as_arr).expect("tools");
+    let secret = ["key", "mnemonic", "passphrase", "password", "passcode", "secret", "pin"];
+    let mut seen = 0;
+    for tool in tools {
+        let name = tool.member("name").and_then(Value::as_str).expect("a name");
+        let Some(Value::Obj(props)) = tool.member("inputSchema").and_then(|s| s.member("properties")) else { continue };
+        for (param, _) in props {
+            if secret.iter().any(|w| param.split('-').any(|p| p == *w)) {
+                seen += 1;
+                assert!(param.ends_with("-file") || param.ends_with("-out"), "{name} --{param}: a key comes only as a file's path");
+            }
+        }
+    }
+    assert!(seen > 0, "some tool takes a key file");
 }

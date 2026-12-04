@@ -26,7 +26,6 @@ impl Bench {
         Bench { root, home }
     }
 
-
     fn run(&self, args: &[&str]) -> (i32, Vec<u8>, String) {
         let mut c = Command::new(BIN);
         c.args(args).env(galeed_os::HOME_VAR, &self.root).env("LANG", "en_US.UTF-8").env_remove("LC_ALL").env_remove("LC_MESSAGES").env_remove("LANGUAGE");
@@ -47,7 +46,6 @@ impl Drop for Bench {
         let _ = std::fs::remove_dir_all(&self.root);
     }
 }
-
 
 fn json(b: &[u8]) -> Value {
     galeed::json::accept(b).unwrap_or_else(|_| panic!("not one canonical value: {}", String::from_utf8_lossy(b)))

@@ -28,7 +28,7 @@ use std::path::Path;
 
 const WRITER: [&str; 6] = [n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_KEY, n::O_VAULT, n::O_AS];
 
-pub(crate) const INIT: Spec = Spec { single: &[n::O_DATA, n::O_KEY, n::O_VAULT, n::O_AS, n::O_STATEMENT], multi: &[], dirs: &[] };
+pub(crate) const INIT: Spec = Spec { single: &[n::O_DATA, n::O_KEY, n::O_VAULT, n::O_AS, n::O_STATEMENT, n::O_CHAIN, n::O_REGISTRY, n::O_FROM_BLOCK], multi: &[n::O_RPC], dirs: &[] };
 pub(crate) const AMANAH: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_VERSION, n::O_TEXT, n::O_BENCH, n::O_TRACK, n::O_QUOTES, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_VENUE, n::O_RPC], dirs: &[] };
 pub(crate) const JUDGMENT: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_AMANAH, n::O_SUBJECT_CHAIN, n::O_SUBJECT_CONTRACT, n::O_SUBJECT_CODE_HASH, n::O_SUBJECT_ID, n::O_SEAT, n::O_VERDICT, n::O_RUNG, n::O_EXTRA_HASH, n::O_TERMS], multi: &[n::O_EVIDENCE, n::O_TX_REF], dirs: &[] };
 pub(crate) const RESIGNATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_AMANAH, n::O_SUBJECT_CHAIN, n::O_SUBJECT_CONTRACT, n::O_SUBJECT_CODE_HASH, n::O_SUBJECT_ID, n::O_SEAT, n::O_CATEGORY, n::O_CLAUSE, n::O_STATEMENT], multi: &[], dirs: &[] };
@@ -247,6 +247,10 @@ pub(crate) fn init(o: &Opts) -> Verb {
     let data = cmd::path(o.req(n::O_DATA)?)?;
     let root = ledger::account_root(&data, &held.address);
     let statement = cmd::read_text(o.req(n::O_STATEMENT)?)?;
+    let asked = match crate::app_own::genesis_asked(&data, &root, &held.address, o)? {
+        Ok(a) => a,
+        Err(refusal) => return Ok(refusal),
+    };
     let bedding = match identity::bed(&data, &root) {
         Ok(b) => b,
         Err(e) => return Ok(cmd::refused(crate::codes::Reason::Identity, vec![(n::K_IDENTITY, e.face())])),
@@ -256,8 +260,8 @@ pub(crate) fn init(o: &Opts) -> Verb {
         return Ok(cmd::with(refusal, n::K_IDENTITY, bedding.face()));
     }
     let body = Value::Obj(vec![(n::B_STATEMENT_MD.to_string(), Value::Str(statement))]);
-    let out = mint(Mint { key, root, dir, entry_type: body::GENESIS, body });
-    Ok(cmd::with(out, n::K_IDENTITY, bedding.face()))
+    let out = cmd::with(mint(Mint { key, root, dir, entry_type: body::GENESIS, body }), n::K_IDENTITY, bedding.face());
+    Ok(if asked.is_empty() { cmd::with(out, n::K_NOT_ASKED, cmd::s(n::NOT_ASKED_THEN)) } else { out })
 }
 
 
@@ -688,6 +692,7 @@ pub fn ahead_of_anchor(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chai
         },
         || (),
         galeed_chain::endpoints::every,
+        |_| false,
     );
 }
 
@@ -982,8 +987,8 @@ fn import_bundle(src: &Path, data: &Path, root: &str) -> Value {
 }
 
 
-pub(crate) const KEY_NEW_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NOW, n::O_VAULT], multi: &[], dirs: &[] };
-pub(crate) const KEY_IMPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_FILE, n::O_KEYSTORE, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_LABEL, n::O_NOW, n::O_VAULT], multi: &[], dirs: &[] };
+pub(crate) const KEY_NEW_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NOW, n::O_VAULT, n::O_CHAIN, n::O_REGISTRY, n::O_START_BLOCK, n::O_BOOK_ADDRESS], multi: &[n::O_RPC], dirs: &[] };
+pub(crate) const KEY_IMPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_FILE, n::O_KEYSTORE, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_LABEL, n::O_NOW, n::O_VAULT, n::O_CHAIN, n::O_REGISTRY, n::O_START_BLOCK, n::O_BOOK_ADDRESS], multi: &[n::O_RPC], dirs: &[] };
 pub(crate) const KEY_EXPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ADDRESS, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_OUT, n::O_HOME, n::O_VAULT], multi: &[], dirs: &[] };
 pub(crate) const KEY_LIST_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_VAULT], multi: &[], dirs: &[] };
 pub(crate) const KEY_DELETE_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ADDRESS, n::O_VAULT], multi: &[], dirs: &[] };
@@ -995,6 +1000,28 @@ fn unlock(o: &Opts) -> Result<Result<std::path::PathBuf, Value>, Misuse> {
         return Ok(Ok(data));
     }
     Ok(keysource::unlock(&data).map(|()| data))
+}
+
+pub(crate) fn root_of(o: &Opts) -> Result<Option<vault_own::Root>, Misuse> {
+    let address = |f: &'static str| -> Result<Option<[u8; 20]>, Misuse> {
+        match o.get(f) {
+            None => Ok(None),
+            Some(v) => hexform::decode(&cmd::text(v)?.trim().to_ascii_lowercase()).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()).map(Some).ok_or_else(|| Misuse::flag(f, crate::out::Said::NotHex20)),
+        }
+    };
+    let nodes: Vec<String> = o.many(n::O_RPC).iter().map(|u| cmd::text(u).map(|u| u.trim().to_string())).collect::<Result<_, _>>()?;
+    let (registry, book) = (address(n::O_REGISTRY)?, address(n::O_BOOK_ADDRESS)?);
+    let from_block = o.get(n::O_START_BLOCK).map(|b| cmd::int(b)).transpose()?;
+    let Some(chain) = o.get(n::O_CHAIN).map(|c| cmd::int(c)).transpose()? else {
+        if !nodes.is_empty() || registry.is_some() || book.is_some() || from_block.is_some() {
+            return Err(Misuse::flag(n::O_CHAIN, crate::out::Said::Missing));
+        }
+        return Ok(None);
+    };
+    if nodes.is_empty() {
+        return Err(Misuse::flag(n::O_RPC, crate::out::Said::Missing));
+    }
+    Ok(Some(vault_own::Root { chain, nodes, registry, from_block: from_block.unwrap_or(0), book }))
 }
 
 fn stored(r: Result<String, Value>, seat: &'static str) -> Value {
@@ -1010,6 +1037,7 @@ pub(crate) fn key_new(o: &Opts) -> Verb {
         Err(refusal) => return Ok(refusal),
     };
     let out = o.req(n::O_MNEMONIC_OUT)?.clone();
+    let root = root_of(o)?;
     if cmd::path(&out)?.exists() {
         return Err(Misuse::flag(n::O_MNEMONIC_OUT, crate::out::Said::Exists));
     }
@@ -1024,7 +1052,11 @@ pub(crate) fn key_new(o: &Opts) -> Verb {
             match vault_own::port().words_of(&entropy.0) {
                 None => cmd::refused(crate::codes::Reason::Random, vec![]),
                 Some(mnemonic) => {
-                    let answer = stored(vault_own::port().add_words(&entropy.0, seat, &label, created), seat);
+                    let made = match &root {
+                        Some(r) => vault_own::port().add_words_on(&entropy.0, seat, &label, created, r),
+                        None => vault_own::port().add_words(&entropy.0, seat, &label, created),
+                    };
+                    let answer = stored(made, seat);
                     if answer.get(n::K_OK) == Some(&Value::Bool(true)) {
                         cmd::write_secret(&out, format!("{mnemonic}\n").as_bytes())?;
                     }
@@ -1040,6 +1072,7 @@ pub(crate) fn key_import(o: &Opts) -> Verb {
         Ok(s) => s,
         Err(refusal) => return Ok(refusal),
     };
+    let root = root_of(o)?;
     let source = match o.get(n::O_MNEMONIC_FILE) {
         Some(m) => Ok(m.clone()),
         None => Err(cmd::read(o.req(n::O_KEYSTORE)?)?),
@@ -1058,11 +1091,23 @@ pub(crate) fn key_import(o: &Opts) -> Verb {
     Ok(match source {
         Ok(m) => match v6::words_in(&m)? {
             Err(refusal) => refusal,
-            Ok(entropy) => cmd::with(stored(vault_own::port().add_words(&entropy.0, seat, &label, created), seat), n::K_SOURCE, cmd::s(n::SOURCE_MNEMONIC)),
+            Ok(entropy) => {
+                let made = match &root {
+                    Some(r) => vault_own::port().add_words_on(&entropy.0, seat, &label, created, r),
+                    None => vault_own::port().add_words(&entropy.0, seat, &label, created),
+                };
+                cmd::with(stored(made, seat), n::K_SOURCE, cmd::s(n::SOURCE_MNEMONIC))
+            }
         },
         Err(file) => match keysource::read_backup(&file, &file_pass.unwrap_or_default()) {
             Err(refusal) => refusal,
-            Ok(b) => cmd::with(stored(vault_own::port().add_existing(&b.0 .0, seat, &label, created), seat), n::K_SOURCE, cmd::s(n::SOURCE_KEYSTORE)),
+            Ok(b) => {
+                let made = match &root {
+                    Some(r) => vault_own::port().add_existing_on(&b.0 .0, seat, &label, created, r),
+                    None => vault_own::port().add_existing(&b.0 .0, seat, &label, created),
+                };
+                cmd::with(stored(made, seat), n::K_SOURCE, cmd::s(n::SOURCE_KEYSTORE))
+            }
         },
     })
 }

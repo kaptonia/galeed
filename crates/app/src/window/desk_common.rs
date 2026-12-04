@@ -206,6 +206,12 @@ pub fn gen_of(s: &crate::state::Shell, inputs: impl std::hash::Hash) -> u64 {
 
 #[allow(clippy::too_many_arguments)]
 pub fn past_table(ui: &mut egui::Ui, id: &str, cols: &[galeed_ui::own::table::Col<'_>], generation: u64, total: usize, row: impl FnMut(usize) -> Vec<galeed_ui::own::table::Cell>, clickable: bool, empty: &str, extra: &[&str]) -> (Option<usize>, Option<usize>) {
+    let phased: Vec<(&str, galeed_ui::button::Phase)> = extra.iter().map(|k| (*k, galeed_ui::button::Phase::Idle)).collect();
+    past_table_with(ui, id, cols, generation, total, row, clickable, empty, &phased)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn past_table_with(ui: &mut egui::Ui, id: &str, cols: &[galeed_ui::own::table::Col<'_>], generation: u64, total: usize, row: impl FnMut(usize) -> Vec<galeed_ui::own::table::Cell>, clickable: bool, empty: &str, extra: &[(&str, galeed_ui::button::Phase)]) -> (Option<usize>, Option<usize>) {
     use galeed_ui::own::more;
     let n = more::shown(ui, id, total, PAST_FIRST);
     let row = rows(ui, id, cols, true, clickable, empty, generation ^ n as u64, n, row).row;
@@ -213,7 +219,7 @@ pub fn past_table(ui: &mut egui::Ui, id: &str, cols: &[galeed_ui::own::table::Co
     if total > 0 || !extra.is_empty() {
         ui.add_space(tk::S2);
     }
-    let key = more::foot_keys(ui, id, total, PAST_FIRST, PAST_STEP, &crate::lang::fill1(crate::lang::Key::MoreLeft, &left.to_string()), crate::lang::t(crate::lang::Key::MoreLoad), extra);
+    let key = more::foot_keys_with(ui, id, total, PAST_FIRST, PAST_STEP, &crate::lang::fill1(crate::lang::Key::MoreLeft, &left.to_string()), crate::lang::t(crate::lang::Key::MoreLoad), extra);
     (row, key)
 }
 

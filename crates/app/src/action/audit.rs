@@ -6,13 +6,14 @@ pub(super) struct Ground {
     from_block: u64,
     data: std::path::PathBuf,
     addr: String,
+    others: Vec<(u64, String, u64)>,
 }
 
 pub(super) fn ground(shell: &Shell) -> Result<Ground, crate::fault::Fault> {
-    let chain = shell.settings.chain_id.ok_or_else(|| {
+    let chain = shell.settings.chain_id().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new())
     })?;
-    let registry = shell.settings.registry.ok_or_else(|| {
+    let registry = shell.settings.registry().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new())
     })?;
     shell.home.as_ref().ok_or_else(|| {
@@ -21,9 +22,10 @@ pub(super) fn ground(shell: &Shell) -> Result<Ground, crate::fault::Fault> {
     Ok(Ground {
         chain,
         registry: registry.hex(),
-        from_block: shell.settings.from_block,
+        from_block: shell.settings.from_block(),
         data: shell.desk.data.clone(),
         addr: shell.desk.account().unwrap_or_default(),
+        others: shell.settings.earlier().into_iter().map(|e| (e.chain_id, crate::key::Address(e.registry).hex(), e.from_block)).collect(),
     })
 }
 
@@ -57,12 +59,22 @@ pub(super) fn run_audit(
     let home = crate::home::Home::open(root)?;
     let pile = home.ledger()?.pile()?;
     let seat_root = crate::auditx::root_of(&pile.items)?;
-    let parts = crate::audit::parts_at(&pile.items, &seat_root, &g.data, &g.addr, g.chain, Some(&g.registry))
+    let mut parts = crate::audit::parts_at(&pile.items, &seat_root, &g.data, &g.addr, g.chain, Some(&g.registry))
         .map_err(|why| crate::fault::Fault::known(crate::fault::Known::AuditInput, why))?;
     let landed = landed_blocks(&home, eps);
-    let basis = crate::audit::to_heads(&parts, |c| crate::scanx::serving_head(eps, c).map(|n| n.max(landed.iter().find(|(x, _)| *x == c).map_or(0, |(_, b)| *b))))?;
+    let head = |c: u64| crate::scanx::serving_head(eps, c).map(|n| n.max(landed.iter().find(|(x, _)| *x == c).map_or(0, |(_, b)| *b)));
+    let mut starts = vec![(g.chain, g.from_block)];
+    for (c, registry, from) in &g.others {
+        if head(*c).is_ok() {
+            if let Ok(more) = crate::audit::parts_at(&pile.items, &seat_root, &g.data, &g.addr, *c, Some(registry)) {
+                parts.extend(more);
+                starts.push((*c, *from));
+            }
+        }
+    }
+    let basis = crate::audit::to_heads(&parts, head)?;
     let record = crate::checked::Checked::open(&g.data, &g.addr);
-    let s = crate::scanx::scan_from_kept(eps, &basis, &[(g.chain, g.from_block)], Some(&record));
+    let s = crate::scanx::scan_from_kept(eps, &basis, &starts, Some(&record));
     record.save_said();
     let s = s?;
     crate::audit::audited(&pile.items, &s.fragment, s.unanswered, s.asked, s.single_source)
@@ -134,9 +146,8 @@ pub(super) enum Basis {
 
 fn write_basis(shell: &mut Shell, c: u64, r: Address, f: u64) -> Result<(), crate::fault::Fault> {
     shell.commit_settings(|s| {
-        s.chain_id = Some(c);
-        s.registry = Some(r);
-        s.from_block = f;
+        let nodes = s.chain(c).map(|x| x.nodes.clone()).unwrap_or_default();
+        s.put_write(c, r, f, nodes);
         s.network = None;
     })?;
     if let Err(f) = super::archive::remember_custom(shell) {

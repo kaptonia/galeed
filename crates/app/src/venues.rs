@@ -11,15 +11,34 @@ pub fn name_of(labels: &[(String, String)], chain: u64, key: &str) -> String {
     named(labels, chain, key).unwrap_or_else(|| crate::window::desk::rail::short(key.trim()))
 }
 
-pub fn of_quote_key(labels: &[(String, String)], key: &str) -> String {
+pub fn key_parts(key: &str) -> Option<(u64, &str)> {
     let mut parts = key.split(crate::amanah::KEY_SEP);
     let chain = parts.next().and_then(|c| c.trim().parse().ok()).unwrap_or(0);
-    parts.next().map(|v| name_of(labels, chain, v)).unwrap_or_default()
+    parts.next().map(|v| (chain, v))
+}
+
+pub fn of_quote_key(labels: &[(String, String)], key: &str) -> String {
+    key_parts(key).map(|(chain, v)| name_of(labels, chain, v)).unwrap_or_default()
+}
+
+pub fn on_chain(name: String, home: &[u64], chain_word: impl FnOnce() -> String) -> String {
+    if home.len() < 2 {
+        return name;
+    }
+    format!("{name} \u{b7} {}", chain_word())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_venue_is_named_with_its_chain_only_in_a_home_on_two_chains_or_more() {
+        assert_eq!(on_chain("0xcf7e…0fc9".into(), &[1], || unreachable!()), "0xcf7e…0fc9", "一条链的家字面不变");
+        assert_eq!(on_chain("0xcf7e…0fc9".into(), &[], || unreachable!()), "0xcf7e…0fc9");
+        assert_eq!(on_chain("0xcf7e…0fc9".into(), &[1, 424_291], || "424291".into()), "0xcf7e…0fc9 \u{b7} 424291", "两条链的家名里带链名");
+        assert_eq!(key_parts(&crate::amanah::quote_key(10, "0xab", Some("0xcd"))), Some((10, "0xab")));
+    }
 
     #[test]
     fn a_venue_is_named_by_the_note_then_the_preset_then_short() {

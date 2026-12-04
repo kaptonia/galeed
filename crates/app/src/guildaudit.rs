@@ -72,6 +72,26 @@ pub mod res {
     pub const SEQ: &str = "audited";
     pub const AT: &str = "at";
     pub const KEYS: &str = "keys";
+    pub const CHAINS: &str = "chains";
+    pub const UNREAD: &str = galeed_cli::names::K_UNREAD_ON;
+}
+
+pub fn chains_read(r: &Value) -> (Vec<u64>, Vec<(u64, String)>) {
+    let read = match r.get(res::CHAINS) {
+        Some(Value::Arr(a)) => a.iter().filter_map(|c| match c {
+            Value::Int(n) => Some(*n),
+            _ => None,
+        }).collect(),
+        _ => Vec::new(),
+    };
+    let unread = match r.get(res::UNREAD) {
+        Some(Value::Arr(a)) => a.iter().filter_map(|x| Some((match x.get("chain")? {
+            Value::Int(n) => *n,
+            _ => return None,
+        }, x.get("why").and_then(Value::as_str).unwrap_or_default().to_string()))).collect(),
+        _ => Vec::new(),
+    };
+    (read, unread)
 }
 
 struct Kept;
@@ -126,7 +146,10 @@ pub fn said_of(wire: &crate::publish::Wire, member: &str, st: &State<Value, Stri
 pub const R_AUDIT_ABORTED: &str = "audit-aborted";
 
 pub fn key_of(wire: &crate::publish::Wire, member: &str) -> Key {
-    let basis = format!("{}:{}:{}", wire.chain_id, wire.registry.trim().to_ascii_lowercase(), wire.start().unwrap_or(0));
+    let mut also: Vec<u64> = wire.also().to_vec();
+    also.sort();
+    let also: Vec<String> = also.iter().map(u64::to_string).collect();
+    let basis = if also.is_empty() { format!("{}:{}:{}", wire.chain_id, wire.registry.trim().to_ascii_lowercase(), wire.start().unwrap_or(0)) } else { format!("{}:{}:{}:{}", wire.chain_id, wire.registry.trim().to_ascii_lowercase(), wire.start().unwrap_or(0), also.join(",")) };
     Key::of(format!("member:{}", crate::roster::written_address(member)).as_bytes(), basis.as_bytes(), b"")
 }
 
@@ -161,12 +184,28 @@ fn guarded_with(work: impl FnOnce() -> Result<Value, String> + Send + 'static) -
 }
 
 pub fn audit_member(wire: &crate::publish::Wire, member: &str) -> Result<Value, String> {
+    let _reader = galeed_cli::net::reader_rows_in(wire.reader_rows());
     let line = crate::publish::Line::Wire(wire);
     let (net, eps) = line.open(wire.chain_id)?;
     let mut c = crate::admission::Case { candidate: crate::roster::written_address(member), ..Default::default() };
+    let before = galeed_cli::v4::reader_chains_take();
     crate::admission::step_resolve_on(&mut c, &net, &eps, wire.chain_id, &wire.registry)?;
     crate::admission::step_audit_on(&mut c, &net, &eps, wire.chain_id, galeed_cli::v4::Whole::Audit)?;
-    Ok(result_of(&c, crate::window::desk::now()))
+    let read_on = galeed_cli::v4::reader_chains_take();
+    if let Some(b) = before {
+        galeed_cli::v4::reader_chains_put(b);
+    }
+    let mut r = result_of(&c, crate::window::desk::now());
+    if let (false, Value::Obj(m)) = (wire.also().is_empty(), &mut r) {
+        let rc = read_on.unwrap_or_else(|| galeed_cli::v4::ReaderChains { read: c.basis.as_ref().map(|b| galeed_cli::basisgen::chain_ids_of(std::slice::from_ref(b))).unwrap_or_default().into_iter().collect(), unread: Default::default() });
+        if let Value::Obj(face) = rc.face() {
+            for (k, v) in face {
+                m.push((if k == galeed_cli::names::K_READ { res::CHAINS.to_string() } else { k }, v));
+            }
+        }
+        m.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    Ok(r)
 }
 
 pub fn result_of(c: &crate::admission::Case, now: u64) -> Value {
@@ -276,7 +315,7 @@ pub fn land(s: &mut crate::state::Shell, wake: Option<crate::work::Handle>) {
     if s.seat != crate::state::SEATS[1] {
         return;
     }
-    let wire = crate::window::desk::roster::wire_of(s);
+    let wire = s.reader_line();
     let rows: Vec<(String, String)> = s.roster.draft.as_ref().map(|d| d.judges.iter().map(|j| {
         let w = crate::roster::written_address(&j.addr);
         let fin = s.quality.profiles.iter().find(|p| p.listed.eq_ignore_ascii_case(&w)).map(|p| p.final_addr()).unwrap_or_else(|| w.clone());
@@ -311,7 +350,7 @@ pub fn words(st: &State<Value, String>, seen: Option<usize>) -> String {
     use crate::lang::{fill1, t, Key};
     match st {
         State::Unaudited | State::Before(_) => t(Key::BoardLabelUnaudited).to_string(),
-        State::Auditing => t(Key::AuditRunning).to_string(),
+        State::Auditing | State::Partial(_) => t(Key::AuditRunning).to_string(),
         State::Failed(why) => crate::lang::fill1(Key::AuditFailedWhy, &crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(why.clone()))),
         State::Done(r) => {
             let label = r.get(res::LABEL).and_then(Value::as_str).map_or_else(|| "—".to_string(), |l| t(crate::window::desk::quality::label_key(l)).to_string());
@@ -428,7 +467,7 @@ mod tests {
         use galeed::json::Value;
         use galeed_send::behind::{Audits, Job, Key, State};
         let a: Audits<Value, String> = Audits::new(None);
-        let (k1, k2) = (Key::of(b"t56-panics", b"", b""), Key::of(b"t56-next", b"", b""));
+        let (k1, k2) = (Key::of(b"t83-panics", b"", b""), Key::of(b"t83-next", b"", b""));
         assert!(a.ask(k1, Job { keeper: None, work: super::guarded_with(|| panic!("审计的活崩了")) }));
         assert!(a.ask(k2, Job { keeper: None, work: super::guarded_with(|| Ok(Value::Str("done".into()))) }));
         assert_eq!(a.run(), 2, "两回都跑了");

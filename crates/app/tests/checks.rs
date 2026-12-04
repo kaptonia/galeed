@@ -618,7 +618,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
     assert!(!ks.contains(".bytes()"), "keystore 里不许再摸明文字节");
     for (口, 住处, 邻居, 处数) in [
         ("with_tx_key(", "sign.rs", "send::sign_at(", 1),
-        ("with_sign_key(", "sign.rs", "cryptox::sign_digest(", 1),
+        ("with_sign_key(", "sign.rs", "cryptox::sign_digest(", 2),
     ] {
         let mut sites = 0usize;
         let mut beside = false;
@@ -681,12 +681,13 @@ fn nothing_inside_the_home_records_where_the_home_is() {
     let h = app::home::Home::open_or_create(&dir).expect("建家");
     let mut s = app::settings::Settings::default();
     s.cap_bytes = 4321;
-    s.registry = app::key::Address::parse("0x4444444444444444444444444444444444444444");
+    let first = galeed_cli::chain::ROWS[0].id;
+    crate::write_on(&mut s, first, app::key::Address::parse("0x4444444444444444444444444444444444444444"));
     s.mirror = Some(app::settings::MirrorRecord {
         path: "/somewhere/the/user/picked".into(),
         at: 1_700_000_000,
     });
-    s.endpoints = vec!["31337=http://127.0.0.1:8545".to_string()];
+    crate::nodes_on(&mut s, vec![format!("{first}=http://127.0.0.1:8545")]);
     s.book = vec!["0x1111111111111111111111111111111111111111".to_string()];
     s.write(&h).expect("写设置");
     let at = h.dir(app::home::Slot::Settings).join(app::settings::FILE);
@@ -737,9 +738,14 @@ fn walk_strings(v: &galeed::json::Value, f: &mut impl FnMut(&str, &str)) {
 fn no_point_on_the_checklist_asks_about_a_directory_the_product_never_makes() {
     let window = read_src_file("window.rs").expect("读不出 window.rs");
     for name in ["fn checklist(", "fn backup_point("] {
-        let rest = window.split(name).nth(1).unwrap_or_else(|| panic!("没有 {name}"));
-        let end = ["\n    fn ", "\n    pub(super) fn ", "\n    pub fn "].iter().filter_map(|p| rest.find(p)).min().unwrap_or(rest.len());
-        let body = &rest[..end];
+        let body = window
+            .split(name)
+            .nth(1)
+            .unwrap_or_else(|| panic!("没有 {name}"))
+            .split("\n    fn ")
+            .next()
+            .and_then(|b| b.split("\n    pub(super) fn ").next())
+            .expect("函数体");
         for w in ["join(", "is_dir", "is_file", "exists(", "read_dir", "std::fs::"] {
             assert!(!body.contains(w), "{name} 里有 {w}:这两处一处盘也不许碰");
         }
@@ -1314,10 +1320,10 @@ fn a_homes_settings_are_read_wide() {
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("建家");
     let room = home.dir(app::home::Slot::Settings);
-    let later = b"{\"capBytes\":0,\"endpoints\":[\"1=https://a.example\",5],\"role\":\"Grantee\"}";
+    let later = b"{\"capBytes\":0,\"chainId\":1,\"endpoints\":[\"1=https://a.example\",5],\"registry\":\"0x1111111111111111111111111111111111111111\",\"role\":\"Grantee\"}";
     app::local::put(&room, app::settings::FILE, app::local::Doc::Settings, later).expect("落一份设置");
     let s = app::settings::Settings::read(&home).expect("读");
-    assert_eq!((s.role, s.cap_bytes, s.endpoints.clone()), (app::roles::Role::Judge, app::settings::CAP_DEFAULT, vec!["1=https://a.example".to_string()]));
+    assert_eq!((s.role, s.cap_bytes, s.endpoints()), (app::roles::Role::Judge, app::settings::CAP_DEFAULT, vec!["1=https://a.example".to_string()]));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1799,6 +1805,7 @@ fn one_key_sits_on_one_seat_and_the_old_shape_cannot_be_built() {
         network: None,
         unread_network: None,
         reroot_of: None,
+        last_seat: None,
     };
     assert_eq!(one.address(Role::Judge), None);
     assert_eq!(one.address(Role::Guild), Some(a));
@@ -1887,7 +1894,7 @@ fn which_seat_signs_which_domain_is_said_in_exactly_one_place() {
     assert_eq!(app::sign::seat_for(Use::Anchor), Some(Role::Judge));
     let code = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     let calls: Vec<&str> = code.match_indices("= signing_key(shell").map(|(i, _)| &code[i..(i + 80).min(code.len())]).collect();
-    assert_eq!(calls.len(), 4, "取签名钥那一口现数 {} 处", calls.len());
+    assert_eq!(calls.len(), 5, "取签名钥那一口现数 {} 处", calls.len());
     for one in &calls {
         assert!(one.contains("crate::sign::Use::"), "有一处取签名钥没有具名递用处:{one}");
     }
@@ -2645,7 +2652,7 @@ fn every_exit_effect_takes_the_gates_pass() {
     let ready = &batch[batch.find("fn ready<").expect("就绪那一口")..];
     let ready = &ready[..ready.find("\n}\n").expect("就绪那一口的尾")];
     let at = |needle: &str| ready.find(needle).unwrap_or_else(|| panic!("就绪那一口里没有 {needle}"));
-    let order = [at("key_gate(&b.urls, from)"), at("on_chain(&b.urls"), at("funds_gate(b, signer, fees"), at("gate::pass(ask, end)")];
+    let order = [at("key_gate(&b.urls, from)"), at("on_chain(&b.urls"), at("funds_gate(b, signer, fees"), at("gate::pass(ask, end, &gate::Touches::None)")];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "就绪:本钥的码、链上已有、余额、出口闸,依次:{order:?}");
     let anchor = &batch[batch.find("pub fn anchor<").expect("发送那一口")..];
     let anchor = &anchor[..anchor.find("\n}\n").expect("发送那一口的尾")];
@@ -2714,7 +2721,7 @@ fn the_send_sheet_stays_open_until_the_broadcast_lands() {
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
     shell.gas = Some((1, 21_000));
     let started = shell.tasks.spawn(app::task::Kind::Anchor, || {
-        Ok(app::task::Done::Anchored { tx: format!("0x{}", "01".repeat(32)), chain: 31337, confirmed: false, state: String::new(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None })
+        Ok(app::task::Done::Anchored { tx: format!("0x{}", "01".repeat(32)), chain: 31337, confirmed: false, state: String::new(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None, unbumped: None })
     });
     assert_eq!(started, app::task::Spawned::Started);
     let mut probe = app::window::SendProbe::pressed(shell, 1);
@@ -2733,8 +2740,7 @@ fn the_tail_check_is_recorded_as_asked_before_it_is_asked() {
     let _ = std::fs::remove_dir_all(&root);
     shell.home = Some(app::home::Home::open_or_create(&root).expect("home"));
     shell.unfetched = Some(app::restorex::State::Unfetched);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    crate::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.endpoints = vec![app::chainx::Endpoint::parse("31337=http://127.0.0.1:9").expect("endpoint")];
     assert!(shell.take_tail_due(), "due once");
     assert!(!shell.tail_due() && !shell.take_tail_due(), "not due again before anything changes");
@@ -3280,22 +3286,24 @@ fn a_failed_chain_read_is_said_and_the_last_reading_not_shown() {
     use app::task::{Done, Kind};
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = probe_shell(&ctx);
-    let before_chain = shell.chain.clone();
-    let before_failed = shell.failed.clone();
+    let (before_chain, before_failed, before_settings) = (shell.chain.clone(), shell.failed.clone(), shell.settings.clone());
     let failed_head = app::lang::t(app::lang::Key::SetReadFailedNow).split("{0}").next().unwrap_or("").to_string();
     let agreed = app::lang::fill1(app::lang::Key::SetAgreed, "3");
+    let down = app::lang::t(app::lang::Key::BadgeDown).to_string();
+    shell.settings.put_write(31337, app::key::Address([0x11; 20]), 0, vec!["http://node.invalid".into()]);
     shell.chain = Some(Done::Chain { gas_wei: Some(7), sources: 3, single_source: false, unanswered: Vec::new(), differed: Vec::new(), head_time: None });
     shell.failed.insert(Kind::Chain, app::fault::Fault::known(app::fault::Known::Unreachable, "http://node.invalid".to_string()));
     let (back, r) = app::window::probe_face(&ctx, shell, Place::Settings(Section::Network), 1180.0, 760.0);
     let mut shell = back;
-    assert!(r.texts.iter().any(|t| t.starts_with(&failed_head)), "the failed read is said: {:?}", r.texts);
-    assert!(!r.texts.iter().any(|t| t.contains(&agreed)), "the reading before it is not shown: {:?}", r.texts);
+    assert!(r.texts.iter().any(|t| t.starts_with(&failed_head)), "the failed read is said in its chain's group: {:?}", r.texts);
+    assert!(r.texts.iter().any(|t| *t == down) && !r.texts.iter().any(|t| t.contains(&agreed)), "nothing read before is shown as standing: {:?}", r.texts);
     shell.failed.remove(&Kind::Chain);
     let (back, r) = app::window::probe_face(&ctx, shell, Place::Settings(Section::Network), 1180.0, 760.0);
     let mut shell = back;
     assert!(r.texts.iter().any(|t| t.contains(&agreed)), "a landed reading shows: {:?}", r.texts);
     shell.chain = before_chain;
     shell.failed = before_failed;
+    shell.settings = before_settings;
 }
 
 #[test]
@@ -3361,6 +3369,32 @@ fn look_landed(shell: &mut app::shell::Shell, at: f64) {
 
 fn child_lines(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).lines().map(|l| format!("    | {l}")).collect::<Vec<_>>().join("\n")
+}
+
+pub(crate) fn nodes_on(s: &mut app::settings::Settings, specs: Vec<String>) {
+    let mut by: Vec<(u64, Vec<String>)> = Vec::new();
+    for (c, u) in specs.iter().filter_map(|x| galeed_seal::ground::node_of(x)) {
+        match by.iter_mut().find(|(x, _)| *x == c) {
+            Some((_, us)) => us.push(u),
+            None => by.push((c, vec![u])),
+        }
+    }
+    for c in s.chains.iter_mut() {
+        c.nodes = by.iter().find(|(x, _)| *x == c.chain_id).map(|(_, us)| us.clone()).unwrap_or_default();
+    }
+}
+
+pub(crate) fn chain_alone(s: &mut app::settings::Settings, chain: Option<u64>) {
+    match chain {
+        Some(c) => write_on(s, c, s.registry()),
+        None => s.drop_write(),
+    }
+}
+
+pub(crate) fn write_on(s: &mut app::settings::Settings, chain: u64, registry: Option<app::key::Address>) {
+    let nodes = s.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default();
+    let from = s.from_block();
+    s.put_write(chain, registry.unwrap_or(app::key::Address([0; 20])), from, nodes);
 }
 
 #[path = "checks_more/gaps.rs"]
@@ -3443,6 +3477,8 @@ mod identity_page;
 mod first_run;
 #[path = "checks_more/wiring_points.rs"]
 mod wiring_points;
+#[path = "checks_more/chain_pages.rs"]
+mod chain_pages;
 #[path = "checks_more/frame_turn.rs"]
 mod frame_turn;
 #[path = "checks_more/settled_kept.rs"]

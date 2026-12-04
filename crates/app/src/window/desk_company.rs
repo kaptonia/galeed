@@ -124,7 +124,7 @@ pub fn settings_card(ui: &mut egui::Ui, s: &mut Shell) {
     }
     s.company.typed = Some(typed);
     if save {
-        let (data, wire) = (s.data.clone(), super::roster::wire_of(s));
+        let (data, wire) = (s.data.clone(), s.line_first());
         crate::desk_action::read(s, Some(ui.ctx()), true, co::READ_SAVE, move || {
             let got = co::save(&data, &acct, on, &company, time_check, &crate::publish::Line::Wire(&wire), wire.chain_id);
             Box::new(move |s: &mut Shell| {
@@ -144,7 +144,7 @@ fn open_rows(s: &Shell, acct: &str) -> Vec<Value> {
 
 pub fn refresh(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, pressed: bool) {
     let Some(acct) = s.account() else { return };
-    let (data, wire) = (s.data.clone(), super::roster::wire_of(s));
+    let (data, wire) = (s.data.clone(), s.line_first());
     let now = super::now();
     crate::desk_action::read(s, ctx, pressed, co::READ_PROGRESS, move || {
         let got = co::refresh(&data, &acct, &crate::publish::Line::Wire(&wire), wire.chain_id, now);
@@ -179,7 +179,7 @@ pub fn proposals_card(ui: &mut egui::Ui, s: &mut Shell, tags: &[&str]) {
     crate::window::desk::common::section(ui, t(Key::CompanyProposals), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
             if rows.is_empty() {
-                galeed_ui::paint::text(ui, &t(Key::CompanyProposalsNone), galeed_ui::tokens::Type::Small, c(C::Ink3));
+                crate::window::desk::note_cell(ui, &[(t(Key::CompanyProposalsNone), C::Ink3)]);
             }
             for r in &rows {
                 let hash = r.get(co::key::HASH).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -213,7 +213,7 @@ pub fn proposals_card(ui: &mut egui::Ui, s: &mut Shell, tags: &[&str]) {
         refresh(Some(ui.ctx()), s, true);
     }
     if let Some(hash) = run {
-        let wire = super::roster::wire_of(s);
+        let wire = s.line_first();
         super::studio::sign_job(ui.ctx(), s, crate::work::Signing::CompanyExecute { wire, hash });
     }
 }

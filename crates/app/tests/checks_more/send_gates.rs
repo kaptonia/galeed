@@ -143,8 +143,7 @@ pub(super) fn bench(name: &str, nodes: &[&Node]) -> app::shell::Shell {
     let probe = dir.join("probe.txt");
     std::fs::write(&probe, name.as_bytes()).expect("a file");
     let _ = (probe, apply_settled(&mut shell, Action::Annotate { subject: String::new(), note_md: "t1".into() }));
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.send_backoff = Vec::new();
     shell.receipt_backoff = Vec::new();
     point(&mut shell, name, nodes);

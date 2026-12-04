@@ -40,7 +40,7 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
     let scols = [Col::new(t(Key::VerdictColClass)), Col::new(t(Key::VerdictColBy)), Col::new(t(Key::ColCase)), Col::new(t(Key::ColOnChain)), Col::new(t(Key::VerdictColCheck))];
     let pick = crate::window::desk::common::section(ui, t(Key::VerdictSubmissions), "", |ui| {
         let (from, to) = super::search_row(ui, zone, "verdict.submissions", &mut needle, t(Key::VerdictSubmissionsSearch));
-        let at: Vec<super::OnChain> = subs.iter().map(|c| super::block_at(s, s.chain_id, Some(c.block))).collect();
+        let at: Vec<super::OnChain> = subs.iter().map(|c| super::block_at(s, s.case_chain(&c.case_id, &c.at), Some(c.block))).collect();
         let shown: Vec<usize> = (0..subs.len())
             .filter(|i| {
                 let c = &subs[*i];
@@ -92,7 +92,6 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
         s.chain_says = Some(crate::endpoints::NO_SECTION.to_string());
         return;
     };
-    let wire = crate::endpoints::read_line(&s.data, &addr, s.chain_id);
     let rows = match s.ledger.as_ref().map(crate::ledger::Read::rows) {
         Some(Ok(r)) => r.to_vec(),
         Some(Err(_)) => {
@@ -104,7 +103,52 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
         None => Vec::new(),
     };
     let (data, seats, items) = (s.data.clone(), s.seats.clone(), s.seat_items.clone());
+    let mut chains: Vec<u64> = items.iter().map(|it| it.chain_id).collect();
+    chains.dedup();
+    let mut seen = Vec::new();
+    chains.retain(|c| if seen.contains(c) { false } else { seen.push(*c); true });
+    if chains.is_empty() {
+        chains.push(s.first_chain());
+    }
     crate::desk_action::read(s, ctx, pressed, READ_SUBMISSIONS, move || {
+        let parts: Vec<(u64, ())> = chains.iter().map(|c| (*c, ())).collect();
+        let (d, a) = (data.clone(), addr.clone());
+        let got = crate::endpoints::together(parts, move |chain, _| {
+            let on: Vec<(crate::watch::Seat, crate::watch::Item)> = seats.iter().zip(items.iter()).filter(|(_, it)| it.chain_id == chain).map(|(x, it)| (x.clone(), it.clone())).collect();
+            Ok(submissions_on(&d, &a, &rows, &on, crate::endpoints::read_line(&d, &a, chain)))
+        });
+        let mut submissions: Vec<verdict::Committed> = Vec::new();
+        let mut committed: Vec<verdict::CaseCommitted> = Vec::new();
+        let mut said: Option<String> = None;
+        let mut known = crate::blocktime::known(&data, &addr);
+        for (_, g) in got {
+            match g {
+                crate::endpoints::Got::Read((list, cc, why, k)) => {
+                    submissions.extend(list);
+                    committed.extend(cc);
+                    said = said.or(why);
+                    known.merge(k);
+                }
+                other => said = said.or(crate::endpoints::said_of(&other)),
+            }
+        }
+        Box::new(move |s: &mut Shell| {
+            s.submissions = submissions;
+            s.committed = committed;
+            s.moments.merge(known);
+            if said.is_some() {
+                s.chain_says = said;
+            }
+            crate::desk_trace::mark(galeed::marks::Feature::J8);
+        })
+    });
+}
+
+
+type OnChainSubmissions = (Vec<verdict::Committed>, Vec<verdict::CaseCommitted>, Option<String>, crate::blocktime::Known);
+
+fn submissions_on(data: &std::path::Path, addr: &str, rows: &[crate::ledger::Row], on: &[(crate::watch::Seat, crate::watch::Item)], wire: crate::publish::Wire) -> OnChainSubmissions {
+    let (data, addr) = (data.to_path_buf(), addr.to_string());
         let line = crate::publish::Line::Wire(&wire).open(wire.chain_id).ok();
         let unread: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
         let record_keys = |v: &str| match line.as_ref().map(|(net, eps)| galeed_cli::v4::chain_record_keys(net, eps, wire.chain_id, v)) {
@@ -123,7 +167,7 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
         let mut said: Option<String> = None;
         let mut down: Option<crate::publish::CommittedRefused> = None;
         let mut plan: Vec<(&crate::watch::Seat, crate::publish::CommittedAsk, String, verdict::Submitters, Option<String>)> = Vec::new();
-        for (seat, item) in seats.iter().zip(items.iter()) {
+        for (seat, item) in on.iter().map(|(x, it)| (x, it)) {
             if seat.case_id.is_empty() {
                 continue;
             }
@@ -132,7 +176,7 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
             if plan.iter().any(|(s, _, a, _, _)| *a == at && s.case_id == seat.case_id) {
                 continue;
             }
-            let set = verdict::submitters_for(&data, &addr, &rows, seat, item, &record_keys);
+            let set = verdict::submitters_for(&data, &addr, rows, seat, item, &record_keys);
             let why = unread.take();
             plan.push((seat, ask, at, set, why));
         }
@@ -171,16 +215,7 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
         }
         let blocks: Vec<u64> = submissions.iter().map(|c| c.block).collect();
         let known = if down.is_some() { crate::blocktime::known(&data, &addr) } else { crate::blocktime::settle_wire(&data, &addr, &wire, &blocks) };
-        Box::new(move |s: &mut Shell| {
-            s.submissions = submissions;
-            s.committed = committed;
-            s.moments.merge(known);
-            if said.is_some() {
-                s.chain_says = said;
-            }
-            crate::desk_trace::mark(galeed::marks::Feature::J8);
-        })
-    });
+        (submissions, committed, said, known)
 }
 
 pub const READ_SUBMISSIONS: crate::desk_task::Read = crate::desk_task::Read::Submissions;
@@ -212,7 +247,7 @@ pub fn load_others(s: &mut Shell, at: &str, case: &str, pressed: bool) {
         s.committed[k].all = Some(Err(crate::publish::COMMITTED_NO_SEAT.into()));
         return;
     };
-    let wire = crate::endpoints::read_line(&s.data, &addr, s.chain_id);
+    let wire = crate::endpoints::read_line(&s.data, &addr, item.chain_id);
     let (data, at, case) = (s.data.clone(), at.to_string(), case.to_string());
     crate::desk_action::read(s, None, pressed, READ_OTHERS, move || {
         let got = crate::publish::submissions_all(&wire, &crate::publish::CommittedAsk::of(&seat, &item)).map(|read| {
@@ -368,7 +403,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         let mut open = false;
         crate::window::desk::common::section(ui, t(Key::SealedTitle), "", |ui| galeed_ui::card::card(ui, |ui| {
-            galeed_ui::paint::text(ui, t(if c.produced { Key::SealedAllOpen } else { Key::SealedSays }), galeed_ui::tokens::Type::Small, galeed_ui::palette::c(galeed_ui::palette::C::Ink2));
+            crate::window::desk::note_row(ui, t(if c.produced { Key::SealedAllOpen } else { Key::SealedSays }));
             if let Some((_, rows)) = s.sealed_rows.as_ref().filter(|(k, _)| *k == sealed_for) {
                 let cells: Vec<(String, String, galeed_ui::mark::Mark)> = rows
                     .iter()
@@ -464,7 +499,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
         if let Some(place) = verdict::sealed_place(&at) {
             s.pack_sealed = Some(Some(place));
         }
-        let w = crate::endpoints::read_line(&s.data, &addr, s.chain_id);
+        let w = crate::endpoints::read_line(&s.data, &addr, s.case_chain(&case, &c.at));
         let manifest = c.manifest.clone();
         let (data, me) = (s.data.clone(), addr.clone());
         crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::PackArrival, move || {
@@ -687,7 +722,7 @@ fn cite_picker(ctx: &egui::Context, s: &Shell, anchor: egui::Rect, bounds: egui:
     let shown: Vec<(String, String, String, Option<u64>)> = mine
         .iter()
         .map(|c| {
-            let at = super::block_at(s, s.chain_id, Some(c.block));
+            let at = super::block_at(s, s.case_chain(&c.case_id, &c.at), Some(c.block));
             (format!("{} · {}", t(class_key(c)), crate::window::desk::cases::party_name(&labels, &c.by)), crate::window::desk::rail::short(&c.case_id), super::chain_at(zone, at), at.secs())
         })
         .collect();
@@ -902,7 +937,7 @@ fn checkout_now(s: &Shell) -> verdict::Checkout {
         subject_seat: seat.seat,
         case_id: &seat.case_id,
         seat: seat.seat,
-        chain_id: s.chain_id,
+        chain_id: item.chain_id,
         contract: seat.venue_at(&item),
         code_hash: &item.code_hash,
     })
@@ -933,7 +968,7 @@ fn sign_out(ctx: &egui::Context, s: &mut Shell) {
     let seat = s.seats[i].seat;
     let contract = s.seats[i].venue_at(&item).to_string();
     let ruling = crate::publish::Ruling { rung: s.verdict_rung, verdict_md: s.verdict_md.clone(), extra: Vec::new(), at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) };
-    let wire = match crate::endpoints::press_line(&s.data, &addr, s.chain_id, "") {
+    let wire = match crate::endpoints::press_line(&s.data, &addr, item.chain_id, "") {
         Ok(w) => w,
         Err(why) => {
             s.fail(crate::actions::Refusal::named(why));

@@ -15,7 +15,7 @@ impl Kept for Queue {
     fn read(home: &Home) -> Result<Queue, Fault> {
         crate::reads::touch();
         let p = home.dir(Slot::Settings).join(FILE);
-        let chain = crate::settings::Settings::read(home)?.chain_id.unwrap_or(0);
+        let chain = crate::settings::Settings::read(home)?.chain_id().unwrap_or(0);
         let Some(bytes) = crate::local::read(&p, crate::local::Doc::Queue)? else {
             return Ok(Queue { chain, ..Queue::default() });
         };
@@ -53,7 +53,7 @@ pub fn settle(home: &Home, ids: &[String], anchored: bool, at: Option<&Inclusion
 }
 
 pub fn follow(home: &Home, on_chain: &[(String, u64)], owed: &[(String, bool)], others: &[u64], at: u64) -> Result<Queue, Fault> {
-    galeed_send::keep::follow(&crate::sendx::Desk::of(home), on_chain, owed, others, at)
+    galeed_send::keep::follow(&crate::sendx::Desk::of(home), on_chain, owed, others, at).map(|q| crate::placing::passed(home, q))
 }
 
 pub use galeed_send::keep::Owed;
@@ -63,7 +63,7 @@ pub fn uncovered(q: &Queue, pile: &[Vec<u8>], published: &[String]) -> Vec<Strin
 }
 
 pub fn caught_up(home: &Home, chain: u64, others: &[u64], at: u64, published: &[String], owed: Owed) -> Result<Queue, Fault> {
-    galeed_send::keep::caught_up(&crate::sendx::Desk::of(home), chain, others, at, published, |_| Some(owed))
+    galeed_send::keep::caught_up(&crate::sendx::Desk::of(home), chain, others, at, published, |_| Some(owed)).map(|q| crate::placing::passed(home, q))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -7,7 +7,7 @@ const PW: &str = "galeed-backup-probe";
 
 fn bench(name: &str) -> (app::shell::Shell, PathBuf) {
     vault_open();
-    let base = std::env::temp_dir().join(format!("gl-t7-{name}-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t34-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = galeed_ui::egui::Context::default();
     let shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
@@ -175,7 +175,7 @@ fn a_new_master_key_seals_the_index_again() {
     }
     let (mut shell, base) = bench("rekey");
     let mut ids = Vec::new();
-    for label in ["t7-a", "t7-b"] {
+    for label in ["t34-a", "t34-b"] {
         answers!(apply(&mut shell, Action::NewIdentity), Applied::FreshWords);
         let (list, picks) = shell.new_words.as_ref().map(|f| (f.words(), f.picks)).expect("fresh words");
         let answers: Vec<(usize, app::secret::Secret)> = picks.iter().map(|i| (*i, list[*i].clone().into())).collect();
@@ -185,11 +185,11 @@ fn a_new_master_key_seals_the_index_again() {
         let after: Vec<String> = app::register::read().ok().flatten().map(|r| r.rows.iter().map(|x| x.id.clone()).collect()).unwrap_or_default();
         ids.push(after.into_iter().find(|x| !before.contains(x)).expect("an identity made"));
     }
-    answers!(apply(&mut shell, Action::Genesis { statement: "t7 rekey".into() }), Applied::Genesised { .. });
+    answers!(apply(&mut shell, Action::Genesis { statement: "t34 rekey".into() }), Applied::Genesised { .. });
     super::pen_released(&mut shell);
     app::backup::export(&base.join("out"), PW, 1_800_000_000).expect("a backup");
     let genesis = shell.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()).and_then(|p| p.items.first().and_then(|b| galeed::entry::check(b).ok())).map(|e| galeed::hexform::encode(&e.id)).expect("the genesis");
-    let _ = apply_settled(&mut shell, Action::Annotate { subject: genesis, note_md: "t7".into() });
+    let _ = apply_settled(&mut shell, Action::Annotate { subject: genesis, note_md: "t34".into() });
     assert_eq!(behind(), Some(1));
     let at = app::backup::index_path().expect("place");
     let before = std::fs::read(&at).expect("the index");
@@ -212,6 +212,7 @@ fn the_app_cell_and_the_command_line_read_an_item_alike() {
     }
     let (mut shell, base) = bench("cell");
     home(&mut shell, &base, "a");
+    shell.commit_settings(|s| s.put_write(1, app::key::Address([0x11; 20]), 0, Vec::new())).expect("a chain");
     let url = "https://node.example/v3";
     let cell = |shell: &mut app::shell::Shell, spec: &str| -> Option<Vec<app::chainx::Endpoint>> {
         match apply(shell, Action::SetEndpoints { specs: spec.to_string() }) {

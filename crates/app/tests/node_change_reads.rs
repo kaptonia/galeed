@@ -9,7 +9,7 @@ impl Drop for Gone {
 }
 
 fn shell_with_home() -> (app::shell::Shell, std::path::PathBuf) {
-    let base = std::env::temp_dir().join(format!("gl-t40-reads-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t67-reads-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(base.join("machine")), user_home: None });
     app::keybox::set_pin("27618394").expect("开得了这一趟的库");
@@ -91,11 +91,7 @@ fn a_change_of_nodes_voids_the_chain_reading_and_its_failure_and_reads_again() {
     let (mut shell, base) = shell_with_home();
     let _gone = Gone(base.clone());
     shell
-        .commit_settings(|s| {
-            s.chain_id = Some(11155111);
-            s.registry = app::key::Address::parse("0x36Ea8A857a5FE813429d4D9947000C644A88809A");
-            s.endpoints = vec!["11155111=http://127.0.0.1:9".into()];
-        })
+        .commit_settings(|s| s.put_write_specs(11155111, app::key::Address::parse("0x36Ea8A857a5FE813429d4D9947000C644A88809A").expect("an address"), 0, &["11155111=http://127.0.0.1:9".to_string()]))
         .expect("a basis");
     shell.endpoints = app::chainx::nodes_of(&shell.settings);
     shell.anchor = Some(app::key::Address([0x11; 20]));

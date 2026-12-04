@@ -29,7 +29,24 @@ impl Shell {
                     crate::desk_trace::mark(galeed::marks::Feature::H2);
                     if let Some(why) = d.gate.as_ref().and_then(|g| g.get(galeed::answer::REFUSED).or_else(|| g.get("move").and_then(|m| m.get(galeed::answer::REFUSED)))).and_then(galeed::json::Value::as_str) {
                         self.fail(crate::actions::Refusal::named(why.to_string()));
+                    } else if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !o.is_empty()) {
+                        self.toast.say(crate::lang::fill1(crate::lang::Key::RotateOwedOn, &crate::moves::chain_names(&owed)));
                     }
+                }
+                if d.what == crate::work::DeskWhat::Align {
+                    self.aligned = d.gate.as_ref().and_then(crate::align::Shown::of_face);
+                }
+                if d.what == crate::work::DeskWhat::Carry {
+                    if let Some(c) = self.carry.as_mut() {
+                        c.running = false;
+                        let legs = d.gate.as_ref().and_then(|g| g.get("steps")).map(crate::align::legs_of).unwrap_or_default();
+                        if !legs.is_empty() {
+                            c.legs = legs;
+                        }
+                        c.said = (!d.ok).then(|| d.says.clone());
+                    }
+                    self.aligned = None;
+                    self.settings_moved = true;
                 }
                 self.desk.took(d);
                 self.read_verifier(crate::verifier_books::after_desk(d.what));
@@ -301,7 +318,10 @@ impl Shell {
                     self.toast.say(crate::lang::fill1(Key::MovePending, &crate::window::desk::rail::short(&to)));
                     return;
                 }
-                self.toast.say(crate::lang::t(Key::SettingsRotateDone));
+                match crate::moves::owed_in(&face) {
+                    owed if owed.is_empty() => self.toast.say(crate::lang::t(Key::SettingsRotateDone)),
+                    owed => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
+                }
                 let after = face.get(crate::publish::K_AFTER);
                 if let Some(r) = after.and_then(|a| a.get(crate::publish::K_REPUBLISHED)).filter(|r| r.get(galeed_cli::names::K_OK) == Some(&galeed::json::Value::Bool(false))) {
                     let says = r.get("says").and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
@@ -371,7 +391,10 @@ impl Shell {
                             SignedKind::ReportSend => (Key::SeatreportSent, galeed::marks::Feature::G12),
                             _ => (Key::PanelEngaged, galeed::marks::Feature::G11),
                         };
-                        self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { word }));
+                        match crate::moves::owed_in(&sent.face) {
+                            owed if what == SignedKind::Succeed && !owed.is_empty() => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
+                            _ => self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { word })),
+                        }
                         if what == SignedKind::Succeed {
                             self.tenure.form = crate::tenure::SucceedForm::default();
                         }
@@ -556,17 +579,17 @@ impl Shell {
                 self.pipeline.minted = Some(Box::new(draft.clone()));
                 let disk = self.account().and_then(|a| crate::amanah::Draft::read(&self.data, &a));
                 self.pipeline.minted_from = Some(crate::kept::Sent { draft: Box::new(draft.clone()), disk });
-                Signing::MintAmanah { wire: self.line(), draft: Box::new(draft.clone()) }
+                Signing::MintAmanah { wire: self.line_first(), draft: Box::new(draft.clone()) }
             }
-            1 => Signing::Anchor { wire: self.line(), entry_id: self.pipeline.entry_id.clone(), from: crate::work::AnchorFor::Studio },
+            1 => Signing::Anchor { wire: self.line_first(), entry_id: self.pipeline.entry_id.clone(), from: crate::work::AnchorFor::Studio },
             2 => Signing::Doc {
-                wire: self.line(),
+                wire: self.line_first(),
                 draft: self.pipeline.minted.clone().unwrap_or_else(|| Box::new(draft.clone())),
                 card: self.card.clone(),
                 entry_id: self.pipeline.entry_id.clone(),
                 anchors: self.anchors.clone(),
             },
-            _ => Signing::Register { wire: self.line(), doc: self.doc_bytes.clone() },
+            _ => Signing::Register { wire: self.line_first(), doc: self.doc_bytes.clone() },
         }
     }
 
@@ -681,5 +704,19 @@ mod landed_save_tests {
         later.write(&d, &g).expect("written");
         land(&mut s);
         assert_eq!(read(), Some("saved while waiting".to_string()), "等回执时另存的不被发出时的快照盖掉");
+    }
+}
+
+#[cfg(test)]
+mod carry_landing_tests {
+    #[test]
+    fn a_carry_landing_stopped_or_done_asks_the_window_to_read_the_settings_again() {
+        for ok in [true, false] {
+            let mut s = crate::state::Shell::new(std::path::PathBuf::from("/nonexistent/galeed-carry-landing"));
+            assert!(!s.settings_moved);
+            let d = crate::work::DeskDone { what: crate::work::DeskWhat::Carry, ok, says: String::new(), gate: None, files: Vec::new(), note: None, reread: None };
+            s.after(&crate::work::Outcome::Desk(d));
+            assert!(s.settings_moved, "ok {ok}");
+        }
     }
 }

@@ -205,8 +205,9 @@ fn stuck_card(ui: &mut egui::Ui, s: &mut Shell) {
     };
     match crate::window::desk::sheets::confirm(ui.ctx(), &words) {
         Some(true) => {
-            let chain = s.stuck.iter().find(|(_, h)| h.eq_ignore_ascii_case(&tx)).map_or(s.chain_id, |(c, _)| *c);
-            let w = crate::endpoints::line(&s.data, &s.account().unwrap_or_default(), chain, &s.wire.registry);
+            let chain = s.stuck.iter().find(|(_, h)| h.eq_ignore_ascii_case(&tx)).map_or_else(|| s.first_chain(), |(c, _)| *c);
+            let acct = s.account().unwrap_or_default();
+            let w = crate::endpoints::chain_line(&s.data, &acct, chain).unwrap_or_else(|| crate::endpoints::line(&s.data, &acct, chain, &s.wire.registry));
             let ctx = ui.ctx().clone();
             crate::window::desk::studio::sign_job(&ctx, s, crate::work::Signing::Resend { wire: w, tx, cap });
             s.stuck_offer = None;
@@ -879,9 +880,30 @@ pub fn two(ui: &mut egui::Ui, left: &str, right: &str, right_on: bool) -> Option
 pub fn kit_mark(ui: &mut egui::Ui, r: &crate::zikaron::Read, lead: Option<&str>) {
     let (line, notes) = crate::zikaron::mark_words(r);
     let line = lead.map_or_else(|| line.clone(), |l| crate::lang::with_detail(l, &line));
-    ui.add(egui::Label::new(egui::RichText::new(line).font(galeed_ui::tokens::Type::Small.font()).color(c(C::Ink2))).wrap());
-    for n in notes {
-        ui.add(egui::Label::new(egui::RichText::new(n).font(galeed_ui::tokens::Type::Small.font()).color(c(C::Ink3))).wrap());
+    let mut lines: Vec<(&str, C)> = vec![(line.as_str(), C::Ink2)];
+    lines.extend(notes.iter().map(|n| (n.as_str(), C::Ink3)));
+    note_cell(ui, &lines);
+}
+
+pub const NOTE_LEAST: f32 = galeed_ui::tokens::ROW_H - 20.0;
+
+pub fn note_row(ui: &mut egui::Ui, s: &str) {
+    note_cell(ui, &[(s, C::Ink2)]);
+}
+
+pub fn note_cell(ui: &mut egui::Ui, lines: &[(&str, C)]) {
+    let room = ui.available_width().max(0.0);
+    let galleys: Vec<std::sync::Arc<egui::Galley>> = lines
+        .iter()
+        .map(|(s, ink)| egui::WidgetText::from(egui::RichText::new(*s).font(galeed_ui::tokens::Type::Body.font()).color(c(*ink)).line_height(Some(galeed_ui::tokens::Type::Body.line()))).into_galley(ui, Some(egui::TextWrapMode::Wrap), room, egui::FontSelection::Default))
+        .collect();
+    let words: f32 = galleys.iter().map(|g| g.size().y).sum();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(room, words.max(NOTE_LEAST)), egui::Sense::hover());
+    let mut y = rect.center().y - words / 2.0;
+    for g in galleys {
+        let h = g.size().y;
+        ui.painter().galley(egui::pos2(rect.left(), y), g, c(C::Ink2));
+        y += h;
     }
 }
 

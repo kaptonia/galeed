@@ -23,7 +23,7 @@ pub fn vault(entropy: &[u8], seat: &'static str) -> (MutexGuard<'static, ()>, Pa
 pub fn on_first_row(data: &std::path::Path, address: &str) {
     let Some(home) = crate::endpoints::family_home(data, address) else { return };
     let mut s = crate::settings::Settings::read(&home).ok().expect("这一席的家设置读得");
-    s.chain_id = Some(galeed_cli::chain::first().id);
+    s.put_write(galeed_cli::chain::first().id, crate::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
     s.write(&home).ok().expect("这一席的家设置写得");
 }
 

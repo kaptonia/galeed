@@ -90,6 +90,15 @@ pub fn sign_as(s: &Secret, preimage: &[u8], face: Face) -> Result<String, Fault>
     }
 }
 
+pub fn sign_consent(s: &Secret, root: &[u8; 20], role: &str) -> Result<galeed_glue::face::Consent, Fault> {
+    let address = s.address().ok_or_else(|| Fault::known(Known::KeyMalformed, String::new()))?.0;
+    let (r, a) = (hexform::encode(root), hexform::encode(&address));
+    let sig = s
+        .with_sign_key(|k| galeed_glue::face::consent::sign(k, &r, &a, role))
+        .ok_or_else(|| Fault::known(Known::SignFailed, format!("domain {}", galeed_glue::face::DOMAIN)))?;
+    Ok(galeed_glue::face::Consent { root: *root, address, role: role.to_string(), sig })
+}
+
 pub fn domains() -> Vec<&'static str> {
     Face::ALL.iter().map(|f| f.domain()).collect()
 }

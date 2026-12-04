@@ -97,7 +97,6 @@ pub enum Action {
     OpenEntry { id: String },
     Annotate { subject: String, note_md: String },
     Audit,
-    SetBasis { chain: String, registry: String, from_block: String },
     SetAuditEvery { secs: u64 },
     SetAutoAnchor { on: bool },
     EstimateGas { count: usize },
@@ -107,7 +106,7 @@ pub enum Action {
     SetLang { lang: crate::lang::Lang },
     SetZone { zone: crate::when::Zone },
     SetAppearance { appearance: String },
-    CheckTail,
+    CheckTail { every: bool },
     TakeWriter,
     ReadCliPath,
     SetCliPath { on: bool },
@@ -119,8 +118,15 @@ pub enum Action {
     SetProxy { choice: String },
     Desk(crate::desk_door::Ask),
     SetRestMode { on: bool },
-    AddRest { base: String, key: crate::secret::Secret },
-    RemoveRest { base: String },
+    AddRest { chain: String, base: String, key: crate::secret::Secret },
+    RemoveRest { chain: String, base: String },
+    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    RemoveChain { chain: String },
+    ReadChains,
+    ListChains,
+    FaceConsent { identity: String, role: String, pin: crate::secret::Secret },
     CliPassAdd { note: String, pin: crate::secret::Secret },
     CliPassDrop { tag: String },
 }
@@ -142,6 +148,7 @@ impl Action {
             | Action::RevealWords { pin }
             | Action::ExportBackup { pin, .. }
             | Action::SetCliAlone { pin, .. }
+            | Action::FaceConsent { pin, .. }
             | Action::CliPassAdd { pin, .. } => pin.clear(),
             Action::SetPin { pin, again } | Action::RecoverWords { pin, again, .. } | Action::RecoverKeystore { pin, again, .. } => {
                 pin.clear();
@@ -182,6 +189,7 @@ impl Action {
             | Action::RevealWords { pin }
             | Action::ExportBackup { pin, .. }
             | Action::SetCliAlone { pin, .. }
+            | Action::FaceConsent { pin, .. }
             | Action::CliPassAdd { pin, .. }
             | Action::SetPin { pin, .. }
             | Action::Unlock { pin }
@@ -206,6 +214,7 @@ impl Action {
             | Action::RevealWords { pin }
             | Action::ExportBackup { pin, .. }
             | Action::SetCliAlone { pin, .. }
+            | Action::FaceConsent { pin, .. }
             | Action::CliPassAdd { pin, .. } => Some(pin),
             Action::SetPrimary { .. } | Action::RestoreBackup { .. } => None,
             Action::SetPin { .. }
@@ -236,6 +245,7 @@ impl Action {
             | Action::SetCliAlone { .. }
             | Action::CliAloneOff
             | Action::AddRest { .. }
+            | Action::FaceConsent { .. }
             | Action::CliPassAdd { .. }
             | Action::CliPassDrop { .. } => true,
             Action::RevealWords { .. } => false,
@@ -277,11 +287,16 @@ impl Action {
             | Action::SetLogAsks { .. }
             | Action::SetRestMode { .. }
             | Action::RemoveRest { .. }
+            | Action::AddChain { .. }
+            | Action::CheckChain { .. }
+            | Action::ChooseChain { .. }
+            | Action::RemoveChain { .. }
+            | Action::ReadChains
+            | Action::ListChains
             | Action::Adopt { .. }
             | Action::ReadLedger
             | Action::OpenEntry { .. }
             | Action::Audit
-            | Action::SetBasis { .. }
             | Action::SetAuditEvery { .. }
             | Action::SetAutoAnchor { .. }
             | Action::QueueEntry { .. }
@@ -294,7 +309,7 @@ impl Action {
             | Action::SendAsked { .. }
             | Action::ReadCliPath
             | Action::SetCliPath { .. }
-            | Action::CheckTail => false,
+            | Action::CheckTail { .. } => false,
         }
     }
 
@@ -328,6 +343,7 @@ impl Action {
             | Action::HideWords
             | Action::SetPrimary { .. }
             | Action::CatchUp
+            | Action::FaceConsent { .. }
             | Action::BackupKey { .. } => Feature::H2,
             Action::ExportBackup { .. } | Action::PeekBackup { .. } | Action::RestoreBackup { .. } => Feature::H4,
             Action::Peek { ask } => match ask {
@@ -344,17 +360,23 @@ impl Action {
             | Action::AddRest { .. }
             | Action::RemoveRest { .. }
             | Action::ChooseNetwork { .. }
+            | Action::AddChain { .. }
+            | Action::CheckChain { .. }
+            | Action::ChooseChain { .. }
+            | Action::RemoveChain { .. }
+            | Action::ReadChains
+            | Action::ListChains
             | Action::SetProxy { .. } => Feature::H4,
             Action::Genesis { .. } | Action::Adopt { .. } => Feature::H5,
             Action::ReadLedger | Action::OpenEntry { .. } | Action::Annotate { .. } => Feature::J1,
-            Action::Audit | Action::SetBasis { .. } | Action::SetAuditEvery { .. } => Feature::J13,
+            Action::Audit | Action::SetAuditEvery { .. } => Feature::J13,
             Action::QueueEntry { .. } | Action::SetAutoAnchor { .. } | Action::SetCliAnchor { .. } | Action::SendAsked { .. } => Feature::J1,
             Action::EstimateGas { .. } | Action::SendBatch { .. } | Action::BumpFee { .. } => Feature::J1,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H6,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H6,
             Action::Desk(_) => Feature::H6,
             Action::SetAppearance { .. } => Feature::H0,
-            Action::CheckTail => Feature::H4,
+            Action::CheckTail { .. } => Feature::H4,
         }
     }
 
@@ -405,13 +427,16 @@ impl Action {
             Action::SetEndpoints { .. } => None,
             Action::SetLogAsks { .. } => None,
             Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } => None,
+            Action::AddChain { .. } | Action::CheckChain { .. } | Action::ListChains => None,
+            Action::ChooseChain { .. } => None,
+            Action::RemoveChain { .. } => None,
+            Action::ReadChains => None,
             Action::Genesis { .. } => None,
             Action::Adopt { .. } => None,
             Action::ReadLedger => None,
             Action::OpenEntry { .. } => None,
             Action::Annotate { .. } => None,
             Action::Audit => None,
-            Action::SetBasis { .. } => None,
             Action::SetAuditEvery { .. } => None,
             Action::SetAutoAnchor { .. } => None,
             Action::EstimateGas { .. } => None,
@@ -426,9 +451,10 @@ impl Action {
             Action::ReadCliPath => None,
             Action::SetCliPath { .. } => None,
             Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => None,
+            Action::FaceConsent { .. } => None,
             Action::SendAsked { .. } => None,
             Action::Desk(_) => None,
-            Action::CheckTail => None,
+            Action::CheckTail { .. } => None,
         }
     }
 
@@ -442,6 +468,7 @@ impl Action {
                 | Action::OpenEntry { .. }
                 | Action::ReadIdentities
                 | Action::Measure
+                | Action::ListChains
         )
     }
 
@@ -474,6 +501,7 @@ impl Action {
             Action::Genesis { .. } => Some("init"),
             Action::Annotate { .. } => Some("annotation"),
             Action::SendBatch { .. } | Action::BumpFee { .. } | Action::SendAsked { .. } => Some("anchor"),
+            Action::FaceConsent { .. } => Some("face-consent"),
             Action::Audit => Some("audit"),
             Action::EstimateGas { .. } => None,
             _ => None,
@@ -506,7 +534,8 @@ pub enum Applied {
     AutoLockSet { on: bool, secs: u64 },
     PrimarySet { id: String },
     BackupRestored(crate::backup::Summary),
-    Resumed(bool),
+    Resumed(Result<(), crate::fault::Fault>),
+    SeatKept(crate::roles::Role),
     CaughtUp { audit: bool, resume: bool },
     NetworkChosen { name: String, filled: bool },
     AutoAnchor(bool),
@@ -523,11 +552,12 @@ pub enum Applied {
     RestAdded { base: String },
     RestKeyed { base: String },
     RestRemoved { left: usize },
+    ChainsListed(usize),
+    ChainRemoved { chain: u64 },
     Genesised { id: String, queued: usize, next: Next },
     AdoptedInPlace { entries: usize, linked: usize, label: String },
     Opened { id: String, bytes: usize },
     Annotated(String),
-    Basis { chain: u64 },
     Every(u64),
     Gas { count: usize, gas: u64, calldata: String },
     Queued { id: String, queued: usize, next: Next },
@@ -543,6 +573,7 @@ pub enum Applied {
     CliPathRead(galeed_os::cli_path::State),
     SendAsked { count: usize },
     Trouble(crate::fault::Fault),
+    Consented { text: String },
 }
 
 fn after_vault_shut(shell: &mut Shell) {
@@ -591,16 +622,40 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
     }
-    if a.pin_asked().is_some() {
+    if matches!(&a, Action::FaceConsent { pin, .. } if pin.is_empty()) && shell.machine.cli_anchor != galeed_seal::machine::CliAnchor::Send {
+        return shell.trouble(crate::fault::Fault::known(crate::fault::Known::CliQueueOnly, String::new()));
+    }
+    if pin_wanted(&a).is_some() {
         let mut rest = a;
         let pin = rest.hand_pin().unwrap_or_default();
         rest.forget_pin();
+        if shell.opened.is_some() {
+            return body(shell, rest);
+        }
         return vault(shell, move || {
             crate::keybox::check_pin(pin.expose())?;
             Ok(crate::task::Vault::Gate(Box::new(rest)))
         });
     }
     body(shell, a)
+}
+
+pub fn pin_wanted(a: &Action) -> Option<&crate::secret::Secret> {
+    match a {
+        Action::FaceConsent { pin, .. } if pin.is_empty() => None,
+        _ => a.pin_asked(),
+    }
+}
+
+pub fn set_basis_now(shell: &mut Shell, chain: &str, registry: &str, from_block: &str) -> Result<u64, crate::fault::Fault> {
+    match set_basis(shell, chain, registry, from_block)? {
+        audit::Basis::Saved(c) => Ok(c),
+    }
+}
+
+pub fn apply_opened(shell: &mut Shell, a: Action, opened: crate::keybox::Opened) -> Applied {
+    shell.opened = Some(opened);
+    apply(shell, a)
 }
 
 fn vault(shell: &mut Shell, work: impl FnOnce() -> Result<crate::task::Vault, crate::fault::Fault> + Send + 'static) -> Applied {
@@ -650,7 +705,7 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
             shell.after_unlock();
             Applied::BackupRestored(summary)
         }
-        Ok(Vault::Identity { row, restored, fresh, was }) => identity_landed(shell, row, restored, fresh, was),
+        Ok(Vault::Identity { row, restored, made, was, lands, unwritten }) => identity_landed(shell, row, restored, made, was, lands, unwritten),
         Err(f) => {
             shell.rekeying = false;
             shell.new_label = None;
@@ -1069,7 +1124,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                     crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail002).to_string()),
                 ));
             };
-            let chain = shell.settings.chain_id;
+            let chain = shell.settings.chain_id();
             match shell.tasks.spawn(Kind::Chain, move || read_chain(&eps, &who, chain))
             {
                 Spawned::Started => Applied::Started(Kind::Chain),
@@ -1088,13 +1143,47 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(on) => Applied::RestMode(on),
             Err(f) => shell.trouble(f),
         },
-        Action::AddRest { base, key } => match add_rest(shell, &base, &key) {
+        Action::AddRest { chain, base, key } => match add_rest(shell, &chain, &base, &key) {
             Ok(rest::Added::Row(base)) => Applied::RestAdded { base },
             Ok(rest::Added::Keyed(base)) => Applied::RestKeyed { base },
             Err(f) => shell.trouble(f),
         },
-        Action::RemoveRest { base } => match remove_rest(shell, &base) {
+        Action::RemoveRest { chain, base } => match remove_rest(shell, &chain, &base) {
             Ok(left) => Applied::RestRemoved { left },
+            Err(f) => shell.trouble(f),
+        },
+        Action::AddChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+            match chain::add_chain(shell, &cells) {
+                Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+                Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+                Err(f) => shell.trouble(f),
+            }
+        }
+        Action::ChooseChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+            match chain::choose_chain(shell, &cells) {
+                Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+                Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+                Err(f) => shell.trouble(f),
+            }
+        }
+        Action::CheckChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+            match chain::test_chain(shell, &cells) {
+                Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
+                Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
+                Err(f) => shell.trouble(f),
+            }
+        }
+        Action::ListChains => Applied::ChainsListed(shell.settings.chains.len()),
+        Action::RemoveChain { chain } => match chain::remove_chain(shell, &chain) {
+            Ok(chain) => Applied::ChainRemoved { chain },
+            Err(f) => shell.trouble(f),
+        },
+        Action::ReadChains => match chain::read_chains(shell) {
+            Ok(Spawned::Started) => Applied::Started(Kind::ChainReads),
+            Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainReads),
             Err(f) => shell.trouble(f),
         },
 
@@ -1146,10 +1235,6 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 Spawned::Started => Applied::Started(Kind::Audit),
                 Spawned::InFlight => Applied::Refused(Kind::Audit),
             },
-            Err(f) => shell.trouble(f),
-        },
-        Action::SetBasis { chain, registry, from_block } => match set_basis(shell, &chain, &registry, &from_block) {
-            Ok(audit::Basis::Saved(c)) => Applied::Basis { chain: c },
             Err(f) => shell.trouble(f),
         },
         Action::SetAuditEvery { secs } => {
@@ -1250,6 +1335,10 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(()) => Applied::CliAloneSet(None),
             Err(f) => shell.trouble(f),
         },
+        Action::FaceConsent { identity, role, .. } => match face::face_consent(shell, &identity, &role) {
+            Ok(text) => Applied::Consented { text },
+            Err(f) => shell.trouble(f),
+        },
         Action::CliPassAdd { note, .. } => match cli_pass_add(shell, &note) {
             Ok((pass, row)) => Applied::CliPassAdded { pass, row },
             Err(f) => shell.trouble(f),
@@ -1269,7 +1358,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             0 => shell.trouble(crate::fault::Fault::known(crate::fault::Known::QueueEmpty, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail030).to_string()))),
             n => Applied::SendAsked { count: n },
         },
-        Action::CheckTail => match check_tail(shell) {
+        Action::CheckTail { every } => match check_tail(shell, every) {
             Ok(Spawned::Started) => Applied::Started(Kind::Fetch),
             Ok(Spawned::InFlight) => Applied::Refused(Kind::Fetch),
             Err(f) => shell.trouble(f),
@@ -1312,6 +1401,7 @@ pub const ANCHOR_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 mod archive;
 mod audit;
+mod face;
 mod genesis;
 mod home;
 mod identity;
@@ -1321,10 +1411,11 @@ mod office;
 mod ledger;
 mod queue;
 mod rest;
+mod chain;
 mod tail;
 use self::archive::*;
 use self::rest::*;
-pub use self::rest::add_refused;
+pub use self::rest::{add_refused, key_read_in};
 use self::audit::*;
 use self::genesis::*;
 pub use self::home::*;
@@ -1335,6 +1426,7 @@ pub use self::office::{follow_register, settle, Back, Followed, Seating};
 use self::ledger::*;
 pub use self::queue::*;
 use self::tail::*;
+pub use self::chain::{cells_of, chain_checked, custom_settle, record_of, Cells, Then};
 
 pub fn cli_beside() -> Option<std::path::PathBuf> {
     galeed_os::cli_path::beside_this_program()

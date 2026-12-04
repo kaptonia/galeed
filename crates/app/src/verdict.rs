@@ -565,6 +565,7 @@ pub struct Pick {
     pub at: String,
     pub case_id: String,
     pub seat: u64,
+    pub chain: u64,
 }
 
 impl Pick {
@@ -573,7 +574,7 @@ impl Pick {
             Some(it) => seat.venue_at(it).to_ascii_lowercase(),
             None => seat.at.to_ascii_lowercase(),
         };
-        Pick { at, case_id: seat.case_id.clone(), seat: seat.seat }
+        Pick { at, case_id: seat.case_id.clone(), seat: seat.seat, chain: item.map_or(0, |it| it.chain_id) }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -581,20 +582,25 @@ impl Pick {
     }
 
     pub fn key(&self) -> String {
-        format!("{}{PICK_JOIN}{}{PICK_JOIN}{}", self.at, self.case_id, self.seat)
+        if self.chain == 0 {
+            format!("{}{PICK_JOIN}{}{PICK_JOIN}{}", self.at, self.case_id, self.seat)
+        } else {
+            format!("{}{PICK_JOIN}{}{PICK_JOIN}{}{PICK_JOIN}{}", self.at, self.case_id, self.seat, self.chain)
+        }
     }
 
     pub fn of_key(key: &str) -> Option<Pick> {
         let parts: Vec<&str> = key.split(PICK_JOIN).collect();
         match parts.as_slice() {
-            [at, case_id, seat] => Some(Pick { at: (*at).to_string(), case_id: (*case_id).to_string(), seat: seat.parse().ok()? }),
+            [at, case_id, seat] => Some(Pick { at: (*at).to_string(), case_id: (*case_id).to_string(), seat: seat.parse().ok()?, chain: 0 }),
+            [at, case_id, seat, chain] => Some(Pick { at: (*at).to_string(), case_id: (*case_id).to_string(), seat: seat.parse().ok()?, chain: chain.parse().ok()? }),
             _ => None,
         }
     }
 
     pub fn case_in(key: &str) -> &str {
         let parts: Vec<&str> = key.split(PICK_JOIN).collect();
-        if parts.len() == 3 { parts[1] } else { key }
+        if parts.len() == 3 || parts.len() == 4 { parts[1] } else { key }
     }
 }
 

@@ -105,7 +105,8 @@ pub fn unlock(data: &std::path::Path) -> Result<(), Value> {
     if let Some(refusal) = deny_locked(&head) {
         return Err(refusal);
     }
-    vault_own::port().unlock_credential(crate::sealed::program_key().as_deref())
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    crate::sealed::by_credential(now, |now, pass| Ok(vault_own::port().unlock_credential(now, pass))).unwrap_or_else(|t| Err(crate::sealed::refused(&t).value))
 }
 
 pub fn gate_local(o: &cmd::Opts) -> Result<Option<Value>, Misuse> {

@@ -10,7 +10,7 @@ fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
 }
 
 pub fn read_watch(s: &mut Shell, guild: &str, draft: &roster::Draft, pressed: bool) {
-    let w = super::roster::wire_of(s);
+    let w = s.line_first();
     let (judges, g, data) = (draft.judges.clone(), guild.to_string(), s.data.clone());
     crate::desk_action::read(s, None, pressed, READ_SUCCESSIONS, move || {
         let got = crate::moves::successions_kept(&data, &g, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, &judges);
@@ -67,7 +67,7 @@ pub fn watch_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
             galeed_ui::own::table::Cell::Pill(crate::window::desk::common::tone_of(if state == tenure::STATE_OPEN { Lamp::Warn } else { Lamp::Off }), badge),
             key(open, Key::TenureVouch),
             key(open && moved, Key::TenureKeep),
-            key(open, if waiting { Key::PeekReading } else { Key::RosterBenchDrop }),
+            key(open, if waiting { Key::PeekReading } else { Key::KitRemove }),
             key(open, Key::TenureGoAdmission),
         ]
     };
@@ -155,7 +155,7 @@ pub fn watch_remove_now(s: &mut Shell, guild: &str, draft: &mut roster::Draft, l
 
 
 pub(crate) fn read_own(s: &mut Shell, at: &str, pressed: bool) {
-    let (w, at) = (super::roster::wire_of(s), at.to_string());
+    let (w, at) = (s.line_first(), at.to_string());
     crate::desk_action::read(s, None, pressed, crate::desk_task::Read::OwnRecord, move || {
         let got = crate::roster::record_of(&w, &at);
         Box::new(move |s: &mut Shell| match got {

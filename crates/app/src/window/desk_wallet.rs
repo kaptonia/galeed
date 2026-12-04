@@ -28,6 +28,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         super::modals::sweep_confirm(ui.ctx(), s);
     }
+    gas_card(ui, s);
     let labels: Vec<&str> = TABS.iter().map(|k| t(*k)).collect();
     let mut at = s.wallet_tab.min(TABS.len() - 1);
     crate::window::desk::common::tabs(ui, "wallet.tabs", &labels, &[], &mut at);
@@ -42,6 +43,26 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 }
 
 const TABS: [Key; 2] = [Key::WalletWithdraw, Key::WalletPayoutCol];
+
+fn gas_card(ui: &mut egui::Ui, s: &Shell) {
+    if s.wallet_gas.is_empty() {
+        return;
+    }
+    let reading = s.reading_now(crate::desk_task::Read::WalletGas);
+    let rows: Vec<(String, String, bool)> = s.wallet_gas.iter().map(|(_, name, g)| (name.clone(), match g {
+        Ok(w) => crate::window::common::eth_held(*w),
+        Err(e) if e.is_empty() || reading => t(Key::PeekReading).to_string(),
+        Err(_) => t(Key::CarryFeeUnread).to_string(),
+    }, matches!(g, Ok(0)))).collect();
+    crate::window::desk::common::section(ui, t(Key::IdGas), "", |ui| {
+        galeed_ui::card::form(ui, |ui, f| {
+            for (name, held, low) in &rows {
+                f.row_with(ui, low.then_some(Mark::Warn), name, "", galeed_ui::card::Value::Mono(held), |_| ());
+            }
+        })
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+}
 
 fn row_words(s: &Shell, r: &wallet::Row) -> (String, String) {
     (crate::window::desk::cases::venue_named(s, r.chain_id, &r.item_key).unwrap_or_else(|| crate::window::desk::rail::short(&r.contract)), format!("{} · {}", t(if r.standard { Key::StudioItemStandard } else { Key::StudioItemAddress }), fill1(Key::CasesDetailSeatN, &(r.seat as usize).to_string())))

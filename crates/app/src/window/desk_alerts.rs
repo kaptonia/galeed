@@ -100,7 +100,7 @@ fn delegation_ask(ui: &mut egui::Ui, s: &mut Shell) {
     match crate::window::desk::sheets::confirm(ui.ctx(), &cf) {
         Some(true) => {
             s.delegation_ask = false;
-            let what = crate::work::Signing::ClearDelegation { wire: s.line() };
+            let what = crate::work::Signing::ClearDelegation { wire: s.line_first() };
             crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Sign { what, key: None, batched: false });
         }
         Some(false) => s.delegation_ask = false,

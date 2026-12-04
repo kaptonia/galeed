@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("gl-gaps-t5-{name}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("gl-gaps-t11-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
 }

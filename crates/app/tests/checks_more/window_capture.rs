@@ -172,7 +172,7 @@ fn bump_keys(shell: app::shell::Shell) -> (app::shell::Shell, egui::Pos2, egui::
 
 fn bump_said(shell: &app::shell::Shell) -> Vec<String> {
     use app::fault::Known;
-    shell.faults.iter().filter(|f| matches!(f.which(), Some(Known::QueueEmpty | Known::GasNotShown)) && f.raw().contains(TX)).map(|f| f.raw()).collect()
+    shell.faults.iter().filter(|f| matches!(f.which(), Some(Known::QueueEmpty | Known::GasNotShown | Known::NothingOut | Known::TxNotOut | Known::CapBelow | Known::PriceNotAbove | Known::PriceUnread | Known::ResendsSpent)) && f.raw().contains(TX)).map(|f| f.raw()).collect()
 }
 
 #[test]
@@ -296,8 +296,8 @@ fn press_during_check(lands: Lands) -> (app::shell::Shell, Frame, Vec<String>) {
     let seen = Seen { release_on: Some(t(Key::U3BumpWaiting).to_string()), ..Default::default() };
     let (released, returned) = (seen.released.clone(), seen.returned.clone());
     let done = match lands {
-        Lands::Included => Done::Anchored { tx: TX.to_string(), chain: 31337, confirmed: true, state: "1".to_string(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None },
-        Lands::Offer(s) => Done::Anchored { tx: TX.to_string(), chain: 31337, confirmed: false, state: String::new(), sent: 0, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: Some(s), voided: false, waited: 0, whole: None },
+        Lands::Included => Done::Anchored { tx: TX.to_string(), chain: 31337, confirmed: true, state: "1".to_string(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None, unbumped: None },
+        Lands::Offer(s) => Done::Anchored { tx: TX.to_string(), chain: 31337, confirmed: false, state: String::new(), sent: 0, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: Some(s), voided: false, waited: 0, whole: None, unbumped: None },
     };
     let started = shell.tasks.spawn(Kind::Anchor, move || {
         while !released.load(Ordering::SeqCst) {
@@ -398,7 +398,7 @@ fn the_last_batch_is_read_off_the_queue_on_disk() {
     q.blocks.push(Block { id: id(2), tx: tx2.clone(), chain: 31337, block: 9 });
     q.blocks.push(Block { id: id(3), tx: tx2.clone(), chain: 31337, block: 9 });
     assert_eq!(last_batch(&q, None), Some(LastBatch { tx: tx2.clone(), chain: 31337, stands: Stands::Included(2) }), "the highest block's");
-    let ended = Done::Anchored { tx: tx1.clone(), chain: 31337, confirmed: true, state: "1".into(), sent: 1, dropped: 1, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None };
+    let ended = Done::Anchored { tx: tx1.clone(), chain: 31337, confirmed: true, state: "1".into(), sent: 1, dropped: 1, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None, unbumped: None };
     assert_eq!(last_batch(&q, Some(&ended)).map(|b| b.stands), Some(Stands::Ended { confirmed: true, sent: 1, dropped: 1 }), "this run's send");
     q.items.push(Queued { id: id(4), at: 1, step: Step::Submitted { tx: tx3.clone(), chain: 31337, nonce: Some(4) }, chain: 31337 });
     assert_eq!(last_batch(&q, Some(&ended)), Some(LastBatch { tx: tx3.clone(), chain: 31337, stands: Stands::Awaited(1) }), "the one out");
@@ -418,14 +418,14 @@ fn the_last_batch_is_drawn_where_a_batch_is_sent_from() {
     let mut q = app::queue::Queue { chain: 31337, ..Default::default() };
     q.blocks.push(Block { id: format!("0x{}", "01".repeat(32)), tx: tx.clone(), chain: 31337, block: 9 });
     let ctx = egui::Context::default();
-    for (place, grantee) in [(Place::View(app::nav::View::Log, 0), true), (Place::View(app::nav::View::Alerts, 0), false)] {
+    for (place, grantee, drawn) in [(Place::View(app::nav::View::Log, 0), true, true), (Place::View(app::nav::View::Alerts, 0), false, false)] {
         let mut shell = probe_shell(&ctx);
         shell.queue = q.clone();
         if grantee {
             shell.settings.role = app::roles::Role::Guild;
         }
         let (_, r) = app::window::probe_face(&ctx, shell, place, 1180.0, 1600.0);
-        assert!(r.texts.iter().any(|x| x == t(Key::U3LastSend)), "{place:?}: the last batch line: {:?}", r.texts);
-        assert!(r.texts.iter().any(|x| x.starts_with("31337 \u{b7} 0x02")), "{place:?}: its transaction: {:?}", r.texts);
+        assert_eq!(r.texts.iter().any(|x| x == t(Key::U3LastSend)), drawn, "{place:?} grantee {grantee}: the last batch line drawn {drawn}: {:?}", r.texts);
+        assert_eq!(r.texts.iter().any(|x| x.starts_with("31337 \u{b7} 0x02")), drawn, "{place:?} grantee {grantee}: its transaction drawn {drawn}: {:?}", r.texts);
     }
 }

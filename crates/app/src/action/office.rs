@@ -144,6 +144,9 @@ pub(super) fn switch_role(shell: &mut Shell, want: crate::roles::Role) -> Result
         shell.seat_wish = Some(want);
         return Ok(Applied::Started(Kind::Seat));
     }
+    if shell.settings.role == want {
+        return Ok(Applied::SeatKept(want));
+    }
     if !shell.identity_listed() {
         shell.commit_settings(|s| s.role = want)?;
         shell.seat_identities(Some(crate::register::view()?));
@@ -211,10 +214,9 @@ pub(super) fn switch_identity(shell: &mut Shell, id: &str) -> Applied {
 fn identity_start(shell: &mut Shell, id: String) -> Applied {
     let ask = OpeningAsk::of(shell);
     let unlocked = shell.unlocked();
-    let here = shell.settings.role;
     match shell.tasks.spawn(Kind::Seat, move || {
         let before = crate::register::now_row_listed()?.map(|(r, s)| (r.id, s));
-        let seat = crate::register::view()?.find(&id).map(|r| r.seat_here_or_first(here)).unwrap_or(crate::roles::Role::Judge);
+        let seat = crate::register::view()?.find(&id).map(|r| r.seat_left_or_first()).unwrap_or(crate::roles::Role::Judge);
         let row = crate::register::change(|reg| crate::identity::switch(reg, &id, seat))?;
         let rest = (|| {
             let entering = entering(&row, seat, &ask)?;

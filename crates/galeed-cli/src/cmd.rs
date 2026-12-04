@@ -408,11 +408,16 @@ pub fn read_json(a: &OsStr) -> Result<Value, Misuse> {
 }
 
 pub fn chain(o: &Opts) -> Result<u64, Misuse> {
+    chain_in(o, &crate::net::home_chains())
+}
+
+pub fn chain_in(o: &Opts, home: &[u64]) -> Result<u64, Misuse> {
     let Some(a) = o.get(names::O_CHAIN) else { return Ok(crate::chain::first().id) };
     let n = int(a)?;
-    match crate::chain::row(n) {
-        Some(p) => Ok(p.id),
-        None => Err(Misuse::new(Reason::OtherChain, Subject::flag(names::O_CHAIN), Said::ChainNotListed)),
+    if crate::chain::admits(n, home) {
+        Ok(n)
+    } else {
+        Err(Misuse::new(Reason::OtherChain, Subject::flag(names::O_CHAIN), Said::ChainNotListed))
     }
 }
 
@@ -663,6 +668,7 @@ pub fn moment(o: &Opts, name: &'static str) -> Result<u64, Misuse> {
 
 
 #[cfg(test)]
+#[cfg(unix)]
 mod key_file_tests {
     #[cfg(unix)]
     use super::*;

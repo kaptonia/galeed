@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Version 0.1.0
+Version 0.1.1
 
 Galeed is a desktop application for your own machine: the judge's desk of the Galeed family. One app holds three seats. A judge publishes a covenant, takes cases from the venues that covenant declares, rules on them, and dispatches tasks to verifiers; a guild publishes the roster of its judges, reviews members and engages panels for venues; a verifier carries out the tasks judges dispatch, issues exit passes, and writes and signs reports. Each seat has its own key and its own signed, append-only ledger, anchored by a transaction to the registry contract on an Ethereum chain; whoever is handed a covenant, a ruling, a roster, a pass or a report can check it against the chain themselves, on any machine.
 
@@ -10,16 +10,16 @@ The `galeed` command line does on its own what the window does: every seat's wor
 
 ## Download
 
-The 0.1.0 packages ([release page](https://github.com/kaptonia/galeed/releases/tag/v0.1.0)):
+The 0.1.1 packages ([release page](https://github.com/kaptonia/galeed/releases/tag/v0.1.1)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`GALEED-0.1.0-macos-arm64.dmg`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`GALEED-0.1.0-windows-x86_64.zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`galeed-desk_0.1.0_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/galeed-desk_0.1.0_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-x86_64.AppImage) |
-| Source | [`galeed-0.1.0-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/galeed-0.1.0-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`GALEED-0.1.1-macos-arm64.dmg`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`GALEED-0.1.1-windows-x86_64.zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`galeed-desk_0.1.1_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/galeed-desk_0.1.1_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-x86_64.AppImage) |
+| Source | [`galeed-0.1.1-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/galeed-0.1.1-src.tar.gz) |
 
-After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/SHA256SUMS.txt), then install as described under "Install" below.
+After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/SHA256SUMS.txt), then install as described under "Install" below.
 
 ## Platforms
 
@@ -31,53 +31,54 @@ Every push to `main` and every pull request is built and tested on macOS, Linux 
 
 ## Networks
 
-One package knows the two chains of the known network table: Ethereum mainnet and the Sepolia testnet, and no L2. Both chains use the same two contracts, at the same addresses:
+Three chains come preset: Ethereum mainnet, the Sepolia testnet and OP Mainnet; a custom chain can be added too, taken only once the registry and the succession book pass a check on it. Every chain uses the same two contracts, at the same addresses:
 
 - The registry contract `GaleedRegistry`: `0x5dA2894FC5260832330305f50F948401b3C904d8` (a fixed factory and salt; runtime codeHash `0x5e12bdb00bad03039a110c509428bbb7cd2247c80d27a867c391a92bd4140443`). A ledger's anchors, the judge document, and a guild's roster, card and covenant are sent here.
 - The succession book `GaleedSuccessionBook`: `0x3db7c505dd25361f1a66f6c5bd96b48df27f668c` (deployed through the public CREATE2 deployer; runtime codeHash `0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0c8fe376cb4195f2f6aca`). A seat's key changes are recorded here, and readers take an address's current key from it.
 
 | Network | Chain ID | Registry start block | Succession book start block | Preset nodes |
 |---|---|---|---|---|
-| Ethereum mainnet | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io` |
-| Sepolia testnet | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io` |
+| Ethereum mainnet | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
+| Sepolia testnet | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://ethereum-sepolia-rpc.publicnode.com` |
+| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
 
-Each home is made on a chain chosen when it is made (in the first-run wizard's seat step, or on the "New identity" and "Import key" sheets; the command line without `--chain` takes the table's first row, Ethereum mainnet) and stays on it: the chain ID, registry contract and start block go with that chain, and neither the window nor the command line changes them; only the nodes the home connects to can change. One machine can hold homes on either chain, each of its own identity.
+Each home is made on a ledger root chain chosen when it is made (in the first-run wizard's seat step, "Ethereum mainnet" or "Custom", or "Test mode" fixed on Sepolia; the same on the "New identity" and "Import key" sheets; the command line without `--chain` takes Ethereum mainnet) and stays on it: the chain ID, registry contract and start block go with that chain, and neither the window nor the command line changes them. Later, "Add network" in Settings > Network adds a chain (OP Mainnet preset, or a custom chain whose two contracts pass the check), the home's covenant, judge document, rosters and cards are carried over, and from then on every chain is read and published together; an added network cannot be removed, and a home in test mode cannot add networks. One machine can hold homes on different chains, each of its own identity.
 
-Each network comes with two public nodes from different providers, whose answers are checked against each other when the chain is read; the reading says "N nodes agree" or "Only 1 node responded; no cross-check". Settings > Network adds and removes RPC nodes one by one, turns on "REST API mode" to add services such as Etherscan (V2 API) and Blockscout, sets "Most questions per node" (1 to 1000, 256 by default), and sets the proxy (follow the system proxy, auto-configuration scripts included; no proxy; or a custom proxy: HTTP, HTTPS, SOCKS5, SOCKS4).
+Each preset network comes with three public nodes from different providers, whose answers are checked against each other when the chain is read; the reading says "N nodes agree" or "Only 1 node responded; no cross-check". Settings > Network adds and removes RPC nodes one by one, turns on "REST API mode" to add services such as Etherscan (V2 API) and Blockscout, sets "Most questions per node" (1 to 1000, 256 by default), and sets the proxy (follow the system proxy, auto-configuration scripts included; no proxy; or a custom proxy: HTTP, HTTPS, SOCKS5, SOCKS4).
 
-On Ethereum mainnet, publishing and anchoring pay gas in real ETH; to try the desk first, make the home on "Sepolia". Each seat that sends transactions needs a little gas.
+On Ethereum mainnet, publishing and anchoring pay gas in real ETH; to try the desk first, make the home with "Test mode" on (Sepolia). Each seat that sends transactions needs a little gas.
 
 ## Install
 
-0.1.0 comes as installers for macOS and Linux and as a zip for Windows. Every package carries the third-party licences (on macOS in `GALEED.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under Settings > About.
+0.1.1 comes as installers for macOS and Linux and as a zip for Windows. Every package carries the third-party licences (on macOS in `Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under Settings > About.
 
-**macOS.** Install `GALEED.app` from the `.dmg` (drag it to Applications), or with the `.pkg` installer (which puts the app in `/Applications` and the command line at `/usr/local/bin/galeed`). The app is self-signed and not notarized by Apple. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
+**macOS.** Install `Galeed.app` from the `.dmg` (drag it to Applications), or with the `.pkg` installer (which puts the app in `/Applications` and the command line at `/usr/local/bin/galeed`). The app is self-signed and not notarized by Apple. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
 
-- With the dmg: before opening the dmg, run the command below, then open the dmg and drag `GALEED.app` to Applications:
+- With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Galeed.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.0-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.1-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
 
   ```
-  xattr -dr com.apple.quarantine /Applications/GALEED.app
+  xattr -dr com.apple.quarantine /Applications/Galeed.app
   ```
 
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.0-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.1-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
 
-macOS 11 or later is required. The command line is at `GALEED.app/Contents/MacOS/galeed`. Installed with the pkg, `galeed` works in a terminal right away; installed from the dmg, drag the app to Applications first, then turn on "Enable the galeed command" in the app's Settings > Command line and AI control (it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog), and `galeed` works in a terminal; an app run straight from the dmg cannot do this. Local data is in `~/.galeed-desk.d/`.
+macOS 11 or later is required. The command line is at `Galeed.app/Contents/MacOS/galeed`. Installed with the pkg, `galeed` works in a terminal right away; installed from the dmg, drag the app to Applications first, then turn on "Enable the galeed command" in the app's Settings > Command line and AI control (it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog), and `galeed` works in a terminal; an app run straight from the dmg cannot do this. Local data is in `~/.galeed-desk.d/`.
 
-**Linux.** On x86_64, use the `.deb` or the AppImage. The `.deb` is for Debian, Ubuntu and their derivatives: `sudo apt install ./galeed-desk_0.1.0_amd64.deb` installs the window program `galeed-desk` (also in the applications menu) and the command line `galeed` in `/usr/bin`, so `galeed` works in a terminal right after installing. The AppImage needs no installation: after `chmod +x GALEED-0.1.0-x86_64.AppImage`, run it and it opens the window program; the command line inside is not exposed, and "Enable the galeed command" and "Connect an AI app" are not available in an AppImage, so install the `.deb` for the command line; on a system without FUSE, run it with `--appimage-extract-and-run`. Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later); the packages are not signed, so check them with `sha256sum <file>` first. File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` (the `.deb` recommends both); without a portal, drag files into the window instead. Only on GNOME with XWayland turned off do drops not reach the window; use the file dialog there. Local data is in `~/.galeed-desk.d/`.
+**Linux.** On x86_64, use the `.deb` or the AppImage. The `.deb` is for Debian, Ubuntu and their derivatives: `sudo apt install ./galeed-desk_0.1.1_amd64.deb` installs the window program `galeed-desk` (also in the applications menu) and the command line `galeed` in `/usr/bin`, so `galeed` works in a terminal right after installing. The AppImage needs no installation: after `chmod +x GALEED-0.1.1-x86_64.AppImage`, run it and it opens the window program; the command line inside is not exposed, and "Enable the galeed command" and "Connect an AI app" are not available in an AppImage, so install the `.deb` for the command line; on a system without FUSE, run it with `--appimage-extract-and-run`. Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later); the packages are not signed, so check them with `sha256sum <file>` first. File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` (the `.deb` recommends both); without a portal, drag files into the window instead. Only on GNOME with XWayland turned off do drops not reach the window; use the file dialog there. Local data is in `~/.galeed-desk.d/`.
 
-**Windows.** On x86_64 Windows 10 or 11, use `GALEED-0.1.0-windows-x86_64.zip`: check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder (it runs in a terminal; double-clicked, it prints its usage and closes at once). Nothing to install, and no runtime to add. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn Smart App Control off first in Windows Security › App & browser control › Smart App Control settings. To upgrade, replace the folder with the new version's. Local data is in `%LOCALAPPDATA%\galeed-desk\`; deleting the unpacked folder does not delete it. No Start menu entry or desktop shortcut is added. To type `galeed` in any terminal, turn on "Enable the galeed command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed).
+**Windows.** On x86_64 Windows 10 or 11, use `GALEED-0.1.1-windows-x86_64.zip`: check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder (it runs in a terminal; double-clicked, it prints its usage and closes at once). Nothing to install, and no runtime to add. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn Smart App Control off first in Windows Security › App & browser control › Smart App Control settings. To upgrade, replace the folder with the new version's. Local data is in `%LOCALAPPDATA%\galeed-desk\`; deleting the unpacked folder does not delete it. No Start menu entry or desktop shortcut is added. To type `galeed` in any terminal, turn on "Enable the galeed command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed).
 
 The window program takes no arguments: started with any, it opens no window and only says why. To work with a file, open the window and drop the file on it.
 
@@ -109,7 +110,7 @@ This produces two programs:
 
 | Program | What it is |
 |---|---|
-| `target/release/app` | The desktop window (packaged as `GALEED.app` on macOS, installed as `galeed-desk` on Linux, `galeed-desk.exe` on Windows) |
+| `target/release/app` | The desktop window (packaged as `Galeed.app` on macOS, installed as `galeed-desk` on Linux, `galeed-desk.exe` on Windows) |
 | `target/release/galeed` | The command line |
 
 The build also produces a few small programs: `gls` and `glf`, check entry points for the ledger store and the identity face; `chelek-extract`, which generates constants from the CHELEK standard contract's build artifacts; and the packaging tool `galeed-pack`.
@@ -128,7 +129,7 @@ CI runs the tests as release builds (`cargo test --workspace --locked --release`
 
 | Script | Produces |
 |---|---|
-| `packaging/macos/build.sh [--identity NAME]` | `GALEED.app` in a `.dmg`, and a `.pkg` (macOS; without `--identity`, an ad-hoc signature) |
+| `packaging/macos/build.sh [--identity NAME]` | `Galeed.app` in a `.dmg`, and a `.pkg` (macOS; without `--identity`, an ad-hoc signature) |
 | `packaging/linux/build.sh` | A native build on Linux: on x86_64 a `.deb` and an AppImage; on aarch64 only the `.deb` (the AppImage step stops with an error, as no AppImage runtime is pinned for that architecture). Also needs `dpkg-deb` and `mksquashfs` |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages, cross-built from another host with zig and `cargo-zigbuild` (glibc 2.31 or later) |
 | `cargo run --release --locked -p galeed-pack -- windows --out dist` | The Windows x86_64 package folder: the window program, the command line, the licences (built on Windows with the MSVC toolchain, the runtime linked in statically; `.github/workflows/package-windows.yml` runs exactly this) |
@@ -151,6 +152,7 @@ The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<
 | `crates/galeed-scan` | Scanning: anchors scanned by basis, verdicts, replay, node consistency |
 | `crates/galeed-anchor` | The registry contract's client and anchors, judgment proof kits, codeHash checks |
 | `crates/galeed-send` | Sending: the exit gate, pending batches, sending and waiting for receipts |
+| `crates/galeed-together` | Reading several chains at once, answers by chain |
 | `crates/galeed-seal` | The sealing layer shared by the app and the command line: sealed local files, the key store, the command line's credential, handovers and the writer lock |
 | `crates/galeed-glue` | Conventions shared by the app and the command line: the local door, single-file packs, ledger mirrors |
 | `crates/galeed-os` | What differs by operating system: system randomness, owner-only files, durable writes, system proxy settings, where the machine folder lives, "Enable the galeed command", the local door between the app and the command line |

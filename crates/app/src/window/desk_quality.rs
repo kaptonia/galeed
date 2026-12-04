@@ -73,7 +73,7 @@ fn days(secs: u64) -> String {
 
 pub fn read_all(s: &mut Shell, ctx: &egui::Context, guild: &str) {
     let Some(draft) = s.roster.draft.clone() else { return };
-    let wire = super::roster::wire_of(s).with_kits(crate::guildaudit::kits(&s.data, guild));
+    let wire = s.reader_line().with_kits(crate::guildaudit::kits(&s.data, guild));
     let pointer = match crate::quality::pool_pointer(&s.data, guild, wire.chain_id) {
         Ok(p) => p,
         Err(why) => return s.fail(crate::actions::Refusal::named(why)),
@@ -127,7 +127,7 @@ pub fn audit_face(s: &Shell) -> (Key, bool) {
 }
 
 fn audit_states(s: &Shell) -> Vec<(String, crate::guildaudit::Open, bool)> {
-    let wire = super::roster::wire_of(s);
+    let wire = s.reader_line();
     audit_members(s)
         .into_iter()
         .map(|m| {
@@ -146,7 +146,7 @@ pub fn audit_key(ui: &mut egui::Ui, label: Key, enabled: bool) -> bool {
 }
 
 pub fn ask_audits(s: &mut Shell, ctx: &egui::Context, guild: &str) {
-    let wire = super::roster::wire_of(s).with_kits(crate::guildaudit::kits(&s.data, guild));
+    let wire = s.reader_line().with_kits(crate::guildaudit::kits(&s.data, guild));
     let sts = audit_states(s);
     let again = !sts.is_empty() && sts.iter().all(|(_, _, fresh)| *fresh);
     let members: Vec<String> = sts.into_iter().filter(|(_, _, fresh)| again || !fresh).map(|(m, _, _)| m).collect();
@@ -243,13 +243,14 @@ pub fn members_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     if read {
         ask_audits(s, ui.ctx(), guild);
     }
-    let wire = super::roster::wire_of(s);
+    let wire = s.reader_line();
     let profiles = member_rows(s);
     let mut rows: Vec<(usize, Vec<quality::Signal>)> = (0..profiles.len()).map(|i| (i, quality::signals(&profiles[i]))).collect();
     if let Some(by) = s.quality.sort.clone() {
         quality::sort_by(&mut rows, &by, |(_, x)| x.as_slice());
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let _open: Option<usize>;
     let mut sort: Option<String> = None;
     let titles: Vec<String> = COLS.iter().map(|c| t(col_key(c)).to_string()).collect();
     let mut cols = vec![galeed_ui::own::table::Col::new(t(Key::IdSeatAuthor)), galeed_ui::own::table::Col::new(t(Key::ColState))];
@@ -321,7 +322,7 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     }
     let raw_of = |v: Option<&Value>| canon_json(v.unwrap_or(&Value::Null));
     let a = quality::archive(&prof);
-    let wire = super::roster::wire_of(s);
+    let wire = s.reader_line();
     let st = crate::guildaudit::state(&wire, &prof.final_addr());
     let seen = prof.case.ledger.as_ref().map(|(e, _)| e.len());
     let mut audit_line = crate::guildaudit::said_of(&wire, &prof.final_addr(), &st, seen);
@@ -329,6 +330,7 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
         if let Some(Value::Int(at)) = r.get(crate::guildaudit::res::AT) {
             audit_line.push_str(&format!(" · {}", s.time_text(*at)));
         }
+        audit_line.push_str(&crate::window::desk::quality::chains_said(r));
     }
     let mut ask = false;
     crate::window::desk::common::section(ui, t(Key::QualityArchive), "", |ui| galeed_ui::card::card(ui, |ui| {
@@ -360,7 +362,7 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let judges = s.roster.draft.as_ref().map(|d| d.judges.clone()).unwrap_or_default();
-    let m = quality::amanah_region(&prof, &guild, s.wire.chain_id, crate::panel::judged_over(&s.panel, s.wire.chain_id, &judges));
+    let m = quality::amanah_region(&prof, &guild, &crate::panel::guild_chains(&s.data, &s.account().unwrap_or_default(), s.wire.chain_id), crate::panel::judged_over(&s.panel, s.wire.chain_id, &judges));
     crate::window::desk::common::section(ui, t(Key::GuildTabTerms), "", |ui| galeed_ui::card::card(ui, |ui| {
         galeed_ui::kv::kv(ui, &[(t(Key::QualityCurrent), galeed_ui::kv::Val::text(&version_words(m.get(key::CURRENT))))]);
         galeed_ui::kv::kv(ui, &[(t(Key::QualityHistory), galeed_ui::kv::Val::text(&fill1(Key::ReviewHistoryN, &(m.get(key::HISTORY).and_then(|h| if let Value::Arr(a) = h { Some(a.len()) } else { None }).unwrap_or(0)).to_string())))]);
@@ -433,7 +435,7 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
             galeed_ui::paint::text(ui, &(amounts.join(" + ")), galeed_ui::tokens::Type::Body, c(C::Ink2));
         }
         if let Some(Value::Int(n)) = nums.get(key::AMOUNTS_UNREAD).filter(|v| **v != Value::Int(0)) {
-            galeed_ui::paint::text(ui, &fill1(Key::QualityAmountsUnread, &n.to_string()), galeed_ui::tokens::Type::Small, c(C::Ink3));
+            crate::window::desk::note_cell(ui, &[(&fill1(Key::QualityAmountsUnread, &n.to_string()), C::Ink3)]);
         }
         super::roster::details(ui, "quality.numbers.details", &[(t(Key::QualityNumbers).to_string(), raw_of(nums.get(key::AMOUNTS)))]);
     }));
@@ -459,3 +461,15 @@ pub fn amounts_line(rows: &[galeed_store::global::TokenRow], nums: &Value) -> Ve
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_quality_amounts_tests.rs"]
 mod amounts_tests;
+
+pub fn chains_said(r: &Value) -> String {
+    let (read, unread) = crate::guildaudit::chains_read(r);
+    if read.is_empty() && unread.is_empty() {
+        return String::new();
+    }
+    let mut out = format!(" · {}", fill1(Key::AuditChainsRead, &crate::moves::chain_names(&read)));
+    if !unread.is_empty() {
+        out.push_str(&format!(" · {}", fill1(Key::AuditChainsOff, &crate::moves::chain_names(&unread.iter().map(|(c, _)| *c).collect::<Vec<_>>()))));
+    }
+    out
+}

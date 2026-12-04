@@ -62,7 +62,8 @@ fn follow_held(shell: &mut crate::shell::Shell) {
         }
     }
     if let Some(role) = shell.desk.enter_asked.take() {
-        if !matches!(crate::action::apply(shell, crate::action::Action::SwitchRole { to: role }), Applied::Seated(_) | Applied::Started(crate::task::Kind::Seat)) {
+        let got = crate::action::apply(shell, crate::action::Action::SwitchRole { to: role });
+        if shell.settings.role != role && got != Applied::Started(crate::task::Kind::Seat) {
             shell.desk.fail(crate::actions::Refusal::named(crate::lang::with_detail(ENTER_REFUSED, role.as_str())));
         }
     }
@@ -462,7 +463,27 @@ pub fn chores(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
     }
     crate::window::desk::common::set_path_gen(ctx, shell.desk.path_gen);
     crate::window::desk_shell::chores(ctx, &mut shell.desk);
+    if std::mem::take(&mut shell.desk.settings_moved) {
+        settings_from_disk(shell);
+    }
     shell.desk.reading_old = false;
+}
+
+pub fn settings_from_disk(shell: &mut crate::shell::Shell) {
+    let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else { return };
+    let at = crate::reads::ticket(crate::reads::Copies::Settings);
+    match crate::settings::Settings::read(&crate::home::Home::bare(root)) {
+        Ok(s) => {
+            shell.copies.raise(crate::reads::Copies::Settings, at);
+            let nodes_moved = crate::chainx::nodes_of(&shell.settings) != crate::chainx::nodes_of(&s);
+            shell.settings = s;
+            if nodes_moved {
+                shell.endpoints = crate::chainx::nodes_of(&shell.settings);
+                crate::chainx::forget_serving();
+            }
+        }
+        Err(f) => shell.faults.push(f),
+    }
 }
 
 fn note_landed(shell: &mut crate::shell::Shell) {
@@ -700,7 +721,7 @@ pub fn continued_ledger(shell: &crate::shell::Shell) -> Option<String> {
 pub fn pending_seat(shell: &mut crate::shell::Shell) -> Option<Result<Option<String>, String>> {
     let who = shell.anchor?.hex().to_ascii_lowercase();
     let d = &mut shell.desk;
-    let line = d.line();
+    let line = d.line_first();
     let key = format!("{who}|{}|{}|{}", line.chain_id, line.registry.to_ascii_lowercase(), line.endpoint);
     if let Some((k, got)) = &d.declared {
         if *k == key {
@@ -997,8 +1018,7 @@ mod held_tests {
         let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
         crate::action::start(&mut sh);
         super::follow(&mut sh);
-        sh.settings.chain_id = Some(11_155_111);
-        sh.settings.registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8");
+        sh.settings.put_write(11_155_111, crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address"), 0, Vec::new());
         sh.endpoints = vec![crate::chainx::Endpoint::at(11_155_111, "http://127.0.0.1:9/")];
         sh.rooted = true;
         let signer = sh.desk.signer().expect("the desk signs as the open seat");
@@ -1046,5 +1066,26 @@ pub fn page_shown(ctx: &egui::Context, place: Option<crate::nav::Place>, page: c
     if ctx.data(|d| d.get_temp::<(Option<crate::nav::Place>, crate::state::Page)>(at)) != Some((place, page)) {
         galeed_ui::own::more::leave(ctx);
         ctx.data_mut(|d| d.insert_temp(at, (place, page)));
+    }
+}
+
+#[cfg(test)]
+mod settings_again_tests {
+    #[test]
+    fn a_chain_written_to_disk_by_the_carry_is_read_back_into_the_shell_when_the_carry_lands() {
+        let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+        let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| s.put_write(1, registry, 0, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+        let home = crate::home::Home::bare(sh.home.as_ref().expect("a home").root().to_path_buf());
+        crate::settings::Settings::amend(&home, |s| s.put_chain(galeed_seal::ground::Chain::new(10, galeed_seal::ground::Standing::Earlier, registry.0, 0))).expect("the carry's own write");
+        assert!(sh.settings.chain(10).is_none(), "the worker thread wrote the disk, not the shell");
+        sh.desk.settings_moved = true;
+        let moved = std::mem::take(&mut sh.desk.settings_moved);
+        assert!(moved);
+        super::settings_from_disk(&mut sh);
+        assert_eq!(sh.settings.chain(10).map(|c| c.standing), Some(galeed_seal::ground::Standing::Earlier), "read back");
+        sh.commit_settings(|_| {}).expect("a save after the reread keeps every chain and is taken");
     }
 }

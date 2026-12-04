@@ -10,6 +10,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if s.ledger.is_none() {
         s.read_ledger();
     }
+    if let Some(crate::desk_nav::Frame::QuoteOf(which)) = s.nav.top(crate::state::Page::Guild).cloned() {
+        return crate::window::desk::covpages::quote(ui, s, &which);
+    }
     let Some(versions) = super::versions_or_say(ui, s) else { return };
     let rows = guild::memberships(&versions);
     let read_for: Vec<&String> = s.guilds_now.iter().map(|(p, _)| p).collect();
@@ -72,15 +75,24 @@ fn standing_words(st: &guild::FollowState) -> (Mark, String) {
     }
 }
 
+pub fn pointer_chain(pointer: &str, set: &[u64], home: u64) -> u64 {
+    match galeed_roster::pointer(pointer) {
+        Some((c, _)) if set.contains(&c) => c,
+        _ => home,
+    }
+}
+
 pub fn read_followed(s: &mut Shell, rows: &[Membership], pressed: bool) {
     let Some(addr) = s.account() else { return };
     if s.reading_now(READ_FOLLOW) {
         return;
     }
-    let wire = crate::endpoints::read_line(&s.data, &addr, if s.chain_id == 0 { crate::endpoints::listed(&s.data, &addr).first().map_or(0, |(c, _)| *c) } else { s.chain_id });
+    let home = if s.chain_id == 0 { crate::endpoints::listed(&s.data, &addr).first().map_or(0, |(c, _)| *c) } else { s.first_chain() };
+    let set = crate::endpoints::home_chains(&s.data, &addr).unwrap_or_default();
+    let data = s.data.clone();
     let pointers: Vec<String> = rows.iter().map(|m| m.pointer.clone()).collect();
     crate::desk_action::read(s, None, pressed, READ_FOLLOW, move || {
-        let got: Vec<(String, Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), String>)> = pointers.iter().map(|p| (p.clone(), crate::publish::read_guild_logs(&wire, p))).collect();
+        let got: Vec<(String, Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), String>)> = pointers.iter().map(|p| (p.clone(), crate::publish::read_guild_logs(&crate::endpoints::read_line(&data, &addr, pointer_chain(p, &set, home)), p))).collect();
         Box::new(move |s: &mut Shell| {
             for (p, r) in got {
                 s.guilds_now.retain(|(x, _)| *x != p);
@@ -189,19 +201,26 @@ fn join_sheet(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
         crate::window::desk::sheets::sheet_steps(ui, "guild.join.steps", step, |ui| {
             if step == 0 {
                 galeed_ui::paint::text(ui, &t(Key::GuildJoinSays), galeed_ui::tokens::Type::Note, c(C::Ink2));
-                crate::window::desk::common::field(ui, t(Key::GuildPointerShort), None, |ui| {
-                    galeed_ui::input::mono(ui, &mut pointer, t(Key::GuildPointer));
-                });
-                if let Some(why) = says.as_ref() {
-                    super::fault(ui, t(Key::GuildUnread), t(Key::GuildUnreadNext), why);
-                }
                 let reading = s.reading_now(READ_GUILD);
-                let read_word = if reading { t(Key::PeekReading) } else { t(Key::GuildRead) };
-                let got = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Secondary, read_word, !pointer.trim().is_empty() && !reading), (galeed_ui::button::Role::Primary, t(Key::WizardNext), read_guild.is_some())]);
+                let state = read_state(reading, read_guild.is_some(), s.guild_miss.as_ref().is_some_and(|(at, _)| at == pointer.trim()));
+                let word = t(if state == crate::window::desk::keys::Long::Done { Key::GuildReadDone } else { Key::GuildRead });
+                crate::window::desk::common::field(ui, t(Key::GuildPointerShort), None, |ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), galeed_ui::tokens::INPUT_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        read = crate::window::desk::keys::long_white_key(ui, word, state);
+                        ui.add_space(galeed_ui::tokens::S2);
+                        galeed_ui::input::mono(ui, &mut pointer, t(Key::GuildPointer));
+                    });
+                });
+                if let (Some(why), Some((at, miss))) = (says.as_ref(), s.guild_miss.as_ref()) {
+                    if at == pointer.trim() {
+                        let (head, next) = miss_words(*miss, why);
+                        super::fault(ui, &head, next, why);
+                    }
+                }
+                let got = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::WizardNext), read_guild.is_some())]);
                 match got {
                     Some(0) => close = true,
-                    Some(1) => read = true,
-                    Some(2) => next = 1,
+                    Some(1) => next = 1,
                     _ => {}
                 }
             } else {
@@ -245,25 +264,60 @@ fn join_sheet(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
     s.guild_join = if close || crate::window::desk::sheets::sheet_esc(ctx, "guild.join.sheet") { None } else { Some(next) };
 }
 
+pub fn read_state(reading: bool, read: bool, failed: bool) -> crate::window::desk::keys::Long {
+    use crate::window::desk::keys::Long;
+    if reading {
+        Long::Busy(None)
+    } else if read {
+        Long::Done
+    } else if failed {
+        Long::Failed
+    } else {
+        Long::Idle
+    }
+}
+
+pub fn miss_words(miss: crate::publish::GuildMiss, why: &str) -> (String, &'static str) {
+    use crate::publish::GuildMiss;
+    match miss {
+        GuildMiss::Pointer => (t(Key::GuildUnread).to_string(), t(Key::GuildUnreadNext)),
+        GuildMiss::NoRoster => (t(Key::GuildNoRoster).to_string(), t(Key::GuildReadAfterPublish)),
+        GuildMiss::NoCovenant => (t(Key::GuildNoCovenant).to_string(), t(Key::GuildReadAfterPublish)),
+        GuildMiss::Other => (super::refusal_sentence(&crate::actions::Refusal::named(why.to_string())), ""),
+    }
+}
+
 pub fn read_guild_now(s: &mut Shell, pressed: bool) {
     let Some(addr) = s.account() else {
         s.guild_read = None;
         s.guild_says = Some(crate::audit::NO_KEY.to_string());
+        s.guild_miss = Some((s.guild_pointer.trim().to_string(), crate::publish::GuildMiss::Other));
         return;
     };
-    let wire = crate::endpoints::line(&s.data, &addr, if s.chain_id == 0 { crate::endpoints::listed(&s.data, &addr).first().map_or(0, |(c, _)| *c) } else { s.chain_id }, &s.wire.registry.clone());
+    let home = if s.chain_id == 0 { crate::endpoints::listed(&s.data, &addr).first().map_or(0, |(c, _)| *c) } else { s.first_chain() };
     let pointer = s.guild_pointer.trim().to_string();
+    let set = crate::endpoints::home_chains(&s.data, &addr).unwrap_or_default();
+    let on = pointer_chain(&pointer, &set, home);
+    if let Some((c, _)) = galeed_roster::pointer(&pointer).filter(|(c, _)| set.len() > 1 && !set.contains(c)) {
+        s.guild_read = None;
+        s.guild_says = Some(crate::lang::with_detail(crate::align::R_NOT_ADDED, c));
+        s.guild_miss = Some((pointer, crate::publish::GuildMiss::Other));
+        return;
+    }
+    let wire = if on == home { crate::endpoints::line(&s.data, &addr, home, &s.wire.registry.clone()) } else { crate::endpoints::read_line(&s.data, &addr, on) };
     crate::desk_action::read(s, None, pressed, READ_GUILD, move || {
-        let got = crate::publish::read_guild(&wire, &pointer);
+        let got = crate::publish::read_guild_seen(&wire, &pointer).map(|(g, _)| g);
         Box::new(move |s: &mut Shell| match got {
             Ok(g) => {
                 s.guild_read = Some((pointer.clone(), g));
                 s.guild_says = None;
+                s.guild_miss = None;
                 crate::desk_trace::mark(galeed::marks::Feature::J16);
             }
-            Err(why) => {
+            Err(m) => {
                 s.guild_read = None;
-                s.guild_says = Some(why);
+                s.guild_says = Some(m.says);
+                s.guild_miss = Some((pointer, m.miss));
             }
         })
     });
@@ -300,14 +354,75 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, rows: &[Membership], versions: &[cra
     super::studio::tab_row(ui, &guild::TABS, &mut tab);
     s.guild_tab = tab;
     match tab {
-        0 => terms_tab(ui, s, mine.as_ref(), pointer),
-        1 => fees_tab(ui, &crate::window::desk::cases::party_labels(s).unwrap_or_default(), mine.as_ref(), versions),
+        0 => terms_tab(ui, s, mine.as_ref(), pointer, versions),
+        1 => {
+            fees_tab(ui, &crate::window::desk::cases::party_labels(s).unwrap_or_default(), mine.as_ref(), versions);
+            quotes_section(ui, s, mine.as_ref(), versions);
+        }
         2 => income_tab(ui, s, pointer),
         _ => verifiers_tab(ui),
     }
 }
 
-fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointer: &str) {
+pub fn card_read(s: &Shell, pointer: &str) -> Option<Result<crate::namecard::Reading, String>> {
+    match s.guilds_now.iter().find(|(p, _)| p == pointer).map(|(_, r)| r) {
+        Some(Ok((g, logs))) => Some(Ok(crate::namecard::guild_of(logs, &g.guild))),
+        Some(Err(why)) => Some(Err(why.clone())),
+        None => None,
+    }
+}
+
+pub fn text_kept(mine: Option<&Membership>, versions: &[crate::amanah::Version]) -> Option<String> {
+    let m = mine?;
+    versions.iter().find(|v| v.entry_id == m.entry_id)?.body.get(crate::amanah::member::TEXT_MD).and_then(galeed::json::Value::as_str).map(str::to_string)
+}
+
+fn card_and_text(ui: &mut egui::Ui, s: &Shell, mine: Option<&Membership>, pointer: &str, versions: &[crate::amanah::Version]) {
+    let got = card_read(s, pointer);
+    let reading = s.reading_now(READ_FOLLOW);
+    let when = super::rail::card_moment(s, &got);
+    let guild = s.guilds_now.iter().find(|(p, _)| p == pointer).and_then(|(_, r)| r.as_ref().ok()).map(|(g, _)| g.guild.clone()).unwrap_or_else(|| pointer.rsplit(':').next().unwrap_or_default().to_string());
+    let text = text_kept(mine, versions);
+    galeed_ui::card::form(ui, |ui, fm| {
+        let _ = fm.fold(ui, "guild.card", t(Key::GuildCardTitle), "", |ui, f| match &got {
+            None => f.note(ui, t(if reading { Key::PeekReading } else { Key::SetNotRead })),
+            Some(_) => super::rail::card_rows(ui, f, &got, &when, &guild, &super::rail::CardWords::GUILD),
+        });
+        let _ = fm.fold(ui, "guild.text", t(Key::GuildCovenantText), "", |ui, f| match text.as_deref().filter(|x| !x.trim().is_empty()) {
+            Some(x) => f.panel(ui, |ui| {
+                for line in x.lines() {
+                    ui.add(egui::Label::new(egui::RichText::new(line).font(galeed_ui::tokens::Type::Body.font()).color(c(C::Ink))).wrap());
+                }
+            }),
+            None => f.note(ui, t(Key::GuildMineNone)),
+        });
+    });
+}
+
+fn quotes_section(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, versions: &[crate::amanah::Version]) {
+    let Some(v) = mine.and_then(|m| versions.iter().find(|v| v.entry_id == m.entry_id)).cloned() else { return };
+    let rows = crate::state::reads::quote_bytes(v.body.get(crate::amanah::member::QUOTES).unwrap_or(&galeed::json::Value::Null));
+    let wanted: Vec<(u64, String)> = rows.iter().filter_map(|(k, _)| crate::window::desk::covpages::quote_venue(k)).filter(|at| !s.quote_types.iter().any(|(x, _)| x == at)).collect();
+    if !wanted.is_empty() && !s.reading_now(crate::desk_task::Read::QuoteType) {
+        let addr = s.account().unwrap_or_default();
+        let data = s.data.clone();
+        crate::desk_action::read(s, Some(ui.ctx()), false, crate::desk_task::Read::QuoteType, move || {
+            let got: Vec<((u64, String), Result<String, String>)> = wanted.into_iter().map(|(c, at)| ((c, at.clone()), crate::publish::read_type_strings(&crate::endpoints::read_line(&data, &addr, c), &at).map(|(qt, _)| qt))).collect();
+            Box::new(move |s: &mut Shell| {
+                for (k, r) in got {
+                    s.quote_types.retain(|(x, _)| *x != k);
+                    s.quote_types.push((k, r));
+                }
+            })
+        });
+    }
+    let open = crate::window::desk::covpages::quote_list(ui, s, &rows, &v.entry_id);
+    if let Some(key) = open {
+        s.push(crate::desk_nav::Frame::QuoteOf(crate::window::desk::covpages::version_quote(&v.entry_id, &key)));
+    }
+}
+
+fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointer: &str, versions: &[crate::amanah::Version]) {
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::card(ui, |ui| match mine {
             Some(m) => {
@@ -318,6 +433,8 @@ fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointe
             None => galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::GuildMineNone)),
         });
     });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    card_and_text(ui, s, mine, pointer, versions);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::card(ui, |ui| {
         galeed_ui::fold::fold(ui, "guild.detail.raw", t(Key::ToastDetail), |ui| {
@@ -438,3 +555,7 @@ pub fn guild_fees(mine: Option<&Membership>, versions: &[crate::amanah::Version]
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_guild_fees_tests.rs"]
 mod fees_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_guild_reads_tests.rs"]
+mod desk_guild_reads_tests;

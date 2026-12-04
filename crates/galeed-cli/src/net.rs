@@ -41,7 +41,7 @@ impl Drop for Acting {
     }
 }
 
-fn acting_now() -> Option<(std::path::PathBuf, String)> {
+pub fn acting_now() -> Option<(std::path::PathBuf, String)> {
     ACTING.with(|a| a.borrow().clone())
 }
 
@@ -55,6 +55,77 @@ pub fn bare_facts_in(machine: Option<&std::path::Path>) -> Bare {
 
 pub struct Bare {
     before: Option<std::path::PathBuf>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Row {
+    pub chain: u64,
+    pub nodes: Vec<String>,
+    pub start: Option<u64>,
+}
+
+thread_local! {
+    static READER: std::cell::RefCell<Vec<Row>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub struct Reader(Vec<Row>);
+
+pub fn reader_rows_in(rows: Vec<Row>) -> Reader {
+    Reader(READER.with(|r| r.replace(rows)))
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let before = std::mem::take(&mut self.0);
+        READER.with(|r| *r.borrow_mut() = before);
+    }
+}
+
+static READER_NODES: OnceLock<fn(&std::path::Path, &str) -> Vec<Row>> = OnceLock::new();
+
+pub fn reader_rows_by(f: fn(&std::path::Path, &str) -> Vec<Row>) {
+    let _ = READER_NODES.set(f);
+}
+
+static GUILD_CHAINS: OnceLock<fn(&std::path::Path, &str, u64) -> Vec<u64>> = OnceLock::new();
+
+pub fn guild_chains_by(f: fn(&std::path::Path, &str, u64) -> Vec<u64>) {
+    let _ = GUILD_CHAINS.set(f);
+}
+
+pub fn guild_chains(chain: u64) -> Vec<u64> {
+    match (GUILD_CHAINS.get(), acting_now()) {
+        (Some(f), Some((data, seat))) => f(&data, &seat, chain),
+        _ => vec![chain],
+    }
+}
+
+static HOME_CHAINS: OnceLock<fn(&std::path::Path, &str) -> Option<Vec<u64>>> = OnceLock::new();
+
+pub fn home_chains_by(f: fn(&std::path::Path, &str) -> Option<Vec<u64>>) {
+    let _ = HOME_CHAINS.set(f);
+}
+
+pub fn home_chains() -> Vec<u64> {
+    match (HOME_CHAINS.get(), acting_now()) {
+        (Some(f), Some((data, seat))) => f(&data, &seat).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn reader_rows() -> Vec<Row> {
+    let held = READER.with(|r| r.borrow().clone());
+    if !held.is_empty() {
+        return held;
+    }
+    match (READER_NODES.get(), acting_now()) {
+        (Some(f), Some((data, seat))) => f(&data, &seat),
+        _ => Vec::new(),
+    }
+}
+
+pub fn bare_now() -> Option<std::path::PathBuf> {
+    BARE.with(|b| b.borrow().clone())
 }
 
 impl Drop for Bare {
@@ -258,6 +329,7 @@ pub struct Net {
     sends_to: Option<std::ffi::OsString>,
     sends: RefCell<Vec<Value>>,
     start: Option<u64>,
+    starts: BTreeMap<u64, u64>,
     _replayed: Option<galeed_chain::action::Opened>,
     took: RefCell<Option<String>>,
     data: Option<std::path::PathBuf>,
@@ -345,7 +417,7 @@ impl Net {
         };
         let bare = if o.get(names::O_REPLAY).is_some() || o.get(names::O_RECORD).is_some() { None } else { BARE.with(|b| b.borrow().clone()) };
         let kits = o.get(names::O_KITS).map(|a| kits_folder(a)).transpose()?;
-        Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()) })
+        Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, starts: BTreeMap::new(), _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()) })
     }
 
     pub fn kits_for(&self, root: &str) -> Vec<std::path::PathBuf> {
@@ -434,6 +506,32 @@ impl Net {
         if held(&root) { Some(root) } else { self.reader.clone().filter(|s| held(s)).or_else(only) }
     }
 
+    pub fn of_rows(rows: &[Row]) -> Result<Net, Misuse> {
+        const SPEC: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_RPC], dirs: &[] };
+        let mut urls: Vec<&str> = Vec::new();
+        for n in rows.iter().flat_map(|r| r.nodes.iter()) {
+            if !urls.contains(&n.as_str()) {
+                urls.push(n);
+            }
+        }
+        let args: Vec<std::ffi::OsString> = urls.iter().flat_map(|u| [std::ffi::OsString::from(format!("--{}", names::O_RPC)), std::ffi::OsString::from(u)]).collect();
+        Ok(Net::from(&Opts::parse(&args, &SPEC)?)?.started(rows))
+    }
+
+    pub fn started(mut self, rows: &[Row]) -> Net {
+        self.start = None;
+        self.starts = rows.iter().filter_map(|r| r.start.filter(|n| *n > 0).map(|n| (r.chain, n))).collect();
+        self
+    }
+
+    pub fn served(&self, chains: &[u64]) -> Vec<u64> {
+        if chains.len() < 2 {
+            return chains.to_vec();
+        }
+        let serving = consensus::chain_ids(&self.wire, &self.rpcs);
+        chains.iter().copied().filter(|c| serving.iter().any(|(_, said)| said.is_some_and(|s| other_chain(*c, s).is_none()))).collect()
+    }
+
     pub fn endpoints(&self, chains: &[u64]) -> Result<Endpoints, Misuse> {
         let serving: Vec<(String, Option<u64>)> = if chains.len() > 1 { consensus::chain_ids(&self.wire, &self.rpcs) } else { Vec::new() };
         if let [chain] = chains {
@@ -462,7 +560,7 @@ impl Net {
                     serving.iter().filter(|(_, said)| said.is_some_and(|s| other_chain(*c, s).is_none())).map(|(r, _)| cmd::s(r)).collect()
                 };
                 let mut row = vec![(endpoints::KEY_CHAIN_ID.to_string(), Value::Int(*c)), (endpoints::KEY_ENDPOINTS.to_string(), Value::Arr(nodes))];
-                if let Some(n) = self.start {
+                if let Some(n) = self.starts.get(c).copied().or(self.start) {
                     row.push((endpoints::KEY_START_BLOCK.to_string(), Value::Int(n)));
                 }
                 Value::Obj(row)
@@ -763,6 +861,7 @@ impl Net {
             move |(name, mut ep)| (name, galeed_chain::delegation::ask(ep.as_mut(), &from).1),
             || (String::new(), Err(galeed_chain::rpc::Trouble::Transport(galeed_chain::rpc::Broke::Short))),
             galeed_chain::endpoints::every,
+            |_| false,
         )
         .into_iter()
         .flatten()
@@ -1232,7 +1331,7 @@ mod tests {
             let one: Box<dyn Endpoint + Send> = Box::new(One(name.to_string(), rule.clone(), seen.clone()));
             (format!("net#{name}"), Ok(if remember { galeed_chain::endpoints::remembering(name, one) } else { one }))
         });
-        (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()) }, asked)
+        (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, starts: BTreeMap::new(), _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()) }, asked)
     }
 
     fn eps() -> Endpoints {

@@ -608,11 +608,11 @@ fn venue_keys(body: &Value) -> Vec<String> {
     out
 }
 
-pub fn amanah_region(p: &Profile, guild_addr: &str, chain: u64, logs: &ro::Logs) -> Value {
+pub fn amanah_region(p: &Profile, guild_addr: &str, chains: &[u64], logs: &ro::Logs) -> Value {
     let entries = p.entries();
     let personal = amanah_versions(&entries, None);
     let at = ro::resolve_identity(logs, &canon(guild_addr)).final_addr;
-    let of_guild = galeed_cli::v4::guild_pointer_test(chain, logs, &at);
+    let of_guild = galeed_cli::v4::guild_pointer_test(chains.to_vec(), logs, &at);
     let guild = amanah_versions(&entries, Some(&of_guild));
     let row = |(v, t, id, _): &(u64, String, String, Value)| obj(vec![(key::ENTRY, s(id)), (key::TEXT, s(t)), (key::VERSION, Value::Int(*v))]);
     let (diff, added, removed) = match personal.len() {
@@ -901,11 +901,11 @@ pub fn pool_pointer(data: &std::path::Path, account: &str, chain: u64) -> Result
     Ok(galeed_roster::pointer_string(chain, &crate::roster::written_address(&at)))
 }
 
-pub fn profiles_on(wire: &crate::publish::Wire, pointer: &str, who: &[String]) -> Vec<Profile> {
-    profiles_held(wire, pointer, who).0
+pub fn profiles_on(wire: &crate::publish::Wire, pointer: &str, who: &[String], chains: &[u64]) -> Vec<Profile> {
+    profiles_held(wire, pointer, who, chains).0
 }
 
-pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String]) -> (Vec<Profile>, Result<galeed_cli::v7::Pool, String>) {
+pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String], chains: &[u64]) -> (Vec<Profile>, Result<galeed_cli::v7::Pool, String>) {
     let line = crate::publish::Line::Wire(wire);
     let chain = wire.chain_id;
     let mut profiles: Vec<Profile> = {
@@ -960,7 +960,7 @@ pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String])
     });
     if let Ok(pool) = &pool {
         for p in &mut profiles {
-            p.held = Some(copies(p).into_iter().filter(|c| pool.holds(chain, c)).collect());
+            p.held = Some(copies(p).into_iter().filter(|c| pool.holds(chains, c)).collect());
         }
     }
     crate::guildaudit::overlay(&mut profiles, wire);
@@ -1184,7 +1184,7 @@ mod tests {
             accessions: vec![ro::Accession { emitter: new.into(), block_number: 1, log_index: 1, holder: old.into(), root: old.into() }],
             ..ro::Logs::default()
         };
-        let of_guild = galeed_cli::v4::guild_pointer_test(1, &logs, new);
+        let of_guild = galeed_cli::v4::guild_pointer_test(vec![1], &logs, new);
         assert_eq!(amanah_versions(&[version(&ro::pointer_string(1, old))], Some(&of_guild)).len(), 1, "made before the hand-over");
         assert_eq!(amanah_versions(&[version(&ro::pointer_string(1, new))], Some(&of_guild)).len(), 1, "made after it");
         assert!(amanah_versions(&[version(&ro::pointer_string(1, other))], Some(&of_guild)).is_empty(), "another guild's");

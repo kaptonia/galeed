@@ -65,6 +65,7 @@ pub fn own_key(ids: &[galeed_cli::vault_own::Ident], seat: &str, address: &str) 
     ids.iter().any(|i| i.seat == seat && i.address.eq_ignore_ascii_case(address))
 }
 
+
 pub fn own(new: &NewKey, seat: &str) -> Result<(), Value> {
     let NewKey::Held(s) = new else { return Ok(()) };
     let port = galeed_cli::vault_own::port();
@@ -205,6 +206,7 @@ pub fn house(household: &str, key: &str) -> Result<bool, String> {
             backed_file: false,
             backup_at: crate::identity::NO_BACKUP_AT.to_string(),
             label: from.label.clone(),
+            last_seat: None,
             created: from.created.clone(),
             network: from.network.clone(),
             unread_network: from.unread_network.clone(),
@@ -690,7 +692,7 @@ mod tests {
 pub fn book_roots<const N: usize>(name: &str, keys: [crate::key::Address; N]) -> [Option<crate::key::Address>; N] {
     let Some(d) = crate::deploy::named(name) else { return [None; N] };
     let Some((book, _)) = galeed_cli::chain::book_at(d.chain_id) else { return [None; N] };
-    let Ok((net, eps)) = crate::publish::net_with_wire(&crate::endpoints::Wire::of_nodes(d.chain_id, &d.nodes)) else { return [None; N] };
+    let Ok((net, eps)) = crate::publish::net_with_wire(&crate::endpoints::Wire::of_nodes(d.chain_id, &crate::own::preset_urls(d))) else { return [None; N] };
     keys.map(|k| {
         let views = galeed_cli::v4::book_views(&net, &eps, d.chain_id, &book, &k.hex()).ok()?;
         crate::key::Address::parse(&views.root).filter(|r| *r != k)
@@ -712,5 +714,173 @@ pub fn one_record(data: &Path, key: &str, holder: &str) -> Result<(), String> {
     match galeed_cli::succession::to_refusal(&key, if served { std::slice::from_ref(&key) } else { &[] }, of_own) {
         Some(r) => Err(r.name().to_string()),
         None => Ok(()),
+    }
+}
+
+pub const K_CHAINS: &str = "chains";
+pub const K_OWED_ON: &str = "owedOn";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Carried {
+    Landed,
+    Owed(String),
+    NoBook,
+}
+
+impl Carried {
+    pub fn word(&self) -> &'static str {
+        match self {
+            Carried::Landed => "landed",
+            Carried::Owed(_) => "owed",
+            Carried::NoBook => "no-book",
+        }
+    }
+}
+
+pub fn carried_of(face: &Value) -> Carried {
+    if landed(face) {
+        return Carried::Landed;
+    }
+    let why = galeed::answer::name_of(face).unwrap_or_else(|| crate::publish::says_of(face));
+    if why == galeed_cli::names::R_BOOK_ABSENT {
+        Carried::NoBook
+    } else {
+        Carried::Owed(why)
+    }
+}
+
+pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &galeed::cryptox::Privkey, taker: &galeed_cli::v4::Taker<'_>) -> Vec<(u64, Carried)> {
+    let set = crate::endpoints::home_chains(data, account).unwrap_or_default();
+    let mut out = Vec::new();
+    for chain in set.into_iter().filter(|c| *c != first) {
+        let w = match crate::endpoints::press_line(data, account, chain, "") {
+            Ok(w) => w,
+            Err(why) => {
+                out.push((chain, Carried::Owed(why)));
+                continue;
+            }
+        };
+        let got = crate::publish::net_with_wire(&w).map(|(net, eps)| galeed_cli::v4::move_record(&net, &eps, chain, holder, Some(key), taker));
+        out.push((chain, match got {
+            Ok(face) => carried_of(&face),
+            Err(why) => Carried::Owed(why),
+        }));
+    }
+    out
+}
+
+pub fn carried_face(face: Value, carried: &[(u64, Carried)]) -> Value {
+    if carried.is_empty() {
+        return face;
+    }
+    let rows: Vec<Value> = carried
+        .iter()
+        .map(|(c, x)| {
+            let mut m = vec![("chain".to_string(), Value::Int(*c)), ("state".to_string(), Value::Str(x.word().to_string()))];
+            if let Carried::Owed(why) = x {
+                m.push(("why".to_string(), Value::Str(why.clone())));
+            }
+            Value::Obj(m)
+        })
+        .collect();
+    let owed: Vec<Value> = carried.iter().filter(|(_, x)| matches!(x, Carried::Owed(_))).map(|(c, _)| Value::Int(*c)).collect();
+    let face = galeed_cli::cmd::with(face, K_CHAINS, Value::Arr(rows));
+    galeed_cli::cmd::with(face, K_OWED_ON, Value::Arr(owed))
+}
+
+pub fn owed_on_of(face: &Value) -> Vec<u64> {
+    match face.get(K_OWED_ON) {
+        Some(Value::Arr(a)) => a.iter().filter_map(|v| match v {
+            Value::Int(c) => Some(*c),
+            _ => None,
+        }).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn owed_in(face: &Value) -> Vec<u64> {
+    let here = owed_on_of(face);
+    if !here.is_empty() {
+        return here;
+    }
+    face.get("move").map(owed_on_of).unwrap_or_default()
+}
+
+pub fn chain_names(chains: &[u64]) -> String {
+    chains
+        .iter()
+        .map(|c| crate::deploy::KNOWN.iter().find(|d| d.chain_id == *c).map_or_else(|| c.to_string(), |d| crate::lang::t(d.label).to_string()))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub const CARRY_FILE: &str = "carry-on.json";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Carry {
+    pub from: String,
+    pub to: String,
+    pub owed: Vec<u64>,
+}
+
+fn carry_path(data: &Path, household: &str) -> Option<PathBuf> {
+    crate::ledger::dirs(data, household).map(|(_, _, papers)| papers.join(CARRY_FILE))
+}
+
+pub fn keep_carry(data: &Path, household: &str, from: &str, to: &str, carried: &[(u64, Carried)]) -> Result<(), String> {
+    let at = carry_path(data, household).ok_or_else(|| crate::audit::NO_KEY.to_string())?;
+    let owed: Vec<u64> = carried.iter().filter(|(_, x)| matches!(x, Carried::Owed(_))).map(|(c, _)| *c).collect();
+    if owed.is_empty() {
+        return match galeed_store::local::remove_file(&at) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        };
+    }
+    let v = Value::Obj(vec![
+        ("from".to_string(), Value::Str(from.to_ascii_lowercase())),
+        (K_OWED_ON.to_string(), Value::Arr(owed.into_iter().map(Value::Int).collect())),
+        ("to".to_string(), Value::Str(to.to_ascii_lowercase())),
+    ]);
+    galeed_store::local::create_dir_all(at.parent().unwrap_or(&at)).map_err(|e| e.to_string())?;
+    galeed_store::local::write(&at, &galeed::json::canon_bytes(&v)).map_err(|e| e.to_string())
+}
+
+pub fn carry_of(data: &Path, household: &str) -> Option<Carry> {
+    let v = galeed::json::read_open(&galeed_store::local::read(&carry_path(data, household)?).ok()?)?;
+    let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_ascii_lowercase);
+    Some(Carry { from: text("from")?, to: text("to")?, owed: owed_on_of(&v) })
+}
+
+pub fn carry_resume(data: &Path, who: &Signer, new: &NewKey) -> Option<Value> {
+    let household = who.account().to_string();
+    let c = carry_of(data, &household).filter(|c| c.from.eq_ignore_ascii_case(who.key()) && new.address().is_some_and(|a| a.eq_ignore_ascii_case(&c.to)))?;
+    let key = crate::publish::key_for(data, who, crate::publish::Effect::KeyOwn).ok()?;
+    let first = crate::endpoints::home_chain(data, &household).unwrap_or(0);
+    let taker = ready(data, new, first).ok()?;
+    let carried: Vec<(u64, Carried)> = carry_on(data, &household, first, &c.from, &key, &taker.taker()).into_iter().filter(|(ch, _)| c.owed.contains(ch)).collect();
+    let _ = keep_carry(data, &household, &c.from, &c.to, &carried);
+    let face = Value::Obj(vec![
+        (n::K_HOLDER.to_string(), Value::Str(c.from.clone())),
+        (n::K_LANDED.to_string(), Value::Bool(true)),
+        (n::K_OK.to_string(), Value::Bool(true)),
+        (n::RD_TO.to_string(), Value::Str(c.to.clone())),
+    ]);
+    Some(carried_face(face, &carried))
+}
+
+#[cfg(test)]
+mod carried_tests {
+    use super::*;
+
+    #[test]
+    fn a_chain_without_a_book_is_named_apart_and_is_never_owed() {
+        let carried = vec![(10u64, Carried::Landed), (20, Carried::NoBook), (30, Carried::Owed("chain-unread".to_string()))];
+        let face = carried_face(Value::Obj(Vec::new()), &carried);
+        assert_eq!(owed_on_of(&face), vec![30], "带到的与没有簿的都不欠");
+        let states: Vec<&str> = match face.get(K_CHAINS) {
+            Some(Value::Arr(a)) => a.iter().filter_map(|r| r.get("state").and_then(Value::as_str)).collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(states, vec!["landed", "no-book", "owed"]);
     }
 }

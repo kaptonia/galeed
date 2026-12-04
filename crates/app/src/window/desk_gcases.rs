@@ -51,8 +51,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         _ => {}
     }
     let reading = s.reading_now(crate::desk_task::Read::GuildFigures);
-    let refresh = t(if reading { Key::PeekReading } else { Key::GuildRefresh });
-    if super::head_as(ui, s, &[(refresh, galeed_ui::button::Role::Secondary)]) == Some(0) && !reading {
+    if super::head_as(ui, s, &[(t(Key::GuildRefresh), galeed_ui::button::Role::Secondary)]) == Some(0) && !reading {
         crate::gstats::read_guild(s, Some(ui.ctx()), true);
     }
     if !super::roster_draft_line(ui, s) {
@@ -215,7 +214,7 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
 }
 
 fn read_committed(s: &mut Shell, ctx: &egui::Context, key: &str, venue: &str, case_id: &str, chain: u64) {
-    let wire = super::roster::wire_of(s);
+    let wire = s.line_on(chain);
     let (key, venue, case_id) = (key.to_string(), venue.to_string(), case_id.to_string());
     crate::desk_action::read(s, Some(ctx), false, crate::desk_task::Read::GuildCase, move || {
         let got = crate::publish::Line::Wire(&wire).open(chain).and_then(|(net, eps)| gcases::committed_on(&net, &eps, chain, &venue, &case_id));

@@ -19,6 +19,8 @@ pub fn install() {
     static VERBS: crate::cli_app::Verbs = crate::cli_app::Verbs;
     galeed_cli::app_own::install(&VERBS);
     galeed_cli::chain::declare();
+    galeed_cli::net::guild_chains_by(crate::panel::guild_chains);
+    galeed_cli::net::home_chains_by(crate::endpoints::home_chains);
 }
 
 struct Desk;
@@ -35,8 +37,78 @@ fn made_on() -> String {
     crate::own::untouched(&crate::machine::read().unwrap_or_default())
 }
 
+fn custom_root(root: &vault_own::Root) -> Result<crate::deploy::Custom, Value> {
+    crate::own::root_checked(root).map(|c| crate::own::custom_of(&c)).map_err(|f| crate::cli_family::fault_answer(&f))
+}
+
+fn network_on(reg: &mut crate::identity::Registry, id: &str, root: Option<&crate::deploy::Custom>) -> Result<Row, Fault> {
+    let Some(c) = root else { return crate::identity::choose_network(reg, id, &made_on()) };
+    let row = reg.rows.iter().find(|r| r.id == id).cloned().ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))?;
+    if let Some(n) = row.network_now() {
+        let was = match n {
+            crate::deploy::Network::Known(d) => d.chain_id,
+            crate::deploy::Network::Custom(x) => x.chain_id,
+        };
+        crate::own::write_keeps_chain(Some(was), Some(c.chain_id))?;
+        return Ok(row);
+    }
+    crate::identity::choose_network(reg, id, crate::deploy::CUSTOM)?;
+    crate::identity::remember_custom(reg, id, c.clone())?;
+    reg.rows.iter().find(|r| r.id == id).cloned().ok_or_else(|| Fault::known(Known::NoIdentity, id.to_string()))
+}
+
+fn add_existing_with(secret: &[u8; 32], seat: &'static str, label: &str, created: u64, root: Option<&crate::deploy::Custom>) -> Result<String, Value> {
+    let role = role_of(seat).ok_or_else(|| no_key(seat))?;
+    let k = crate::key::Secret::take(*secret).ok_or_else(|| galeed_cli::cmd::refused(Reason::Derive, vec![]))?;
+    let row = crate::register::change(|reg| {
+        let row = crate::identity::add_existing(reg, &k, role, true, label)?;
+        network_on(reg, &row.id, root)
+    })
+    .map_err(refusal)?;
+    named(&row, role, label)?;
+    let address = row.address(role).map(|a| a.hex()).ok_or_else(|| no_key(seat))?;
+    if !take(&address, seat, created).map_err(refusal)? {
+        return Err(galeed_cli::cmd::refused(Reason::AlreadyHere, vec![(n::K_ADDRESS, galeed_cli::cmd::s(&address))]));
+    }
+    Ok(address)
+}
+
+fn add_words_with(entropy: &[u8], seat: &'static str, label: &str, created: u64, root: Option<&crate::deploy::Custom>) -> Result<String, Value> {
+    let role = role_of(seat).ok_or_else(|| no_key(seat))?;
+    let text = words_text(entropy).ok_or_else(|| galeed_cli::cmd::refused(Reason::Mnemonic, vec![]))?;
+    let fresh = crate::identity::from_words(&text).map_err(refusal)?;
+    let held = fresh.address(role).map(|a| a.hex()).and_then(|a| row_of(&a).ok().flatten().map(|(r, _)| (a, r.id)));
+    let address = match held {
+        Some((a, id)) => {
+            if root.is_some() {
+                crate::register::change(|reg| network_on(reg, &id, root)).map_err(refusal)?;
+            }
+            a
+        }
+        None => {
+            let row = crate::register::change(|reg| {
+                let row = crate::identity::add_words(reg, &fresh, true, label)?;
+                network_on(reg, &row.id, root)
+            })
+            .map_err(refusal)?;
+            named(&row, role, label)?;
+            row.address(role).map(|a| a.hex()).ok_or_else(|| no_key(seat))?
+        }
+    };
+    if !take(&address, seat, created).map_err(refusal)? {
+        return Err(galeed_cli::cmd::refused(Reason::AlreadyHere, vec![(n::K_ADDRESS, galeed_cli::cmd::s(&address))]));
+    }
+    Ok(address)
+}
+
 fn wrong_count() -> u64 {
     crate::keybox::WRONG_LIMIT.saturating_sub(crate::keybox::tries_left().unwrap_or(0))
+}
+
+static OPENED: std::sync::Mutex<Option<crate::keybox::Opened>> = std::sync::Mutex::new(None);
+
+pub fn take_opened() -> Option<crate::keybox::Opened> {
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 fn refusal(f: Fault) -> Value {
@@ -929,9 +1001,9 @@ impl vault_own::Port for Desk {
         Ok(())
     }
 
-    fn unlock_credential(&self, pass: Option<&str>) -> Result<(), Value> {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        crate::keybox::open_with_credential(now, pass).map_err(refusal)?;
+    fn unlock_credential(&self, now: u64, pass: Option<&str>) -> Result<(), Value> {
+        let opened = crate::keybox::open_with_credential(now, pass).map_err(|t| refusal(Fault::from(t)))?;
+        *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = Some(opened);
         galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
         let _ = local::settle_pending();
         if let Ok(m) = machine() {
@@ -1053,44 +1125,19 @@ impl vault_own::Port for Desk {
     }
 
     fn add_existing(&self, secret: &[u8; 32], seat: &'static str, label: &str, created: u64) -> Result<String, Value> {
-        let role = role_of(seat).ok_or_else(|| no_key(seat))?;
-        let k = crate::key::Secret::take(*secret).ok_or_else(|| galeed_cli::cmd::refused(Reason::Derive, vec![]))?;
-        let network = made_on();
-        let row = crate::register::change(|reg| {
-            let row = crate::identity::add_existing(reg, &k, role, true, label)?;
-            crate::identity::choose_network(reg, &row.id, &network)
-        })
-        .map_err(refusal)?;
-        named(&row, role, label)?;
-        let address = row.address(role).map(|a| a.hex()).ok_or_else(|| no_key(seat))?;
-        if !take(&address, seat, created).map_err(refusal)? {
-            return Err(galeed_cli::cmd::refused(Reason::AlreadyHere, vec![(n::K_ADDRESS, galeed_cli::cmd::s(&address))]));
-        }
-        Ok(address)
+        add_existing_with(secret, seat, label, created, None)
     }
 
     fn add_words(&self, entropy: &[u8], seat: &'static str, label: &str, created: u64) -> Result<String, Value> {
-        let role = role_of(seat).ok_or_else(|| no_key(seat))?;
-        let text = words_text(entropy).ok_or_else(|| galeed_cli::cmd::refused(Reason::Mnemonic, vec![]))?;
-        let fresh = crate::identity::from_words(&text).map_err(refusal)?;
-        let held = fresh.address(role).map(|a| a.hex()).filter(|a| row_of(a).ok().flatten().is_some());
-        let address = match held {
-            Some(a) => a,
-            None => {
-                let network = made_on();
-                let row = crate::register::change(|reg| {
-                    let row = crate::identity::add_words(reg, &fresh, true, label)?;
-                    crate::identity::choose_network(reg, &row.id, &network)
-                })
-                .map_err(refusal)?;
-                named(&row, role, label)?;
-                row.address(role).map(|a| a.hex()).ok_or_else(|| no_key(seat))?
-            }
-        };
-        if !take(&address, seat, created).map_err(refusal)? {
-            return Err(galeed_cli::cmd::refused(Reason::AlreadyHere, vec![(n::K_ADDRESS, galeed_cli::cmd::s(&address))]));
-        }
-        Ok(address)
+        add_words_with(entropy, seat, label, created, None)
+    }
+
+    fn add_existing_on(&self, secret: &[u8; 32], seat: &'static str, label: &str, created: u64, root: &vault_own::Root) -> Result<String, Value> {
+        add_existing_with(secret, seat, label, created, Some(&custom_root(root)?))
+    }
+
+    fn add_words_on(&self, entropy: &[u8], seat: &'static str, label: &str, created: u64, root: &vault_own::Root) -> Result<String, Value> {
+        add_words_with(entropy, seat, label, created, Some(&custom_root(root)?))
     }
 
     fn remove(&self, address: &str) -> Result<(Ident, bool), Value> {
@@ -1659,6 +1706,40 @@ mod tests {
         let (row, _) = row_of(&guild).expect("the register reads").expect("同词身份仍在登记册");
         let a = row.address(Role::Guild).expect("the guild seat");
         assert!(crate::key::load(Some(&crate::places::key_slot(&a))).expect("the slot reads").is_some(), "那把钥仍在库里取得到");
+    }
+
+    fn credential_at(data: &Path) -> PathBuf {
+        galeed_seal::credential::path(data, crate::places::key_account())
+    }
+
+    fn credential_with_a_row(data: &Path) -> crate::secret::Secret {
+        crate::keybox::issue_credential(galeed_seal::credential::Term { issued: 100, expires: None }).expect("the credential is issued");
+        let (pass, _row) = crate::keybox::add_pass("t", 100).expect("a program key row");
+        assert!(credential_at(data).is_file(), "the credential is on disk");
+        pass
+    }
+
+    #[test]
+    fn emptying_the_keybox_drops_the_credential_with_it() {
+        let (_turn, data) = bench::empty();
+        crate::keybox::set_pin(bench::PIN).expect("an empty keybox under a passcode");
+        let _ = credential_with_a_row(&data);
+        crate::keybox::reset_empty().expect("the keybox empties");
+        assert!(!credential_at(&data).exists(), "no credential stays behind an emptied keybox");
+    }
+
+    #[test]
+    fn a_program_key_no_row_opens_is_refused_by_name_and_the_credential_stays() {
+        let (_turn, data, _me) = bench::vault(&[8u8; 16], "judge");
+        let pass = credential_with_a_row(&data);
+        let before = std::fs::read(credential_at(&data)).expect("the credential reads");
+        let other = format!("{}{}", galeed_seal::credential::PASS_PREFIX, "0".repeat(64));
+        assert_ne!(other, pass.expose());
+        crate::keybox::lock();
+        let got = crate::keybox::open_with_credential(150, Some(&other)).err().map(|t| t.code);
+        assert_eq!(got, Some(galeed_seal::Code::CredentialPassUnknown), "a key no row opens is refused by its own name");
+        assert_eq!(std::fs::read(credential_at(&data)).ok(), Some(before), "the credential stays, byte for byte");
+        assert!(crate::keybox::open_with_credential(150, Some(pass.expose())).is_ok(), "the row's own key still opens it");
     }
 }
 

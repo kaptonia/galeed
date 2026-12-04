@@ -147,16 +147,16 @@ pub fn credited(seat: &Seat) -> Fees {
     Fees { standby, litigation, unread: standby.is_none() || litigation.is_none(), sourcing }
 }
 
-pub fn guild_seats<'a>(seats: &'a [(Item, Seat)], versions: &[galeed_cli::v3::Version], pool: &galeed_cli::v7::Pool, chain: u64) -> Vec<(&'a Item, &'a Seat, String)> {
+pub fn guild_seats<'a>(seats: &'a [(Item, Seat)], versions: &[galeed_cli::v3::Version], pool: &galeed_cli::v7::Pool, chains: &[u64]) -> Vec<(&'a Item, &'a Seat, String)> {
     seats
         .iter()
-        .filter_map(|(item, seat)| galeed_cli::v7::pool_version(&seat.amanah_hash, versions, pool, chain).map(|v| (item, seat, v.track.clone())))
+        .filter_map(|(item, seat)| galeed_cli::v7::pool_version(&seat.amanah_hash, versions, pool, chains).map(|v| (item, seat, v.track.clone())))
         .collect()
 }
 
-pub fn facts_on(chain: u64, pool: &galeed_cli::v7::Pool, member: &str, entries: &[Vec<u8>], seats: &[(Item, Seat)]) -> Vec<Fact> {
+pub fn facts_on(chains: &[u64], pool: &galeed_cli::v7::Pool, member: &str, entries: &[Vec<u8>], seats: &[(Item, Seat)]) -> Vec<Fact> {
     let versions = galeed_cli::v7::versions_of(entries);
-    guild_seats(seats, &versions, pool, chain)
+    guild_seats(seats, &versions, pool, chains)
         .into_iter()
         .map(|(item, seat, pointer)| {
             let venue = seat.venue_at(item).to_ascii_lowercase();
@@ -215,8 +215,9 @@ pub fn guild_now(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire
 }
 
 pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, who: &[String]) -> GuildReading {
-    let (profiles, pool) = crate::quality::profiles_held(wire, pointer, who);
     let chain = wire.chain_id;
+    let chains = crate::panel::guild_chains(data, acct, chain);
+    let (profiles, pool) = crate::quality::profiles_held(wire, pointer, who, &chains);
     let got = pool.map(|pool| {
         let mut facts = Vec::new();
         let mut unread = Vec::new();
@@ -228,7 +229,7 @@ pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::W
             }
             finals.push(fin);
             match &p.case.ledger {
-                Some((entries, _)) => facts.extend(facts_on(chain, &pool, &p.listed, entries, &p.seats)),
+                Some((entries, _)) => facts.extend(facts_on(&chains, &pool, &p.listed, entries, &p.seats)),
                 None => unread.push(p.listed.clone()),
             }
         }
@@ -245,8 +246,12 @@ pub fn land_guild(s: &mut crate::state::Shell, acct: String, r: GuildReading) {
         s.quality.profiles = r.profiles;
     }
     match r.got {
-        Ok((facts, unread)) => s.figures = Desk { of: acct, facts: Some(facts), says: None, period: s.figures.period, unread },
+        Ok((facts, unread)) => {
+            s.read_outcome = Some(true);
+            s.figures = Desk { of: acct, facts: Some(facts), says: None, period: s.figures.period, unread };
+        }
         Err(e) => {
+            s.read_outcome = Some(false);
             if s.figures.of != acct {
                 s.figures.facts = None;
                 s.figures.unread.clear();
@@ -290,7 +295,7 @@ pub fn judge_now(data: &std::path::Path, acct: &str, me: &str, wire: &crate::pub
         let copies = crate::quality::copies_of(entries);
         for pointer in pointers {
             let pool = galeed_cli::v7::Pool::read_held(&net, &eps, chain, &wire.registry, pointer, &copies).map_err(|face| crate::publish::says_of(&face))?;
-            facts.extend(facts_on(chain, &pool, me, entries, seats).into_iter().filter(|f| f.pointer == *pointer));
+            facts.extend(facts_on(&[chain], &pool, me, entries, seats).into_iter().filter(|f| f.pointer == *pointer));
         }
         Ok(facts)
     });

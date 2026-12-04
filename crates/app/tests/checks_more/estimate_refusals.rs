@@ -48,18 +48,17 @@ fn node(head: Option<&'static str>, estimate: &'static str) -> String {
 fn estimate_refused_at(name: &str, address: Option<&str>, head: Option<&'static str>, estimate: &'static str) -> Option<Known> {
     vault_open();
     galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
-    let dir = std::env::temp_dir().join(format!("gl-t6-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t12-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
     super::seated(&mut shell, &dir.join("home"));
     answers!(apply(&mut shell, Action::OpenHome { root: dir.join("home").display().to_string() }), Applied::Homed { .. });
-    let _ = apply_settled(&mut shell, Action::Genesis { statement: "t6".into() });
+    let _ = apply_settled(&mut shell, Action::Genesis { statement: "t12".into() });
     let probe = dir.join("probe.txt");
-    std::fs::write(&probe, b"t6").expect("a file");
+    std::fs::write(&probe, b"t12").expect("a file");
     let _ = (probe, apply_settled(&mut shell, Action::Annotate { subject: String::new(), note_md: "t1".into() }));
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     let url = address.map(str::to_string).unwrap_or_else(|| node(head, estimate));
     shell.endpoints = vec![app::chainx::Endpoint::at(31337, url)];
     let said = match apply_settled(&mut shell, Action::EstimateGas { count: 1 }) {

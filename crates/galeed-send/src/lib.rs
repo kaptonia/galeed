@@ -4,6 +4,7 @@ pub mod agree;
 pub mod behind;
 pub mod batch;
 pub mod checked;
+pub mod fingerprint;
 pub mod gate;
 pub mod keep;
 pub mod node;
@@ -251,6 +252,10 @@ pub trait End {
     fn pile(&self) -> Result<Vec<Vec<u8>>, Self::Fail>;
     fn behind(&self, lacks: &[String]) -> Self::Fail;
     fn unread(&self, f: Self::Fail) -> Self::Fail;
+    fn unread_on(&self, chains: &[u64], f: Self::Fail) -> Self::Fail {
+        let _ = chains;
+        self.unread(f)
+    }
     fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Self::Fail>;
     fn lift(&self) -> Result<(), Self::Fail>;
     fn machine(&self) -> Result<std::path::PathBuf, Self::Fail>;

@@ -26,7 +26,20 @@ pub(crate) fn router_deploy(o: &Opts) -> Verb {
     let chain = cmd::chain(o)?;
     let net = Net::from(o)?;
     let eps = net.endpoints(&[chain])?;
-    Ok(router_deploy_on(&net, &eps, chain, &held.key, &table))
+    let got = router_deploy_on(&net, &eps, chain, &held.key, &table);
+    let (Some(d), Some(at)) = (o.get(n::O_DATA), got.get(n::K_ROUTER).and_then(Value::as_str).filter(|_| got.get(n::K_OK) == Some(&Value::Bool(true)))) else { return Ok(got) };
+    let data = cmd::path(d)?;
+    Ok(match keep(&data, &hexform::encode(&held.key.address()), at) {
+        Ok(()) => got,
+        Err(word) => cmd::refused_by(crate::codes::Reason::Panel, &word, vec![(n::K_ROUTER, cmd::s(at))]),
+    })
+}
+
+pub fn keep(data: &std::path::Path, address: &str, router: &str) -> Result<(), String> {
+    let mut now = galeed_store::settings::read(data, address).map_err(|e| e.kind().to_string())?;
+    let typed = router.trim().to_lowercase();
+    now.router = (!typed.is_empty()).then_some(typed);
+    galeed_store::settings::write(data, address, &galeed_store::settings::face(&now)).map(|_| ()).map_err(|e| e.kind().to_string())
 }
 
 pub fn router_deploy_on(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, table: &[u8]) -> Value {

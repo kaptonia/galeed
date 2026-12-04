@@ -3,9 +3,9 @@ use super::*;
 fn frame(ctx: &egui::Context, s: &mut Shell, events: Vec<egui::Event>) -> egui::FullOutput {
     let raw = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))), ..Default::default() };
     ctx.run_ui(raw, |ui| {
-        let ctx = &ui.ctx().clone();
-        show(ctx, s);
-        galeed_ui::hand::finish(ctx);
+        let ctx = ui.ctx().clone();
+        show(&ctx, s);
+        galeed_ui::hand::finish(&ctx);
     })
 }
 
@@ -40,14 +40,13 @@ fn the_pointer_over_a_key_at_rest_is_the_hand() {
     let mut key_rect = None;
     let body = |ctx: &egui::Context, events: Vec<egui::Event>, key_rect: &mut Option<egui::Rect>| {
         let raw = egui::RawInput { events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0))), ..Default::default() };
-        ctx.run_ui(raw, |root| {
-            let ctx = &root.ctx().clone();
-            egui::CentralPanel::default().show_inside(root, |ui| {
+        ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
                 ui.label("plain words");
                 let r = crate::window::desk::keys::key(ui, "press", galeed_ui::button::Role::Secondary, !s.worker.busy());
                 *key_rect = Some(r.rect);
             });
-            galeed_ui::hand::finish(ctx);
+            galeed_ui::hand::finish(&ui.ctx().clone());
         })
     };
     let _ = body(&ctx, Vec::new(), &mut key_rect);

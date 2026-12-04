@@ -232,12 +232,7 @@ fn the_credential_record_holds_no_program_key_and_the_key_is_read_in_one_place()
     }
     assert_eq!(readers, vec![std::path::PathBuf::from("crates/galeed-cli/src/sealed.rs")], "the key is read in one place");
     let sealed = code_of(&read("crates/galeed-cli/src/sealed.rs"));
-    assert_eq!(sealed.matches("credential::PASS_ENV").count(), 1, "once, in program_key");
-    let body = |head: &str| {
-        let at = &sealed[sealed.find(head).unwrap_or_else(|| panic!("{head}"))..];
-        at[..at.find("\n}\n").unwrap_or(at.len())].to_string()
-    };
-    assert!(body("fn program_key(").contains("credential::PASS_ENV"), "in program_key");
-    assert!(body("fn unlock(").contains("program_key()"), "unlock takes it from there");
-    assert!(code_of(&read("crates/galeed-cli/src/keysource.rs")).contains("sealed::program_key()"), "and the vault's road too");
+    assert_eq!(sealed.matches("credential::PASS_ENV").count(), 1, "once, in unlock");
+    let unlock = &sealed[sealed.find("fn unlock(").expect("unlock")..];
+    assert!(unlock[..unlock.find("\n}\n").unwrap_or(unlock.len())].contains("credential::PASS_ENV"), "in unlock");
 }

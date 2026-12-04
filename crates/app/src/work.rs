@@ -105,6 +105,7 @@ impl DeskJob {
             DeskJob::ReportSign { .. } => Act::ReportSign,
             DeskJob::ReportCommit { .. } => Act::ReportCommit,
             DeskJob::ServicePublish { .. } | DeskJob::ServiceMigrate { .. } => Act::ServicePublish,
+            DeskJob::AlignFix { .. } | DeskJob::Carry { .. } => Act::RosterPublish,
         }
     }
 }
@@ -634,6 +635,8 @@ pub enum DeskJob {
     ReportCommit { note: String, wire: crate::publish::Wire },
     ServicePublish { wire: crate::publish::Wire, change: crate::served::Change, at: u64 },
     ServiceMigrate { wire: crate::publish::Wire, to: crate::moves::NewKey, at: u64, out: Option<std::path::PathBuf>, steps: Option<Steps> },
+    AlignFix { role: crate::roles::Role, only: Option<u64>, at: u64 },
+    Carry { role: crate::roles::Role, record: galeed_seal::ground::Chain, at: u64 },
 }
 }
 
@@ -652,7 +655,7 @@ impl DeskJob {
     pub fn note(&self) -> Option<&str> {
         match self {
             DeskJob::PassIssue { note, .. } | DeskJob::Abandon { note, .. } | DeskJob::Refusal { note, .. } | DeskJob::ReportGate { note, .. } | DeskJob::ReportSign { note, .. } | DeskJob::ReportCommit { note, .. } => Some(note),
-            DeskJob::ServicePublish { .. } | DeskJob::ServiceMigrate { .. } => None,
+            DeskJob::ServicePublish { .. } | DeskJob::ServiceMigrate { .. } | DeskJob::AlignFix { .. } | DeskJob::Carry { .. } => None,
         }
     }
 }
@@ -667,6 +670,8 @@ pub enum DeskWhat {
     Commit,
     Service,
     Migrate,
+    Align,
+    Carry,
 }
 
 impl DeskWhat {
@@ -680,6 +685,8 @@ impl DeskWhat {
             DeskWhat::Commit => "report-commit",
             DeskWhat::Service => "service-publish",
             DeskWhat::Migrate => "service-migrate",
+            DeskWhat::Align => "chain-align",
+            DeskWhat::Carry => "chain-add",
         }
     }
 }
@@ -690,6 +697,13 @@ fn refusal_word(v: &galeed::json::Value) -> String {
 
 fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) -> Result<Outcome, Refusal> {
     let address = signer.account();
+    if let DeskJob::ServiceMigrate { to, .. } = &what {
+        if let Some(face) = crate::moves::carry_resume(data, signer, to) {
+            let says = face.get(galeed_cli::names::RD_TO).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
+            let gate = galeed::json::Value::Obj(vec![("move".to_string(), face)]);
+            return Ok(Outcome::Desk(DeskDone { what: DeskWhat::Migrate, ok: true, says, gate: Some(gate), files: Vec::new(), note: None, reread: None }));
+        }
+    }
     let key = crate::publish::signing_key(data, signer)?;
     let named = refusal_word;
     let done = |what: DeskWhat, ok: bool, says: String| DeskDone { what, ok, says, gate: None, files: Vec::new(), note: None, reread: None };
@@ -731,7 +745,7 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
             Err(face) => done(DeskWhat::Refusal, false, named(&face)),
         },
         DeskJob::ReportGate { note, draft, kit, zikaron, now, wire } => match scanned_first(data, address, &note, wire.as_ref()).and_then(|_| crate::reports::build(data, address, &key, &note, &draft, &kit, zikaron.as_deref(), now)) {
-            Ok(b) => DeskDone { what: DeskWhat::Gate, ok: crate::reports::all_green(&b.gate), says: String::new(), gate: Some(crate::reports::gate_face(&b.gate)), files: Vec::new(), note: None, reread: None },
+            Ok(b) => DeskDone { what: DeskWhat::Gate, ok: crate::reports::all_green(&b.gate), says: crate::reports::gate_refusal(&b.gate).unwrap_or_default().to_string(), gate: Some(crate::reports::gate_face(&b.gate)), files: Vec::new(), note: None, reread: None },
             Err(face) => done(DeskWhat::Gate, false, named(&face)),
         },
         DeskJob::ReportSign { note, draft, kit, zikaron, now, dir, wire } => match scanned_first(data, address, &note, wire.as_ref()).and_then(|_| crate::reports::sign_pack(data, address, &key, &note, &draft, &kit, zikaron.as_deref(), now, dir.as_deref())) {
@@ -746,6 +760,9 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
         DeskJob::ServicePublish { wire, change, at } => {
             let v = crate::served::publish(data, address, &key, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, &change, at);
             let ok = v.get(galeed_cli::names::K_OK) == Some(&galeed::json::Value::Bool(true));
+            if ok && crate::endpoints::home_chains(data, address).is_some_and(|set| set.len() > 1 && set.first() == Some(&wire.chain_id)) {
+                let _ = crate::align::follow(data, signer, crate::roles::Role::Verifier, crate::align::Thing::Service, at);
+            }
             DeskDone { what: DeskWhat::Service, ok, says: if ok { v.get(galeed_cli::names::K_TX_HASH).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string() } else { named(&v) }, gate: Some(v), files: Vec::new(), note: None, reread: None }
         }
         DeskJob::ServiceMigrate { wire, to, at, out, steps } => {
@@ -756,6 +773,18 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
                 (ok, says) = (false, why);
             }
             DeskDone { what: DeskWhat::Migrate, ok, says, gate: Some(faces), files: Vec::new(), note: None, reread: None }
+        }
+        DeskJob::AlignFix { role, only, at } => {
+            let seat = crate::align::Seat::of(data, signer.key(), role);
+            let shown = crate::align::fix(&seat, signer, only, &[], at);
+            let left = shown.rows.iter().filter(|r| r.have != crate::align::Have::In).count();
+            let failed = shown.sent.iter().find(|(_, _, s)| !s.ok).map(|(_, _, s)| s.says.clone()).or_else(|| (left > 0).then(|| crate::lang::with_detail(crate::align::R_LEFT, left.to_string())));
+            DeskDone { what: DeskWhat::Align, ok: failed.is_none(), says: failed.unwrap_or_default(), gate: Some(shown.face()), files: Vec::new(), note: None, reread: None }
+        }
+        DeskJob::Carry { role, record, at } => {
+            let seat = crate::align::Seat::of(data, signer.key(), role);
+            let (ok, says, gate) = crate::align::carry_job(&seat, signer, &record, at);
+            DeskDone { what: DeskWhat::Carry, ok, says, gate: Some(gate), files: Vec::new(), note: None, reread: None }
         }
     };
     out.note = about;
@@ -770,8 +799,8 @@ fn paper_out(at: &std::path::Path, bytes: &[u8], issued: &[crate::passes::Issued
 
 fn read(r: Reading) -> Readout {
     match r {
-        Reading::Profiles { data: _, guild, wire, pointer, who } => {
-            let profiles = crate::quality::profiles_on(&wire, &pointer, &who);
+        Reading::Profiles { data, guild, wire, pointer, who } => {
+            let profiles = crate::quality::profiles_on(&wire, &pointer, &who, &crate::panel::guild_chains(&data, &guild, wire.chain_id));
             Readout::Profiles { guild, profiles }
         }
         Reading::Door(ask) => {
@@ -814,7 +843,20 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
     if let Signing::ReferralDeclare { wire, .. } | Signing::ReferralClient { wire, .. } | Signing::ReferralPublish { wire, .. } | Signing::ReferralClientPublish { wire, .. } | Signing::DuesPublish { wire, .. } = &what {
         crate::publish::referral::registry_here(wire).map_err(Refusal::named)?;
     }
+    if let Signing::RotateKey { to, .. } = &what {
+        if let Some(face) = crate::moves::carry_resume(data, signer, to) {
+            let step = rotate_step(&crate::publish::Step::default(), Some(&face));
+            let hash = face.get(galeed_cli::names::RD_TO).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
+            return Ok(Outcome::Signed { what: SignedKind::RotateKey, step, anchors: Vec::new(), doc: galeed::json::canonical(&face).unwrap_or_default(), hash, reread: None });
+        }
+    }
+    if let Signing::Succeed { form, .. } = &what {
+        if let Some(face) = form.to.as_ref().and_then(|to| crate::moves::carry_resume(data, signer, to)) {
+            return Ok(roster_outcome(SignedKind::Succeed, Ok(crate::roster::Sent { face, calls: None })));
+        }
+    }
     let key = crate::publish::key_for(data, signer, what.effect())?;
+    let follows = follows_of(data, address, &what);
     let none: Vec<galeed::json::Value> = Vec::new();
     let out = match what {
         Signing::Annotate { note_md, subject } => {
@@ -1004,7 +1046,7 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             };
             roster_outcome(SignedKind::Succeed, got)
         }
-        Signing::Engage { wire, form, now, ask } => roster_outcome(SignedKind::Engage, crate::panel::engage_now(data, address, &key, &wire, &form, now, ask)),
+        Signing::Engage { wire, form, now, ask } => roster_outcome(SignedKind::Engage, crate::panel::engage_each(data, address, &key, &wire, &form, now, ask)),
         Signing::ComplaintAnchor { wire, id } => roster_outcome(SignedKind::ComplaintAnchor, crate::complaints::anchor(data, address, &key, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, &id)),
         Signing::ReportSend { wire, file } => roster_outcome(SignedKind::ReportSend, crate::seatreport::send(data, address, &key, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, &file)),
         Signing::CompanyExecute { wire, hash } => {
@@ -1026,7 +1068,63 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             Outcome::Signed { what: SignedKind::Register, step, anchors: none, doc: Vec::new(), hash, reread: None }
         }
     };
+    if let (Outcome::Signed { step, .. }, Some(f)) = (&out, follows) {
+        if let (true, Ok(key)) = (step.ok, crate::publish::signing_key(data, signer)) {
+            f.run(data, signer, &key);
+        }
+    }
     Ok(out)
+}
+
+enum Follow {
+    Thing(crate::roles::Role, crate::align::Thing, Option<u64>),
+    Referral(Box<crate::publish::referral::DeclarationAsk>),
+    Dues(Box<crate::publish::referral::DuesAsk>),
+}
+
+impl Follow {
+    fn run(self, data: &std::path::Path, signer: &crate::account::Signer, key: &galeed::cryptox::Privkey) {
+        let clock = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let address = signer.account();
+        let others = || -> Vec<crate::publish::Wire> {
+            let set = crate::endpoints::home_chains(data, address).unwrap_or_default();
+            set.iter().skip(1).filter_map(|c| crate::endpoints::chain_line(data, address, *c)).collect()
+        };
+        match self {
+            Follow::Thing(role, thing, at) => {
+                let _ = crate::align::follow(data, signer, role, thing, at.unwrap_or_else(clock));
+            }
+            Follow::Referral(ask) => {
+                for w in others() {
+                    let _ = crate::publish::referral::guild_declare(data, address, key, &w, &ask);
+                }
+            }
+            Follow::Dues(ask) => {
+                for w in others() {
+                    let _ = crate::publish::referral::guild_dues_declare(data, address, key, &w, &ask);
+                }
+            }
+        }
+    }
+}
+
+fn follows_of(data: &std::path::Path, address: &str, what: &Signing) -> Option<Follow> {
+    use crate::align::Thing;
+    use crate::roles::Role;
+    let first = crate::endpoints::home_chains(data, address).filter(|set| set.len() > 1).and_then(|set| set.first().copied())?;
+    let on_first = |w: &crate::publish::Wire| w.chain_id == first;
+    match what {
+        Signing::SetStatus { wire, .. } if on_first(wire) => Some(Follow::Thing(Role::Judge, Thing::Status, None)),
+        Signing::Register { wire, .. } | Signing::DocRepublish { wire } if on_first(wire) => Some(Follow::Thing(Role::Judge, Thing::Doc, None)),
+        Signing::RosterStatus { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Status, Some(*now))),
+        Signing::CardPublish { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Card, Some(*now))),
+        Signing::RosterPublish { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Roster, Some(*now))),
+        Signing::CovenantPublish { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Covenant, Some(*now))),
+        Signing::ReferralDeclare { wire, .. } | Signing::ReferralClient { wire, .. } if on_first(wire) => Some(Follow::Thing(Role::Judge, Thing::Referral, None)),
+        Signing::ReferralPublish { wire, ask } if on_first(wire) => Some(Follow::Referral(ask.clone())),
+        Signing::DuesPublish { wire, ask } if on_first(wire) => Some(Follow::Dues(ask.clone())),
+        _ => None,
+    }
 }
 
 pub fn two_steps(minted: crate::publish::Step, anchored: crate::publish::Step) -> crate::publish::Step {

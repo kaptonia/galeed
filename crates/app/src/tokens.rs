@@ -1,7 +1,7 @@
 use galeed_store::global::{self, TokenRow};
 use std::path::Path;
 
-pub const FACTORY: [(u64, &str, &str, u8); 11] = [
+pub const FACTORY: [(u64, &str, &str, u8); 36] = [
     (MAINNET, "USDT", "0xdAC17F958D2ee523a2206206994597C13D831ec7", 6),
     (MAINNET, "USDC", "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", 6),
     (MAINNET, "USDS", "0xdC035D45d973E3EC169d2276DDab16f1e407384F", 18),
@@ -12,11 +12,49 @@ pub const FACTORY: [(u64, &str, &str, u8); 11] = [
     (MAINNET, "USDe", "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3", 18),
     (MAINNET, "WETH", "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", 18),
     (MAINNET, "WBTC", "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", 8),
+    (SEPOLIA, "USDC", "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238", 6),
+    (SEPOLIA, "EURC", "0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4", 6),
+    (SEPOLIA, "USDT", "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0", 6),
     (SEPOLIA, "WETH", "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", 18),
+    (SEPOLIA, "RPT", "0xc204f101fc22ffe8a4d372b7bb68d23926b0a1d1", 18),
+    (OP_MAINNET, "USDC", "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", 6),
+    (OP_MAINNET, "USDT", "0x01bFF41798a0BcF287b996046Ca68b395DbC1071", 6),
+    (OP_MAINNET, "DAI", "0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1", 18),
+    (OP_MAINNET, "WETH", "0x4200000000000000000000000000000000000006", 18),
+    (BASE, "USDC", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", 6),
+    (BASE, "EURC", "0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42", 6),
+    (BASE, "WETH", "0x4200000000000000000000000000000000000006", 18),
+    (HYPER_EVM, "USDC", "0xb88339CB7199b77E23DB6E890353E22632Ba630f", 6),
+    (HYPER_EVM, "USDT", "0xB8CE59FC3717ada4C02eaDF9682A9e934F625ebb", 6),
+    (ARBITRUM_ONE, "USDC", "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", 6),
+    (ARBITRUM_ONE, "USDT", "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", 6),
+    (ARBITRUM_ONE, "WETH", "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", 18),
+    (POLYGON_POS, "USDC", "0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359", 6),
+    (POLYGON_POS, "USDT", "0xc2132D05D31c914a87C6611C10748AEb04B58e8F", 6),
+    (AVALANCHE_C, "USDC", "0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E", 6),
+    (AVALANCHE_C, "USDT", "0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7", 6),
+    (AVALANCHE_C, "EURC", "0xC891EB4cbdEFf6e073e859e987815Ed1505c2ACD", 6),
+    (X_LAYER, "USDC", "0xB6CEceAB302E2E4948951eE7843FC24E92933061", 6),
+    (X_LAYER, "USDT", "0x779Ded0c9e1022225f8E0630b35a9b54bE713736", 6),
+    (MONAD, "USDC", "0x754704Bc059F8C67012fEd69BC8A327a5aafb603", 6),
+    (MONAD, "USDT", "0xe7cd86e13AC4309349F30B3435a9d337750fC82D", 6),
 ];
 
 const MAINNET: u64 = galeed_cli::names::MAINNET;
 const SEPOLIA: u64 = galeed_cli::names::SEPOLIA;
+const OP_MAINNET: u64 = galeed_cli::names::OP_MAINNET;
+const BASE: u64 = 8453;
+const HYPER_EVM: u64 = 999;
+const ARBITRUM_ONE: u64 = 42161;
+const POLYGON_POS: u64 = 137;
+const AVALANCHE_C: u64 = 43114;
+const X_LAYER: u64 = 196;
+const MONAD: u64 = 143;
+
+pub fn same_on(from: u64, token: &str, to: u64) -> Option<String> {
+    let (label, ..) = FACTORY.iter().find(|(c, _, a, _)| *c == from && a.eq_ignore_ascii_case(token)).map(|(_, l, a, d)| (*l, *a, *d))?;
+    FACTORY.iter().find(|(c, l, ..)| *c == to && *l == label).map(|(_, _, a, _)| a.to_ascii_lowercase())
+}
 
 pub fn factory_here(chain: u64) -> impl Iterator<Item = (&'static str, &'static str, u8)> {
     FACTORY.iter().filter(move |(c, ..)| *c == chain).map(|(_, l, a, d)| (*l, *a, *d))
@@ -42,7 +80,11 @@ fn factory(chain: u64) -> Vec<TokenRow> {
 }
 
 pub fn list(data: &Path, chain: u64) -> Vec<TokenRow> {
-    let mut rows: Vec<TokenRow> = global::read(data).ok().and_then(|g| g.tokens).unwrap_or_default().into_iter().filter(|r| r.chain == chain).collect();
+    rows_in(global::read(data).ok().and_then(|g| g.tokens).unwrap_or_default(), chain)
+}
+
+pub fn rows_in(table: Vec<TokenRow>, chain: u64) -> Vec<TokenRow> {
+    let mut rows: Vec<TokenRow> = table.into_iter().filter(|r| r.chain == chain).collect();
     if rows.is_empty() {
         rows = factory(chain);
     }
@@ -165,6 +207,14 @@ pub fn table_unread(data: &Path) -> Option<String> {
     }
 }
 
+pub fn chain_here(data: &Path, account: Option<&str>, picked: Option<u64>) -> Result<u64, String> {
+    let set = account.and_then(|a| crate::endpoints::home_chains(data, a)).unwrap_or_default();
+    match picked.filter(|c| set.contains(c)) {
+        Some(c) => Ok(c),
+        None => chain_of(data, account),
+    }
+}
+
 pub fn chain_of(data: &Path, account: Option<&str>) -> Result<u64, String> {
     crate::cli_app::chain_taken(account.and_then(|a| crate::endpoints::home_chain(data, a))).ok_or_else(|| galeed_cli::chain::R_CHAIN_UNSET.to_string())
 }
@@ -270,13 +320,29 @@ mod tests {
         crate::endpoints::write(&d, me, &crate::endpoints::table(sepolia, &["http://127.0.0.1:9".to_string()], None)).unwrap();
         assert_eq!(chain_of(&d, Some(me)), Ok(sepolia), "the account's chain, as the window reads it");
         let window = include_str!("desk_action.rs");
-        assert_eq!(window.matches("crate::tokens::chain_of(&s.data, s.account().as_deref())").count(), 3, "窗口三动作同调");
+        assert_eq!(window.matches("crate::tokens::chain_here(&s.data, s.account().as_deref(), s.tokens_chain)").count(), 3, "窗口三动作同调");
+        assert_eq!(chain_here(&d, Some(me), Some(424_999)), Ok(sepolia), "选的链不在家的集合里:照旧取家的链");
         assert!(!window.contains("tokens::add_manual(&s.data, s.seat_chain()") && !window.contains("tokens::remove(&s.data, s.seat_chain()"), "窗口不另取链");
         let cli = include_str!("cli_app.rs");
         let body = &cli[cli.find("fn token_chain(").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];
         assert!(body.contains("crate::tokens::chain_of(") && !body.contains("FIXED"), "命令行同调,不另设兜底");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sepolia_lists_five_stable_and_wrapped_tokens_and_a_label_has_one_decimals_on_every_chain() {
+        let sepolia: Vec<&str> = factory_here(SEPOLIA).map(|(l, ..)| l).collect();
+        assert_eq!(sepolia, vec!["USDC", "EURC", "USDT", "WETH", "RPT"], "测试网预置五种,依此次序");
+        for (c, l, _, d) in FACTORY {
+            for (c2, l2, _, d2) in FACTORY {
+                if l == l2 {
+                    assert_eq!(d, d2, "同标签各链小数位相同,报价照搬换币不改金额:{l} 在 {c} 与 {c2}");
+                }
+            }
+        }
+        let usdc = FACTORY.iter().find(|(c, l, ..)| *c == SEPOLIA && *l == "USDC").map(|(_, _, a, _)| a.to_ascii_lowercase()).unwrap();
+        assert_eq!(same_on(MAINNET, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", SEPOLIA), Some(usdc), "主网 USDC 在 Sepolia 上对得上");
     }
 
     #[test]
@@ -388,6 +454,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
+    fn op_mainnets_factory_rows_are_the_addresses_read_on_that_chain() {
+        let op: Vec<(&str, String, u8)> = factory_here(OP_MAINNET).map(|(l, a, d)| (l, a.to_ascii_lowercase(), d)).collect();
+        assert_eq!(
+            op,
+            vec![
+                ("USDC", "0x0b2c639c533813f4aa9d7837caf62653d097ff85".to_string(), 6),
+                ("USDT", "0x01bff41798a0bcf287b996046ca68b395dbc1071".to_string(), 6),
+                ("DAI", "0xda10009cbd5d07dd0cecc66161fc93d7c9000da1".to_string(), 18),
+                ("WETH", "0x4200000000000000000000000000000000000006".to_string(), 18),
+            ],
+            "四行:USDT 为 USDT0 官方那一枚,WBTC 去掉"
+        );
+        let mut seen: Vec<(u64, String)> = FACTORY.iter().map(|(c, _, a, _)| (*c, a.to_ascii_lowercase())).collect();
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), FACTORY.len(), "一链一址只一行");
+    }
+
+    #[test]
+    fn the_five_tokens_on_the_ten_busiest_evm_chains_are_listed_once_a_home_has_the_chain_and_carry_by_label() {
+        let added: Vec<(u64, &str)> = FACTORY.iter().filter(|(c, ..)| ![MAINNET, SEPOLIA, OP_MAINNET].contains(c)).map(|(c, l, ..)| (*c, *l)).collect();
+        assert_eq!(added.len(), 17, "新加七条链 17 行");
+        let chains: std::collections::BTreeSet<u64> = added.iter().map(|(c, _)| *c).collect();
+        assert_eq!(chains, [BASE, HYPER_EVM, ARBITRUM_ONE, POLYGON_POS, AVALANCHE_C, X_LAYER, MONAD].into_iter().collect(), "七条链");
+        assert!(added.iter().all(|(_, l)| ["USDT", "USDC", "EURC", "WETH", "WBTC"].contains(l)), "标签只用五个词:{added:?}");
+        let d = tmp("t28");
+        let arb: Vec<String> = list(&d, ARBITRUM_ONE).iter().map(|r| r.label.clone()).collect();
+        assert_eq!(arb, vec!["USDC", "USDT", "WETH"], "链表外的链(家里添了即读这一张)列出它的预置行");
+        assert!(list(&d, ARBITRUM_ONE).iter().all(|r| r.chain == ARBITRUM_ONE && r.decimals_source == global::DECIMALS_FACTORY));
+        assert_eq!(rows_in(Vec::new(), ARBITRUM_ONE).len(), 3, "币种页与 token-list --chain 同读");
+        let usdc_1 = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+        assert_eq!(same_on(MAINNET, usdc_1, ARBITRUM_ONE).as_deref(), Some("0xaf88d065e77c8cc2239327c5edb3a432268e5831"), "主网 USDC 照搬到 Arbitrum One 的 USDC");
+        assert_eq!(same_on(MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", BASE), None, "Base 表里没有 USDT:照搬具名不带");
+        assert_eq!(same_on(MAINNET, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", BASE), None, "Base 表里没有 WBTC");
+        assert_eq!(same_on(MAINNET, usdc_1, BASE).as_deref(), Some("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), "USDC 对得上");
+        assert_eq!(same_on(MAINNET, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", OP_MAINNET), None, "OP 的 WBTC 已去掉");
+        assert_eq!(same_on(MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", OP_MAINNET).as_deref(), Some("0x01bff41798a0bcf287b996046ca68b395dbc1071"), "OP 的 USDT 是 USDT0 官方那一枚");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn each_chain_lists_its_own_rows() {
         let d = tmp("chains");
         for p in &galeed_cli::chain::ROWS {
@@ -401,5 +508,16 @@ mod tests {
         assert_eq!(decimals_in(&list(&d, SEPOLIA), "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c"), Some(18), "各链各存");
         assert_eq!(decimals_in(&list(&d, MAINNET), "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c"), Some(6));
         let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod same_on_tests {
+    #[test]
+    fn a_token_on_one_chain_is_the_same_symbols_row_on_another_or_none() {
+        let usdc_1 = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
+        assert_eq!(super::same_on(1, usdc_1, 10).as_deref(), Some("0x0b2c639c533813f4aa9d7837caf62653d097ff85"));
+        assert_eq!(super::same_on(1, "0xdC035D45d973E3EC169d2276DDab16f1e407384F", 10), None, "USDS has no OP Mainnet row");
+        assert_eq!(super::same_on(1, "0x00000000000000000000000000000000000000ee", 10), None, "a token not in the table");
     }
 }

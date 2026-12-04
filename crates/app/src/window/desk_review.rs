@@ -58,12 +58,11 @@ fn admission_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
             crate::window::desk::sheets::stage_line(ui, &stages(s));
         }
     }));
-    let wire = super::roster::wire_of(s).with_kits(crate::guildaudit::kits(&s.data, guild));
+    let wire = s.reader_line().with_kits(crate::guildaudit::kits(&s.data, guild));
     let final_addr = s.admission.lineage.as_ref().and_then(|l| l.get(key::FINAL)).and_then(Value::as_str).map(crate::roster::written_address).unwrap_or_else(|| typed.clone());
     let audit = crate::guildaudit::state(&wire, &final_addr);
     if !quick || busy {
-        let label = t(if busy { Key::PeekReading } else { Key::ReviewQuickCheck });
-        if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::key(ui, label, galeed_ui::button::Role::Primary, !typed.is_empty() && !busy).clicked()) {
+        if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::key(ui, t(Key::ReviewQuickCheck), galeed_ui::button::Role::Primary, !typed.is_empty() && !busy).clicked()) {
             quick_check(s, ui.ctx(), guild);
         }
         return;
@@ -174,7 +173,7 @@ fn stages(s: &Shell) -> Vec<crate::window::desk::sheets::Stage> {
 const STEPS: [Key; 2] = [Key::ReviewStepResolve, Key::ReviewQuickCheck];
 
 fn quick_check(s: &mut Shell, ctx: &egui::Context, guild: &str) {
-    let w = super::roster::wire_of(s).with_kits(crate::guildaudit::kits(&s.data, guild));
+    let w = s.reader_line().with_kits(crate::guildaudit::kits(&s.data, guild));
     let candidate = s.admission.candidate.clone();
     let mut case = admission::Case { candidate, conclusion: s.admission.conclusion.clone(), ..admission::Case::default() };
     crate::desk_action::read(s, Some(ctx), true, READ_ADMISSION, move || {
@@ -182,6 +181,7 @@ fn quick_check(s: &mut Shell, ctx: &egui::Context, guild: &str) {
         let r = admission::step_resolve(&mut case, &line, w.chain_id, &w.registry).and_then(|()| line.open(w.chain_id).and_then(|(net, eps)| admission::step_entries_fast(&mut case, &net, &eps, w.chain_id)));
         Box::new(move |s: &mut Shell| {
             s.admission = case;
+            s.read_outcome = Some(r.is_ok());
             s.admission.says = r.err();
         })
     });

@@ -23,3 +23,7 @@ pub fn names(row: &[(&'static str, Flag)]) -> Vec<&'static str> {
 pub fn kind(verb: &str, flag: &str) -> Option<Flag> {
     HOME.iter().find(|(v, _)| *v == verb).and_then(|(_, fl)| fl.iter().find(|(f, _)| *f == flag)).map(|(_, k)| *k)
 }
+
+pub fn takes_address(_verb: &str, _flag: &str, _value: &str) -> bool {
+    false
+}

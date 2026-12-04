@@ -151,6 +151,9 @@ pub enum Done {
         places: std::collections::BTreeMap<String, galeed_seal::queue::Place>,
         r#gen: u64,
     },
+    ChainChecked { cells: Vec<String>, record: galeed_seal::ground::Chain, verdicts: crate::own::Verdicts, then: crate::action::Then },
+    ChainRead { chain: u64, verdicts: crate::own::Verdicts },
+    ChainsRead(Vec<(u64, crate::own::Verdicts)>),
     Submitted {
         tx: String,
         chain: u64,
@@ -173,6 +176,7 @@ pub enum Done {
         voided: bool,
         waited: u64,
         whole: Option<(Result<crate::queue::Queue, crate::fault::Fault>, u64)>,
+        unbumped: Option<crate::fault::Fault>,
     },
     Fetched { root: std::path::PathBuf, landed: usize, entries: usize, tail: crate::restorex::Tail },
     TailChecked { checked: Vec<(std::path::PathBuf, Result<crate::restorex::Tail, crate::fault::Fault>)> },
@@ -187,9 +191,16 @@ pub enum Vault {
     Changed,
     Recovered,
     Gate(Box<crate::action::Action>),
-    Identity { row: crate::identity::Row, restored: bool, fresh: bool, was: Option<(String, crate::roles::Role)> },
+    Identity { row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String> },
     PrimarySet { id: String },
     Restored { summary: crate::backup::Summary },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    Window,
+    Generated,
+    Imported,
 }
 
 #[derive(Clone, Debug)]
@@ -279,6 +290,7 @@ pub struct Tasks {
     count_root: Option<std::path::PathBuf>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
     started: std::collections::BTreeMap<Kind, u64>,
+    settled: std::collections::BTreeMap<Kind, (u64, u64)>,
 }
 
 impl Default for Tasks {
@@ -310,6 +322,7 @@ impl Tasks {
             count_root: None,
             waker: None,
             started: std::collections::BTreeMap::new(),
+            settled: std::collections::BTreeMap::new(),
         }
     }
 
@@ -390,6 +403,15 @@ impl Tasks {
 
     pub fn landings(&self, k: Kind) -> u64 {
         self.landings.get(&k).copied().unwrap_or(0)
+    }
+
+    pub fn ran_with(&self, k: Kind, serial: u64) -> bool {
+        let Some(last) = self.flying_serial.get(&k).copied() else { return false };
+        match self.settled.get(&k) {
+            _ if last > serial => true,
+            Some((s, at)) if *s == last => *at >= serial,
+            _ => true,
+        }
     }
 
     pub fn answered_since(&self, k: Kind, stamp: u64) -> bool {
@@ -486,6 +508,7 @@ impl Tasks {
                         self.flying_nodes.remove(&o.kind);
                         self.turnless.remove(&o.kind);
                     }
+                    self.settled.insert(o.kind, (o.serial, self.serial));
                     o.earlier = o.epoch != self.epoch;
                     o.renoded = o.kind.reads_nodes() && o.nodes != self.nodes;
                     o.stale = (o.kind.follows_source() && o.earlier) || o.renoded;

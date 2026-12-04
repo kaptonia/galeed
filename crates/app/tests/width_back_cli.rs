@@ -7,7 +7,7 @@ const HEAD: u64 = galeed_cli::chain::SEPOLIA_FROM_BLOCK + 250_000;
 const WHOLE: u64 = HEAD - galeed_cli::chain::SEPOLIA_FROM_BLOCK + 1;
 
 fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T62_WALK") {
+    if let Ok(d) = std::env::var("T89_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -54,7 +54,7 @@ fn anchor_beside_a_node_saying_the_width_back_reads_in_halves() {
         return;
     }
     for kind in [Kind::Limited, Kind::Stalled] {
-        let (root, kf, me, d, id, mut raw) = begun(&format!("t27-anchor-{}", form_name(kind)));
+        let (root, kf, me, d, id, mut raw) = begun(&format!("t54-anchor-{}", form_name(kind)));
         let heard = Arc::new(Heard::at(HEAD));
         let (u, r30, echo) = (unbounded(kind, &heard), node("r30k", Kind::Range30k, heard.clone()), node("echo", Kind::Echo10k, heard.clone()));
         let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
@@ -63,7 +63,7 @@ fn anchor_beside_a_node_saying_the_width_back_reads_in_halves() {
         let (c, v, out) = run(&root, &["anchor", "--key-file", &kf, "--data", &d, "--root", &me, "--chain", "11155111", "--registry", &reg, "--code-hash", &ch, "--entry", &id, "--rpc", &u, "--rpc", &r30, "--rpc", &echo]);
         raw.push_str(&out);
         raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["unbounded", "r30k", "echo"]), heard.text()));
-        walk(&format!("t27-anchor-{}", form_name(kind)), &raw);
+        walk(&format!("t54-anchor-{}", form_name(kind)), &raw);
         read_beside_echo(&heard, &out);
         let bytes = genesis_bytes(&d, &id);
         assert!(heard.sent.lock().unwrap().iter().any(|r| r.to_ascii_lowercase().contains(&bytes)), "the anchor was sent carrying the entry: {out}");
@@ -78,7 +78,7 @@ fn amanah_publish_beside_a_node_saying_the_width_back_anchors() {
         return;
     }
     for kind in [Kind::Limited, Kind::Stalled] {
-        let (root, kf, me, d, _, mut raw) = begun(&format!("t27-amanah-{}", form_name(kind)));
+        let (root, kf, me, d, _, mut raw) = begun(&format!("t54-amanah-{}", form_name(kind)));
         let heard = Arc::new(Heard::at(HEAD));
         let (u, r30, echo) = (unbounded(kind, &heard), node("r30k", Kind::Range30k, heard.clone()), node("echo", Kind::Echo10k, heard.clone()));
         let (c, _, out) = run(&root, &["endpoints-set", "--data", &d, "--root", &me, "--chain", "11155111", "--rpc", &u, "--rpc", &r30, "--rpc", &echo]);
@@ -96,7 +96,7 @@ fn amanah_publish_beside_a_node_saying_the_width_back_anchors() {
         let (c, v, out) = run(&root, &args);
         raw.push_str(&out);
         raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["unbounded", "r30k", "echo"]), heard.text()));
-        walk(&format!("t27-amanah-publish-{}", form_name(kind)), &raw);
+        walk(&format!("t54-amanah-publish-{}", form_name(kind)), &raw);
         let one = anchor_step(&first);
         assert!(one.0 || one.1 == galeed_cli::exit::R_ONE_WITNESS, "the first press went or was told one node's reading: {out1}");
         assert!(one.0 || anchor_step(&v).0, "the anchor step went within two presses (exit {c}): {out}");
@@ -111,7 +111,7 @@ fn audit_beside_a_node_saying_the_width_back_reads_in_halves() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, _, me, d, _, mut raw) = begun("t27-audit");
+    let (root, _, me, d, _, mut raw) = begun("t54-audit");
     let heard = Arc::new(Heard::at(HEAD));
     let (u, r30, echo) = (unbounded(Kind::Limited, &heard), node("r30k", Kind::Range30k, heard.clone()), node("echo", Kind::Echo10k, heard.clone()));
     let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
@@ -121,7 +121,7 @@ fn audit_beside_a_node_saying_the_width_back_reads_in_halves() {
     let (c, v, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &basis.to_string_lossy(), "--rpc", &u, "--rpc", &r30, "--rpc", &echo]);
     raw.push_str(&out);
     raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["unbounded", "r30k", "echo"]), heard.text()));
-    walk("t27-audit", &raw);
+    walk("t54-audit", &raw);
     read_beside_echo(&heard, &out);
     assert_eq!((c, v.get("ok")), (0, Some(&Value::Bool(true))), "{out}");
     let _ = std::fs::remove_dir_all(&root);
@@ -132,7 +132,7 @@ fn a_node_answering_whole_beside_one_saying_the_width_back_cuts_nothing() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, kf, me, d, id, mut raw) = begun("t27-whole");
+    let (root, kf, me, d, id, mut raw) = begun("t54-whole");
     let heard = Arc::new(Heard::at(HEAD));
     let (w, r30, echo) = (node("unbounded", Kind::Whole, heard.clone()), node("r30k", Kind::Range30k, heard.clone()), node("echo", Kind::Echo10k, heard.clone()));
     let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
@@ -140,7 +140,7 @@ fn a_node_answering_whole_beside_one_saying_the_width_back_cuts_nothing() {
     let (c, v, out) = run(&root, &["anchor", "--key-file", &kf, "--data", &d, "--root", &me, "--chain", "11155111", "--registry", &reg, "--code-hash", &ch, "--entry", &id, "--rpc", &w, "--rpc", &r30, "--rpc", &echo]);
     raw.push_str(&out);
     raw.push_str(&format!("{}---- asked ----\n{}", asked(&heard, &["unbounded", "r30k", "echo"]), heard.text()));
-    walk("t27-anchor-whole", &raw);
+    walk("t54-anchor-whole", &raw);
     assert_eq!((c, v.get("ok")), (0, Some(&Value::Bool(true))), "{out}");
     for n in ["unbounded", "r30k", "echo"] {
         let s = heard.log_spans(n);
@@ -154,7 +154,7 @@ fn a_node_saying_the_width_back_alone_reads_in_halves_it_answers() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, _, me, d, _, mut raw) = begun("t27-alone");
+    let (root, _, me, d, _, mut raw) = begun("t54-alone");
     let heard = Arc::new(Heard::at(HEAD));
     let (u, echo) = (unbounded(Kind::Stalled, &heard), node("echo", Kind::Echo10k, heard.clone()));
     let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
@@ -164,7 +164,7 @@ fn a_node_saying_the_width_back_alone_reads_in_halves_it_answers() {
     let (c, v, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &basis.to_string_lossy(), "--rpc", &u, "--rpc", &echo]);
     raw.push_str(&out);
     raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["unbounded", "echo"]), heard.text()));
-    walk("t27-audit-echo-alone", &raw);
+    walk("t54-audit-echo-alone", &raw);
     read_by_one_within_its_bound(&heard, &[("echo", 10_000)], WHOLE, &out);
     echo_never_a_block_narrower(&heard, &out);
     unbounded_never_cut(&heard, &out);

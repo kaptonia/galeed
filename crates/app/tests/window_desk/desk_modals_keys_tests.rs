@@ -135,8 +135,8 @@ fn an_old_keys_balance_belongs_to_one_opening_of_the_key_change_sheet() {
     s.sweeps = vec![crate::moves::Due { household: String::new(), from: from.to_string(), to: String::new(), pay_to: String::new() }];
     let ctx = egui::Context::default();
     let ask = |s: &mut Shell| {
-        let _ = ctx.run_ui(egui::RawInput::default(), |root| {
-            egui::CentralPanel::default().show_inside(root, |ui| read_sweep_balances(ui, s));
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| read_sweep_balances(ui, s));
         });
     };
     let land = |s: &mut Shell| {

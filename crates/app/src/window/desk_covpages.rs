@@ -16,6 +16,37 @@ pub fn case_quote(case_key: &str) -> String {
     format!("{CASE_QUOTE}{JOIN}{case_key}")
 }
 
+pub fn quote_venue(key: &str) -> Option<(u64, String)> {
+    let mut parts = key.split(amanah::KEY_SEP);
+    let chain = parts.next()?.trim().parse::<u64>().ok()?;
+    let venue = parts.next()?.trim().to_ascii_lowercase();
+    galeed::hexform::is_hex20(&venue).then_some((chain, venue))
+}
+
+pub fn type_read<'a>(s: &'a Shell, key: &str) -> Option<&'a Result<String, String>> {
+    let at = quote_venue(key)?;
+    s.quote_types.iter().find(|(x, _)| *x == at).map(|(_, r)| r)
+}
+
+pub fn quote_list(ui: &mut egui::Ui, s: &Shell, rows: &[(String, Option<Vec<u8>>)], entry: &str) -> Option<String> {
+    let row_of = |i: usize| {
+        let (k, b) = &rows[i];
+        let size = b.as_ref().map_or_else(|| "—".to_string(), |b| fill1(Key::SizeBytes, &b.len().to_string()));
+        let size = match type_read(s, k) {
+            Some(Err(_)) => format!("{} · {size}", t(Key::StudioQuoteNoType)),
+            _ => size,
+        };
+        vec![galeed_ui::own::table::Cell::Text(key_words(s, k)), galeed_ui::own::table::Cell::Mono(size)]
+    };
+    let cols = [galeed_ui::own::table::Col::new(t(Key::PrecedentVenue)), galeed_ui::own::table::Col::new(t(Key::StudioQuoteBytes))];
+    let generation = crate::window::desk::common::gen_of(s, (entry, rows.len(), s.quote_types.len()));
+    let mut open = None;
+    crate::window::desk::common::section(ui, t(Key::StudioVenuesQuotes), "", |ui| {
+        open = crate::window::desk::common::rows(ui, "guild.quotes", &cols, true, true, t(Key::StudioQuoteNone), generation, rows.len(), row_of).row;
+    });
+    open.and_then(|k| rows.get(k).map(|(key, _)| key.clone()))
+}
+
 fn version_of(s: &Shell, entry: &str) -> Option<amanah::Version> {
     s.all_versions().into_iter().find(|v| v.entry_id.eq_ignore_ascii_case(entry))
 }
@@ -203,7 +234,7 @@ pub fn quote(ui: &mut egui::Ui, s: &mut Shell, which: &str) {
     } else {
         let Some(v) = version_of(s, head) else { return crate::window::desk::gone(ui) };
         let b = quote_bytes(v.body.get(amanah::member::QUOTES).unwrap_or(&Value::Null)).into_iter().find(|(k, _)| k == tail).and_then(|(_, b)| b);
-        let ty = s.draft.as_ref().and_then(|d| d.quotes.iter().find(|q| q.key == tail).map(|q| q.type_string.clone()));
+        let ty = s.draft.as_ref().and_then(|d| d.quotes.iter().find(|q| q.key == tail).map(|q| q.type_string.clone())).or_else(|| type_read(s, tail).and_then(|r| r.as_ref().ok().cloned()));
         let q = ty.zip(b.as_ref()).and_then(|(ty, b)| galeed_venue::quote::cells_of(&ty, b).map(|cells| Quote { key: tail.to_string(), type_string: ty, cells }));
         (q, b, tail.to_string())
     };

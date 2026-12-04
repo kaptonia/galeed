@@ -39,6 +39,8 @@ cargo zigbuild --release --locked --target "$TRIPLE.2.31" -p app --features app/
 BIN="$TARGET_DIR/$TRIPLE/release"
 # The built binaries carry no path of this machine (`galeed-pack no-paths`); no package is made if they do.
 "$PACK" no-paths "$BIN/app" "$BIN/galeed"
+# Each binary needs only the libraries its closed table names (`galeed-pack elf-needed`); no package is made if one needs another.
+"$PACK" elf-needed "$BIN/app" "$BIN/galeed"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"

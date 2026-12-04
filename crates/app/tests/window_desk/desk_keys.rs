@@ -13,8 +13,8 @@ fn settled(mut draw: impl FnMut(&mut egui::Ui)) -> Vec<egui::epaint::ClippedShap
 
 #[test]
 fn a_page_primary_is_counted_once_and_is_no_commit() {
-    let shapes = settled(|root| {
-        egui::CentralPanel::default().show_inside(root, |ui| {
+    let shapes = settled(|ui| {
+        egui::CentralPanel::default().show_inside(ui, |ui| {
             let _ = super::primary(Page::new(), ui, "go", true);
             let _ = super::key(ui, "other", galeed_ui::button::Role::Secondary, true);
         });
@@ -25,10 +25,9 @@ fn a_page_primary_is_counted_once_and_is_no_commit() {
 #[test]
 fn the_confirmation_card_carries_the_one_commit_key() {
     let body = vec!["b".to_string()];
-    let shapes = settled(|root| {
-        let ctx = &root.ctx().clone();
+    let shapes = settled(|ui| {
         let card = crate::window::desk::sheets::Confirm { id: "c", title: "t", body: &body, note: None, cancel: "x", go: "y", enabled: true, ..Default::default() };
-        crate::window::desk::sheets::confirm(ctx, &card);
+        crate::window::desk::sheets::confirm(&ui.ctx().clone(), &card);
     });
     assert_eq!((commits_in(&shapes), primaries_in(&shapes)), (1, 0));
 }

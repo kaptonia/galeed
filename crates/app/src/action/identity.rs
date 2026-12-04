@@ -1,4 +1,5 @@
 use super::*;
+use crate::task::Made;
 
 pub(super) fn confirm_identity(shell: &mut Shell, answers: &[(usize, crate::secret::Secret)], label: &str, network: &str) -> Result<Applied, crate::fault::Fault> {
     let Some(f) = shell.new_words.as_ref() else {
@@ -6,19 +7,28 @@ pub(super) fn confirm_identity(shell: &mut Shell, answers: &[(usize, crate::secr
     };
     crate::identity::confirm(f, answers)?;
     let network = network_choice(network)?;
-    shell.new_label = Some(label.trim().to_string());
-    let before = registered()?;
-    let was = current_seat()?;
     let f = f.twin();
-    let label = label.trim().to_string();
+    let (label, before, was) = staged(shell, label)?;
     Ok(vault(shell, move || {
-        let row = crate::register::change(|reg| {
-            let row = crate::identity::add_words(reg, &f, true, &label)?;
-            crate::identity::choose_network(reg, &row.id, &network)
-        })?;
+        let row = words_stored(&f, true, &label, Some(&network))?;
         let restored = before.contains(&row.id);
-        Ok(crate::task::Vault::Identity { row, restored, fresh: true, was })
+        Ok(crate::task::Vault::Identity { row, restored, made: Made::Window, was, lands: None, unwritten: None })
     }))
+}
+
+fn staged(shell: &mut Shell, label: &str) -> Result<(String, Vec<String>, Option<(String, crate::roles::Role)>), crate::fault::Fault> {
+    shell.new_label = Some(label.trim().to_string());
+    Ok((label.trim().to_string(), registered()?, current_seat()?))
+}
+
+fn words_stored(f: &crate::identity::Fresh, backed: bool, label: &str, network: Option<&str>) -> Result<crate::identity::Row, crate::fault::Fault> {
+    crate::register::change(|reg| {
+        let row = crate::identity::add_words(reg, f, backed, label)?;
+        match network {
+            Some(n) => crate::identity::choose_network(reg, &row.id, n),
+            None => Ok(row),
+        }
+    })
 }
 
 fn network_choice(name: &str) -> Result<String, crate::fault::Fault> {
@@ -28,12 +38,12 @@ fn network_choice(name: &str) -> Result<String, crate::fault::Fault> {
     Ok(name.to_string())
 }
 
-pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, restored: bool, fresh: bool, was: Option<(String, crate::roles::Role)>) -> Applied {
-    if fresh {
+pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String>) -> Applied {
+    if made == Made::Window {
         shell.new_words = None;
     }
     let mut mark_failed = false;
-    if !fresh && !restored {
+    if made == Made::Imported && !restored {
         for seat in row.seats() {
             if let Some(dir) = row.home(seat) {
                 if let Err(f) = crate::home::Home::open_or_create(&dir).and_then(|h| crate::restorex::mark(&h)) {
@@ -50,13 +60,16 @@ pub(super) fn identity_landed(shell: &mut Shell, row: crate::identity::Row, rest
             Err(f) => shell.faults.push(f),
         }
     }
-    let landed = row.seat_here_or_first(shell.settings.role);
+    let landed = lands.filter(|s| row.seats().contains(s)).unwrap_or_else(|| row.seat_here_or_first(shell.settings.role));
     match enter(shell, &row, landed, Back::To(was)) {
         Ok(()) => {
             if mark_failed && shell.unfetched.is_none() {
                 shell.unfetched = Some(crate::restorex::State::Unfetched);
             }
             tail_if_due(shell);
+            if let Some(at) = unwritten {
+                return shell.trouble(crate::fault::Fault::known(crate::fault::Known::WordsUnwritten, format!("{} · {at}", row.id)));
+            }
             Applied::IdentityMade { id: row.id.clone(), seats: seats_of(&row), restored }
         }
         Err(f) => shell.trouble(f),
@@ -87,7 +100,7 @@ pub(super) fn import_identity(shell: &mut Shell, form: ImportForm, seat: crate::
     Ok(vault(shell, move || {
         let row = imported(form, seat, &network, &label)?;
         let restored = before.contains(&row.id);
-        Ok(crate::task::Vault::Identity { row, restored, fresh: false, was })
+        Ok(crate::task::Vault::Identity { row, restored, made: Made::Imported, was, lands: None, unwritten: None })
     }))
 }
 
@@ -214,32 +227,47 @@ pub(super) fn same_twice(pin: &crate::secret::Secret, again: &crate::secret::Sec
 pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crate::fault::Fault> {
     crate::own::chosen_keeps_chain(shell, name)?;
     shell.machine = crate::machine::update(|m| m.network = Some(name.to_string()))?;
-    let recorded = crate::register::now_row_listed().and_then(|now| match now {
-        Some((row, _)) => crate::register::change_listed(|reg| crate::identity::set_network(reg, &row.id, name))
-            .and_then(|_| crate::register::view())
-            .map(|v| shell.seat_identities(Some(v))),
-        None => Ok(()),
-    });
-    if let Err(f) = recorded {
-        shell.trouble(f);
+    if let Some((row, _)) = crate::register::now_row_listed()? {
+        crate::register::change_listed(|reg| crate::identity::set_network(reg, &row.id, name))?;
+        shell.seat_identities(Some(crate::register::view()?));
     }
     let s = &shell.settings;
-    let bare = s.chain_id.is_none() && s.registry.is_none() && s.endpoints.is_empty();
-    let from_a_choice = bare || s.network.is_some();
+    let bare = s.bare();
+    let row = crate::deploy::named(name);
+    let from_a_choice = bare || s.network.is_some() || (!shell.rooted && row.is_some());
     if shell.home.is_none() || !shell.settings_writable() || !from_a_choice {
         return Ok(false);
     }
-    let done = match crate::deploy::named(name) {
-        Some(d) => adopt_network(shell, crate::deploy::Network::Known(d)).map(|()| true),
-        None => clear_network(shell).map(|()| false),
-    };
-    match done {
-        Ok(filled) => Ok(filled),
-        Err(f) => {
-            shell.trouble(f);
-            Ok(false)
-        }
+    if !shell.rooted && row.is_some_and(|d| s.chain_id() == Some(d.chain_id) && s.test_mode() == crate::deploy::is_test_row(d.name)) {
+        return Ok(true);
     }
+    let held = if name == crate::deploy::CUSTOM { crate::register::now_row_listed()?.and_then(|(r, _)| r.network.and_then(|n| n.custom().cloned())) } else { None };
+    let picked = match (row, held.as_ref()) {
+        (Some(d), _) => Some((crate::deploy::Network::Known(d), crate::deploy::is_test_row(d.name))),
+        (None, Some(c)) => Some((crate::deploy::Network::Custom(c), false)),
+        (None, None) => None,
+    };
+    match picked {
+        Some((n, test)) if !(shell.rooted && row.is_none()) => adopt_network(shell, n, (!shell.rooted).then_some(test)).map(|()| true),
+        Some(_) | None if shell.rooted => Ok(false),
+        _ => clear_network(shell).map(|()| false),
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn chain_kept(settings: &crate::settings::Settings, rooted: bool, name: &str) -> Result<(), crate::fault::Fault> {
+    let have = match settings.chain_id() {
+        Some(c) if rooted && crate::deploy::is_choice(name) => c,
+        _ => return Ok(()),
+    };
+    let same = match crate::deploy::named(name) {
+        Some(d) => d.chain_id == have,
+        None => settings.network.as_deref().is_none_or(|n| n == crate::deploy::CUSTOM),
+    };
+    if same {
+        return Ok(());
+    }
+    Err(crate::fault::Fault::known(crate::fault::Known::NetworkOtherChain, format!("{name} {have}")))
 }
 
 pub(super) fn set_auto_lock(shell: &mut Shell, on: bool, secs: u64) -> Result<(bool, u64), crate::fault::Fault> {
@@ -354,4 +382,38 @@ pub(super) fn landed_check(path: &std::path::Path, want: Address) -> Result<(), 
         return Err(Fault::known(Known::BackupNotLanded, format!("{at}: {} ≠ {}", shape.address_text, want.hex())));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use crate::fault::Known;
+
+    #[test]
+    fn a_home_with_a_ledger_keeps_its_chain() {
+        let mainnet = crate::deploy::named(crate::deploy::DEFAULT).expect("the default row");
+        let other = crate::deploy::KNOWN.iter().find(|d| d.chain_id != mainnet.chain_id).expect("a row on another chain");
+        let on = |chain: Option<u64>, network: Option<&str>| {
+            let mut s = crate::settings::Settings { network: network.map(str::to_string), ..Default::default() };
+            if let Some(c) = chain {
+                s.put_write(c, crate::key::Address([0x11; 20]), 0, Vec::new());
+            }
+            s
+        };
+        let refused = |s: &crate::settings::Settings, rooted: bool, name: &str| super::chain_kept(s, rooted, name).err().and_then(|f| f.which());
+        let known = on(Some(mainnet.chain_id), Some(mainnet.name));
+        assert_eq!(refused(&known, true, other.name), Some(Known::NetworkOtherChain), "a ledger here: another chain refused");
+        assert_eq!(refused(&known, true, crate::deploy::CUSTOM), Some(Known::NetworkOtherChain), "custom would clear the chain it is on");
+        assert_eq!(refused(&known, true, mainnet.name), None, "the same chain");
+        assert_eq!(refused(&known, false, other.name), None, "no ledger yet: any chain");
+        assert_eq!(refused(&known, true, "nowhere"), None, "a name off the table is the machine's refusal, not this one");
+        let custom = on(Some(31337), Some(crate::deploy::CUSTOM));
+        assert_eq!(refused(&custom, true, crate::deploy::CUSTOM), None, "custom again: the chain it is on stays");
+        assert_eq!(refused(&custom, true, mainnet.name), Some(Known::NetworkOtherChain));
+        let set_by_hand = on(Some(mainnet.chain_id), None);
+        assert_eq!(refused(&set_by_hand, true, mainnet.name), None, "a chain set by hand: the same chain chosen");
+        assert_eq!(refused(&set_by_hand, true, crate::deploy::CUSTOM), None, "a chain off the table, as a custom one reads back: custom leaves it as it is");
+        assert_eq!(refused(&on(None, None), true, other.name), None, "a ledger and no chain yet: chosen, not changed");
+        let tail = super::chain_kept(&known, true, other.name).err().map(|f| f.tail().to_string()).unwrap_or_default();
+        assert!(tail.contains(other.name) && tail.contains(&mainnet.chain_id.to_string()), "{tail}");
+    }
 }

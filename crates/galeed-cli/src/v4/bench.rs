@@ -11,7 +11,7 @@ pub(crate) fn bench_report(o: &Opts) -> Verb {
         Err(e) => return Ok(cmd::refused(crate::codes::Reason::RosterUnresolved, vec![(n::K_ERROR, cmd::s(e.name()))])),
     };
     let sha = g.current_covenant().map(|c| c.sha256.clone());
-    let of_guild = guild_pointer_test(chain, &logs, &g.guild);
+    let of_guild = guild_pointer_test(crate::net::guild_chains(chain), &logs, &g.guild);
     let net = Net::from(o)?;
     let eps = net.endpoints(&[chain])?;
     let mut rows = Vec::new();

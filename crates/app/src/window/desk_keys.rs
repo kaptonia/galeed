@@ -150,28 +150,33 @@ pub fn long_white_key(ui: &mut egui::Ui, words: &str, state: Long) -> bool {
 
 fn long_key_as(ui: &mut egui::Ui, words: &str, state: Long, role: Role) -> bool {
     let id = ui.next_auto_id().with("galeed-long-key");
+    let phase = long_phase(ui.ctx(), id, state);
+    let now = galeed_ui::motion::now(ui.ctx());
+    let resp = button::show(ui, Key::new(words, role).phase(phase));
+    phase.now(now) == Phase::Idle && resp.clicked()
+}
+
+pub fn long_phase(ctx: &egui::Context, id: egui::Id, state: Long) -> Phase {
     let code = match state {
         Long::Idle => 0u8,
         Long::Busy(_) => 1,
         Long::Done => 2,
         Long::Failed => 3,
     };
-    let now = galeed_ui::motion::now(ui.ctx());
-    let seen: Option<(u8, f64)> = ui.ctx().data(|d| d.get_temp(id));
+    let now = galeed_ui::motion::now(ctx);
+    let seen: Option<(u8, f64)> = ctx.data(|d| d.get_temp(id));
     let at = match seen {
         Some((c, t)) if c == code => t,
         None if matches!(state, Long::Done | Long::Failed) => now - 60.0,
         _ => now,
     };
-    ui.ctx().data_mut(|d| d.insert_temp(id, (code, at)));
-    let phase = match state {
+    ctx.data_mut(|d| d.insert_temp(id, (code, at)));
+    match state {
         Long::Idle => Phase::Idle,
         Long::Busy(frac) => Phase::Busy { frac },
         Long::Done => Phase::Done { at },
         Long::Failed => Phase::Fail { at },
-    };
-    let resp = button::show(ui, Key::new(words, role).phase(phase));
-    phase.now(now) == Phase::Idle && resp.clicked()
+    }
 }
 
 #[cfg(test)]

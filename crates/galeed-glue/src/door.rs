@@ -42,6 +42,7 @@ mod member {
     pub const EN: &str = "en";
     pub const NAMES: &str = "names";
     pub const BODY: &str = "body";
+    pub const ANSWER: &str = "answer";
     pub const RULE: &str = "rule";
     pub const OWN: &str = "own";
     pub const TOKEN: &str = "token";
@@ -104,6 +105,9 @@ pub enum Reply {
     RuleRefused { rule: Rule, token: Option<String>, entry_id: Option<String>, names: Option<Vec<String>>, zh: String, en: String },
     Closed,
     Answer { body: Value },
+    Done { answer: String },
+    Unchecked { answer: String, unread: u64 },
+    Judged { answer: String, code: String, network: bool, zh: String, en: String },
 }
 
 mod kind {
@@ -121,6 +125,9 @@ mod kind {
     pub const RULE_REFUSED: &str = "ruleRefused";
     pub const CLOSED: &str = "closed";
     pub const ANSWER: &str = "answer";
+    pub const DONE: &str = "done";
+    pub const UNCHECKED: &str = "unchecked";
+    pub const JUDGED: &str = "judged";
 }
 
 impl Reply {
@@ -209,6 +216,23 @@ impl Reply {
                 put(member::REPLY, s(kind::ANSWER));
                 put(member::BODY, body.clone());
             }
+            Reply::Done { answer } => {
+                put(member::REPLY, s(kind::DONE));
+                put(member::ANSWER, s(answer));
+            }
+            Reply::Unchecked { answer, unread } => {
+                put(member::REPLY, s(kind::UNCHECKED));
+                put(member::ANSWER, s(answer));
+                put(member::COUNT, Value::Int(*unread));
+            }
+            Reply::Judged { answer, code, network, zh, en } => {
+                put(member::REPLY, s(kind::JUDGED));
+                put(member::ANSWER, s(answer));
+                put(member::CODE, s(code));
+                put(member::NETWORK, Value::Bool(*network));
+                put(member::ZH, s(zh));
+                put(member::EN, s(en));
+            }
         }
         ms.sort_by(|a, b| a.0.cmp(&b.0));
         json::canonical(&Value::Obj(ms))
@@ -269,6 +293,18 @@ impl Reply {
             },
             kind::CLOSED => Reply::Closed,
             kind::ANSWER => Reply::Answer { body: v.member(member::BODY)?.clone() },
+            kind::DONE => Reply::Done { answer: s(member::ANSWER)? },
+            kind::UNCHECKED => Reply::Unchecked { answer: s(member::ANSWER)?, unread: n(member::COUNT)? },
+            kind::JUDGED => Reply::Judged {
+                answer: s(member::ANSWER)?,
+                code: s(member::CODE)?,
+                network: match v.member(member::NETWORK)? {
+                    Value::Bool(b) => *b,
+                    _ => return None,
+                },
+                zh: s(member::ZH)?,
+                en: s(member::EN)?,
+            },
             _ => return None,
         })
     }

@@ -34,6 +34,12 @@ pub struct Form {
     pub record: Option<(String, Vec<u8>)>,
     pub sent: Option<Owned>,
     pub checked: Option<Checked>,
+    pub home: Vec<(u64, String, String, String)>,
+}
+
+pub fn home_rows(data: &std::path::Path, account: &str) -> Vec<(u64, String, String, String)> {
+    let Some(s) = crate::endpoints::family_home(data, account).and_then(|h| crate::settings::Settings::read(&h).ok()) else { return Vec::new() };
+    s.chains.iter().filter(|c| c.standing.anchors() && !c.nodes.is_empty()).map(|c| (c.chain_id, c.nodes.join(crate::endpoints::SEP), crate::key::Address(c.registry).hex(), c.from_block.to_string())).collect()
 }
 
 impl Default for Form {
@@ -51,7 +57,7 @@ impl Default for Form {
             kits: String::new(),
             kits_unread: false,
             candidates: Vec::new(),
-            endpoint: row.nodes.join(crate::endpoints::SEP),
+            endpoint: crate::own::preset_urls(row).join(crate::endpoints::SEP),
             registry: row.registry.to_string(),
             start: row.from_block.to_string(),
             bench: false,
@@ -59,16 +65,23 @@ impl Default for Form {
             record: None,
             sent: None,
             checked: None,
+            home: Vec::new(),
         }
     }
 }
 
 impl Form {
     pub fn follow_chain(&mut self, chain: u64) {
-        let preset = |d: &crate::deploy::Deployment| (d.nodes.join(crate::endpoints::SEP), d.registry.to_string(), d.from_block.to_string());
+        let preset = |d: &crate::deploy::Deployment| (crate::own::preset_urls(d).join(crate::endpoints::SEP), d.registry.to_string(), d.from_block.to_string());
         let now = (self.endpoint.clone(), self.registry.clone(), self.start.clone());
-        let untouched = crate::deploy::KNOWN.iter().any(|d| preset(d) == now);
-        if let (true, Some(d)) = (untouched, crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain)) {
+        let held = |(_, e, r, s): &(u64, String, String, String)| (e.clone(), r.clone(), s.clone());
+        let untouched = crate::deploy::KNOWN.iter().any(|d| preset(d) == now) || self.home.iter().any(|h| held(h) == now);
+        if !untouched {
+            return;
+        }
+        if let Some(h) = self.home.iter().find(|(c, ..)| *c == chain) {
+            (self.endpoint, self.registry, self.start) = held(h);
+        } else if let Some(d) = crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain) {
             (self.endpoint, self.registry, self.start) = preset(d);
         }
     }
@@ -223,7 +236,7 @@ fn token_text(v: Option<&Value>) -> String {
 }
 
 fn label(ui: &mut egui::Ui, s: &str) {
-    galeed_ui::paint::text(ui, &s, galeed_ui::tokens::Type::Small, c(C::Ink2));
+    crate::window::desk::note_row(ui, s);
 }
 
 pub fn show(ctx: &egui::Context, s: &mut Shell) {
@@ -379,6 +392,9 @@ fn body(ui: &mut egui::Ui, s: &mut Shell) {
             ui.spacing_mut().item_spacing.y = galeed_ui::tokens::S4;
             let chain = s.door.door_chain(s.seat_chain());
             if let Some(c) = chain {
+                if let Some(a) = s.account() {
+                    s.door.home = Some(home_rows(&s.data, &a)).filter(|r| r.len() > 1).unwrap_or_default();
+                }
                 s.door.follow_chain(c);
             }
             for (title, lines, mono) in network_rows(&s.door, chain) {

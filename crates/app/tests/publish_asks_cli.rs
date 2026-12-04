@@ -7,7 +7,7 @@ use std::sync::Arc;
 const BIN: &str = env!("CARGO_BIN_EXE_galeed");
 
 fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T63_WALK") {
+    if let Ok(d) = std::env::var("T90_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -53,12 +53,12 @@ fn the_asks_of_a_publish_are_noted_only_when_named_and_the_answer_is_alike() {
     std::fs::create_dir_all(&dir).unwrap();
     let mut raw = String::new();
     for (name, kind, ended) in [("stalled", Kind::Stalled, "deadline"), ("limited", Kind::LogsLimited, "rejected"), ("whole", Kind::Whole, "answered")] {
-        let (c0, o0, e0, _) = publish_once(&format!("t28-{name}-off"), kind, None);
+        let (c0, o0, e0, _) = publish_once(&format!("t55-{name}-off"), kind, None);
         let file = dir.join(format!("{name}.jsonl"));
-        let (c1, o1, e1, urls) = publish_once(&format!("t28-{name}-on"), kind, Some(&file));
+        let (c1, o1, e1, urls) = publish_once(&format!("t55-{name}-on"), kind, Some(&file));
         let got = rows(&file);
         raw.push_str(&format!("## {name}\noff: exit {c0}\n{o0}\n{e0}\non: exit {c1}\n{o1}\n{e1}\n---- {} ----\n{}\n", file.display(), std::fs::read_to_string(&file).unwrap_or_default()));
-        walk("t28-asks-noted", &raw);
+        walk("t55-asks-noted", &raw);
         let strip = |s: &str| urls.iter().fold(s.to_string(), |acc, u| acc.replace(u.as_str(), "<node>"));
         assert_eq!((c0, strip(&o0)), (c1, strip(&o1)), "{name}: the answer alike with the note off and on");
         assert_eq!(e0.lines().count(), e1.lines().count(), "{name}: the words to stderr alike");
@@ -75,7 +75,7 @@ fn the_asks_of_a_publish_are_noted_only_when_named_and_the_answer_is_alike() {
         assert!(got.iter().any(|r| r.get("ended").and_then(Value::as_str) == Some(ended)), "{name}: a question ended {ended}: {got:?}");
         assert!(logs.iter().any(|r| r.get("ended").and_then(Value::as_str) == Some("answered") && r.get("logs").is_some() && r.get("bytes").is_some()), "{name}: a log answer's count and size");
     }
-    walk("t28-asks-noted", &raw);
+    walk("t55-asks-noted", &raw);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -87,9 +87,9 @@ fn an_asks_file_that_cannot_be_opened_is_said_once_on_stderr_and_the_answer_is_a
     let dir: PathBuf = std::env::temp_dir().join(format!("gd-r2217-asks-dir-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (c0, o0, e0, _) = publish_once("t28-unopened-off", Kind::Whole, None);
-    let (c1, o1, e1, urls) = publish_once("t28-unopened-on", Kind::Whole, Some(&dir));
-    walk("t28-asks-unopened", &format!("off: exit {c0}\n{o0}\n{e0}\non: exit {c1}\n{o1}\n{e1}\n"));
+    let (c0, o0, e0, _) = publish_once("t55-unopened-off", Kind::Whole, None);
+    let (c1, o1, e1, urls) = publish_once("t55-unopened-on", Kind::Whole, Some(&dir));
+    walk("t55-asks-unopened", &format!("off: exit {c0}\n{o0}\n{e0}\non: exit {c1}\n{o1}\n{e1}\n"));
     let strip = |s: &str| urls.iter().fold(s.to_string(), |acc, u| acc.replace(u.as_str(), "<node>"));
     assert_eq!((c0, strip(&o0)), (c1, strip(&o1)));
     assert_eq!(e1.matches(galeed_cli::names::ASKS_OUT).count(), 1, "{e1}");

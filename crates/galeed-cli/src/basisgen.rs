@@ -134,6 +134,75 @@ pub fn seat_parts_of(entries: &[Vec<u8>], root: &str, chain: u64, registry: Opti
     Ok(parts)
 }
 
+thread_local! {
+    static NARROWED: std::cell::RefCell<Vec<(u64, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn narrowed_take() -> Vec<(u64, String)> {
+    NARROWED.with(|n| std::mem::take(&mut *n.borrow_mut()))
+}
+
+fn narrow(chain: u64, why: &str) {
+    NARROWED.with(|n| {
+        let mut n = n.borrow_mut();
+        if !n.iter().any(|(c, _)| *c == chain) {
+            n.push((chain, why.to_string()));
+        }
+    });
+}
+
+pub fn only_chains(part: &Value, keep: &[u64]) -> Value {
+    match part {
+        Value::Obj(m) => Value::Obj(
+            m.iter()
+                .map(|(k, v)| match (k.as_str(), v) {
+                    (n::I_CHAINS, Value::Arr(ws)) => (k.clone(), Value::Arr(ws.iter().filter(|w| int_at(w, KEY_CHAIN_ID).is_some_and(|c| keep.contains(&c))).cloned().collect())),
+                    _ => (k.clone(), v.clone()),
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn heads_narrowed(net: &Net, parts: &[Value]) -> Result<Result<Value, Value>, Misuse> {
+    if parts.iter().any(|p| galeed_scan::scan::undeployed_in(p).is_some()) {
+        return Ok(Ok(merge(parts, &BTreeMap::new())));
+    }
+    let asked = chain_ids_of(parts);
+    if asked.len() > 1 {
+        let served = net.served(&asked);
+        for c in asked.iter().filter(|c| !served.contains(c)) {
+            narrow(*c, galeed_chain::consensus::SOURCING_UNAVAILABLE);
+        }
+        if served.is_empty() {
+            return Ok(Err(cmd::refused(crate::codes::Reason::NoBasis, vec![(n::K_CHAINS, Value::Arr(asked.iter().map(|c| Value::Int(*c)).collect()))])));
+        }
+        let eps = net.endpoints(&served)?;
+        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+        let mut heads: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut first_face = None;
+        for c in &served {
+            match crate::exit::chain_head(net.read_value(&eps, *c, n::M_BLOCK_NUMBER, Value::Arr(vec![]), &mut weakest)) {
+                Ok(h) => {
+                    heads.insert(*c, h);
+                }
+                Err(face) => {
+                    narrow(*c, &crate::codes::said_by(&face).unwrap_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string()));
+                    first_face.get_or_insert(face);
+                }
+            }
+        }
+        if heads.is_empty() {
+            return Ok(Err(first_face.unwrap_or(Value::Null)));
+        }
+        let keep: Vec<u64> = heads.keys().copied().collect();
+        let kept: Vec<Value> = parts.iter().map(|p| only_chains(p, &keep)).collect();
+        return Ok(Ok(merge(&kept, &heads)));
+    }
+    with_heads(net, parts)
+}
+
 pub fn with_heads(net: &Net, parts: &[Value]) -> Result<Result<Value, Value>, Misuse> {
     if parts.iter().any(|p| galeed_scan::scan::undeployed_in(p).is_some()) {
         return Ok(Ok(merge(parts, &BTreeMap::new())));

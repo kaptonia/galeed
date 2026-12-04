@@ -1,10 +1,10 @@
 use super::*;
 
-pub(super) fn check_tail(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
-    check_tail_as(shell, true)
+pub(super) fn check_tail(shell: &mut Shell, every: bool) -> Result<Spawned, crate::fault::Fault> {
+    check_tail_as(shell, true, every)
 }
 
-fn check_tail_as(shell: &mut Shell, wanted: bool) -> Result<Spawned, crate::fault::Fault> {
+fn check_tail_as(shell: &mut Shell, wanted: bool, every: bool) -> Result<Spawned, crate::fault::Fault> {
     use crate::fault::{Fault, Known};
     crate::exitgate::ask_of(shell)?;
     let view = crate::register::view()?;
@@ -14,11 +14,11 @@ fn check_tail_as(shell: &mut Shell, wanted: bool) -> Result<Spawned, crate::faul
     for seat in row.seats() {
         let (Some(root), Some(addr)) = (row.home(seat), row.address(seat)) else { continue };
         let Ok(h) = crate::home::Home::open(&root) else { continue };
-        if matches!(crate::restorex::read(&h), Ok(None)) {
+        if !every && matches!(crate::restorex::read(&h), Ok(None)) {
             continue;
         }
         let is_open = open.as_deref().map(|o| crate::home::same_place(o, &root)).unwrap_or(false);
-        let own_net = if is_open { Ok(false) } else { crate::settings::Settings::read(&h).map(|s| s.chain_id.is_some()) };
+        let own_net = if is_open { Ok(false) } else { crate::settings::Settings::read(&h).map(|s| s.chain_id().is_some()) };
         match own_net {
             Ok(false) => {
                 let mut a = crate::exitgate::ask_of(shell)?;
@@ -57,7 +57,7 @@ fn check_tail_as(shell: &mut Shell, wanted: bool) -> Result<Spawned, crate::faul
 
 pub(super) fn tail_if_due(shell: &mut Shell) {
     if shell.take_tail_due() {
-        if let Err(f) = check_tail_as(shell, false) {
+        if let Err(f) = check_tail_as(shell, false, false) {
             shell.faults.push(f);
         }
     }

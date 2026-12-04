@@ -104,7 +104,7 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         let deadline = if x.window_end == 0 { "—".to_string() } else { s.time_text(x.window_end) };
         let amount = { let a = crate::window::desk::cases::amount_line(s, x); Cell::Money(a.shown, a.whole) };
         let mark = if x.disputed() { galeed_ui::mark::Mark::Warn } else { galeed_ui::mark::Mark::Ok };
-        vec![Cell::Text(who.clone()), Cell::Mono(deadline), amount, crate::window::desk::common::pill(mark, crate::window::desk::cases::state_word(x, s.chain_now)), Cell::Empty]
+        vec![Cell::Text(who.clone()), Cell::Mono(deadline), amount, crate::window::desk::common::pill(mark, crate::window::desk::cases::state_word(x, s.now_on(s.seat_items.get(*i).map_or(0, |it| it.chain_id)))), Cell::Empty]
     }).collect();
     let empty = if read { t(Key::HomeJudgeCasesNone) } else { t(Key::U4ChainUnread) };
     let hit = crate::window::desk::common::section(ui, &fill1(Key::HomeJudgeCases, &(in_flight.len()).to_string()), "", |ui| galeed_ui::own::table::stacked(ui, "home.cases", &cols, &table_rows, true, true, empty));

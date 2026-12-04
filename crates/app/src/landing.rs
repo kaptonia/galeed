@@ -1,4 +1,4 @@
-use crate::task::Kind;
+use crate::task::{Done, Kind, Outcome, Tasks};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Back {
@@ -50,7 +50,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 21] = [
+pub const TABLE: [Landing; 23] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     Landing { kept: Kept::Failed, ..row(Kind::Chain, TOAST, SAID) },
@@ -72,6 +72,8 @@ pub const TABLE: [Landing; 21] = [
     row(Kind::Regain, QUIET, SAID),
     row(Kind::Keep, QUIET, SAID),
     row(Kind::Peek, QUIET, SAID),
+    row(Kind::ChainCheck, TOAST, SAID),
+    row(Kind::ChainReads, QUIET, SAID),
 ];
 
 pub fn of(k: Kind) -> &'static Landing {
@@ -80,6 +82,19 @@ pub fn of(k: Kind) -> &'static Landing {
 
 pub fn goes_back(k: Kind, back: Back) -> bool {
     of(k).ok == OnOk::Back(back)
+}
+
+pub fn chain_answered(d: &Done) -> bool {
+    match d {
+        Done::Chain { .. } => true,
+        Done::Audited { recounted, .. } => !*recounted,
+        Done::Anchored { confirmed, .. } => *confirmed,
+        _ => false,
+    }
+}
+
+pub fn rereads_gas(o: &Outcome, tasks: &Tasks) -> bool {
+    !o.stale && (of(o.kind).then == Then::ReadChain || (o.result.as_ref().is_ok_and(chain_answered) && !tasks.ran_with(Kind::Chain, o.serial)))
 }
 
 #[cfg(test)]

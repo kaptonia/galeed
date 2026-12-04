@@ -1,6 +1,6 @@
 use galeed_ui::palette::{c, C};
 use crate::lang::{t, fill1, fill2, with_detail, Key};
-use crate::roster::{self, Judge};
+use crate::roster;
 use crate::state::Shell;
 use galeed_ui::mark::Mark;
 use galeed_ui::palette::Tone;
@@ -130,7 +130,7 @@ pub(crate) fn details(ui: &mut egui::Ui, id: &str, raw: &[(String, String)]) {
 }
 
 pub fn read_members(s: &mut Shell, guild: &str, judges: &[roster::Judge]) {
-    let (data, guild, judges, wire) = (s.data.clone(), guild.to_string(), judges.to_vec(), wire_of(s));
+    let (data, guild, judges, wire) = (s.data.clone(), guild.to_string(), judges.to_vec(), s.line_first());
     crate::desk_action::read(s, None, true, crate::desk_task::Read::RosterMembers, move || {
         let got = roster::read_members(&data, &guild, &wire, &judges);
         Box::new(move |s: &mut Shell| match got {
@@ -153,10 +153,6 @@ pub fn save_draft(s: &mut Shell, draft: &roster::Draft) {
     if let Err(r) = s.save_draft_here() {
         s.fail(r);
     }
-}
-
-pub fn wire_of(s: &Shell) -> crate::publish::Wire {
-    crate::endpoints::given(&s.data, &s.account().unwrap_or_default(), &s.wire)
 }
 
 fn now() -> u64 {
@@ -224,14 +220,14 @@ fn members(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dr
             let v = &mut draft.verifiers[i];
             let who = if !v.name.trim().is_empty() { v.name.trim().to_string() } else if !v.addr.trim().is_empty() { crate::window::desk::rail::short(v.addr.trim()) } else { "—".to_string() };
             galeed_ui::width::then(ui, |ui| {
-                    if crate::window::desk::keys::key(ui, t(Key::RosterBenchDrop), galeed_ui::button::Role::Secondary, true).clicked() {
+                    if crate::window::desk::keys::key(ui, t(Key::KitRemove), galeed_ui::button::Role::Secondary, true).clicked() {
                         drop = Some(i);
                     }
                 }, |ui, _| (|ui: &mut egui::Ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&who).font(galeed_ui::own::type_::body_medium()).color(c(C::Ink))).truncate());
                 })(ui)).1;
             galeed_ui::card::form(ui, |ui, fm| {
-                fm.row_with(ui, None, t(Key::SettingsAddressLabel), "", galeed_ui::card::Value::None, |ui| {
+                fm.row_with(ui, None, t(Key::ReadNetName), "", galeed_ui::card::Value::None, |ui| {
                     galeed_ui::own::trail::field(ui, &mut v.name, "", galeed_ui::fields::Look::default());
                 });
                 fm.row_with(ui, None, t(Key::RosterBenchProtocols), "", galeed_ui::card::Value::None, |ui| {
@@ -348,7 +344,7 @@ fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(mut card) = s.roster.card_draft.clone() else { return };
     galeed_ui::card::hero(ui, t(Key::GuildCardEdit), t(Key::GuildCardAlone), false, &[]);
     galeed_ui::card::form(ui, |ui, fm| {
-        fm.row_with(ui, None, t(Key::SettingsAddressLabel), "", galeed_ui::card::Value::None, |ui| {
+        fm.row_with(ui, None, t(Key::ReadNetName), "", galeed_ui::card::Value::None, |ui| {
             galeed_ui::own::trail::field(ui, &mut card.name, "", galeed_ui::fields::Look::default());
         });
         fm.row_with(ui, None, t(Key::StudioCardHome), "", galeed_ui::card::Value::None, |ui| {
@@ -386,7 +382,7 @@ pub(crate) fn card_page(ui: &mut egui::Ui, s: &mut Shell) {
 
 fn save_card(s: &mut Shell) {
     let (Some(guild), Some(card)) = (s.account(), s.roster.card_draft.clone()) else { return };
-    match crate::roster::keep_card(&s.data, &guild, &card) {
+    match crate::desk_action::save_guild_card(s, guild.clone(), card.clone()) {
         Ok(_) => {
             s.roster.card_saved = Some(card);
             s.toast.say(t(Key::SettingSaved));
@@ -405,7 +401,7 @@ fn confirm_card(ctx: &egui::Context, s: &mut Shell) {
     };
     let cell = |v: &str| if v.trim().is_empty() { "—".to_string() } else { v.to_string() };
     let body = super::company::confirm_lines(s, false);
-    let rows = vec![(t(Key::SettingsAddressLabel).to_string(), cell(&card.name)), (t(Key::StudioCardHome).to_string(), cell(&card.home))];
+    let rows = vec![(t(Key::ReadNetName).to_string(), cell(&card.name)), (t(Key::StudioCardHome).to_string(), cell(&card.home))];
     let raw = vec![(t(Key::RosterPublishFrom).to_string(), s.guild_chain().unwrap_or_default())];
     let busy = s.worker.busy();
     let words = crate::window::desk::sheets::Confirm {
@@ -424,7 +420,7 @@ fn confirm_card(ctx: &egui::Context, s: &mut Shell) {
         Some(true) => {
             s.roster.card_confirming = false;
             save_card(s);
-            let (wire, at) = (wire_of(s), now());
+            let (wire, at) = (s.line_first(), now());
             let card = Box::new(card);
             super::company::job(ctx, s, move |ask| crate::work::Signing::CardPublish { wire: wire.clone(), card: card.clone(), now: at, ask });
             crate::desk_trace::mark(galeed::marks::Feature::G2);
@@ -441,25 +437,28 @@ fn add_sheet(ctx: &egui::Context, s: &mut Shell, draft: &mut roster::Draft) {
     let mut hit = None;
     crate::window::desk::sheets::sheet_area(ctx, "roster.add", 520.0, |ui| {
         galeed_ui::sheet::title(ui, t(Key::RosterAdd), "");
-        crate::window::desk::common::field(ui, t(Key::Address), None, |ui| {
-            galeed_ui::input::mono(ui, &mut s.roster.adding, "0x…");
+        let said = s.roster.adding_said.clone();
+        crate::window::desk::common::field_said(ui, t(Key::Address), None, said.as_deref().map(|w| (w, true)), |ui| {
+            if galeed_ui::input::mono(ui, &mut s.roster.adding, "0x…").changed() {
+                s.roster.adding_said = None;
+            }
         });
-        hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::LedgerAnnotateGo), !s.roster.adding.trim().is_empty())]);
+        hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::ReadNetAdd), !s.roster.adding.trim().is_empty())]);
     });
     if crate::window::desk::sheets::sheet_esc(ctx, "roster.add") {
         hit = Some(0);
     }
     match hit {
         Some(1) => {
-            draft.judges.push(Judge { addr: s.roster.adding.trim().to_string(), since: String::new(), carried: Vec::new() });
-            s.roster.adding.clear();
-            s.roster.adding_open = false;
-            save_draft(s, draft);
-            s.toast.say(t(Key::RosterAdded));
-            crate::desk_trace::mark(galeed::marks::Feature::G1);
+            if s.roster.add_from_sheet(draft) {
+                save_draft(s, draft);
+                s.toast.say(t(Key::RosterAdded));
+                crate::desk_trace::mark(galeed::marks::Feature::G1);
+            }
         }
         Some(_) => {
             s.roster.adding.clear();
+            s.roster.adding_said = None;
             s.roster.adding_open = false;
         }
         None => {}
@@ -742,13 +741,13 @@ pub fn run_build(s: &mut Shell, guild: &str, draft: &roster::Draft) {
 }
 
 fn estimate_now(s: &mut Shell, guild: &str, built: &roster::Built, pressed: bool) {
-    let (wire, guild, doc) = (wire_of(s), guild.to_string(), built.clone());
+    let (wire, guild, doc) = (s.line_first(), guild.to_string(), built.clone());
     s.roster.estimate = None;
     let ctx = s.reader.ctx.clone();
     crate::desk_action::read(s, crate::work::of(&ctx), pressed, READ_ESTIMATE, move || {
         let got = roster::estimate(&wire, &guild, &doc);
         Box::new(move |s: &mut Shell| {
-            if s.roster.built.as_ref().is_some_and(|b| b.hash == doc.hash) && wire_of(s) == wire {
+            if s.roster.built.as_ref().is_some_and(|b| b.hash == doc.hash) && s.line_first() == wire {
                 s.roster.estimate = Some(got);
             }
         })
@@ -915,7 +914,7 @@ fn confirm_publish(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     match crate::window::desk::sheets::confirm(ctx, &words) {
         Some(true) => {
             s.roster.confirming = false;
-            let (wire, at) = (wire_of(s), now());
+            let (wire, at) = (s.line_first(), now());
             let (doc, receipt) = (built.doc.clone(), shown.as_ref().map_or(galeed::json::Value::Null, |x| x.receipt.clone()));
             super::company::job(ctx, s, move |ask| crate::work::Signing::RosterPublish { wire: wire.clone(), doc: doc.clone(), receipt: receipt.clone(), now: at, ask });
             crate::desk_trace::mark(galeed::marks::Feature::G2);
@@ -959,7 +958,9 @@ fn history(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         let generation = crate::window::desk::common::gen_of(s, (guild, &s.roster.history_q, &from, &to, kept.len()));
         let cols = [Col::new(t(Key::Version)), Col::new(t(Key::ColOnChain)), Col::new(t(Key::RosterColIssued)), Col::new(t(Key::RosterColJudges))];
         let empty = t(if reading { Key::PeekReading } else if s.roster.logs.is_none() { Key::SetNotRead } else { Key::RosterHistoryNone });
-        let (row, key) = crate::window::desk::common::past_table(ui, "roster.history", &cols, generation, kept.len(), row_of, true, empty, &[t(if reading { Key::PeekReading } else { Key::GuildRefresh })]);
+        let state = if reading { crate::window::desk::keys::Long::Busy(None) } else if s.roster.read_says.is_some() { crate::window::desk::keys::Long::Failed } else if s.roster.logs.is_some() { crate::window::desk::keys::Long::Done } else { crate::window::desk::keys::Long::Idle };
+        let phase = crate::window::desk::keys::long_phase(ui.ctx(), egui::Id::new("roster.history.refresh"), state);
+        let (row, key) = crate::window::desk::common::past_table_with(ui, "roster.history", &cols, generation, kept.len(), row_of, true, empty, &[(t(Key::GuildRefresh), phase)]);
         picked = row.and_then(|k| kept.get(k).copied());
         refresh = key == Some(0) && !reading;
     });
@@ -1195,7 +1196,7 @@ fn confirm_status(ctx: &egui::Context, s: &mut Shell) {
     match crate::window::desk::sheets::confirm(ctx, &words) {
         Some(true) => {
             if let Some(active) = s.roster.switch.press(want, true) {
-                let (wire, at) = (wire_of(s), now());
+                let (wire, at) = (s.line_first(), now());
                 super::company::job(ctx, s, move |ask| crate::work::Signing::RosterStatus { wire: wire.clone(), active, now: at, ask });
                 crate::desk_trace::mark(galeed::marks::Feature::G4);
             }
@@ -1226,3 +1227,4 @@ pub fn verify_value(s: &Shell, key: &str, x: &galeed::json::Value) -> Option<Str
         _ => super::quality::brief(x),
     }
 }
+

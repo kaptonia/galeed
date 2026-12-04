@@ -35,12 +35,24 @@ pub struct Indexed {
     pub offered: bool,
     pub body: Option<Value>,
     pub anchored_on: Option<u64>,
+    pub anchored: Vec<u64>,
 }
 
 pub fn index(versions: &[amanah::Version], offered: &std::collections::BTreeSet<String>, anchored_on: &dyn Fn(&str) -> Option<u64>) -> Vec<Indexed> {
+    index_on(versions, offered, anchored_on, &|_: &str| Vec::new())
+}
+
+pub fn index_on(versions: &[amanah::Version], offered: &std::collections::BTreeSet<String>, anchored_on: &dyn Fn(&str) -> Option<u64>, chains_of: &dyn Fn(&str) -> Vec<u64>) -> Vec<Indexed> {
     versions
         .iter()
         .map(|v| Indexed {
+            anchored: {
+                let mut c = chains_of(&v.entry_id);
+                c.extend(anchored_on(&v.entry_id));
+                c.sort();
+                c.dedup();
+                c
+            },
             entry_id: v.entry_id.clone(),
             version: v.version,
             track: v.track.clone(),
@@ -122,6 +134,13 @@ pub fn effective_chain(anchor_chain: Option<u64>, standard: bool, case_chain: u6
         return Some(case_chain);
     }
     anchor_chain.filter(|n| *n != 0)
+}
+
+pub fn boundary_chain(anchored_on_case: bool, declared: Option<u64>, standard: bool, case_chain: u64) -> Option<u64> {
+    if standard && anchored_on_case {
+        return effective_chain(Some(case_chain), standard, case_chain);
+    }
+    effective_chain(declared, standard, case_chain)
 }
 
 pub fn declared_anchor_chain(body: &Value) -> Option<u64> {
@@ -272,14 +291,15 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
     let own = got.as_ref().and_then(|h| index.iter().find(|i| i.entry_id == h.entry_id));
     let pool = own.is_some_and(|i| i.track != galeed_cli::names::TRACK_PERSONAL);
     let shares = if pool { covenant.map(|q| shares_of_body(&Value::Obj(vec![(amanah::member::QUOTES.to_string(), q.clone())]))).unwrap_or_default() } else { shares_for(own, quotes) };
+    let on_case = |i: Option<&Indexed>| i.is_some_and(|i| i.anchored.contains(&chain_id));
     let (mode, chain, keys) = match own {
         Some(i) if i.track != galeed_cli::names::TRACK_PERSONAL => {
             let mode = guild_mode(pick_share(&shares, chain_id, contract, code_hash, &token, ""), quote_type);
-            (mode.to_string(), effective_chain(i.anchored_on, standard, chain_id), String::new())
+            (mode.to_string(), boundary_chain(on_case(own), i.anchored_on, standard, chain_id), String::new())
         }
         _ => {
             let policy = own.and_then(|i| i.body.as_ref()).unwrap_or(body);
-            (mode_of(policy, contract, code_hash, standard), effective_chain(declared_anchor_chain(policy), standard, chain_id), quote_keys_of(policy, code_hash, standard))
+            (mode_of(policy, contract, code_hash, standard), boundary_chain(on_case(own), declared_anchor_chain(policy), standard, chain_id), quote_keys_of(policy, code_hash, standard))
         }
     };
     Resolved {
@@ -394,8 +414,8 @@ mod tests {
 
     fn index_of(offered: bool) -> Vec<Indexed> {
         vec![
-            Indexed { entry_id: "0xe1".into(), version: 1, track: "personal".into(), text_sha256: sha("a"), offered, body: Some(body("a", false)), anchored_on: None },
-            Indexed { entry_id: "0xe2".into(), version: 2, track: GUILD.into(), text_sha256: sha("b"), offered: false, body: Some(body("b", true)), anchored_on: None },
+            Indexed { entry_id: "0xe1".into(), version: 1, track: "personal".into(), text_sha256: sha("a"), offered, body: Some(body("a", false)), anchored_on: None, anchored: Vec::new() },
+            Indexed { entry_id: "0xe2".into(), version: 2, track: GUILD.into(), text_sha256: sha("b"), offered: false, body: Some(body("b", true)), anchored_on: None, anchored: Vec::new() },
         ]
     }
 
@@ -424,6 +444,17 @@ mod tests {
     }
 
     #[test]
+    fn a_standard_venues_boundary_is_the_case_chain_where_the_version_is_anchored_and_else_the_declared_one() {
+        assert_eq!(boundary_chain(true, Some(1), true, 10), Some(10), "anchored on the case's chain: that chain");
+        assert_eq!(boundary_chain(false, Some(1), true, 10), Some(1), "not anchored there: the declared one");
+        assert_eq!(boundary_chain(true, None, true, 10), Some(10));
+        assert_eq!(boundary_chain(false, None, true, 10), None, "neither: no chain");
+        assert_eq!(boundary_chain(false, Some(1), true, 1), Some(1), "a home on one chain answers as before");
+        assert_eq!(boundary_chain(true, Some(1), true, 1), Some(1));
+        assert_eq!(boundary_chain(true, Some(5), false, 10), Some(10), "an address item is the case's chain either way");
+    }
+
+    #[test]
     fn the_quote_reconciliation_names_which_way_it_disagrees() {
         let q = amanah::Quote::blank(&amanah::quote_key(1, "0xaa", Some("0xtok")), "(bool autoAccept)");
         let bytes = q.encode().unwrap();
@@ -445,7 +476,7 @@ mod tests {
         let mut draft = v1.clone();
         draft.cells = vec!["true".into()];
         let body_v1 = Value::Obj(vec![(amanah::member::QUOTES.to_string(), Value::Obj(vec![(key.clone(), Value::Str(galeed::hexform::encode(&v1_bytes)))])), (n::B_TEXT_MD.to_string(), Value::Str("a".into()))]);
-        let index = vec![Indexed { entry_id: "0xe1".into(), version: 1, track: galeed_cli::names::TRACK_PERSONAL.into(), text_sha256: sha("a"), offered: true, body: Some(body_v1), anchored_on: None }];
+        let index = vec![Indexed { entry_id: "0xe1".into(), version: 1, track: galeed_cli::names::TRACK_PERSONAL.into(), text_sha256: sha("a"), offered: true, body: Some(body_v1), anchored_on: None, anchored: Vec::new() }];
         let face = Value::Obj(vec![
             (field::AMANAH_HASH.to_string(), Value::Str("0xe1".into())),
             (field::TOKEN.to_string(), Value::Str("0xtok".into())),
@@ -477,8 +508,8 @@ mod tests {
             m.push((amanah::member::ANCHOR_CHAIN.to_string(), Value::Int(7)));
         }
         let index = vec![
-            Indexed { entry_id: "0xp1".into(), version: 1, track: galeed_cli::names::TRACK_PERSONAL.into(), text_sha256: sha("p"), offered: true, body: Some(personal), anchored_on: Some(7) },
-            Indexed { entry_id: "0xg1".into(), version: 1, track: GUILD.into(), text_sha256: sha("g"), offered: false, body: Some(guild_body), anchored_on: Some(5) },
+            Indexed { entry_id: "0xp1".into(), version: 1, track: galeed_cli::names::TRACK_PERSONAL.into(), text_sha256: sha("p"), offered: true, body: Some(personal), anchored_on: Some(7), anchored: Vec::new() },
+            Indexed { entry_id: "0xg1".into(), version: 1, track: GUILD.into(), text_sha256: sha("g"), offered: false, body: Some(guild_body), anchored_on: Some(5), anchored: Vec::new() },
         ];
         let face = |accepted: u64| {
             Value::Obj(vec![

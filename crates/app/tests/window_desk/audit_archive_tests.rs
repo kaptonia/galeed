@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn a_judges_archive_is_known_by_its_content() {
     use galeed_store::places::{BUNDLE_MANIFEST, LEDGER};
-    let root = std::env::temp_dir().join(format!("gd-t55-archive-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("gd-t82-archive-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let archive = root.join("judge-archive");
     std::fs::create_dir_all(archive.join(LEDGER)).unwrap();

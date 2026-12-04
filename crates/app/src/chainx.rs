@@ -45,6 +45,10 @@ pub fn nodes_of(s: &crate::settings::Settings) -> Vec<Endpoint> {
     galeed_send::node::settings_nodes(&s.ground())
 }
 
+pub fn chain_nodes(g: &galeed_seal::ground::Ground, chain: u64) -> Vec<String> {
+    galeed_send::node::written_of(g, chain)
+}
+
 fn layer_key(l: Layer) -> crate::lang::Key {
     match l {
         Layer::Name => crate::lang::Key::Tail232,
@@ -296,6 +300,25 @@ pub fn head_block(eps: &[Endpoint], chain: u64) -> Result<(u64, usize), Fault> {
     galeed_send::node::head_block(eps, chain).map_err(Fault::from)
 }
 
+pub fn heads(eps: &[Endpoint], chains: &[u64], within: Option<std::time::Duration>) -> Vec<(u64, Result<(u64, usize), Fault>)> {
+    let each: Vec<galeed_chain::endpoints::Each<Vec<Endpoint>>> = chains.iter().map(|c| galeed_chain::endpoints::Each::new(*c, eps.iter().filter(|e| e.chain == *c).cloned().collect(), within)).collect();
+    galeed_chain::endpoints::each_chain(each, |c, mine: Vec<Endpoint>| head_block(&mine, c), |_, _| {})
+        .into_iter()
+        .map(|(c, got)| {
+            let r = match got {
+                galeed_chain::endpoints::Got::Read(h) => Ok(h),
+                galeed_chain::endpoints::Got::Failed(f) => Err(f),
+                galeed_chain::endpoints::Got::Late | galeed_chain::endpoints::Got::Lost => Err(late(c)),
+            };
+            (c, r)
+        })
+        .collect()
+}
+
+pub fn late(chain: u64) -> Fault {
+    Fault::known(crate::fault::Known::Unreachable, crate::lang::both_of(|| format!("chainId={chain} {}", crate::lang::t(crate::lang::Key::BadgeDown))))
+}
+
 pub fn head_time(eps: &[Endpoint], chain: u64) -> Result<(u64, u64, usize), Fault> {
     speak();
     galeed_send::node::head_time(eps, chain).map_err(Fault::from)
@@ -312,6 +335,8 @@ pub fn disagree_trouble(words: &str) -> SendTrouble {
 }
 
 pub use galeed_send::Trouble as SendTrouble;
+
+pub use galeed_send::fingerprint::{check as contract_check, Checked, Gate as FingerprintGate, Why as FingerprintMiss};
 
 pub fn balance(eps: &[Endpoint], chain: u64, who: &Address) -> Result<(u128, Reading), Fault> {
     crate::trace::mark(crate::feature::Feature::H4);

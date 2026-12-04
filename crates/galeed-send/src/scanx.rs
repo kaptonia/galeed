@@ -63,28 +63,36 @@ pub fn owed_on(eps: &[Endpoint], chain: u64, registry: &[u8; 20], from_block: u6
     let root = pile.iter().filter_map(|b| galeed::entry::check(b).ok()).find(|e| e.seq == 0).map(|e| e.author)?;
     let input = galeed_chain::input::assemble(&scanned.fragment, &galeed::hexform::prefixed(root.trim().trim_start_matches("0x")))?;
     let report = galeed::audit::read_input(&input).map(|i| galeed::audit::audit(&i))?;
-    let label = report.get("label").and_then(Value::as_str).unwrap_or_default().to_string();
-    if !crate::keep::whole(&label, crate::node::places(eps), scanned.silent.len()) {
+    let label = report.get("label").and_then(Value::as_str).unwrap_or_default();
+    if !crate::keep::whole(label, crate::node::places(eps), scanned.silent.len()) {
         return None;
     }
+    Some(owed_of(&report, pile))
+}
+
+pub fn owed_of(report: &Value, pile: &[Vec<u8>]) -> crate::keep::Owed {
+    let bare = |h: &str| h.trim().trim_start_matches("0x").to_ascii_lowercase();
     let ids = |k: &str, field: &str| -> Vec<String> {
         match report.get(k) {
-            Some(Value::Arr(rows)) => rows.iter().filter_map(|r| r.get(field).and_then(Value::as_str)).map(|h| h.trim().trim_start_matches("0x").to_ascii_lowercase()).collect(),
+            Some(Value::Arr(rows)) => rows.iter().filter_map(|r| r.get(field).and_then(Value::as_str)).map(bare).collect(),
             _ => Vec::new(),
         }
     };
     let counted = ids("anchored", "entry_id");
     let unproven = ids("unproven", "hash");
-    let not_owed = signed_after_hand_off(pile);
-    let unanchored: Vec<String> = pile
-        .iter()
-        .filter_map(|b| galeed::entry::check(b).ok())
-        .map(|e| e.id_hex().to_ascii_lowercase())
-        .filter(|id| !counted.contains(id) && !unproven.contains(id) && !not_owed.contains(id))
-        .collect();
-    let mut entries = counted;
-    entries.extend(unanchored.iter().cloned());
-    Some(crate::keep::Owed { entries, unanchored, complete: label == galeed::audit::LABEL_COMPLETE })
+    let not_owed: Vec<String> = signed_after_hand_off(pile).iter().map(|h| bare(h)).collect();
+    let (mut entries, mut unanchored) = (Vec::new(), Vec::new());
+    for id in pile.iter().filter_map(|b| galeed::entry::check(b).ok()).map(|e| e.id_hex().to_ascii_lowercase()) {
+        let b = bare(&id);
+        if counted.contains(&b) {
+            entries.push(id);
+        } else if !unproven.contains(&b) && !not_owed.contains(&b) {
+            unanchored.push(id.clone());
+            entries.push(id);
+        }
+    }
+    let complete = report.get("label").and_then(Value::as_str) == Some(galeed::audit::LABEL_COMPLETE);
+    crate::keep::Owed { entries, unanchored, complete }
 }
 
 pub fn table_of(eps: &[Endpoint]) -> Result<galeed_chain::nodes::Endpoints, Trouble> {
@@ -113,6 +121,37 @@ pub fn table_from(eps: &[Endpoint], starts: &[(u64, u64)]) -> Result<galeed_chai
         .collect();
     let v = Value::Obj(vec![(n::KEY_CHAINS.to_string(), Value::Arr(rows)), (n::KEY_FORMAT.to_string(), Value::Int(n::FORMAT_VERSION))]);
     n::Endpoints::from_json(&galeed::json::canon_bytes(&v)).map_err(|e| Trouble::text(Code::SettingsShape, String::from_utf8_lossy(&galeed::json::canon_bytes(&e.face()))))
+}
+
+pub fn merged(fragments: &[Value]) -> Value {
+    if let [one] = fragments {
+        return one.clone();
+    }
+    let (mut anchors, mut chains) = (Vec::new(), Vec::new());
+    for f in fragments {
+        if let Some(Value::Arr(a)) = f.get("anchors") {
+            anchors.extend(a.iter().cloned());
+        }
+        if let Some(Value::Arr(c)) = f.get("basis").and_then(|b| b.get("chains")) {
+            chains.extend(c.iter().cloned());
+        }
+    }
+    let mut basis = match fragments.first().and_then(|f| f.get("basis")) {
+        Some(Value::Obj(m)) => m.clone(),
+        _ => Vec::new(),
+    };
+    basis.retain(|(k, _)| k != "chains");
+    basis.push(("chains".to_string(), Value::Arr(chains)));
+    basis.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut out = match fragments.first() {
+        Some(Value::Obj(m)) => m.clone(),
+        _ => Vec::new(),
+    };
+    out.retain(|(k, _)| k != "anchors" && k != "basis");
+    out.push(("anchors".to_string(), Value::Arr(anchors)));
+    out.push(("basis".to_string(), Value::Obj(basis)));
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Obj(out)
 }
 
 pub fn basis_of(chain: u64, registry: &str, from_block: u64, to_block: u64, senders: &[String]) -> Value {
@@ -260,5 +299,88 @@ mod broken_tests {
         assert_eq!((on.len(), missing.len()), (0, 0), "空窗:链上无条、无缺");
         let refused = behind(&[], &fragment, Some(&sender), &[]).expect_err("断链即拒");
         assert_eq!(refused.code, Code::Broken, "以断链之名拒,不读成别处有更新");
+    }
+}
+
+#[cfg(test)]
+mod owed_tests {
+    use super::*;
+    use crate::keep::caught_up;
+    use crate::{Code, End, Trouble};
+    use galeed_seal::queue::Queue;
+
+    const KEY: [u8; 32] = [0x3c; 32];
+
+    struct Pile(std::cell::RefCell<Queue>, Vec<Vec<u8>>);
+
+    impl End for Pile {
+        type Fail = Trouble;
+        fn code_of(f: &Trouble) -> Option<String> {
+            Some(f.code.as_str().to_string())
+        }
+        fn read_queue(&self) -> Result<Queue, Trouble> {
+            Ok(self.0.borrow().clone())
+        }
+        fn write_queue(&self, q: &Queue) -> Result<(), Trouble> {
+            *self.0.borrow_mut() = q.clone();
+            Ok(())
+        }
+        fn pile(&self) -> Result<Vec<Vec<u8>>, Trouble> {
+            Ok(self.1.clone())
+        }
+        fn behind(&self, lacks: &[String]) -> Trouble {
+            Trouble::text(Code::NewerElsewhere, lacks.len().to_string())
+        }
+        fn unread(&self, f: Trouble) -> Trouble {
+            f
+        }
+        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Trouble> {
+            Ok(None)
+        }
+        fn lift(&self) -> Result<(), Trouble> {
+            Ok(())
+        }
+        fn machine(&self) -> Result<std::path::PathBuf, Trouble> {
+            Ok(std::path::PathBuf::new())
+        }
+    }
+
+    fn entry(typ: &str, seq: u64, prev: Option<&[u8]>, body: Value) -> Vec<u8> {
+        let key = galeed::cryptox::Privkey::from_bytes(&KEY).expect("a key");
+        let author = galeed::hexform::encode(&key.address());
+        let prev = prev.map(|p| galeed::hexform::encode(&galeed::cryptox::sha256(p)));
+        galeed::envelope::assemble(&author, typ, seq, prev.as_deref(), body, |unsigned| galeed::sign::sign_as(&key, unsigned, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| galeed::hexform::encode(&s.sig)))
+            .expect("signed")
+            .expect("canonical")
+    }
+
+    fn id(b: &[u8]) -> String {
+        galeed::hexform::encode(&galeed::cryptox::sha256(b))
+    }
+
+    fn rows(k: &str, ids: &[String]) -> (String, Value) {
+        (k.to_string(), Value::Arr(ids.iter().map(|i| Value::Obj(vec![(k.replace("anchored", "entry_id").replace("unproven", "hash"), Value::Str(i.clone()))])).collect()))
+    }
+
+    #[test]
+    fn an_entry_put_on_chain_outside_the_queue_is_recorded_on_chain_and_never_queued_whichever_way_the_reading_spells_its_id() {
+        let g = entry(galeed::body::GENESIS, 0, None, Value::Obj(vec![("statement_md".into(), Value::Str("works".into()))]));
+        let a = entry(galeed::body::ANNOTATION, 1, Some(&g), Value::Obj(vec![("note_md".into(), Value::Str("direct".into()))]));
+        let u = entry(galeed::body::ANNOTATION, 2, Some(&a), Value::Obj(vec![("note_md".into(), Value::Str("unproven".into()))]));
+        let fresh = entry(galeed::body::ANNOTATION, 3, Some(&u), Value::Obj(vec![("note_md".into(), Value::Str("owed".into()))]));
+        let pile = vec![g.clone(), a.clone(), u.clone(), fresh.clone()];
+        let spellings: [fn(&str) -> String; 2] = [|s| s.to_string(), |s| s.trim_start_matches("0x").to_ascii_uppercase()];
+        for spell in spellings {
+            let report = Value::Obj(vec![rows("anchored", &[spell(&id(&g)), spell(&id(&a))]), rows("unproven", &[spell(&id(&u))]), ("label".into(), Value::Str(galeed::audit::LABEL_COMPLETE.into()))]);
+            let owed = owed_of(&report, &pile);
+            assert_eq!(owed.unanchored, vec![id(&fresh)], "只有链上没有的那一条欠着,号照条目号原形");
+            assert_eq!(owed.entries, vec![id(&g), id(&a), id(&fresh)], "链上有的与欠着的,同一写法");
+            assert!(owed.complete);
+            let end = Pile(std::cell::RefCell::new(Queue { chain: 7, ..Queue::default() }), pile.clone());
+            let q = caught_up(&end, 7, &[], 1, &[], |_| Some(owed.clone())).expect("queue");
+            assert_eq!(q.items.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), vec![id(&fresh)], "队里只进欠着的那一条");
+            assert!(q.anchored.iter().any(|(x, c)| *x == id(&g) && *c == 7) && q.anchored.iter().any(|(x, c)| *x == id(&a) && *c == 7), "队外上过链的记已上链");
+            assert!(!q.has(&id(&u)), "链上见了而未证的不入队");
+        }
     }
 }

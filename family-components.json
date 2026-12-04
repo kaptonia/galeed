@@ -1,15 +1,15 @@
 {
  "schema": 2,
  "product": "GALEED",
- "release": "0.1.0",
+ "release": "0.1.1",
  "components": [
   {
    "id": "transport",
    "nameZh": "传输件",
-   "familyVersion": 13,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 13
    },
    "home": [
     {
@@ -107,6 +107,9 @@
     },
     {
      "path": "crates/galeed-net/tests/dial_again.rs"
+    },
+    {
+     "path": "crates/galeed-net/tests/dial_again_refused.rs"
     }
    ],
    "tests": [
@@ -563,7 +566,7 @@
      "name": "a_handshake_that_fails_once_is_dialled_once_more_and_answered"
     },
     {
-     "path": "crates/galeed-net/tests/dial_again.rs",
+     "path": "crates/galeed-net/tests/dial_again_refused.rs",
      "name": "a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not"
     }
    ]
@@ -571,10 +574,10 @@
   {
    "id": "node-answer",
    "nameZh": "读节点应答与拒因表",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 19
    },
    "home": [
     {
@@ -664,6 +667,10 @@
     {
      "path": "crates/app/tests/asking.rs",
      "name": "the_head_is_the_smallest_and_a_node_too_far_behind_is_named"
+    },
+    {
+     "path": "crates/app/tests/asking.rs",
+     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
     },
     {
      "path": "crates/app/tests/asking.rs",
@@ -1414,10 +1421,10 @@
   {
    "id": "log-scan",
    "nameZh": "扫日志",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 22
    },
    "home": [
     {
@@ -1747,10 +1754,10 @@
   {
    "id": "tx-send",
    "nameZh": "发送、nonce、收据、费率与 gas",
-   "familyVersion": 28,
+   "familyVersion": 29,
    "origin": {
     "by": "ZIKARON",
-    "previous": 14
+    "previous": 28
    },
    "home": [
     {
@@ -1862,12 +1869,6 @@
      "path": "crates/galeed-cli/src/sealedsend.rs"
     },
     {
-     "path": "crates/galeed-cli/tests/gas_shapes.rs"
-    },
-    {
-     "path": "crates/galeed-cli/tests/rerun.rs"
-    },
-    {
      "path": "crates/galeed-send/Cargo.toml"
     },
     {
@@ -1904,6 +1905,10 @@
      "name": "the_config_copied_carries_the_key_just_made"
     },
     {
+     "path": "crates/app/src/action/queue.rs",
+     "name": "a_resend_is_taken_only_within_the_cap_given_and_every_other_form_is_refused_by_its_name"
+    },
+    {
      "path": "crates/app/src/chainx.rs",
      "name": "a_node_is_said_by_its_kind_without_its_code"
     },
@@ -1918,6 +1923,10 @@
     {
      "path": "crates/app/tests/asking.rs",
      "name": "the_head_is_the_smallest_and_a_node_too_far_behind_is_named"
+    },
+    {
+     "path": "crates/app/tests/asking.rs",
+     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
     },
     {
      "path": "crates/app/tests/asking.rs",
@@ -2460,6 +2469,10 @@
      "name": "enough_is_two_places_by_the_kind_of_read"
     },
     {
+     "path": "crates/galeed-chain/tests/asking.rs",
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+    },
+    {
      "path": "crates/galeed-chain/tests/estimate.rs",
      "name": "an_estimate_is_read_once_by_its_shape_and_held_at_the_ceiling"
     },
@@ -2604,10 +2617,10 @@
   {
    "id": "node-agreement",
    "nameZh": "多节点一致与链头",
-   "familyVersion": 23,
+   "familyVersion": 24,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 23
    },
    "home": [
     {
@@ -2688,6 +2701,10 @@
     {
      "path": "crates/app/tests/asking.rs",
      "name": "the_head_is_the_smallest_and_a_node_too_far_behind_is_named"
+    },
+    {
+     "path": "crates/app/tests/asking.rs",
+     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
     },
     {
      "path": "crates/app/tests/asking.rs",
@@ -2963,7 +2980,7 @@
     },
     {
      "path": "crates/galeed-chain/src/endpoints/limit_tests.rs",
-     "name": "an_answer_breaks_the_row_and_a_time_out_does_not"
+     "name": "an_answer_breaks_the_row_and_a_time_out_rests_the_node_at_once"
     },
     {
      "path": "crates/galeed-chain/src/endpoints/limit_tests.rs",
@@ -3154,6 +3171,10 @@
      "name": "enough_is_two_places_by_the_kind_of_read"
     },
     {
+     "path": "crates/galeed-chain/tests/asking.rs",
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+    },
+    {
      "path": "crates/galeed-chain/tests/fee_lower_median.rs",
      "name": "the_fee_history_is_read_by_its_own_rule"
     },
@@ -3318,10 +3339,10 @@
   {
    "id": "os-platform",
    "nameZh": "平台件",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": 7
+    "previous": 9
    },
    "home": [
     {
@@ -3658,10 +3679,10 @@
   {
    "id": "durable-write",
    "nameZh": "落盘与读不懂的档",
-   "familyVersion": 17,
+   "familyVersion": 18,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 17
    },
    "home": [
     {
@@ -3789,6 +3810,10 @@
     },
     {
      "path": "crates/app/src/identity.rs",
+     "name": "a_name_another_identity_holds_is_refused_and_its_own_name_is_kept"
+    },
+    {
+     "path": "crates/app/src/identity.rs",
      "name": "delete_is_allowed_only_with_a_backup_or_a_handover"
     },
     {
@@ -3810,6 +3835,10 @@
     {
      "path": "crates/app/src/identity.rs",
      "name": "the_network_cell_reads_into_one_choice"
+    },
+    {
+     "path": "crates/app/src/identity.rs",
+     "name": "each_identity_is_entered_at_the_seat_it_was_left_in"
     },
     {
      "path": "crates/app/src/machine.rs",
@@ -4332,10 +4361,10 @@
   {
    "id": "single-writer",
    "nameZh": "单写者锁与跨机写者标",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 19
    },
    "home": [
     {
@@ -4818,10 +4847,10 @@
   {
    "id": "local-seal",
    "nameZh": "本机封存档",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 10
    },
    "home": [
     {
@@ -5034,10 +5063,10 @@
   {
    "id": "passcode-gate",
    "nameZh": "口令门协议",
-   "familyVersion": 14,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
-    "previous": 9
+    "previous": 14
    },
    "home": [
     {
@@ -5284,10 +5313,10 @@
   {
    "id": "key-file",
    "nameZh": "密钥文件",
-   "familyVersion": 8,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
-    "previous": 7
+    "previous": 8
    },
    "home": [
     {
@@ -5325,6 +5354,10 @@
     }
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/identity.rs",
+     "name": "a_home_with_a_ledger_keeps_its_chain"
+    },
     {
      "path": "crates/app/src/cryptx.rs",
      "name": "bip32_vector_one"
@@ -5399,7 +5432,7 @@
     },
     {
      "path": "crates/app/tests/checks_more/seat_landing.rs",
-     "name": "an_identity_lands_on_the_seat_in_use_when_it_has_it"
+     "name": "an_identity_is_entered_at_the_seat_it_was_left_in"
     },
     {
      "path": "crates/app/tests/crypto.rs",
@@ -5486,10 +5519,10 @@
   {
    "id": "machine-backup",
    "nameZh": "整机备份",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 15
    },
    "home": [
     {
@@ -5533,6 +5566,10 @@
     }
    ],
    "tests": [
+    {
+     "path": "crates/app/src/action/identity.rs",
+     "name": "a_home_with_a_ledger_keeps_its_chain"
+    },
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
@@ -5790,10 +5827,10 @@
   {
    "id": "ui-kit",
    "nameZh": "界面件库与窗壳",
-   "familyVersion": 23,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 11
+    "previous": 23
    },
    "home": [
     {
@@ -6816,6 +6853,10 @@
     },
     {
      "path": "crates/galeed-ui/tests/layers.rs",
+     "name": "a_radio_row_not_open_is_drawn_grey_and_takes_no_press"
+    },
+    {
+     "path": "crates/galeed-ui/tests/layers.rs",
      "name": "a_row_with_no_line_under_its_title_centres_the_title"
     },
     {
@@ -7087,6 +7128,10 @@
      "name": "what_follows_a_small_or_a_joined_field_starts_outside_its_box"
     },
     {
+     "path": "crates/galeed-ui/tests/row_geometry.rs",
+     "name": "a_file_row_in_a_narrow_form_says_its_whole_head_and_cuts_the_file_name"
+    },
+    {
      "path": "crates/galeed-ui/tests/rows_structure.rs",
      "name": "a_key_in_a_row_is_in_its_row_and_a_loose_key_is_told"
     },
@@ -7159,10 +7204,10 @@
   {
    "id": "bilingual-table",
    "nameZh": "两语文案表与检查",
-   "familyVersion": 18,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 18
    },
    "home": [
     {
@@ -7255,10 +7300,10 @@
   {
    "id": "app-skeleton",
    "nameZh": "应用骨架",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 21
    },
    "home": [
     {
@@ -7649,6 +7694,18 @@
      "name": "every_task_kind_has_a_progress_slot"
     },
     {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_landing_that_moves_the_last_sync_rereads_the_gas_balance_and_the_balance_read_itself_does_not"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_balance_read_alongside_the_landing_is_not_read_twice"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "an_audit_worked_out_again_here_without_the_chain_moves_neither_the_last_sync_nor_the_balance"
+    },
+    {
      "path": "crates/app/tests/thread_start.rs",
      "name": "a_thread_the_system_will_not_start_is_said_and_nothing_is_left_in_flight"
     },
@@ -7717,10 +7774,10 @@
   {
    "id": "cli-skeleton",
    "nameZh": "命令行骨架与契约自答",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 21
    },
    "home": [
     {
@@ -8115,10 +8172,10 @@
   {
    "id": "packaging-release",
    "nameZh": "打包与发布",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     {
@@ -8203,6 +8260,10 @@
     },
     {
      "path": "crates/galeed-pack/src/elf.rs",
+     "name": "the_libraries_a_program_needs_are_read_and_any_past_its_table_named"
+    },
+    {
+     "path": "crates/galeed-pack/src/elf.rs",
      "name": "the_comment_is_zeroed_in_place"
     },
     {
@@ -8252,16 +8313,20 @@
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_deb_is_summed_before_the_appimage_is_tried"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
     }
    ]
   },
   {
    "id": "ci-toolchain",
    "nameZh": "CI 与工具链",
-   "familyVersion": 5,
+   "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     {
@@ -8302,16 +8367,20 @@
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_deb_is_summed_before_the_appimage_is_tried"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
     }
    ]
   },
   {
    "id": "family-literals",
    "nameZh": "家族字面登记",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     {
@@ -8346,10 +8415,10 @@
   {
    "id": "structure-pins",
    "nameZh": "结构测试钉与秘密落盘检查",
-   "familyVersion": 16,
+   "familyVersion": 18,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 16
    },
    "home": [
     {
@@ -8854,10 +8923,10 @@
   {
    "id": "cli-desktop",
    "nameZh": "命令行经桌面同源",
-   "familyVersion": 25,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 25
    },
    "home": [
     {
@@ -9090,10 +9159,6 @@
     {
      "path": "crates/app/src/window/mod.rs",
      "name": "every_task_kind_has_its_own_name"
-    },
-    {
-     "path": "crates/app/src/window/network.rs",
-     "name": "the_nodes_source_is_said_in_the_nodes_own_title"
     },
     {
      "path": "crates/app/src/window/settings.rs",
@@ -9636,10 +9701,10 @@
   {
    "id": "qr-code",
    "nameZh": "二维码出码与回读自测",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -9694,10 +9759,10 @@
   {
    "id": "sealed-layer",
    "nameZh": "封存层(桌面与命令行同一实现)",
-   "familyVersion": 11,
+   "familyVersion": 13,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 11
    },
    "home": [
     {
@@ -9840,7 +9905,11 @@
     },
     {
      "path": "crates/galeed-seal/src/ground.rs",
-     "name": "the_four_read_as_set_or_not_set"
+     "name": "an_old_file_reads_as_one_record_a_chain"
+    },
+    {
+     "path": "crates/galeed-seal/src/ground.rs",
+     "name": "the_new_form_reads_back_what_it_wrote_and_keeps_one_record_a_chain"
     },
     {
      "path": "crates/galeed-seal/src/identities.rs",
@@ -9915,10 +9984,10 @@
   {
    "id": "one-file",
    "nameZh": "单文件容器",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     {
@@ -10132,10 +10201,10 @@
   {
    "id": "face-core",
    "nameZh": "面法核",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -10199,10 +10268,10 @@
   {
    "id": "face-glue",
    "nameZh": "面法粘合件(只同意那一半)",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ZIKARON",
-    "previous": 2
+    "previous": 5
    },
    "home": [
     {
@@ -10219,10 +10288,10 @@
   {
    "id": "background-audit",
    "nameZh": "后台审计",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -10256,6 +10325,10 @@
     {
      "path": "crates/galeed-send/tests/behind.rs",
      "name": "an_audit_gives_way_to_a_read_in_front"
+    },
+    {
+     "path": "crates/galeed-send/tests/behind.rs",
+     "name": "a_part_stands_only_while_auditing_and_the_whole_replaces_it"
     }
    ]
   },
@@ -10344,10 +10417,10 @@
   {
    "id": "key-office",
    "nameZh": "换钥立件",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -10422,10 +10495,10 @@
   {
    "id": "first-run",
    "nameZh": "首启向导",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 2
    },
    "home": [
     {
@@ -10460,10 +10533,10 @@
   {
    "id": "deploy-table",
    "nameZh": "部署表",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -10474,6 +10547,10 @@
     {
      "path": "crates/app/src/deploy.rs",
      "name": "every_row_is_well_formed_and_names_are_distinct"
+    },
+    {
+     "path": "crates/app/src/deploy.rs",
+     "name": "each_kind_is_read_by_its_kind_and_every_name_stays_known"
     },
     {
      "path": "crates/app/src/deploy.rs",
@@ -10572,6 +10649,97 @@
      "name": "units_text_annotation_adds_the_two_members_and_nothing_else"
     }
    ]
+  },
+  {
+   "id": "chain-pages",
+   "nameZh": "网络页、添加网络与向导选网络",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "home": [
+    {
+     "path": "crates/app/src/chainpages.rs"
+    },
+    {
+     "path": "crates/app/src/window/chainpages.rs"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs"
+    },
+    {
+     "path": "crates/galeed-send/src/fingerprint.rs"
+    }
+   ],
+   "tests": [
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "the_chain_pages_files_carry_no_content_of_this_product"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_judgement_stands_only_over_the_very_cells_it_judged"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "each_check_runs_once_in_order_and_the_failed_make_one_sentence"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "the_count_online_takes_only_chains_read_and_up"
+    }
+   ]
+  },
+  {
+   "id": "read-together",
+   "nameZh": "各链同读",
+   "familyVersion": 1,
+   "origin": {
+    "by": "ZIKARON",
+    "previous": null
+   },
+   "home": [
+    {
+     "path": "crates/galeed-together/Cargo.toml"
+    },
+    {
+     "path": "crates/galeed-together/src/lib.rs"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs"
+    }
+   ],
+   "tests": [
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "a_slow_chain_does_not_hold_back_the_ones_already_read"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "a_chain_not_read_is_handed_back_with_its_chain_and_why"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "at_its_limit_a_chain_is_late_the_call_returns_and_the_late_read_is_told_to_stop"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "no_chain_reads_nothing_and_lands_nothing"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "each_chain_lands_exactly_once_whatever_becomes_of_it"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "one_chain_with_no_limit_is_read_on_the_callers_own_thread"
+    },
+    {
+     "path": "crates/galeed-together/tests/together.rs",
+     "name": "chains_read_here_borrow_their_parts_and_each_lands_once_as_it_comes"
+    }
+   ]
   }
  ],
  "inNoComponent": {
@@ -10627,6 +10795,8 @@
     "paths": [
      "crates/app/src/action/archive.rs",
      "crates/app/src/action/audit.rs",
+     "crates/app/src/action/chain.rs",
+     "crates/app/src/action/face.rs",
      "crates/app/src/action/genesis.rs",
      "crates/app/src/action/keys.rs",
      "crates/app/src/action/ledger.rs",
@@ -10655,6 +10825,7 @@
      "crates/app/src/account.rs",
      "crates/app/src/actions.rs",
      "crates/app/src/admission.rs",
+     "crates/app/src/align.rs",
      "crates/app/src/amanah/kinds.json",
      "crates/app/src/amanah/kinds.rs",
      "crates/app/src/archive.rs",
@@ -10713,6 +10884,7 @@
      "crates/app/src/pdf.rs",
      "crates/app/src/peekx.rs",
      "crates/app/src/pen.rs",
+     "crates/app/src/placing.rs",
      "crates/app/src/plain.rs",
      "crates/app/src/precedent.rs",
      "crates/app/src/prefs.rs",
@@ -10924,6 +11096,18 @@
      "crates/app/src/window/wizard_own.rs"
     ],
     "why": "this product's own files outside the components: its name (read by the bundle and the about window), its side of the menu bar and about window (its answer to `ui-kit`'s menu-bar point) and the first-run wizard's three steps of its own (seat, genesis, gas; `first-run`'s `Own` point); each product writes its own."
+   },
+   {
+    "paths": [
+     "crates/galeed-cli/src/deskport.rs"
+    ],
+    "why": "this product's own thin answers to the points the component files call by name (`deskport::is_local`, `through_desk`): `is_local` answers this product's family verbs through `app_own::Port`; `through_desk` is always none, the arguments of this machine's verbs being checked in one place by the desktop's `desk_door`; each product writes its own."
+   },
+   {
+    "paths": [
+     "crates/galeed-ui/tests/note_row.rs"
+    ],
+    "why": "the test of the caption row that `ui-kit`'s version 27 note names (centred in its cell, size 15); ZIKARON's list does not place this file in `ui-kit`'s home, so it is copied from ZIKARON's bytes (renamed) and stays outside the components until that list places it."
    }
   ],
   "tests": [

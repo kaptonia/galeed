@@ -2,6 +2,8 @@ use crate::lang::Key;
 use crate::actions::Refusal;
 use crate::exit::{Act, Exit};
 use crate::state::Shell;
+#[cfg(test)]
+use crate::state::Gate;
 use crate::desk_task::{Kind, Read};
 use crate::work::{DeskJob, Job, Reading, Signing};
 
@@ -38,6 +40,7 @@ pub enum ExportHow {
     Archive,
 }
 }
+
 
 crate::cover::named! {
 pub enum Action {
@@ -698,10 +701,29 @@ macro_rules! records {
 pub const R_NOT_DONE: &str = "other";
 
 use std::path::PathBuf;
-#[cfg(test)]
-use crate::state::Gate;
 
 records! {
+    SaveJudgeDraft fn save_judge_draft(addr: String, draft: crate::amanah::Draft) -> Result<(), String>
+        = |s, now| { let _ = now; drafts::keep_judge(&s.data, &addr, &draft) };
+        held |r| Err(r.name()); ledger false; act None;
+    SaveJudgeCard fn save_judge_card(addr: String, card: crate::amanah::Card, before: crate::amanah::Card) -> Result<(), String>
+        = |s, now| { let _ = now; drafts::keep_judge_card(&s.data, &addr, &card, &before) };
+        held |r| Err(r.name()); ledger false; act None;
+    SaveRoster fn save_roster(guild: String, draft: crate::roster::Draft) -> Result<crate::roster::Draft, String>
+        = |s, now| { let _ = now; let mut d = draft; drafts::keep_roster(&s.data, &guild, &mut d).map(|()| d) };
+        held |r| Err(r.name()); ledger false; act None;
+    SaveGuildCard fn save_guild_card(guild: String, card: crate::amanah::Card) -> Result<(), String>
+        = |s, now| { let _ = now; drafts::keep_guild_card(&s.data, &guild, &card) };
+        held |r| Err(r.name()); ledger false; act None;
+    WriteBench fn write_bench(me: String, rows: Vec<crate::panel::Sub>, guild: bool) -> Result<(usize, usize), String>
+        = |s, now| { let _ = now; drafts::bench_write(&s.data, &me, &rows, guild) };
+        held |r| Err(r.name()); ledger false; act None;
+    SetRouter fn set_router_here(addr: String, router: String) -> Result<(), String>
+        = |s, now| { let _ = now; crate::actions::set_router(&s.data, &addr, &router).map_err(|r| r.name()) };
+        held |r| Err(r.name()); ledger false; act None;
+    SetDrawer fn set_drawer_here(guild: String, drawer: String) -> Result<(), String>
+        = |s, now| { let _ = now; crate::panel::set_drawer(&s.data, &guild, &drawer) };
+        held |r| Err(r.name()); ledger false; act None;
     LabelParty fn label_party(owner: String, addr: String, label: String) -> Result<(), String>
         = |s, now| { let _ = now; crate::roster::set_label(&s.data, &owner, &addr, &label) };
         held |r| Err(r.name()); ledger false; act None;
@@ -754,13 +776,13 @@ records! {
         = |s, now| { let _ = now; crate::actions::set_payout(&s.data, &address, &payout) };
         held |r| Err(r); ledger false; act None;
     AddToken fn add_token(address: String, label: String, decimals: String) -> Result<(), String>
-        = |s, now| { let _ = now; crate::tokens::chain_of(&s.data, s.account().as_deref()).and_then(|c| crate::tokens::add_manual(&s.data, c, &address, &label, &decimals)) };
+        = |s, now| { let _ = now; crate::tokens::chain_here(&s.data, s.account().as_deref(), s.tokens_chain).and_then(|c| crate::tokens::add_manual(&s.data, c, &address, &label, &decimals)) };
         held |r| Err(r.name()); ledger false; act None;
     SetTokenDecimals fn set_token_decimals(address: String, decimals: String) -> Result<(), String>
-        = |s, now| { let _ = now; crate::tokens::chain_of(&s.data, s.account().as_deref()).and_then(|c| crate::tokens::set_manual(&s.data, c, &address, &decimals)) };
+        = |s, now| { let _ = now; crate::tokens::chain_here(&s.data, s.account().as_deref(), s.tokens_chain).and_then(|c| crate::tokens::set_manual(&s.data, c, &address, &decimals)) };
         held |r| Err(r.name()); ledger false; act None;
     RemoveToken fn remove_token(address: String) -> Result<(), String>
-        = |s, now| { let _ = now; crate::tokens::chain_of(&s.data, s.account().as_deref()).and_then(|c| crate::tokens::remove(&s.data, c, &address)) };
+        = |s, now| { let _ = now; crate::tokens::chain_here(&s.data, s.account().as_deref(), s.tokens_chain).and_then(|c| crate::tokens::remove(&s.data, c, &address)) };
         held |r| Err(r.name()); ledger false; act None;
     ReceiveAccount fn receive_account(addr: String, from: PathBuf) -> Result<crate::archive::Received, Refusal>
         = |s, now| { let _ = now; let (writer, machine) = (s.pen_writer(), s.machine.clone()); crate::archive::receive(&s.data, &addr, writer, &machine, &from) };
@@ -861,7 +883,7 @@ mod tests {
     }
 
     fn a_signing(s: &Shell) -> Action {
-        Action::Sign { what: Signing::SetStatus { wire: s.line(), open: true }, key: None, batched: false }
+        Action::Sign { what: Signing::SetStatus { wire: s.line_first(), open: true }, key: None, batched: false }
     }
 
     fn a_reading() -> Action {
@@ -948,7 +970,7 @@ mod tests {
         let (_turn, mut s) = shell();
         s.gate = Gate::Open;
         s.audit.report = Some(galeed::json::Value::Obj(vec![("label".into(), galeed::json::Value::Str(galeed::audit::LABEL_BROKEN_CHAIN.into()))]));
-        let item = Action::Sign { what: Signing::SetStatus { wire: s.line(), open: true }, key: None, batched: true };
+        let item = Action::Sign { what: Signing::SetStatus { wire: s.line_first(), open: true }, key: None, batched: true };
         assert!(matches!(apply(&mut s, None, item), Applied::Refused(_)));
         assert!(s.batch.failed && s.batch.unsent == 1, "入口被拒也计数:{:?}", (s.batch.failed, s.batch.unsent));
         let one = a_signing(&s);
@@ -1049,4 +1071,176 @@ pub fn drop_kind(path: &std::path::Path, seat: crate::roles::Role) -> Option<Dro
         }
     };
     kind.filter(|k| takes.contains(k))
+}
+
+pub mod drafts {
+    use crate::amanah::{Card, Draft as Terms};
+    use crate::roster::Draft as Roster;
+    use galeed::json::{self, Value};
+    use std::path::Path;
+
+    pub const R_DRAFT_FORM: &str = "draft-form";
+    pub const R_DRAFT_UNREAD: &str = "draft-unread";
+    pub const R_COVENANT_MOVED: &str = "covenant.draft-moved";
+    pub const R_JUDGE_LISTED: &str = "roster.judge-listed";
+
+    fn form(v: &Value) -> Result<(), String> {
+        match v.get(galeed_store::places::KEY_FORMAT_VERSION) {
+            Some(Value::Int(1)) => Ok(()),
+            _ => Err(R_DRAFT_FORM.to_string()),
+        }
+    }
+
+    pub fn of_file(path: &Path) -> Result<Value, String> {
+        let bytes = crate::desk_action::read_picked(&path.display().to_string()).map_err(|_| crate::lang::with_detail(crate::desk_action::R_UNREADABLE, path.display()))?;
+        let v = json::read_open(&bytes).ok_or_else(|| R_DRAFT_FORM.to_string())?;
+        form(&v)?;
+        Ok(v)
+    }
+
+    pub fn judge_read(data: &Path, addr: &str) -> Result<Value, String> {
+        Terms::look(data, addr).map(|d| d.value()).map_err(|_| R_DRAFT_UNREAD.to_string())
+    }
+
+    pub fn keep_judge(data: &Path, addr: &str, draft: &Terms) -> Result<(), String> {
+        draft.write(data, addr)?;
+        crate::desk_trace::mark(galeed::marks::Feature::J2);
+        Ok(())
+    }
+
+    pub fn judge_save(data: &Path, addr: &str, v: &Value) -> Result<(), String> {
+        form(v)?;
+        keep_judge(data, addr, &Terms::of(v))
+    }
+
+    pub fn judge_card_read(data: &Path, addr: &str) -> Card {
+        Card::read(data, addr)
+    }
+
+    pub fn keep_judge_card(data: &Path, addr: &str, card: &Card, before: &Card) -> Result<(), String> {
+        card.write(data, addr, before)
+    }
+
+    fn roster_now(data: &Path, guild: &str) -> Result<Roster, String> {
+        Roster::read(data, guild).ok_or_else(|| R_DRAFT_UNREAD.to_string())
+    }
+
+    pub fn keep_roster(data: &Path, guild: &str, draft: &mut Roster) -> Result<(), String> {
+        draft.write(data, guild)?;
+        crate::desk_trace::mark(galeed::marks::Feature::G1);
+        Ok(())
+    }
+
+    pub fn roster_read(data: &Path, guild: &str) -> Result<Value, String> {
+        let mut v = roster_now(data, guild)?.value();
+        if let Value::Obj(m) = &mut v {
+            m.retain(|(k, _)| k != crate::roster::TERMS_DRAFT_KEY);
+        }
+        Ok(v)
+    }
+
+    pub fn roster_save(data: &Path, guild: &str, v: &Value) -> Result<(), String> {
+        form(v)?;
+        let terms = roster_now(data, guild)?.terms_draft;
+        let mut draft = Roster::of(v);
+        draft.terms_draft = terms;
+        keep_roster(data, guild, &mut draft)
+    }
+
+    pub fn covenant_read(data: &Path, guild: &str) -> Result<Value, String> {
+        Ok(roster_now(data, guild)?.terms_draft.value())
+    }
+
+    pub fn covenant_save(data: &Path, guild: &str, v: &Value) -> Result<(), String> {
+        form(v)?;
+        let mut draft = roster_now(data, guild)?;
+        draft.terms_draft = Terms::of(v);
+        keep_roster(data, guild, &mut draft)
+    }
+
+    pub fn guild_card_read(data: &Path, guild: &str) -> Result<Card, String> {
+        Ok(crate::roster::card_kept(data, guild)?.unwrap_or_default())
+    }
+
+    pub fn keep_guild_card(data: &Path, guild: &str, card: &Card) -> Result<(), String> {
+        crate::roster::keep_card(data, guild, card)
+    }
+
+    pub fn add_judge(draft: &mut Roster, address: &str) -> Result<(), &'static str> {
+        let a = address.trim().to_ascii_lowercase();
+        if !galeed::hexform::is_hex20(&crate::amanah::canon_addr(&a)) {
+            return Err(crate::publish::SHAPE);
+        }
+        if draft.judges.iter().any(|j| j.addr.eq_ignore_ascii_case(&a)) {
+            return Err(R_JUDGE_LISTED);
+        }
+        draft.judges.push(crate::roster::Judge { addr: a, since: String::new(), carried: Vec::new() });
+        Ok(())
+    }
+
+    pub fn roster_judge_add(data: &Path, guild: &str, address: &str) -> Result<(), String> {
+        let mut draft = roster_now(data, guild)?;
+        add_judge(&mut draft, address).map_err(str::to_string)?;
+        keep_roster(data, guild, &mut draft)
+    }
+
+    pub fn admission_carry(data: &Path, guild: &str, c: &crate::admission::Case) -> Result<(), String> {
+        let mut draft = roster_now(data, guild)?;
+        crate::admission::carry(&mut draft, c)?;
+        keep_roster(data, guild, &mut draft)
+    }
+
+    pub fn bench_write(data: &Path, me: &str, rows: &[crate::panel::Sub], guild: bool) -> Result<(usize, usize), String> {
+        if guild {
+            let mut draft = roster_now(data, me)?;
+            let n = crate::panel::bench_into(&mut draft, rows);
+            keep_roster(data, me, &mut draft)?;
+            return Ok(n);
+        }
+        let mut draft = Terms::read(data, me).ok_or_else(|| crate::amanah::DRAFT_UNREADABLE.to_string())?;
+        let n = crate::panel::bench_list_into(&mut draft.verifiers, rows);
+        keep_judge(data, me, &draft)?;
+        Ok(n)
+    }
+
+    pub fn card_face(c: &Card) -> Vec<(&'static str, Value)> {
+        vec![(galeed_cli::names::K_NAME, Value::Str(c.name.clone())), (galeed_cli::names::O_HOME_PAGE, Value::Str(c.home.clone())), (galeed_cli::names::O_NOTE_MD, Value::Str(c.note_md.clone()))]
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn what_the_command_line_saves_the_window_reads_and_back_and_the_two_guild_drafts_stay_apart() {
+            let dir = std::env::temp_dir().join(format!("gl-drafts-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let a = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+            std::fs::create_dir_all(galeed_store::places::papers_dir(&dir, a).expect("a papers folder")).expect("made");
+            let mut v = judge_read(&dir, a).expect("an empty draft reads");
+            if let Value::Obj(m) = &mut v {
+                m.iter_mut().filter(|(k, _)| k == "text_md").for_each(|(_, x)| *x = Value::Str("命令行".into()));
+            }
+            judge_save(&dir, a, &v).expect("saved");
+            assert_eq!(Terms::look(&dir, a).expect("the window reads it").text_md, "命令行");
+            let mut w = Terms::look(&dir, a).expect("draft");
+            w.text_md = "窗口".into();
+            keep_judge(&dir, a, &w).expect("kept");
+            assert!(json::canonical_text(&judge_read(&dir, a).expect("read")).contains("窗口"));
+            assert_eq!(judge_save(&dir, a, &Value::Obj(Vec::new())), Err(R_DRAFT_FORM.to_string()));
+            let mut c = covenant_read(&dir, a).expect("covenant draft");
+            if let Value::Obj(m) = &mut c {
+                m.iter_mut().filter(|(k, _)| k == "text_md").for_each(|(_, x)| *x = Value::Str("行会约法".into()));
+            }
+            covenant_save(&dir, a, &c).expect("saved");
+            let r = roster_read(&dir, a).expect("roster draft");
+            roster_save(&dir, a, &r).expect("the roster saved back");
+            assert_eq!(Roster::read(&dir, a).expect("read").terms_draft.text_md, "行会约法", "saving the roster keeps the covenant draft");
+            let card = Card { name: "名".into(), home: "https://x".into(), note_md: "注".into() };
+            keep_guild_card(&dir, a, &card).expect("kept");
+            assert_eq!(guild_card_read(&dir, a).expect("read"), card);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
 }

@@ -42,6 +42,16 @@ fn home_needs(verb: &str) -> &'static [Need] {
     NEEDS.iter().find(|(v, _)| *v == verb).map_or(&[], |(_, n)| n.as_slice())
 }
 
+pub fn homed_needs(verb: &str) -> Vec<Need> {
+    if crate::deskport::is_local(verb) {
+        return required(verb, false).iter().copied().filter(|n| !n.flags().contains(&crate::verbs_own::DATA)).collect();
+    }
+    if BY_HAND.contains(&verb) || !HOME.iter().any(|(name, _)| *name == verb) {
+        return required(verb, true).to_vec();
+    }
+    crate::verbs_own::HOMED_NEEDS.iter().find(|(name, _)| *name == verb).map(|(_, need)| need.to_vec()).unwrap_or_default()
+}
+
 pub static HOME: std::sync::LazyLock<Vec<(&'static str, Vec<&'static str>)>> = std::sync::LazyLock::new(crate::desk_own::home_verbs);
 
 pub const HOME_FLAG: &str = n::O_HOME;
@@ -50,7 +60,7 @@ pub fn accepts(verb: &str, homed: bool) -> Option<Vec<&'static str>> {
     if let (true, Some(own)) = (homed, crate::desk_own::home_flags(verb)) {
         return Some(std::iter::once(HOME_FLAG).chain(own).collect());
     }
-    ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, shared, own, _)| listed(verb, shared, own))
+    ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, shared, own, _)| listed(verb, shared, own).into_iter().filter(|f| !(homed && *f == crate::verbs_own::DATA)).collect())
 }
 
 fn listed(verb: &str, shared: &[&'static str], own: &[&'static str]) -> Vec<&'static str> {

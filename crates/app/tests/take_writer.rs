@@ -12,7 +12,7 @@ struct Bench {
 
 impl Bench {
     fn new(tag: &str) -> Bench {
-        let root = std::env::temp_dir().join(format!("gd-t35-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gd-t62-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("s.md"), "statement").unwrap();
@@ -84,7 +84,7 @@ fn two_accounts(b: &Bench) -> (String, String, String, PathBuf) {
 
 #[test]
 fn the_bare_take_writer_does_not_reach_the_account_refused() {
-    let b = Bench::new("t9-bare");
+    let b = Bench::new("t36-bare");
     let (v, first, _second, mark) = two_accounts(&b);
     let note = || b.run(&["annotation", "--root", &first, "--note-md", "note.md", "--data", &v, "--vault", &v, "--as", &first]);
     let got = note();
@@ -99,7 +99,7 @@ fn the_bare_take_writer_does_not_reach_the_account_refused() {
 
 #[test]
 fn take_writer_reaches_the_account_it_is_given() {
-    let b = Bench::new("t9-root");
+    let b = Bench::new("t36-root");
     let (v, first, _second, mark) = two_accounts(&b);
     let note = || b.run(&["annotation", "--root", &first, "--note-md", "note.md", "--data", &v, "--vault", &v, "--as", &first]);
     let got = note();

@@ -131,7 +131,7 @@ pub(super) fn enqueue(shell: &mut Shell, id: &str) -> (bool, Enqueued) {
         return (false, Enqueued { queued: shell.queue.len(), next: Next::Held });
     };
     let at = now_secs();
-    let landed = match crate::queue::amend(home, |q| q.push(id, at)) {
+    let landed = match crate::placing::queue_on(home, id, at) {
         Ok((said, q)) => {
             shell.queue = q;
             match said {

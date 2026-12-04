@@ -170,7 +170,7 @@ pub fn silence_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         if let Some(why) = &unread {
             super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
         } else if crate::quality::now_of(&s.quality.profiles).is_none() {
-            galeed_ui::paint::text(ui, &t(Key::SetNotRead), galeed_ui::tokens::Type::Small, c(C::Ink3));
+            fm.free(ui, |ui| crate::window::desk::note_cell(ui, &[(t(Key::SetNotRead), C::Ink3)]));
         }
         for why in s.silence.says.iter() {
             super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
@@ -351,7 +351,7 @@ pub(crate) fn confirm_report(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     match crate::window::desk::sheets::confirm(ctx, &words) {
         Some(true) => {
             s.seatreport.confirming = false;
-            let wire = super::roster::wire_of(s);
+            let wire = s.line_first();
             super::studio::sign_job(ctx, s, crate::work::Signing::ReportSend { wire, file });
             crate::desk_trace::mark(galeed::marks::Feature::G12);
         }

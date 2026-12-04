@@ -117,11 +117,12 @@ pub fn card_rows(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, got: &Option
         }
         Some(Ok(crate::namecard::Reading::Card { at, name, home, note_md, word, .. })) => {
             let cell = |v: &Option<String>| v.clone().unwrap_or_else(|| "—".to_string());
-            let _ = fm.info(ui, t(Key::SettingsAddressLabel), galeed_ui::card::Show::Text(&cell(name)));
+            let _ = fm.info(ui, t(Key::ReadNetName), galeed_ui::card::Show::Text(&cell(name)));
             let _ = fm.info(ui, t(Key::StudioCardHome), galeed_ui::card::Show::Mono(&cell(home)));
-            fm.free(ui, |ui| {
+            fm.panel(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.label(egui::RichText::new(t(Key::StudioCardNote)).font(galeed_ui::own::type_::body_medium()).color(galeed_ui::palette::c(galeed_ui::palette::C::Ink)));
+                ui.add_space(galeed_ui::tokens::S2 - ui.spacing().item_spacing.y);
                 for line in note_md.as_deref().unwrap_or("—").lines() {
                     ui.add(egui::Label::new(egui::RichText::new(line).font(galeed_ui::tokens::Type::Note.font()).color(galeed_ui::palette::c(galeed_ui::palette::C::Ink2))).wrap());
                 }

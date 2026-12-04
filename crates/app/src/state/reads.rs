@@ -153,7 +153,7 @@ impl Shell {
         let (Some(key), Some(acct)) = (self.key().map(str::to_string), self.account()) else { return };
         let g = self.guild_chain().unwrap_or(key);
         crate::desk_trace::mark(galeed::marks::Feature::G3);
-        let wire = crate::window::desk::roster::wire_of(self);
+        let wire = self.line_first();
         let data = self.data.clone();
         let at = g.clone();
         crate::desk_action::read(self, None, pressed, READ_ROSTER, move || {
@@ -261,7 +261,7 @@ impl Shell {
     }
 
     pub fn read_name_card(&mut self, judge: &str) {
-        let (w, judge, data, acct) = (self.line(), judge.trim().to_ascii_lowercase(), self.data.clone(), self.account().unwrap_or_default());
+        let (w, judge, data, acct) = (self.line_first(), judge.trim().to_ascii_lowercase(), self.data.clone(), self.account().unwrap_or_default());
         crate::desk_action::read(self, None, true, crate::desk_task::Read::NameCard, move || {
             let got = crate::retire::card_on_desk(&w, &data, &acct, &judge);
             let known = got.as_ref().ok().and_then(crate::namecard::Reading::block).map(|b| crate::blocktime::settle_wire(&data, &acct, &w, &[b]));
@@ -283,7 +283,7 @@ impl Shell {
     pub fn read_card_at(&mut self, typed: &str) {
         let asked = typed.trim().to_string();
         let addr = galeed_roster::pointer(&asked).map_or_else(|| asked.to_ascii_lowercase(), |(_, a)| a.to_string());
-        let w = self.line();
+        let w = self.line_first();
         crate::desk_action::read(self, None, true, crate::desk_task::Read::CardLookup, move || {
             let got = if galeed::hexform::decode(&addr).is_some_and(|b| b.len() == 20) { crate::namecard::read_guild(&w, &addr) } else { Err(crate::publish::SHAPE.to_string()) };
             Box::new(move |s: &mut Shell| s.roster.card_found = Some((asked, got)))
@@ -292,7 +292,7 @@ impl Shell {
 
     pub fn read_guild_card(&mut self) {
         let Some(guild) = self.guild_chain() else { return };
-        let (w, data, acct) = (self.line(), self.data.clone(), self.account().unwrap_or_default());
+        let (w, data, acct) = (self.line_first(), self.data.clone(), self.account().unwrap_or_default());
         crate::desk_action::read(self, None, false, crate::desk_task::Read::GuildCard, move || {
             let got = crate::namecard::read_guild(&w, &guild);
             let known = got.as_ref().ok().and_then(crate::namecard::Reading::block).map(|b| crate::blocktime::settle_wire(&data, &acct, &w, &[b]));
@@ -311,7 +311,7 @@ impl Shell {
     pub fn read_status(&mut self) {
         let Some(me) = self.key().map(|k| k.trim().to_ascii_lowercase()) else { return };
         self.status = crate::seat_desk::Status::default();
-        let w = self.line();
+        let w = self.line_first();
         crate::desk_action::read(self, None, false, crate::desk_task::Read::SeatStatus, move || {
             let got = crate::roster::active_now(&w, &me);
             Box::new(move |s: &mut Shell| {
@@ -393,6 +393,8 @@ pub struct ChainReading {
     cases_read: bool,
     cases_unqueried: usize,
     chain_now: crate::chaintime::ChainNow,
+    chain_times: Vec<(u64, crate::chaintime::ChainNow, Option<galeed_chain::chaintime::Interval>)>,
+    chains_unread: Vec<(u64, String, String)>,
     chain_says: Option<String>,
 }
 
@@ -408,6 +410,8 @@ impl Shell {
             cases_read: self.cases_read,
             cases_unqueried: self.cases_unqueried,
             chain_now: self.chain_now,
+            chain_times: self.chain_times.clone(),
+            chains_unread: self.chains_unread.clone(),
             chain_says: self.chain_says.clone(),
         }
     }
@@ -415,6 +419,7 @@ impl Shell {
     fn restore_chain_reading(&mut self, k: ChainReading) {
         (self.seats, self.resolved, self.seat_items, self.amount_cap, self.case_rows, self.watch_rows) = (k.seats, k.resolved, k.seat_items, k.amount_cap, k.case_rows, k.watch_rows);
         (self.cases_read, self.cases_unqueried, self.chain_now, self.chain_says) = (k.cases_read, k.cases_unqueried, k.chain_now, k.chain_says);
+        (self.chain_times, self.chains_unread) = (k.chain_times, k.chains_unread);
     }
 }
 

@@ -24,6 +24,16 @@ pub fn scan_from_kept(eps: &[crate::chainx::Endpoint], basis: &Value, starts: &[
     Ok(Scanned { fragment: s.fragment, single_source: s.sourcing != galeed_scan::scan::SOURCING_AGREED, asked: eps.len(), unanswered: s.silent })
 }
 
+pub fn anchored_by(eps: &[crate::chainx::Endpoint], chain: u64, registry: &str, from_block: u64, sender: &str) -> Result<Vec<String>, Fault> {
+    crate::chainx::speak();
+    let head = galeed_send::scanx::head_now(eps, chain)?;
+    let got = galeed_send::scanx::anchors(eps, chain, registry, from_block, head.max(from_block), &[sender.to_string()])?;
+    Ok(match got.get("anchors") {
+        Some(Value::Arr(xs)) => xs.iter().filter_map(|x| x.get("hash").and_then(Value::as_str).map(str::to_string)).collect(),
+        _ => Vec::new(),
+    })
+}
+
 pub fn serving_head(eps: &[crate::chainx::Endpoint], chain: u64) -> Result<u64, Fault> {
     crate::chainx::speak();
     Ok(galeed_send::scanx::serving_head(eps, chain)?.0)

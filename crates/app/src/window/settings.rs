@@ -392,43 +392,13 @@ impl Win {
     }
 
     pub(super) fn net_sheet_open(&self) -> bool {
-        self.ux.net_sheet
+        self.ux.chain_sheet
     }
 
     pub(super) fn net_sheets_clear(&mut self) {
-        self.ux.net_sheet = false;
-        self.ux.basis_waiting = false;
-    }
-
-    pub(super) fn set_chain_group(&mut self, ui: &mut egui::Ui, now: f64) {
-        let s = self.shell.settings.clone();
-        let registry = s.registry.map(|a| a.hex());
-        let (mut copied, mut flip, mut chose) = (None, false, None);
-        stagger(ui, 4, |ui| {
-            card::section(ui, t(Key::NetGroup), "", |ui| {
-                card::form(ui, |ui, f| {
-                    let chain = s.chain_id.map(|c| c.to_string());
-                    match chain.as_deref() {
-                        Some(c) => {
-                            let _ = f.info(ui, t(Key::BasisChain), card::Show::Text(c));
-                        }
-                        None => chose = Win::own_chain_unset(f, ui, &s),
-                    }
-                    copied = match registry.as_deref() {
-                        Some(r) => f.info(ui, t(Key::SetRegistry), card::Show::Short(r)),
-                        None => f.info(ui, t(Key::SetRegistry), card::Show::Empty(t(Key::SetNone))),
-                    };
-                    flip = f.switch(ui, t(Key::SetAutoAnchor), "", s.auto_anchor, true);
-                });
-            });
-        });
-        tell_copied(ui.ctx(), copied);
-        if flip {
-            self.act(Action::SetAutoAnchor { on: !s.auto_anchor }, now);
-        }
-        if let Some(a) = chose {
-            self.act(a, now);
-        }
+        self.ux.chain_sheet = false;
+        self.ux.chain_asked = false;
+        self.ux.chain_trouble = None;
     }
 
     fn setting_rows_follow(&mut self) {

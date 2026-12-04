@@ -34,8 +34,8 @@ fn an_inner_page_is_the_whole_page_and_back_returns_to_its_tab() {
     }
     w.go(crate::state::Page::Tools);
     let label = |i: usize| crate::window::desk::member(Key::of_said(crate::window::desk::tools::GUILD_SECTIONS[i]));
-    let tool_tabs = [label(1), label(4)];
-    for (at, frame, name) in [(crate::window::desk::tools::CARD_AT, crate::desk_nav::Frame::CardEdit, "工具页名片编辑"), (crate::window::desk::tools::REFERRAL_AT, crate::desk_nav::Frame::Referral("none".into()), "推介内页")] {
+    let tool_tabs = [label(1), label(crate::window::desk::tools::DUES_AT)];
+    for (at, frame, name) in [(crate::window::desk::tools::REFERRAL_AT, crate::desk_nav::Frame::Referral("none".into()), "推介内页")] {
         w.p.shell().desk.tools_at = at;
         w.idle(3);
         assert!(tool_tabs.iter().all(|x| w.shows(x)), "{name}:进内页之前页签行在:{:?}", w.painted());

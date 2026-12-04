@@ -1,6 +1,6 @@
-fn page(root: &mut egui::Ui, text: &mut String) -> (egui::Rect, egui::Rect, bool) {
+fn page(ui: &mut egui::Ui, text: &mut String) -> (egui::Rect, egui::Rect, bool) {
     let mut out = (egui::Rect::NOTHING, egui::Rect::NOTHING, false);
-    egui::CentralPanel::default().show_inside(root, |ui| {
+    egui::CentralPanel::default().show_inside(ui, |ui| {
         let tab = ui.button("tab");
         let below = ui.available_rect_before_wrap();
         let tools = ["h", "b", "i", "l", "n", "q", "c"];

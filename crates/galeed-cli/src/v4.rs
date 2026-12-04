@@ -55,7 +55,7 @@ pub(crate) use company::proposal_status;
 
 const NET: [&str; 3] = [n::O_CHAIN, n::O_REPLAY, n::O_RECORD];
 
-pub(crate) const ROUTER_DEPLOY: Spec = Spec { single: &[n::O_RULES, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
+pub(crate) const ROUTER_DEPLOY: Spec = Spec { single: &[n::O_DATA, n::O_RULES, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
 pub(crate) const BUILD: Spec = Spec { single: &[n::O_DOC, n::O_BASE, n::O_GUILD, n::O_CHAIN, n::O_OUT], multi: &[], dirs: &[] };
 pub(crate) const COVENANT_PUBLISH: Spec = Spec { single: &[n::O_DATA, n::O_AS, n::O_KEY, n::O_VERSION, n::O_TEXT, n::O_QUOTES, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT], multi: &[n::O_VENUE, n::O_RPC], dirs: &[] };
 pub(crate) const GUILD_CARD_PUBLISH: Spec = Spec { single: &[n::O_DATA, n::O_AS, n::O_KEY, n::O_NAME, n::O_HOME_PAGE, n::O_NOTE_MD, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT], multi: &[n::O_RPC], dirs: &[] };

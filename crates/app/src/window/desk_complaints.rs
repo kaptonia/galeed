@@ -33,7 +33,7 @@ fn receive(s: &mut Shell, guild: &str, ctx: &egui::Context) {
             return;
         }
     };
-    let w = super::roster::wire_of(s);
+    let w = crate::complaints::filed_line(&s.data, &s.account().unwrap_or_default(), &bytes, s.line_first());
     let draft = s.roster.draft.clone().unwrap_or_default();
     let (data, guild, guild_now) = (s.data.clone(), guild.to_string(), s.guild_chain().unwrap_or_else(|| guild.to_string()));
     crate::desk_action::read(s, Some(ctx), true, READ_SIX, move || {
@@ -275,7 +275,7 @@ fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
                 let prof = s.quality.profiles.iter().find(|x| x.of_record(&c.judge)).cloned();
                 match prof {
                     Some(prof) => {
-                        let w = super::roster::wire_of(s);
+                        let w = s.line_first();
                         let (guild, id) = (guild.to_string(), c.id.clone());
                         crate::desk_action::read(s, Some(ui.ctx()), true, READ_COMPARE, move || {
                             let got = crate::publish::Line::Wire(&w).open(w.chain_id).map(|(net, eps)| complaints::ledger_compare_on(&net, &eps, w.chain_id, &prof, period));
@@ -353,7 +353,7 @@ fn confirm_anchor(ctx: &egui::Context, s: &mut Shell, guild: &str, c: &Complaint
     match crate::window::desk::sheets::confirm(ctx, &words) {
         Some(true) => {
             s.complaints.confirming = false;
-            let wire = super::roster::wire_of(s);
+            let wire = s.line_first();
             super::studio::sign_job(ctx, s, crate::work::Signing::ComplaintAnchor { wire, id: c.id.clone() });
             crate::desk_trace::mark(galeed::marks::Feature::G10);
         }

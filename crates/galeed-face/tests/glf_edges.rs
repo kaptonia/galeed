@@ -8,8 +8,10 @@ use zikaron_core::json::Value;
 use galeed_face::{consent, names, shapes};
 
 #[cfg(unix)]
+#[cfg(unix)]
 const GLF: &str = env!("CARGO_BIN_EXE_glf");
 
+#[cfg(unix)]
 #[cfg(unix)]
 fn scratch(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("glf-edges-{tag}-{}", std::process::id()));
@@ -18,6 +20,7 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     d
 }
 
+#[cfg(unix)]
 #[cfg(unix)]
 fn glf(args: &[&std::ffi::OsStr], limit: Duration) -> (Option<i32>, Vec<u8>, bool) {
     let mut child = Command::new(GLF)
@@ -42,6 +45,7 @@ fn glf(args: &[&std::ffi::OsStr], limit: Duration) -> (Option<i32>, Vec<u8>, boo
     }
 }
 
+#[cfg(unix)]
 #[cfg(unix)]
 fn os(s: &str) -> &std::ffi::OsStr {
     std::ffi::OsStr::new(s)

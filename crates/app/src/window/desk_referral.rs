@@ -40,6 +40,7 @@ pub struct Page {
     pub guilds: Option<Result<Vec<(String, Listing)>, String>>,
     pub cases: Option<Result<Vec<CaseRow>, String>>,
     pub cases_chain_failed: bool,
+    pub cases_unread: Vec<(u64, String)>,
     pub code: Vec<(String, Result<Option<String>, String>)>,
     pub ask: Option<Draft>,
     pub figures: Option<Result<Figures, String>>,
@@ -229,7 +230,7 @@ pub fn read_mine(s: &mut Shell, pressed: bool) {
     if s.reading_now(crate::desk_task::Read::ReferralList) {
         return;
     }
-    let (data, wire) = (s.data.clone(), s.line());
+    let (data, wire) = (s.data.clone(), s.line_first());
     crate::desk_action::read(s, None, pressed, crate::desk_task::Read::ReferralList, move || {
         let got = rr::registry_net(&wire).and_then(|(net, eps)| {
             let now = galeed_chain::chaintime::chain_time(&net.wire, &eps, wire.chain_id).seconds.ok_or_else(|| crate::publish::CHAIN_UNREAD.to_string())?;
@@ -254,7 +255,7 @@ pub fn read_cases(s: &mut Shell, pressed: bool) {
     if s.reading_now(crate::desk_task::Read::PayoutCases) {
         return;
     }
-    let (data, wire, judge) = (s.data.clone(), s.line(), s.seat == crate::state::SEATS[0]);
+    let (data, wire, judge) = (s.data.clone(), s.line_first(), s.seat == crate::state::SEATS[0]);
     if let Err(why) = rr::registry_here(&wire) {
         if pressed {
             s.fail(crate::actions::Refusal::named(why.clone()));
@@ -273,17 +274,19 @@ pub fn read_cases(s: &mut Shell, pressed: bool) {
         crate::window::desk::cases::read_chain_then(s, None, pressed, Some(|s: &mut Shell, _ctx, pressed| read_cases(s, pressed)));
         return;
     }
-    let seats: Vec<(String, crate::watch::Seat)> = s.seats.iter().zip(&s.seat_items).map(|(x, i)| (i.code_hash.clone(), x.clone())).collect();
+    let seats = rr::seats_on(&s.seats, &s.seat_items);
+    let found_off: Vec<(u64, String)> = if judge { s.chains_unread.iter().map(|(c, _, why)| (*c, why.clone())).collect() } else { Vec::new() };
     crate::desk_action::read(s, None, pressed, crate::desk_task::Read::PayoutCases, move || {
-        let got = if judge { rr::judge_cases(&data, &addr, &wire, &seats).map(|rows| (rows, seats.iter().map(|(_, x)| x.parties.clone()).collect())) } else { rr::guild_cases_read(&data, &addr, &wire) };
-        let (got, parties) = match got {
-            Ok((rows, parties)) => (Ok(build_cases(&rows)), Some(parties)),
-            Err(why) => (Err(why), None),
+        let got = if judge { rr::judge_cases_on(&data, &addr, &wire, &seats).map(|c| (c.rows, seats.iter().map(|(_, _, x)| x.parties.clone()).collect(), c.unread)) } else { rr::guild_cases_read(&data, &addr, &wire).map(|(rows, parties)| (rows, parties, Vec::new())) };
+        let (got, parties, unread) = match got {
+            Ok((rows, parties, unread)) => (Ok(build_cases(&rows)), Some(parties), rr::unread_with(found_off, unread)),
+            Err(why) => (Err(why), None, Vec::new()),
         };
         Box::new(move |s: &mut Shell| {
             said_if_failed(s, &got);
             s.desk.referral.cases = Some(got);
             s.desk.referral.parties = parties;
+            s.desk.referral.cases_unread = unread;
         })
     });
 }
@@ -299,7 +302,7 @@ pub fn read_guilds(s: &mut Shell, pressed: bool) {
         return;
     };
     let pointers: Vec<String> = crate::guild::memberships(&versions).into_iter().map(|m| m.pointer).collect();
-    let wire = s.line();
+    let wire = s.line_first();
     let _ = addr;
     crate::desk_action::read(s, None, pressed, crate::desk_task::Read::GuildFollow, move || {
         let got: Result<Vec<(String, Listing)>, String> = rr::registry_net(&wire).and_then(|(net, eps)| {
@@ -334,7 +337,7 @@ fn read_code(s: &mut Shell, lower: &str) {
     if s.desk.referral.code.iter().any(|(a, _)| a == lower) || s.reading_now(crate::desk_task::Read::PayoutCode) {
         return;
     }
-    let (wire, a) = (s.line(), lower.to_string());
+    let (wire, a) = (s.line_first(), lower.to_string());
     crate::desk_action::read(s, None, false, crate::desk_task::Read::PayoutCode, move || {
         let got = crate::publish::net_with_wire(&wire).and_then(|(net, eps)| rr::payout_code(&net, &eps, wire.chain_id, &a)).map(|v| v.get(n::S_CODE_HASH).and_then(Value::as_str).map(str::to_string));
         Box::new(move |s: &mut Shell| s.desk.referral.code.push((a, got)))
@@ -342,7 +345,7 @@ fn read_code(s: &mut Shell, lower: &str) {
 }
 
 fn read_figures(s: &mut Shell, d: Draft) {
-    let (data, wire, judge) = (s.data.clone(), s.line(), s.seat == crate::state::SEATS[0] && !matches!(d, Draft::Dues(_)));
+    let (data, wire, judge) = (s.data.clone(), s.line_first(), s.seat == crate::state::SEATS[0] && !matches!(d, Draft::Dues(_)));
     let (Some(who), Some(addr)) = (s.signer(), s.account()) else { return };
     s.desk.referral.figures = None;
     crate::desk_action::read(s, None, false, crate::desk_task::Read::ReferralEstimate, move || {
@@ -352,7 +355,7 @@ fn read_figures(s: &mut Shell, d: Draft) {
 }
 
 fn read_verify(s: &mut Shell, issuer: String, deployment: String) {
-    let wire = s.line();
+    let wire = s.line_first();
     crate::desk_action::read(s, None, true, crate::desk_task::Read::PayoutVerify, move || {
         let got = rr::registry_net(&wire).and_then(|(net, eps)| {
             rr::verify(&net, &eps, wire.chain_id, &wire.registry, &issuer, &deployment, None, None)
@@ -1127,8 +1130,16 @@ fn covered_cases(ui: &mut egui::Ui, s: &Shell, d: &Decl, with_judge: bool) {
     let got = s.desk.referral.cases.clone();
     let rows: Vec<CaseRow> = got.as_ref().and_then(|c| c.as_ref().ok()).map(|cs| cs.iter().filter(|c| !c.dues && d.line.iter().any(|v| v.eq_ignore_ascii_case(&c.declaration))).cloned().collect()).unwrap_or_default();
     crate::window::desk::common::section(ui, &format!("{} {}", t(Key::RefCoveredGroup), if rows.is_empty() { String::new() } else { rows.len().to_string() }), "", |ui| {
+        cases_unread(ui, s);
         cases_table(ui, s, "referral.cases", &rows, with_judge, false, &empty_words(got.as_ref(), Key::CasesTableNone));
     });
+}
+
+pub fn cases_unread(ui: &mut egui::Ui, s: &Shell) {
+    let acct = s.account().unwrap_or_default();
+    for (c, why) in &s.desk.referral.cases_unread {
+        galeed_ui::states::hint(ui, &crate::lang::fill2(Key::CasesChainOff, &crate::own::chain_word(&s.data, &acct, *c), &super::refusal_sentence(&crate::actions::Refusal::named(why.clone()))));
+    }
 }
 
 pub fn cases_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[CaseRow], with_judge: bool, dues: bool, empty: &str) {
@@ -1453,7 +1464,7 @@ pub fn press_now(ctx: &egui::Context, s: &mut Shell, d: Draft) {
 }
 
 fn press(ctx: &egui::Context, s: &mut Shell, d: Draft) {
-    let (Some(addr), wire) = (s.account(), s.line()) else { return };
+    let (Some(addr), wire) = (s.account(), s.line_first()) else { return };
     let judge = s.seat == crate::state::SEATS[0];
     let what = match d.clone() {
         Draft::Declaration(a) if judge => crate::work::Signing::ReferralDeclare { wire, ask: Box::new(a) },

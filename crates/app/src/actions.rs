@@ -149,10 +149,7 @@ pub fn payout_held(data: &Path, address: &str) -> String {
 
 
 pub fn set_router(data: &Path, address: &str, router: &str) -> Result<(), Refusal> {
-    let mut now = galeed_store::settings::read(data, address).map_err(|e| Refusal::named(e.kind().to_string()))?;
-    let typed = router.trim().to_lowercase();
-    now.router = (!typed.is_empty()).then_some(typed);
-    let got = galeed_store::settings::write(data, address, &galeed_store::settings::face(&now)).map(|_| ()).map_err(|e| Refusal::named(e.kind().to_string()));
+    let got = galeed_cli::v4::router::keep(data, address, router).map_err(Refusal::named);
     crate::kept::forget_kind(ROUTER_HELD);
     got
 }

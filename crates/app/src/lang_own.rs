@@ -354,7 +354,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 440] = [
+const REFUSAL: [(&str, Key); 456] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -613,6 +613,22 @@ const REFUSAL: [(&str, Key); 440] = [
     ("roster-draft", Key::RefusalRosterDraft),
     ("roster-draft-none", Key::RefusalRosterDraftNone),
     ("roster.draft-moved", Key::RefusalRosterDraftMoved),
+    (crate::desk_action::drafts::R_JUDGE_LISTED, Key::RefusalRosterJudgeListed),
+    (crate::align::R_NO_HOME, Key::RefusalAlignNoHome),
+    (crate::align::R_NO_NODE, Key::RefusalAlignNoNode),
+    (crate::align::R_NOT_SENT, Key::RefusalAlignNotSent),
+    (crate::align::R_NO_CHAIN, Key::RefusalAlignNoChain),
+    (crate::align::R_TEST_MODE, Key::RefusalAlignTestMode),
+    (crate::align::R_IN_FLIGHT, Key::RefusalAlignInFlight),
+    (crate::align::R_CARRY_OTHER, Key::CarryOther),
+    (crate::align::R_NO_GAS, Key::RefusalAlignNoGas),
+    (crate::align::R_FIRST_CHAIN, Key::RefusalAlignFirstChain),
+    (crate::align::R_LISTED, Key::RefusalAlignListed),
+    (crate::align::R_CONTRACTS, Key::RefusalAlignContracts),
+    (crate::align::R_NOT_ADDED, Key::RefusalAlignNotAdded),
+    (crate::align::R_FEW_NODES, Key::RefusalAlignFewNodes),
+    (crate::align::R_LEFT, Key::RefusalAlignLeft),
+    ("covenant.draft-moved", Key::RefusalCovenantDraftMoved),
     ("rules-shape", Key::RefusalRulesShape),
     ("no-deployer", Key::RefusalNoDeployer),
     ("router-init-hash", Key::RefusalRouterInitHash),
@@ -805,8 +821,10 @@ const CHAIN_NAME: [(&str, Key); 5] = [
     ("8453", Key::ChainName8453),
 ];
 
-const DESK_DONE: [(&str, Key); 6] = [
+const DESK_DONE: [(&str, Key); 8] = [
     ("abandon", Key::DeskDoneAbandon),
+    ("chain-add", Key::CarryLanded),
+    ("chain-align", Key::AlignSent),
     ("gate", Key::DeskDoneGate),
     ("pass", Key::DeskDonePass),
     ("refusal", Key::DeskDoneRefusal),
@@ -1273,7 +1291,7 @@ const SETTINGS_HOME: [(&str, Key); 9] = [
     ("zikaron", Key::SettingsHomeZikaron),
 ];
 
-const SAID: [(&str, Key); 144] = [
+const SAID: [(&str, Key); 143] = [
     (crate::window::desk::tools::SECTIONS[1], Key::ArchiveTitle),
     (crate::audit::BROKE, Key::AuditBroke),
     (crate::window::desk::BROKEN_BAR, Key::AuditBrokenBar),
@@ -1378,7 +1396,6 @@ const SAID: [(&str, Key); 144] = [
     (crate::clock::UNITS[2].0, Key::MinutesN),
     (crate::clock::UNITS[3].0, Key::TimeUnitSecond),
     (crate::window::desk::tools::SECTIONS[0], Key::IdSeatVerifier),
-    (crate::window::desk::tools::SECTIONS[crate::window::desk::tools::CARD_AT], Key::ToolsCard),
     (crate::window::desk::tools::SECTIONS[crate::window::desk::tools::REFERRAL_AT], Key::ToolsReferral),
     (crate::window::desk::tools::GUILD_SECTIONS[crate::window::desk::tools::DUES_AT], Key::ToolsDues),
     (crate::verdict::CHECKS[3], Key::VerdictCheckAmanah),

@@ -125,6 +125,7 @@ impl Status {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stampable {
+    pub chain: u64,
     pub case_id: String,
     pub seat: u64,
     pub contract: String,
@@ -240,8 +241,8 @@ mod tests {
         assert!(past_window(100, crate::chaintime::ChainNow::at(101)));
         assert!(!past_window(0, crate::chaintime::ChainNow::at(10_000)), "窗口为零即不算过窗");
         let all = vec![
-            Stampable { case_id: h(1), seat: 0, contract: "0xv".into(), to: galeed_venue::seat::STATES[5].into(), self_harm: false },
-            Stampable { case_id: h(2), seat: 0, contract: "0xv".into(), to: galeed_venue::seat::STATES[4].into(), self_harm: true },
+            Stampable { chain: 0, case_id: h(1), seat: 0, contract: "0xv".into(), to: galeed_venue::seat::STATES[5].into(), self_harm: false },
+            Stampable { chain: 0, case_id: h(2), seat: 0, contract: "0xv".into(), to: galeed_venue::seat::STATES[4].into(), self_harm: true },
         ];
         let (batch, alone) = groups(&all);
         assert_eq!(batch.len(), 1);

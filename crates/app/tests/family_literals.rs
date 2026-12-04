@@ -61,6 +61,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("galeed_anchor::abi::BOOK_ACCEDED", name_of(galeed_anchor::abi::BOOK_ACCEDED)),
         ("galeed::literals::succession_book(1)", format!("1:{}", galeed::literals::succession_book(1).unwrap_or_default())),
         ("galeed::literals::succession_book(11155111)", format!("11155111:{}", galeed::literals::succession_book(11155111).unwrap_or_default())),
+        ("galeed::literals::succession_book(10)", format!("10:{}", galeed::literals::succession_book(10).unwrap_or_default())),
         ("galeed::audit::BASIS_CHAINS", galeed::audit::BASIS_CHAINS.into()),
         ("galeed::literals::derivation_purpose(galeed::cryptox::vault::USE_RECOVERY)", derivation_purpose(USE_RECOVERY).unwrap_or_default()),
         ("galeed::literals::derivation_purpose(galeed::cryptox::vault::USE_AGE)", derivation_purpose(USE_AGE).unwrap_or_default()),

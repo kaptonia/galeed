@@ -121,7 +121,7 @@ pub fn want(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Window>, 
         return Some(got.clone());
     }
     let Some(acct) = s.account() else { return Some(Err(Miss::Unread(galeed_cli::names::R_NO_KEY.to_string()))) };
-    let w = crate::endpoints::read_line(&s.data, &acct, s.chain_id);
+    let w = crate::endpoints::read_line(&s.data, &acct, s.case_chain(case_id, contract));
     let (contract, case_id) = (contract.to_string(), case_id.to_string());
     let run = move || -> crate::work::Apply {
         let got = read_on(&Line::Wire(&w), w.chain_id, &contract, &case_id, seat, ask);

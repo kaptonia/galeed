@@ -221,7 +221,7 @@ fn push(into: &mut Vec<(String, usize)>, ty: String, n: usize) {
 
 pub fn basis_for(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
     crate::publish::ledger_at(data, addr).ok_or_else(|| NO_KEY.to_string())?;
-    basis_on(data, addr, &crate::publish::net_for(w)?)
+    basis_on(data, addr, &home_net(data, addr, w)?)
 }
 
 pub fn basis_on(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Value, String> {
@@ -269,7 +269,7 @@ pub fn newest_amanah(data: &Path, addr: &str) -> Option<Value> {
 pub fn scan_input(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
     let (_, dir) = crate::publish::ledger_at(data, addr).ok_or_else(|| NO_KEY.to_string())?;
     galeed_cli::ledger::pile(&dir).map_err(|f| says_of(&f))?;
-    scan_input_on(data, addr, &crate::publish::net_for(w)?)
+    scan_input_on(data, addr, &home_net(data, addr, w)?)
 }
 
 pub fn scan_input_on(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Value, String> {
@@ -293,7 +293,15 @@ fn assemble(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Assem
 }
 
 pub fn once(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
-    once_on(data, addr, &crate::publish::net_for(w)?)
+    once_on(data, addr, &home_net(data, addr, w)?)
+}
+
+pub fn home_net(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<galeed_cli::net::Net, String> {
+    let rows = w.clone().with_home_nodes(data, addr).reader_rows();
+    if rows.is_empty() {
+        return crate::publish::net_for(w);
+    }
+    galeed_cli::net::Net::of_rows(&rows).map_err(|e| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e.text()))
 }
 
 pub fn once_on(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Value, String> {
@@ -318,7 +326,7 @@ pub fn input_file_name(bytes: &[u8]) -> String {
 pub const INPUT_FILE: &str = "audit-input";
 
 pub fn export_input(data: &Path, addr: &str, w: &crate::publish::Wire, folder: Option<&Path>) -> Result<std::path::PathBuf, String> {
-    let run = once_full(data, addr, &crate::publish::net_for(w)?)?;
+    let run = once_full(data, addr, &home_net(data, addr, w)?)?;
     keep(data, addr, &run.report)?;
     let bytes = galeed::json::canonical(&run.input.value).map_err(|t| t.name().to_string())?;
     let at = crate::actions::export_dir(data, folder).join(input_file_name(&bytes));
@@ -543,6 +551,31 @@ impl Clock {
 }
 
 pub const BROKE: &str = "audit.broke";
+
+#[cfg(test)]
+mod t15_tests {
+    #[test]
+    fn the_self_audit_net_of_a_home_on_two_chains_carries_each_chains_start_and_one_chain_asks_as_before() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5au8; 16], "judge");
+        let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let (first, added) = (galeed_cli::chain::ROWS[0].id, 424_242u64);
+        let start = if galeed_cli::chain::FIXED { galeed_cli::chain::ROWS[0].from_block } else { 4_000 };
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| s.put_write(first, registry, 4_000, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+        let account = crate::account::root_of(&d, &me);
+        let w = super::wire_of(&d, &account).expect("the first chain's line");
+        let alone = super::home_net(&d, &account, &w).expect("a net").endpoints(&[first]).expect("eps");
+        assert_eq!(alone.start(first), start, "one chain: the line's own start, as before");
+        let home = crate::home::Home::bare(sh.home.as_ref().expect("a home").root().to_path_buf());
+        crate::settings::Settings::amend(&home, |s| s.put_chain(galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8/".to_string()], ..galeed_seal::ground::Chain::new(added, galeed_seal::ground::Standing::Earlier, registry.0, 8_500) })).expect("the added chain");
+        let _ = &me;
+        let w = super::wire_of(&d, &account).expect("the first chain's line");
+        assert_eq!(w.clone().with_home_nodes(&d, &account).reader_rows().iter().map(|r| (r.chain, r.start)).collect::<Vec<_>>(), vec![(first, Some(start).filter(|n| *n > 0)), (added, Some(8_500))], "the rows come from each chain's record");
+        let eps = super::home_net(&d, &account, &w).expect("the wide net").endpoints(&[first, added]).expect("eps");
+        assert_eq!((eps.start(first), eps.start(added)), (start, 8_500), "each chain starts at its own block");
+    }
+}
 
 #[cfg(test)]
 mod tests {

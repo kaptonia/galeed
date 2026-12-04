@@ -22,7 +22,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, Value, String) {
 }
 
 fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T57_WALK") {
+    if let Ok(d) = std::env::var("T84_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -88,7 +88,7 @@ fn a_reader_with_no_working_directory_reads_the_chain_it_says() {
             }
         }
     }
-    walk("t21-readers-four-forms", &raw);
+    walk("t48-readers-four-forms", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -121,7 +121,7 @@ fn the_network_gate_judges_the_chain_of_the_account_the_verb_acts_as() {
     let (c, v, out) = run(&root, &["amanah-publish", "--data", &d_s, "--key-file", &key_s, "--start-block", "0", "--rpc", "http://127.0.0.1:9"]);
     raw.push_str(&out);
     assert_eq!((c, token(&v)), (1, Some(galeed_cli::chain::R_NETWORK_FIXED)), "mainnet's start on a Sepolia directory: {out}");
-    walk("t22-gate-acting-account", &raw);
+    walk("t49-gate-acting-account", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -137,7 +137,7 @@ fn a_guilds_figures_are_read_on_the_chain_its_pointer_says() {
     let pointer = format!("galeed:guild:{}:{GUILD}", galeed_cli::names::SEPOLIA);
     let (_, v, out) = run(&root, &["guild-dues", "--data", &d_s, "--root", JUDGE, "--guild", &pointer, "--registry", galeed_cli::chain::REGISTRY, "--rpc", &node]);
     let n = asked.load(Ordering::SeqCst);
-    walk("t21-guild-dues-pointer", &format!("{out}node connections: {n}\n"));
+    walk("t48-guild-dues-pointer", &format!("{out}node connections: {n}\n"));
     assert!(n > 0 && token(&v) != Some(galeed_chain::logs::UNDEPLOYED) && token(&v) != Some(galeed_cli::chain::R_CHAIN_UNSET), "read on Sepolia, the pointer's chain: {out}");
     let src = include_str!("../src/cli_app.rs");
     assert!(src.contains("match node_line_on(o, chain) { Ok(w) => Some(w), Err(v) => return v }"), "token-add reads on its row's chain");

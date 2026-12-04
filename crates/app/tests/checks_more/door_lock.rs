@@ -340,11 +340,7 @@ fn each_flag_of_the_door_table_reaches_its_action() {
     }
     let (_b, shell) = Bench::new("table");
     for (verb, flags) in app::door::verbs() {
-        let value = |f: &str| match f {
-            "anchors" => format!(r#"[{{"chainId":1,"content":"v-{f}-1","payloadKind":"bare","tx":"v-{f}-1"}}]"#),
-            "chain" => "4242".to_string(),
-            _ => format!("v-{f}-1"),
-        };
+        let value = |f: &str| format!("v-{f}-1");
         let args: Vec<(String, String)> = flags.iter().map(|f| (f.to_string(), value(f))).collect();
         let q = Request { verb: verb.to_string(), home: String::new(), args };
         let act = match app::door::turn_of(&shell, &q).unwrap_or_else(|f| panic!("{verb}: {f:?}")) {
@@ -355,9 +351,8 @@ fn each_flag_of_the_door_table_reaches_its_action() {
         };
         assert_eq!(act.verb(), Some(verb), "{verb} becomes the action whose verb it is");
         let said = format!("{act:?}");
-        for f in flags.iter() {
-            let marker = if *f == "chain" { "4242".to_string() } else { format!("v-{f}-1") };
-            assert!(said.contains(&marker), "{verb} --{f} reaches the action: {said}");
+        for f in &flags {
+            assert!(said.contains(&value(f)), "{verb} --{f} reaches the action: {said}");
         }
     }
 }
@@ -474,8 +469,7 @@ fn an_anchor_through_the_door_asks_each_node_what_the_command_line_asks() {
     let (one, two) = (node(answering(sent.clone())), node(answering(sent.clone())));
     assert!(wrote(&served(&mut shell, send(&b.place(), b.ask("annotation", &[("note-md", "w")]).to_bytes().expect("a request in range")))).is_some());
     settle(&mut shell);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.send_backoff = Vec::new();
     shell.receipt_backoff = Vec::new();
     shell.endpoints = [&one, &two].iter().map(|n| app::chainx::Endpoint::at(31337, n.url.clone())).collect();
@@ -519,8 +513,7 @@ fn an_anchor_over_nodes_at_two_heads_asks_each_node_the_window_once() {
     let (ahead, behind) = (node(answering(sent.clone(), "\"0x40\"")), node(answering(sent.clone(), "\"0x3f\"")));
     assert!(wrote(&served(&mut shell, send(&b.place(), b.ask("annotation", &[("note-md", "w")]).to_bytes().expect("a request in range")))).is_some());
     settle(&mut shell);
-    shell.settings.chain_id = Some(31337);
-    shell.settings.registry = Some(app::key::Address([0x11; 20]));
+    super::write_on(&mut shell.settings, 31337, Some(app::key::Address([0x11; 20])));
     shell.send_backoff = Vec::new();
     shell.receipt_backoff = Vec::new();
     shell.endpoints = [&ahead, &behind].iter().map(|n| app::chainx::Endpoint::at(31337, n.url.clone())).collect();
@@ -534,4 +527,3 @@ fn an_anchor_over_nodes_at_two_heads_asks_each_node_the_window_once() {
         assert_eq!(count("eth_getLogs"), 2, "{n}: the lineage's window, once in the action and once in the gate's scanner: {asked:?}");
     }
 }
-

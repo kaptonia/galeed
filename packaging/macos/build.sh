@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build GALEED.app and wrap it in a .dmg and a .pkg.
+# Build Galeed.app and wrap it in a .dmg and a .pkg.
 #
 # Usage: packaging/macos/build.sh [--identity NAME]
 #   --identity NAME   code signing identity (default: "-", an ad-hoc signature)
 #
 # Output goes to dist/: GALEED-<version>-macos-<arch>.dmg and .pkg.
-# The .pkg installs GALEED.app into /Applications and the `galeed` command line into /usr/local/bin.
-# Both carry the third-party notices (GALEED.app/Contents/Resources/THIRD-PARTY-LICENSES.txt) and nothing of
+# The .pkg installs Galeed.app into /Applications and the `galeed` command line into /usr/local/bin.
+# Both carry the third-party notices (Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt) and nothing of
 # the machine that built them: no extended attributes, owners and dates neutral in the .dmg's catalog, partition
 # names in no one's language, and in the .pkg no owner, inode, device or system build.
 set -euo pipefail
@@ -21,7 +21,7 @@ done
 
 # One package for every chain a home is on (the chain is chosen when a home is made, never at build time). The package
 # sends notifications through the system's own program (app `system-notifier`; every other build writes them to a file).
-NAME="GALEED"; IDENTIFIER="local.galeed.desk"; CLI="galeed"; SYSTEM="macos"; FEATURES="app/system-notifier"
+NAME="Galeed"; IDENTIFIER="local.galeed.desk"; CLI="galeed"; SYSTEM="macos"; FEATURES="app/system-notifier"
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"

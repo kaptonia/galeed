@@ -7,6 +7,10 @@ use galeed_glue::door::{Reply, Request};
 
 pub fn ask(a: &Args) -> Answer {
     let home = whole_dir(&a.need(verbs::HOME_FLAG));
+    a.meets(&verbs::homed_needs(a.verb()));
+    if let Some(refused) = crate::deskport::through_desk(a) {
+        return refused;
+    }
     if a.verb() == n::V_ANNOTATION {
         if let Some(x) = a.one(n::O_SUBJECT).filter(|x| x.trim().is_empty()) {
             crate::v1::annotation_told(crate::v1::AnnotationRefused::SubjectShape);
@@ -53,7 +57,7 @@ pub fn on_desktop() -> Answer {
     out::denied(Reason::OnDesktop, vec![]).telling(Said::OnDesktop.text().to_string())
 }
 
-fn read_args(a: &Args) -> Vec<(String, String)> {
+pub(crate) fn read_args(a: &Args) -> Vec<(String, String)> {
     use galeed_glue::doorverbs::Flag;
     let own = verbs::accepts(a.verb(), true).unwrap_or_default();
     let mut out = Vec::new();
@@ -111,9 +115,10 @@ fn absent(why: Door, said: Said) -> Answer {
     out::unanswered(Reason::Desktop, vec![(Key::Detail, s(why.as_str()))]).telling(said.text().to_string())
 }
 
-fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
+pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
     match r {
         Reply::Answer { body } => crate::cmd::answer(Ok(body)),
+        Reply::Done { .. } | Reply::Unchecked { .. } | Reply::Judged { .. } => absent(Door::Broken, Said::DoorBroken),
         Reply::Wrote { entry_id, ledger, seq } => facts(vec![(crate::names::K_ENTRY_ID, s(&entry_id)), (crate::names::K_LEDGER, s(&ledger)), (crate::names::K_SEQ, galeed::json::Value::Int(seq))]),
         Reply::Anchored { tx, block } => verbs::anchored(&tx, Some(block)),
         Reply::Reverted { tx, status } => verbs::tx_failed(&tx, status),

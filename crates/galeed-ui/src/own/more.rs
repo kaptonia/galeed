@@ -32,6 +32,12 @@ pub fn foot(ui: &mut Ui, id: &str, total: usize, first: usize, step: usize, rest
 
 #[allow(clippy::too_many_arguments)]
 pub fn foot_keys(ui: &mut Ui, id: &str, total: usize, first: usize, step: usize, rest: &str, more: &str, extra: &[&str]) -> Option<usize> {
+    let phased: Vec<(&str, button::Phase)> = extra.iter().map(|k| (*k, button::Phase::Idle)).collect();
+    foot_keys_with(ui, id, total, first, step, rest, more, &phased)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn foot_keys_with(ui: &mut Ui, id: &str, total: usize, first: usize, step: usize, rest: &str, more: &str, extra: &[(&str, button::Phase)]) -> Option<usize> {
     let now = shown(ui, id, total, first);
     let more_left = now < total;
     if !more_left && extra.is_empty() {
@@ -47,8 +53,9 @@ pub fn foot_keys(ui: &mut Ui, id: &str, total: usize, first: usize, step: usize,
                 press = button::show(ui, Key::new(more, Role::Secondary)).clicked();
                 ui.add_space(tokens::S2);
             }
-            for (i, k) in extra.iter().enumerate().rev() {
-                if button::show(ui, Key::new(k, Role::Secondary)).clicked() {
+            let now = crate::motion::now(ui.ctx());
+            for (i, (k, phase)) in extra.iter().enumerate().rev() {
+                if button::show(ui, Key::new(k, Role::Secondary).phase(*phase)).clicked() && phase.now(now) == button::Phase::Idle {
                     hit = Some(i);
                 }
                 ui.add_space(tokens::S2);

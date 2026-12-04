@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-版本 0.1.0
+版本 0.1.1
 
 Galeed 是一个本机桌面应用，是 Galeed 一家的判官桌。一个应用里有三个席位：判官公布约法，接约法所声明场所上的案件，作出裁决，并把任务派遣给验证人；行会公布本会判官的名单，审查成员，为场所承接合议；验证人办判官派遣的任务，签出门凭证，写报告并签名。每个席位有自己的密钥和一本签名的、只增不改的账本，账本经一笔交易锚定到以太坊链上的登记合约；拿到约法、裁决、名单、凭证或报告的人，在任何一台机器上都能自己对着链核对。
 
@@ -10,16 +10,16 @@ Galeed 是一个本机桌面应用，是 Galeed 一家的判官桌。一个应�
 
 ## 下载
 
-0.1.0 的安装包（[发布页](https://github.com/kaptonia/galeed/releases/tag/v0.1.0)）：
+0.1.1 的安装包（[发布页](https://github.com/kaptonia/galeed/releases/tag/v0.1.1)）：
 
 | 平台 | 下载 |
 |---|---|
-| macOS（Apple 芯片，macOS 11 起） | [`GALEED-0.1.0-macos-arm64.dmg`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-macos-arm64.pkg) |
-| Windows 10 / 11（x86_64） | [`GALEED-0.1.0-windows-x86_64.zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-windows-x86_64.zip) |
-| Linux（x86_64，glibc 2.31 起） | [`galeed-desk_0.1.0_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/galeed-desk_0.1.0_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/GALEED-0.1.0-x86_64.AppImage) |
-| 源码 | [`galeed-0.1.0-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/galeed-0.1.0-src.tar.gz) |
+| macOS（Apple 芯片，macOS 11 起） | [`GALEED-0.1.1-macos-arm64.dmg`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-macos-arm64.dmg) · [`.pkg` 安装包](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-macos-arm64.pkg) |
+| Windows 10 / 11（x86_64） | [`GALEED-0.1.1-windows-x86_64.zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-windows-x86_64.zip) |
+| Linux（x86_64，glibc 2.31 起） | [`galeed-desk_0.1.1_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/galeed-desk_0.1.1_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/GALEED-0.1.1-x86_64.AppImage) |
+| 源码 | [`galeed-0.1.1-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/galeed-0.1.1-src.tar.gz) |
 
-下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.0/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
+下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.1/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
 ## 平台
 
@@ -31,53 +31,54 @@ Galeed 是一个本机桌面应用，是 Galeed 一家的判官桌。一个应�
 
 ## 网络
 
-一个包认已知网络表里的两条链：以太坊主网与 Sepolia 测试网，不上 L2。两条链用同样的两份合约，地址相同：
+出厂认三条链：以太坊主网、Sepolia 测试网与 OP Mainnet，也可以接自定义的链（登记合约与换钥簿在那条链上检测过才收）。各条链用同样的两份合约，地址相同：
 
 - 登记合约 `GaleedRegistry`：`0x5dA2894FC5260832330305f50F948401b3C904d8`（工厂与盐固定，运行时 codeHash `0x5e12bdb00bad03039a110c509428bbb7cd2247c80d27a867c391a92bd4140443`）。账本的锚、判官文件、行会名单、名片与约法都发到这里。
 - 换钥簿 `GaleedSuccessionBook`：`0x3db7c505dd25361f1a66f6c5bd96b48df27f668c`（经公共的 CREATE2 部署器部署，运行时 codeHash `0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0c8fe376cb4195f2f6aca`）。席位换钥在这里登记，读者凭它认出一个地址的现行钥。
 
 | 网络 | 链号 | 登记合约起始区块 | 换钥簿起始区块 | 出厂节点 |
 |---|---|---|---|---|
-| 以太坊主网 | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io` |
-| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io` |
+| 以太坊主网 | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
+| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://ethereum-sepolia-rpc.publicnode.com` |
+| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
 
-每个家建立时选定一条链（首次启动向导的选席一步，或「新建身份」「导入密钥」的单上；命令行不给 `--chain` 即表上头一行，以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了，能改的只有连到哪几个节点。一台机器上可以有建在不同链上的家，各属自己的身份。
+每个家建立时定一条账本根链（首次启动向导的选席一步选「以太坊主网」或「自定义」，或打开「测试模式」钉在 Sepolia；「新建身份」「导入密钥」的单上同此；命令行不给 `--chain` 即以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了。之后可以在「设置 > 网络」「添加网络」添链（预置 OP Mainnet，或检测过两份合约的自定义链），这个家已有的约法、判官文件、名单与名片照搬过去，此后各条链同读同发；添过的网络不能移除，测试模式的家不能添加网络。一台机器上可以有建在不同链上的家，各属自己的身份。
 
-每个网络配两个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。「设置 > 网络」里可以逐台增删 RPC 节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
+每个预置网络配三个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。「设置 > 网络」里可以逐台增删 RPC 节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
 
-在以太坊主网上发布与上链都花真实的 ETH 付 gas；想先试用，建家时选「Sepolia」。要发交易的席位各需要一点 gas。
+在以太坊主网上发布与上链都花真实的 ETH 付 gas；想先试用，建家时打开「测试模式」（Sepolia）。要发交易的席位各需要一点 gas。
 
 ## 安装
 
-0.1.0 提供 macOS 与 Linux 安装包和 Windows 的 zip 包，每个包都附带第三方组件许可（macOS 在 `GALEED.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`，Linux 在 `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`，Windows 在解压出的文件夹里），应用内在「设置 > 关于」里也能看到。
+0.1.1 提供 macOS 与 Linux 安装包和 Windows 的 zip 包，每个包都附带第三方组件许可（macOS 在 `Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`，Linux 在 `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`，Windows 在解压出的文件夹里），应用内在「设置 > 关于」里也能看到。
 
-**macOS。** 从 `.dmg` 安装 `GALEED.app`（拖进「应用程序」），或用 `.pkg` 安装包安装（它把应用装进 `/Applications`，把命令行装到 `/usr/local/bin/galeed`）。应用是自签的，未经 Apple 公证。从浏览器下载的文件带有 macOS 的隔离标记，系统会拒绝打开；在较新的 macOS 上，「系统设置 > 隐私与安全性」里的「仍要打开」也不一定有效。先用 `shasum -a 256 <文件>` 核对 SHA-256，再在「终端」里去掉隔离标记：
+**macOS。** 从 `.dmg` 安装 `Galeed.app`（拖进「应用程序」），或用 `.pkg` 安装包安装（它把应用装进 `/Applications`，把命令行装到 `/usr/local/bin/galeed`）。应用是自签的，未经 Apple 公证。从浏览器下载的文件带有 macOS 的隔离标记，系统会拒绝打开；在较新的 macOS 上，「系统设置 > 隐私与安全性」里的「仍要打开」也不一定有效。先用 `shasum -a 256 <文件>` 核对 SHA-256，再在「终端」里去掉隔离标记：
 
-- 用 dmg：打开 dmg 之前先运行下面这条，再打开 dmg，把 `GALEED.app` 拖进「应用程序」：
+- 用 dmg：打开 dmg 之前先运行下面这条，再打开 dmg，把 `Galeed.app` 拖进「应用程序」：
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.0-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.1-macos-arm64.dmg
   ```
 
   如果已经拖进去了，改为运行：
 
   ```
-  xattr -dr com.apple.quarantine /Applications/GALEED.app
+  xattr -dr com.apple.quarantine /Applications/Galeed.app
   ```
 
 - 用 pkg：先运行下面这条，再双击安装：
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.0-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.1-macos-arm64.pkg
   ```
 
 命令里的路径按你实际下载的位置改。
 
-要求 macOS 11 或更新。命令行在 `GALEED.app/Contents/MacOS/galeed`；用 pkg 安装时，装完即可在终端里敲 `galeed`；用 dmg 安装时，先把应用拖进「应用程序」，再在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」（它在 `/usr/local/bin` 放一个指向应用包内命令行的链接，需要时弹出 macOS 自己的管理员口令框），即可在终端里直接敲 `galeed`；直接从 dmg 里运行的应用不能启用。本机数据在 `~/.galeed-desk.d/`。
+要求 macOS 11 或更新。命令行在 `Galeed.app/Contents/MacOS/galeed`；用 pkg 安装时，装完即可在终端里敲 `galeed`；用 dmg 安装时，先把应用拖进「应用程序」，再在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」（它在 `/usr/local/bin` 放一个指向应用包内命令行的链接，需要时弹出 macOS 自己的管理员口令框），即可在终端里直接敲 `galeed`；直接从 dmg 里运行的应用不能启用。本机数据在 `~/.galeed-desk.d/`。
 
-**Linux。** x86_64 用 `.deb` 或 AppImage。`.deb` 用于 Debian、Ubuntu 及其衍生版，用 `sudo apt install ./galeed-desk_0.1.0_amd64.deb` 安装，把窗口程序 `galeed-desk`（应用菜单里也有）与命令行 `galeed` 装进 `/usr/bin`，装完即可在终端里敲 `galeed`。AppImage 不用安装：`chmod +x GALEED-0.1.0-x86_64.AppImage` 之后直接运行，打开的是窗口程序；包里的命令行不直接暴露，「启用 galeed 命令」与「接入 AI 应用」在 AppImage 里也不可用，要用命令行请装 `.deb`；系统没有 FUSE 时加 `--appimage-extract-and-run` 运行。两者都要求 glibc 2.31 或更新（Ubuntu 20.04、Debian 11 起），包没有签名，先用 `sha256sum <文件>` 核对。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`（`.deb` 把两者列为推荐依赖）；没有门户时，可以把文件直接拖进窗口。只有关掉 XWayland 的 GNOME 上，拖放到不了窗口，请用选档框。本机数据在 `~/.galeed-desk.d/`。
+**Linux。** x86_64 用 `.deb` 或 AppImage。`.deb` 用于 Debian、Ubuntu 及其衍生版，用 `sudo apt install ./galeed-desk_0.1.1_amd64.deb` 安装，把窗口程序 `galeed-desk`（应用菜单里也有）与命令行 `galeed` 装进 `/usr/bin`，装完即可在终端里敲 `galeed`。AppImage 不用安装：`chmod +x GALEED-0.1.1-x86_64.AppImage` 之后直接运行，打开的是窗口程序；包里的命令行不直接暴露，「启用 galeed 命令」与「接入 AI 应用」在 AppImage 里也不可用，要用命令行请装 `.deb`；系统没有 FUSE 时加 `--appimage-extract-and-run` 运行。两者都要求 glibc 2.31 或更新（Ubuntu 20.04、Debian 11 起），包没有签名，先用 `sha256sum <文件>` 核对。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`（`.deb` 把两者列为推荐依赖）；没有门户时，可以把文件直接拖进窗口。只有关掉 XWayland 的 GNOME 上，拖放到不了窗口，请用选档框。本机数据在 `~/.galeed-desk.d/`。
 
-**Windows。** x86_64 的 Windows 10 或 11 用 `GALEED-0.1.0-windows-x86_64.zip`：先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256，解压到任意文件夹，双击 `galeed-desk.exe` 即开，命令行是同一文件夹里的 `galeed.exe`（要在终端里运行，双击它会打印用法后立刻关掉）。不用安装，也不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。升级时用新版的文件夹替换旧的。本机数据在 `%LOCALAPPDATA%\galeed-desk\`，删掉解压的文件夹不会删掉它。开始菜单项和桌面快捷方式不会自动加上。要在任何终端里直接敲 `galeed`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」，它把命令行所在的文件夹加进本用户的 `PATH`（不需管理员权限）。
+**Windows。** x86_64 的 Windows 10 或 11 用 `GALEED-0.1.1-windows-x86_64.zip`：先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256，解压到任意文件夹，双击 `galeed-desk.exe` 即开，命令行是同一文件夹里的 `galeed.exe`（要在终端里运行，双击它会打印用法后立刻关掉）。不用安装，也不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。升级时用新版的文件夹替换旧的。本机数据在 `%LOCALAPPDATA%\galeed-desk\`，删掉解压的文件夹不会删掉它。开始菜单项和桌面快捷方式不会自动加上。要在任何终端里直接敲 `galeed`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」，它把命令行所在的文件夹加进本用户的 `PATH`（不需管理员权限）。
 
 窗口程序不接受参数，带参数启动时不开窗，只说明原因；要处理文件，先打开窗口，再把文件拖进去。
 
@@ -109,7 +110,7 @@ cargo build --release
 
 | 程序 | 是什么 |
 |---|---|
-| `target/release/app` | 桌面窗口（在 macOS 上打包为 `GALEED.app`，在 Linux 上装为 `galeed-desk`，在 Windows 上为 `galeed-desk.exe`） |
+| `target/release/app` | 桌面窗口（在 macOS 上打包为 `Galeed.app`，在 Linux 上装为 `galeed-desk`，在 Windows 上为 `galeed-desk.exe`） |
 | `target/release/galeed` | 命令行 |
 
 构建还会产出几个小程序：账本存储与身份之面的检查入口 `gls`、`glf`，从 CHELEK 标准合约的构建件生成常量的 `chelek-extract`，以及打包工具 `galeed-pack`。
@@ -128,7 +129,7 @@ CI 以 release 构建跑测试（`cargo test --workspace --locked --release`）�
 
 | 脚本 | 产出 |
 |---|---|
-| `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `GALEED.app` 和一个 `.pkg`（macOS；不给 `--identity` 即临时签名） |
+| `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `Galeed.app` 和一个 `.pkg`（macOS；不给 `--identity` 即临时签名） |
 | `packaging/linux/build.sh` | 在 Linux 上本机构建：x86_64 出 `.deb` 和 AppImage；aarch64 只出 `.deb`（AppImage 一步因为没有这个架构的钉定运行时而报错停下）。另需 `dpkg-deb` 与 `mksquashfs` |
 | `packaging/linux/cross-build.sh` | 在别的主机上用 zig 和 `cargo-zigbuild` 交叉打出同样的 Linux x86_64 包（glibc 2.31 起） |
 | `cargo run --release --locked -p galeed-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可（在 Windows 上用 MSVC 工具链构建，运行库静态链接；`.github/workflows/package-windows.yml` 即调这一条） |
@@ -151,6 +152,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/galeed-scan` | 扫描：按依据扫锚、判词、重放、节点一致性 |
 | `crates/galeed-anchor` | 登记合约的客户端与锚、判决证明包、codeHash 核对 |
 | `crates/galeed-send` | 发件：出口闸、待上链批次、签发并等回执 |
+| `crates/galeed-together` | 各条链同时读、按链收答 |
 | `crates/galeed-seal` | 应用与命令行共用的封存层：本机文件的加封、密钥库、命令行的凭据、交接与写者锁 |
 | `crates/galeed-glue` | 应用与命令行共用的约定：本地门、单文件包、账本镜像 |
 | `crates/galeed-os` | 随操作系统而异的几样：系统随机数、只本人可读写的文件、落盘同步、系统代理设置、机器目录的位置、「启用 galeed 命令」、应用与命令行之间的本地门 |

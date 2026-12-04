@@ -98,7 +98,7 @@ pub fn scan_due(s: &Shell, note: &crate::inbox::Note) -> bool {
 }
 
 pub fn scan_task(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, me: &str, hash: &str) -> bool {
-    let (data, me, hash, wire) = (s.data.clone(), me.to_string(), hash.to_string(), s.line());
+    let (data, me, hash, wire) = (s.data.clone(), me.to_string(), hash.to_string(), s.line_first());
     crate::desk_action::apply(s, ctx, crate::desk_action::Action::Read { key: crate::desk_task::Read::InboxScan, pressed: false, run: Box::new(move || scan_landing_of(hash.clone(), crate::work::scanned_first(&data, &me, &hash, Some(&wire)))) }).started()
 }
 
@@ -407,7 +407,7 @@ fn import_archive(ctx: &egui::Context, s: &mut Shell, me: String, archive: crate
         Ok((b, _)) => b,
         Err(r) => return s.fail(r),
     };
-    let wire = s.line();
+    let wire = s.line_first();
     crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::ArchiveAudit, move || {
         let got = crate::audit::archive_input(&archive, &wire);
         Box::new(move |s: &mut Shell| match got.and_then(|input| crate::desk_action::import_dispatch(s, me, bytes, Some(input))) {
@@ -1249,7 +1249,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
                             None => crate::window::desk::keys::Long::Idle,
                         };
                         if open && landed.is_none() && crate::window::desk::keys::long_key(galeed_ui::page::Page::new(), ui, t(Key::DeskReportCommit), state) {
-                            let what = DeskJob::ReportCommit { note: note.hash.clone(), wire: s.line() };
+                            let what = DeskJob::ReportCommit { note: note.hash.clone(), wire: s.line_on(crate::reports::case_on_chain(&note).map_or(0, |(c, _, _)| c)) };
                             start(ui.ctx(), s, what);
                         }
                         if !open {
@@ -1284,7 +1284,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
         recipient: (!s.desk.recipient.trim().is_empty()).then(|| s.desk.recipient.trim().to_string()),
     };
     if check {
-        let what = DeskJob::ReportGate { note: note.hash.clone(), draft: draft.clone(), kit: kit_choice.clone(), zikaron: zk.clone(), now: super::now(), wire: Some(s.line()) };
+        let what = DeskJob::ReportGate { note: note.hash.clone(), draft: draft.clone(), kit: kit_choice.clone(), zikaron: zk.clone(), now: super::now(), wire: Some(s.line_on(crate::reports::case_on_chain(&note).map_or(0, |(c, _, _)| c))) };
         start(ui.ctx(), s, what);
     }
     if signing {
@@ -1325,7 +1325,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
         Some(true) => {
             s.desk.sign_confirm = false;
             let dir = (!s.desk.report_dir.trim().is_empty()).then(|| std::path::PathBuf::from(s.desk.report_dir.trim()));
-            let what = DeskJob::ReportSign { note: note.hash.clone(), draft, kit: kit_choice, zikaron: zk, now: super::now(), dir, wire: Some(s.line()) };
+            let what = DeskJob::ReportSign { note: note.hash.clone(), draft, kit: kit_choice, zikaron: zk, now: super::now(), dir, wire: Some(s.line_on(crate::reports::case_on_chain(&note).map_or(0, |(c, _, _)| c))) };
             start(ui.ctx(), s, what);
         }
         Some(false) => s.desk.sign_confirm = false,
@@ -1393,7 +1393,7 @@ fn procedures(ui: &mut egui::Ui, s: &mut Shell, me: &str) {
     let rows = (*s.protocols_table()).clone().unwrap_or_default();
     let q = s.desk.flow_q.trim().to_lowercase();
     let shown: Vec<&(crate::protocols::Row, bool)> = rows.iter().filter(|(r, _)| q.is_empty() || format!("{} {}", r.protocol.name, r.protocol.scene).to_lowercase().contains(&q)).collect();
-    let cols = [Col::new(t(Key::SettingsAddressLabel)), Col::new(t(Key::DeskProcedureScene)), Col::new(t(Key::ColState))];
+    let cols = [Col::new(t(Key::ReadNetName)), Col::new(t(Key::DeskProcedureScene)), Col::new(t(Key::ColState))];
     let row_of = |i: usize| {
         let (r, used) = shown[i];
         vec![Cell::Text(r.protocol.name.clone()), Cell::Note(r.protocol.scene.clone()), if *used { Cell::Pill(galeed_ui::palette::Tone::Ok, t(Key::DeskProcedureInUse).to_string()) } else { Cell::Pill(galeed_ui::palette::Tone::Grey, t(Key::DeskProcedureDraft).to_string()) }, Cell::Empty]
@@ -1455,7 +1455,7 @@ fn editor(ui: &mut egui::Ui, s: &mut Shell, me: &str, over: Option<&str>, export
     let mut exported = false;
     crate::window::desk::common::section(ui, t(if over.is_some() { Key::DeskProcedureEdit } else { Key::DeskProcedureNew }), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
-            crate::window::desk::common::field(ui, t(Key::SettingsAddressLabel), None, |ui| {
+            crate::window::desk::common::field(ui, t(Key::ReadNetName), None, |ui| {
                 super::field(ui, &mut s.desk.proto_name, "");
             });
             crate::window::desk::common::field(ui, t(Key::DeskProcedureScene), None, |ui| {
@@ -1605,7 +1605,7 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
                     galeed_ui::mark::pill(ui, &word, tone);
                     ui.add_space(galeed_ui::tokens::S3);
                     ui.add(egui::Label::new(egui::RichText::new(line).font(galeed_ui::tokens::Type::Body.font()).color(c(C::Ink2))).truncate());
-                }, &[(galeed_ui::button::Role::Guide, t(Key::RosterBenchDrop))], &[]))
+                }, &[(galeed_ui::button::Role::Guide, t(Key::KitRemove))], &[]))
                 .inner
                     == Some(0)
                 {
@@ -1687,7 +1687,7 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
             let body = vec![t(Key::DeskSubsRemoveSays).to_string()];
             let raw = vec![(t(Key::DeskSubsColWho).to_string(), who.clone())];
             let title = with_detail(t(Key::DeskSubsRemoveTitle), short(&who));
-            let c = crate::window::desk::sheets::Confirm { id: "desk.subs.remove", title: &title, body: &body, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: t(Key::RosterBenchDrop), enabled: true, ..Default::default() };
+            let c = crate::window::desk::sheets::Confirm { id: "desk.subs.remove", title: &title, body: &body, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: t(Key::KitRemove), enabled: true, ..Default::default() };
             match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
                 Some(true) => {
                     change = Some(crate::served::Change::Remove(who));

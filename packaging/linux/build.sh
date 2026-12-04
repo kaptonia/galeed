@@ -45,6 +45,8 @@ export CARGO_ENCODED_RUSTFLAGS
 cargo build --release --locked -p app --features app/system-notifier
 # The built binaries carry no path of this machine (`galeed-pack no-paths`); no package is made if they do.
 "$PACK" no-paths "$TARGET_DIR/release/app" "$TARGET_DIR/release/galeed"
+# Each binary needs only the libraries its closed table names (`galeed-pack elf-needed`); no package is made if one needs another.
+"$PACK" elf-needed "$TARGET_DIR/release/app" "$TARGET_DIR/release/galeed"
 
 rm -rf "$WORK"
 mkdir -p "$WORK" "$DIST"

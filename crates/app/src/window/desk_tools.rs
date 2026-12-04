@@ -2,12 +2,11 @@ use crate::lang::{t, fill1, Key};
 use crate::state::{Shell, SEATS};
 use galeed_ui::own::table::{Cell, Col};
 
-pub const SECTIONS: [&str; 4] = ["tools.verifiers", "archive.title", "tools.card", "tools.referral"];
+pub const SECTIONS: [&str; 3] = ["tools.verifiers", "archive.title", "tools.referral"];
 pub const ARCHIVE_AT: usize = 1;
-pub const CARD_AT: usize = 2;
-pub const REFERRAL_AT: usize = 3;
-pub const DUES_AT: usize = 4;
-pub const GUILD_SECTIONS: [&str; 5] = ["tools.verifiers", "seatreport.title", SECTIONS[CARD_AT], SECTIONS[REFERRAL_AT], "tools.dues"];
+pub const REFERRAL_AT: usize = 2;
+pub const DUES_AT: usize = 3;
+pub const GUILD_SECTIONS: [&str; 4] = ["tools.verifiers", "seatreport.title", SECTIONS[REFERRAL_AT], "tools.dues"];
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if inner_page(ui, s) {
@@ -22,7 +21,6 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     s.tools_at = at;
     match s.tools_at {
         ARCHIVE_AT => archive(ui, s),
-        CARD_AT => crate::window::desk::studio::card_section(ui, s),
         REFERRAL_AT => crate::window::desk::referral::show(ui, s),
         _ => {
             crate::window::desk::subscriptions::card(ui, s, None);
@@ -57,7 +55,7 @@ fn report_check_card(ui: &mut egui::Ui, s: &mut Shell) {
         Ok(b) => b,
         Err(r) => return s.fail(r),
     };
-    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line());
+    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line_first());
     crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::ReportPair, move || {
         let net = crate::publish::net_for(&wire).ok();
         let eps = net.as_ref().and_then(|n| n.endpoints(&[wire.chain_id]).ok());
@@ -85,8 +83,6 @@ fn guild(ui: &mut egui::Ui, s: &mut Shell) {
         crate::window::desk::referral::show(ui, s);
     } else if at == DUES_AT {
         crate::window::desk::dues::show(ui, s);
-    } else if at == CARD_AT {
-        crate::window::desk::roster::guild_card(ui, s);
     } else {
         crate::window::desk::ghome::report_card(ui, s, &guild);
         crate::window::desk::ghome::confirm_report(ui.ctx(), s, &guild);
@@ -98,7 +94,6 @@ fn inner_page(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     let at = s.tools_at.min(if guild { GUILD_SECTIONS.len() } else { SECTIONS.len() } - 1);
     match s.nav.top(crate::state::Page::Tools) {
         Some(crate::desk_nav::Frame::Referral(_)) if at == REFERRAL_AT => crate::window::desk::referral::show(ui, s),
-        Some(crate::desk_nav::Frame::CardEdit) if guild && at == CARD_AT => crate::window::desk::roster::card_page(ui, s),
         _ => return false,
     }
     true

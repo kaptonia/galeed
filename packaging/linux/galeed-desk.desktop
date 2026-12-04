@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=GALEED
-Comment=The judge's desk of the GALEED family
+Name=Galeed
+Comment=The judge's desk of the Galeed family
 Exec=galeed-desk
 Icon=galeed-desk
 Terminal=false

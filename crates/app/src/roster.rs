@@ -146,7 +146,7 @@ impl Draft {
         Ok(())
     }
 
-    fn value(&self) -> Value {
+    pub fn value(&self) -> Value {
         let s = |x: &str| Value::Str(x.to_string());
         let mut m = vec![
             (galeed_store::places::KEY_FORMAT_VERSION.to_string(), Value::Int(FORMAT_VERSION)),
@@ -450,7 +450,7 @@ fn track_final(data: &Path, guild: &str, logs: &ro::Logs) -> String {
 
 pub fn on_track(data: &Path, guild: &str, chain: u64, judge: &str, logs: &ro::Logs) -> bool {
     let final_addr = track_final(data, guild, logs);
-    let ours = v4::guild_pointer_test(chain, logs, &final_addr);
+    let ours = v4::guild_pointer_test(crate::panel::guild_chains(data, guild, chain), logs, &final_addr);
     member_copies(data, guild, judge).is_some_and(|pile| v4::has_guild_track_where(&pile, &ours))
 }
 
@@ -1296,7 +1296,7 @@ impl Track {
 
 pub fn tracks(data: &Path, guild: &str, chain: u64, judges: &[Judge], logs: &ro::Logs) -> Vec<Track> {
     let final_addr = track_final(data, guild, logs);
-    let ours = v4::guild_pointer_test(chain, logs, &final_addr);
+    let ours = v4::guild_pointer_test(crate::panel::guild_chains(data, guild, chain), logs, &final_addr);
     judges
         .iter()
         .map(|j| {
@@ -1306,7 +1306,49 @@ pub fn tracks(data: &Path, guild: &str, chain: u64, judges: &[Judge], logs: &ro:
         .collect()
 }
 
+impl Desk {
+    pub fn add_from_sheet(&mut self, draft: &mut Draft) -> bool {
+        if let Err(name) = crate::desk_action::drafts::add_judge(draft, &self.adding) {
+            self.adding_said = Some(crate::lang::Key::of_refusal(name).map_or(name, crate::lang::t).to_string());
+            return false;
+        }
+        self.adding.clear();
+        self.adding_said = None;
+        self.adding_open = false;
+        true
+    }
+}
+
+#[cfg(test)]
+mod add_sheet_tests {
+    use super::*;
+
+    #[test]
+    fn a_judge_already_listed_stays_on_the_sheet_with_the_command_lines_reason() {
+        let listed = crate::lang::t(crate::lang::Key::RefusalRosterJudgeListed);
+        let a = "0x00000000000000000000000000000000000000aa";
+        let mut desk = Desk { adding_open: true, adding: a.to_string(), ..Desk::default() };
+        let mut draft = Draft::default();
+        assert!(desk.add_from_sheet(&mut draft));
+        assert!(!desk.adding_open && desk.adding.is_empty() && desk.adding_said.is_none());
+        desk.adding_open = true;
+        desk.adding = a.to_ascii_uppercase().replacen("0X", "0x", 1);
+        assert!(!desk.add_from_sheet(&mut draft));
+        assert_eq!(draft.judges.len(), 1);
+        assert!(desk.adding_open);
+        assert_eq!(desk.adding_said.as_deref(), Some(listed));
+        assert_eq!(crate::lang::Key::of_refusal(crate::desk_action::drafts::R_JUDGE_LISTED), Some(crate::lang::Key::RefusalRosterJudgeListed));
+        desk.adding = "0x00aa".to_string();
+        assert!(!desk.add_from_sheet(&mut draft), "an address not in its form is not added");
+        assert_eq!(draft.judges.len(), 1);
+        assert_eq!(desk.adding_said.as_deref(), Some(crate::lang::t(crate::lang::Key::RefusalShape)), "the same refusal the command line's one place gives");
+        assert_eq!(crate::desk_action::drafts::add_judge(&mut draft, "not an address"), Err(crate::publish::SHAPE));
+    }
+}
+
 pub const R_DRAFT_MOVED: &str = "roster.draft-moved";
+
+pub const TERMS_DRAFT_KEY: &str = key::TERMS_DRAFT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoveDue {
@@ -1334,6 +1376,7 @@ pub struct Desk {
     pub switch: Switch,
     pub adding: String,
     pub adding_open: bool,
+    pub adding_said: Option<String>,
     pub removing: Option<usize>,
     pub confirming: bool,
     pub covenant_confirming: bool,

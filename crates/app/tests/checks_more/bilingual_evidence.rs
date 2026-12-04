@@ -28,7 +28,7 @@ fn a_reading_over_a_replaced_node_table_lands_nothing() {
     let fast = slow(0);
     let laid = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("bilingual_evidence-renoded", &[&laid]);
-    shell.settings.chain_id = Some(this());
+    shell.settings.put_write(this(), app::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
     let specs = |ns: &[&Node]| ns.iter().map(|n| format!("{}={}", this(), n.url)).collect::<Vec<_>>().join(" ");
     assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: specs(&[&a, &b]) }), Applied::Endpoints(2)));
     assert!(shell.tasks.in_flight(Kind::Chain), "the slow table is being read");

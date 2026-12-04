@@ -179,7 +179,7 @@ pub fn on_chain(urls: &[NodeAddr], chain: u64, registry: &[u8; 20], from: &[u8; 
                 })
                 .collect();
             galeed_chain::judge::two_places_alike(&alike) || alike.iter().any(|(p, _)| galeed_chain::action::splits(&galeed_chain::endpoints::place_of(p)))
-        })
+        }, |h: &Option<Result<galeed_chain::send::Held, galeed_chain::send::NotSaid>>| matches!(h, Some(Ok(_))))
     };
     let mut each = ask(urls);
     galeed_chain::action::cut_and_ask(
@@ -331,7 +331,7 @@ pub fn before_of(b: &Batch, pile: &[Vec<u8>], queue: &Queue, key: Option<&str>, 
                     })
                     .collect();
                 galeed_chain::judge::two_places_alike(&alike) || alike.iter().any(|(p, _)| galeed_chain::action::splits(&galeed_chain::endpoints::place_of(p)))
-            })
+            }, |l: &Option<Result<Option<u64>, galeed_chain::send::NotSaid>>| matches!(l, Some(Ok(_))))
         };
         let mut each = ask(&urls);
         galeed_chain::action::cut_and_ask(
@@ -508,7 +508,7 @@ fn ready<E: End>(end: &E, b: &mut Batch, from: &[u8; 20], signer: &dyn Signer, f
         }
     }
     funds_gate(b, signer, fees, &|n| end.note(n))?;
-    gate::pass(ask, end)
+    gate::pass(ask, end, &gate::Touches::None)
 }
 
 fn ahead_of_send(b: &Batch, from: &[u8; 20], start: u64, lineage: &[[u8; 20]]) {
@@ -976,8 +976,7 @@ fn void_read(urls: &[NodeAddr], chain: u64, from: &[u8; 20], txs: &[String], min
             view.iter().any(|v| matches!(v, Some(VoidSaid::Past(_, Some(false)))))
                 || node::two_places(&names, view, |v| matches!(v, VoidSaid::Past(_, Some(true))))
                 || node::two_places(&names, view, |v| matches!(v, VoidSaid::Nonce(_)))
-        },
-    );
+        }, |v: &VoidSaid| !matches!(v, VoidSaid::Unread));
     let said: Vec<(&NodeAddr, VoidSaid)> = urls.iter().zip(got).filter_map(|(u, v)| v.map(|v| (u, v))).collect();
     Ok(void_judged(&said))
 }

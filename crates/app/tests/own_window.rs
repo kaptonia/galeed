@@ -167,7 +167,7 @@ fn a_handed_off_ledger_still_saves_its_nodes() {
     }
     let saved = apply(&mut shell, Action::SetEndpoints { specs: "11155111=http://127.0.0.1:9/".into() });
     assert!(!matches!(saved, Applied::Trouble(_)), "the nodes are saved: {saved:?}");
-    assert!(shell.settings.endpoints.iter().any(|e| e.contains("127.0.0.1:9")), "{:?}", shell.settings.endpoints);
+    assert!(shell.settings.endpoints().iter().any(|e| e.contains("127.0.0.1:9")), "{:?}", shell.settings.endpoints());
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn the_cap_on_questions_per_node_is_kept_with_the_nodes_and_read_alike_by_every_
     assert_eq!(asks_cap(), 7, "the window and the door read this process's value");
     let kept = app::settings::Settings::read(&home).expect("read");
     assert_eq!(kept.log_asks, Some(7), "kept in the home's settings");
-    assert!(kept.endpoints.iter().any(|e| e.contains("127.0.0.1:9")), "beside the nodes: {:?}", kept.endpoints);
+    assert!(kept.endpoints().iter().any(|e| e.contains("127.0.0.1:9")), "beside the nodes: {:?}", kept.endpoints());
     assert_eq!(kept.ground().log_asks, Some(7), "the credential's reading of the home sees the same number");
     take_asks_cap(ASKS_DEFAULT);
     let _ = app::chainx::nodes_of(&kept);

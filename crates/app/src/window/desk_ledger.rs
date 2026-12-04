@@ -1,4 +1,4 @@
-use galeed_ui::palette::{c, C};
+use galeed_ui::palette::C;
 use crate::lang::{t, fill1, Key};
 use crate::state::Shell;
 use galeed_ui::mark::Mark;
@@ -152,7 +152,7 @@ fn kits_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) {
 
 pub fn keep_kits(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, owed: Vec<crate::onchain::KitOwed>) {
     let Some(addr) = s.account() else { return };
-    let (data, line) = (s.data.clone(), s.line());
+    let (data, line) = (s.data.clone(), s.line_first());
     crate::desk_action::read(s, ctx, true, crate::desk_task::Read::KitsKeep, move || {
         let got = crate::publish::keep_owed_kits(&data, &addr, &line, &owed);
         Box::new(move |s: &mut Shell| {
@@ -207,7 +207,7 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
                 let generation = crate::window::desk::common::gen_of(s, (all.len(), read, current));
                 crate::window::desk::common::rows(ui, "ledger.bindings", &cols, true, false, "", generation, all.len(), row_of);
             }
-            galeed_ui::paint::text(ui, t(Key::BindSays), galeed_ui::tokens::Type::Small, c(C::Ink3));
+            crate::window::desk::note_cell(ui, &[(t(Key::BindSays), C::Ink3)]);
             crate::window::desk::common::keys_row(ui, |ui| {
                 if crate::window::desk::keys::write_key(ui, t(Key::BindGo), galeed_ui::button::Role::Secondary, !s.worker.busy()).clicked() {
                     bind = true;
@@ -219,13 +219,13 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
         export_audit_input(ui.ctx(), s);
     }
     if bind {
-        let what = crate::work::Signing::BindKey { wire: s.line(), now: super::now() };
+        let what = crate::work::Signing::BindKey { wire: s.line_first(), now: super::now() };
         crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Sign { what, key: None, batched: false });
     }
 }
 
 pub fn export_audit_input(ctx: &egui::Context, s: &mut Shell) {
-    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line());
+    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line_first());
     crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::AuditInput, move || {
         let got = crate::audit::export_input(&data, &me, &wire, None);
         Box::new(move |s: &mut Shell| match got {
@@ -241,7 +241,7 @@ pub fn verdict_file_name(entry_id: &str) -> String {
 }
 
 pub fn export_verdict(ctx: &egui::Context, s: &mut Shell, entry_id: String) {
-    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line());
+    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line_first());
     let name = verdict_file_name(&entry_id);
     crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::VerdictExport, move || {
         let got = crate::verdict::export_ruling(&data, &me, &wire, &entry_id, &name);
@@ -255,7 +255,7 @@ pub fn export_verdict(ctx: &egui::Context, s: &mut Shell, entry_id: String) {
 const R_SHAPE: &str = "shape";
 
 pub fn refetch_kit(ctx: &egui::Context, s: &mut Shell, entry_id: String, tx: String) {
-    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line());
+    let (data, me, wire) = (s.data.clone(), s.account().unwrap_or_default(), s.line_first());
     crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::KitFetch, move || {
         let got = <[u8; 32]>::try_from(galeed::hexform::decode_form(&tx)).map_err(|_| R_SHAPE.to_string()).and_then(|tx| crate::publish::fetch_kit(&data, &me, &wire, &entry_id, &tx).map(|_| ()));
         Box::new(move |s: &mut Shell| match got {

@@ -103,7 +103,7 @@ pub fn resign_from_seat(ctx: &egui::Context, s: &mut Shell, i: usize) {
     s.resign = Resignation {
         case_id: seat.case_id.clone(),
         seat: seat.seat,
-        chain_id: s.chain_id,
+        chain_id: s.seat_items.get(i).map_or_else(|| s.first_chain(), |it| it.chain_id),
         contract: s.seat_items.get(i).map(|it| seat.venue_at(it).to_string()).unwrap_or_default(),
         code_hash: s.seat_items.get(i).map(|it| it.code_hash.clone()).unwrap_or_default(),
         amanah: s.resolved.get(i).and_then(|r| r.hit.as_ref()).map(|h| h.entry_id.clone()).unwrap_or_default(),
@@ -284,8 +284,9 @@ pub fn stampable(s: &Shell) -> Vec<Stampable> {
     s.seats
         .iter()
         .enumerate()
-        .filter(|(_, x)| seat_desk::window_passed(x, s.chain_now))
+        .filter(|(i, x)| seat_desk::window_passed(x, s.now_on(s.seat_items.get(*i).map_or(0, |it| it.chain_id))))
         .map(|(i, x)| Stampable {
+            chain: s.seat_items.get(i).map_or(0, |it| it.chain_id),
             case_id: x.case_id.clone(),
             seat: x.seat,
             contract: s.seat_items.get(i).map(|it| x.venue_at(it).to_string()).unwrap_or_default(),
@@ -442,13 +443,15 @@ pub(crate) fn note_sheet(ctx: &egui::Context, s: &mut Shell) {
 }
 
 fn send_status(ctx: &egui::Context, s: &mut Shell, open: bool) {
-    let Some(wire) = wire_of(s) else { return };
+    let first = s.first_chain();
+    let Some(wire) = wire_on(s, first) else { return };
     crate::window::desk::studio::sign_job(ctx, s, crate::work::Signing::SetStatus { wire, open });
 }
 
 fn send_resign(ctx: &egui::Context, s: &mut Shell) {
     let contract = s.resign.contract.clone();
-    let Some(wire) = wire_of(s) else { return };
+    let chain = if s.resign.chain_id != 0 { s.resign.chain_id } else { s.case_chain(&s.resign.case_id, &s.resign.contract) };
+    let Some(wire) = wire_on(s, chain) else { return };
     let leaving = crate::publish::Leaving { category: s.resign.category.clone(), clause: s.resign.clause.clone(), statement_md: s.resign.statement_md.clone() };
     let case_id = s.resign.case_id.clone();
     let seat = s.resign.seat;
@@ -462,7 +465,8 @@ pub fn stamp_next(ctx: &egui::Context, s: &mut Shell) {
 }
 
 pub(crate) fn send_advance(ctx: &egui::Context, s: &mut Shell, x: &Stampable, batched: bool) {
-    let Some(wire) = wire_of(s) else {
+    let chain = if x.chain != 0 { x.chain } else { s.case_chain(&x.case_id, &x.contract) };
+    let Some(wire) = wire_on(s, chain) else {
         if batched {
             crate::desk_action::apply(s, Some(ctx), crate::desk_action::Action::MissItem);
         }
@@ -483,8 +487,9 @@ fn send_exit_note(ctx: &egui::Context, s: &mut Shell, ids: &[String]) {
     crate::window::desk::studio::sign_job(ctx, s, crate::work::Signing::ExitNote { body });
 }
 
-fn wire_of(s: &mut Shell) -> Option<crate::publish::Wire> {
-    match crate::endpoints::press_line(&s.data, &s.account().unwrap_or_default(), s.chain_id, &s.wire.registry) {
+fn wire_on(s: &mut Shell, chain: u64) -> Option<crate::publish::Wire> {
+    let over = if chain == s.first_chain() { s.wire.registry.clone() } else { String::new() };
+    match crate::endpoints::press_line(&s.data, &s.account().unwrap_or_default(), chain, &over) {
         Ok(w) => Some(w),
         Err(why) => {
             s.fail(crate::actions::Refusal::named(why));

@@ -27,9 +27,10 @@ struct Typed {
     home: String,
     migrate: String,
     adopt: String,
-    rpc_new: String,
-    rest_base: String,
-    rest_key: crate::secret::Secret,
+    node_new: std::collections::BTreeMap<u64, String>,
+    rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
+    chain_cells: Vec<String>,
+    wiz_cells: Vec<String>,
     annotate_subject: String,
     annotate_note: String,
 }
@@ -391,7 +392,8 @@ impl Win {
 
     fn told(&mut self, applied: Applied, want: Option<String>, now: f64) -> Applied {
         let (said, tone) = match applied.clone() {
-            Applied::Shown(_) => (String::new(), Tone::Note),
+            Applied::Shown(_) | Applied::ChainsListed(_) => (String::new(), Tone::Note),
+            Applied::SeatKept(_) => (String::new(), Tone::Note),
             Applied::CliPassAdded { .. } => (String::new(), Tone::Note),
             Applied::CliPassDropped { .. } => (t(Key::SaidCliPassDropped).to_string(), Tone::Note),
             Applied::Started(k) => {
@@ -414,6 +416,7 @@ impl Win {
                 Tone::Note,
             ),
             Applied::Resumed(_) | Applied::CaughtUp { .. } => (String::new(), Tone::Note),
+            Applied::Consented { .. } => (String::new(), Tone::Note),
             Applied::KeyboxReset => (t(Key::SaidKeyboxReset).to_string(), Tone::Note),
             Applied::MachineAside { to, .. } => (fill1(Key::SaidMachineAside, &to), Tone::Note),
             Applied::Recovered => (t(Key::SaidRecovered).to_string(), Tone::Note),
@@ -457,6 +460,7 @@ impl Win {
             Applied::RestAdded { base } => (fill1(Key::SaidRestAdded, &galeed_net::sayable(&base)), Tone::Note),
             Applied::RestKeyed { base } => (fill1(Key::SaidRestKeyed, &galeed_net::sayable(&base)), Tone::Note),
             Applied::RestRemoved { .. } => (t(Key::SaidRestRemoved).to_string(), Tone::Note),
+            Applied::ChainRemoved { .. } => (String::new(), Tone::Note),
             Applied::Genesised { .. } => {
                 self.shell.reread(crate::shell::Reread::Wrote);
                 self.ux.wiz_statement.clear();
@@ -471,7 +475,6 @@ impl Win {
                 self.shell.reread(crate::shell::Reread::Wrote);
                 (t(Key::SaidAnnotated).to_string(), Tone::Note)
             }
-            Applied::Basis { chain } => (fill1(Key::SaidBasis, &chain.to_string()), Tone::Note),
             Applied::Every(n) => (fill1(Key::SaidAuditEvery, &n.to_string()), Tone::Note),
             Applied::Gas { gas, .. } => (fill1(Key::SaidGas, &gas.to_string()), Tone::Note),
             Applied::Queued { queued, .. } => {
@@ -546,10 +549,29 @@ impl Win {
     }
 
     pub(super) fn card_for(&mut self, own: String) {
+        self.ux.u3.card_step = None;
         self.ux.u3.follow = Some(own);
         if let Some(n) = self.card_batch() {
+            self.card_stepped(0);
             self.u3_open_confirm(U3Confirm::Send { count: n });
         }
+    }
+
+    fn card_stepped(&mut self, done: usize) {
+        let left = self.ux.u3.follow.as_deref().and_then(|own| self.shell.batches_through(own)).unwrap_or(1);
+        self.ux.u3.card_step = Some((done + 1, done + left));
+    }
+
+    pub(super) fn card_step(&self) -> Option<(usize, usize)> {
+        self.ux.u3.follow.as_ref()?;
+        self.ux.u3.card_step.filter(|(_, n)| *n > 1)
+    }
+
+    pub(super) fn act_carded(&mut self, a: Action, now: f64) -> Applied {
+        self.card_follows = true;
+        let r = self.act(a, now);
+        self.card_follows = false;
+        r
     }
 
     fn vault_or(&mut self, site: VaultSite, r: Applied, now: f64) {
@@ -740,6 +762,9 @@ impl Win {
             ux.cli_sheet.then_some(ux.cli_trouble.as_ref()).flatten(),
             ux.pass_open.then_some(ux.pass_trouble.as_ref()).flatten(),
             matches!(ux.u3.form, Some(U3Form::Annotate)).then_some(ux.annotate_why.as_ref().map(|(_, x)| x)).flatten(),
+            ux.chain_sheet.then_some(ux.chain_trouble.as_ref()).flatten(),
+            ux.chain_move.is_some().then_some(ux.move_trouble.as_ref()).flatten(),
+            ux.wiz_own_page.then_some(ux.wiz_trouble.as_ref()).flatten(),
         ]
         .into_iter()
         .flatten()
@@ -753,6 +778,7 @@ fn task_of(a: &Action) -> Option<crate::task::Kind> {
         Action::Reconcile => Kind::Reconcile,
         Action::Measure => Kind::Archive,
         Action::ReadChain => Kind::Chain,
+        Action::AddChain { .. } | Action::ChooseChain { .. } => Kind::ChainCheck,
         Action::SelfCheck => Kind::SelfCheck,
         Action::SendBatch { .. } | Action::BumpFee { .. } => Kind::Anchor,
         _ => return None,
@@ -835,10 +861,20 @@ struct Ux {
     dir_waiting: bool,
     cap_edit: fields::SavedEdit,
     asks_edit: fields::SavedEdit,
-    net_sheet: bool,
-    rpc_err: Option<String>,
-    rest_err: Option<(bool, String)>,
-    basis_waiting: bool,
+    node_err: std::collections::BTreeMap<u64, String>,
+    rest_err: std::collections::BTreeMap<u64, (bool, String)>,
+    chain_sheet: bool,
+    chain_tab: usize,
+    chain_asked: bool,
+    chain_trouble: Option<crate::fault::Fault>,
+    chain_empty: Vec<usize>,
+    chain_move: Option<(u64, Option<usize>)>,
+    move_trouble: Option<crate::fault::Fault>,
+    wiz_own_page: bool,
+    wiz_tab: usize,
+    wiz_asked: bool,
+    wiz_trouble: Option<crate::fault::Fault>,
+    wiz_empty: Vec<usize>,
     proxy_manual: bool,
     proxy_seeded: bool,
     asked: Vec<crate::task::Kind>,
@@ -1039,6 +1075,7 @@ struct U3 {
     bump_press: Option<(String, u64)>,
     sending: Option<u64>,
     follow: Option<String>,
+    card_step: Option<(usize, usize)>,
     led_filter: usize,
     audit_open: bool,
     opened_tried: Option<String>,
@@ -1058,6 +1095,7 @@ pub mod desk_shell;
 pub mod desk_window;
 mod faces;
 mod gate;
+mod chainpages;
 mod landing;
 mod identity;
 mod ledger;

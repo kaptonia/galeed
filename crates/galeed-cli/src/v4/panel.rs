@@ -86,6 +86,10 @@ pub fn expires_early(prior: &[Value], target: &str, terms_hex: &str, expires: u6
         .max()
 }
 
+pub fn row_chain(r: &Value, first: u64) -> u64 {
+    int_at(r, n::K_CHAIN).filter(|c| *c != 0).unwrap_or(first)
+}
+
 pub fn landed_row(r: &Value) -> bool {
     r.get(n::K_BLOCK).is_some_and(|b| *b != Value::Null) || r.get(n::K_LANDED) == Some(&Value::Bool(true))
 }

@@ -8,10 +8,14 @@ pub struct Profile {
     pub multicall3: bool,
 }
 
-pub const ROWS: [Profile; 2] = [MAINNET_ROW, SEPOLIA_ROW];
+pub const ROWS: [Profile; 3] = [MAINNET_ROW, SEPOLIA_ROW, OP_MAINNET_ROW];
 
 pub fn row(chain: u64) -> Option<&'static Profile> {
     ROWS.iter().find(|p| p.id == chain)
+}
+
+pub fn admits(chain: u64, home: &[u64]) -> bool {
+    row(chain).is_some() || home.contains(&chain)
 }
 
 pub fn first() -> &'static Profile {
@@ -22,10 +26,35 @@ pub fn slot_secs(chain: u64) -> u64 {
     row(chain).unwrap_or(first()).slot_secs
 }
 
+fn custom_books() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, String>> {
+    static BOOKS: std::sync::Mutex<std::collections::BTreeMap<u64, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    BOOKS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn book_at(chain: u64) -> Option<(String, u64)> {
-    let book = galeed::literals::succession_book(chain)?;
+    let Some(book) = galeed::literals::succession_book(chain) else {
+        return custom_books().get(&chain).map(|b| (b.clone(), 0));
+    };
     let from = if FIXED { row(chain).map_or(0, |p| p.book_from_block) } else { 0 };
     Some((book.to_ascii_lowercase(), from))
+}
+
+pub fn book_of(c: &galeed_seal::ground::Chain) -> Option<(String, u64)> {
+    match galeed::literals::succession_book(c.chain_id) {
+        Some(_) => book_at(c.chain_id),
+        None => c.book.map(|b| (galeed::hexform::encode(&b), 0)),
+    }
+}
+
+fn declare_books(g: &galeed_seal::ground::Ground) {
+    let mut books = custom_books();
+    for c in &g.list {
+        if galeed::literals::succession_book(c.chain_id).is_none() {
+            if let Some(b) = c.book {
+                books.insert(c.chain_id, galeed::hexform::encode(&b));
+            }
+        }
+    }
 }
 
 pub fn declare() {
@@ -62,6 +91,10 @@ pub const MAINNET_BOOK_FROM_BLOCK: u64 = 26_387_027;
 
 pub const SEPOLIA_BOOK_FROM_BLOCK: u64 = 11_998_635;
 
+pub const OP_MAINNET_FROM_BLOCK: u64 = 160_086_536;
+
+pub const OP_MAINNET_BOOK_FROM_BLOCK: u64 = 159_372_716;
+
 pub const MAINNET_ROW: Profile = Profile {
     id: crate::names::MAINNET,
     name: ("以太坊主网", "Ethereum mainnet"),
@@ -82,7 +115,17 @@ pub const SEPOLIA_ROW: Profile = Profile {
     multicall3: true,
 };
 
-pub const ARGUMENT: &str = "`--chain` names a chain of this version's table ({rows}), and absent is {first}; any other whole number is misuse E_OTHER_CHAIN naming --chain (exit 2); a verb with a home runs on the home's chain, and one of a working directory on the chain it said (`--chain` once, with `endpoints-set` or `registry-save`; another `--chain` then is `network-fixed`)";
+pub const OP_MAINNET_ROW: Profile = Profile {
+    id: crate::names::OP_MAINNET,
+    name: ("OP Mainnet", "OP Mainnet"),
+    slot_secs: 2,
+    registry_deployed: true,
+    from_block: OP_MAINNET_FROM_BLOCK,
+    book_from_block: OP_MAINNET_BOOK_FROM_BLOCK,
+    multicall3: true,
+};
+
+pub const ARGUMENT: &str = "`--chain` names a chain of this version's table ({rows}) or one the home the verb acts for added, and absent is {first}; any other whole number is misuse E_OTHER_CHAIN naming --chain (exit 2); a verb with a home runs on the home's chain, and one of a working directory on the chain it said (`--chain` once, with `endpoints-set` or `registry-save`; another `--chain` then is `network-fixed`)";
 
 pub fn argument() -> String {
     let rows = ROWS.iter().map(|p| format!("{}: {}", p.name.1, p.id)).collect::<Vec<_>>().join(", ");
@@ -95,13 +138,37 @@ pub fn registry_bytes() -> [u8; 20] {
     galeed::hexform::decode(&REGISTRY.to_ascii_lowercase()).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()).expect("REGISTRY 是一枚合法地址")
 }
 
-pub fn ground(g: galeed_seal::ground::Ground) -> galeed_seal::ground::Ground {
+pub fn ground(mut g: galeed_seal::ground::Ground) -> galeed_seal::ground::Ground {
+    declare_books(&g);
     if !FIXED {
         return g;
     }
-    match g.chain_id.and_then(row) {
-        Some(p) => galeed_seal::ground::Ground { chain_id: Some(p.id), registry: Some(registry_bytes()), from_block: p.from_block, ..g },
-        None => galeed_seal::ground::Ground { chain_id: None, registry: None, from_block: 0, ..g },
+    for c in &mut g.list {
+        if let Some(p) = row(c.chain_id) {
+            c.registry = registry_bytes();
+            c.from_block = p.from_block;
+        }
+    }
+    g
+}
+
+pub fn ground_of(v: &galeed::json::Value) -> galeed_seal::ground::Ground {
+    ground(galeed_seal::ground::of_settings(&listed_registry(v)))
+}
+
+fn listed_registry(v: &galeed::json::Value) -> galeed::json::Value {
+    use galeed::json::Value;
+    use galeed_seal::ground::{CHAIN_ID, REGISTRY as REGISTRY_KEY};
+    if galeed_seal::ground::has_chains(v) || v.member(REGISTRY_KEY).is_some() {
+        return v.clone();
+    }
+    match (v, v.member(CHAIN_ID)) {
+        (Value::Obj(m), Some(Value::Int(c))) if row(*c).is_some() => {
+            let mut m = m.clone();
+            m.push((REGISTRY_KEY.to_string(), Value::Str(REGISTRY.to_ascii_lowercase())));
+            Value::Obj(m)
+        }
+        _ => v.clone(),
     }
 }
 
@@ -119,8 +186,22 @@ pub fn said_chain(section: &galeed::json::Value) -> Option<u64> {
     (!sample).then_some(*chain)
 }
 
+pub const REGISTRY_SECTION: &str = "registry";
+pub const K_REG_CHAIN: &str = "chainId";
+pub const K_REG_ADDRESS: &str = "address";
+pub const K_REG_BOOK: &str = "book";
+
+pub fn workdir_book(settings: &galeed::json::Value) {
+    let Some(r) = settings.get(REGISTRY_SECTION) else { return };
+    let (Some(galeed::json::Value::Int(chain)), Some(book)) = (r.get(K_REG_CHAIN), r.get(K_REG_BOOK).and_then(galeed::json::Value::as_str)) else { return };
+    if galeed::literals::succession_book(*chain).is_none() && galeed::hexform::is_hex20(&book.to_ascii_lowercase()) {
+        custom_books().insert(*chain, book.to_ascii_lowercase());
+    }
+}
+
 pub fn workdir_chain(data: &std::path::Path, root: &str) -> Option<u64> {
     let settings = galeed_store::identity::read_settings(data, &root.trim().to_ascii_lowercase()).ok()?;
+    workdir_book(&settings);
     said_chain(settings.get(ENDPOINTS_SECTION)?)
 }
 
@@ -153,10 +234,6 @@ pub fn other_on_every_row(registry: Option<&str>, start_block: Option<&str>) -> 
         }
     }
     Ok(other)
-}
-
-pub fn is_this(chain_id: u64, registry: &[u8; 20], from_block: u64) -> bool {
-    !FIXED || row(chain_id).is_some_and(|p| *registry == registry_bytes() && from_block == p.from_block)
 }
 
 #[cfg(test)]
@@ -192,7 +269,7 @@ mod tests {
 
     #[test]
     fn the_chains_are_one_table_with_mainnet_first() {
-        assert_eq!(ROWS.iter().map(|p| p.id).collect::<Vec<_>>(), vec![crate::names::MAINNET, crate::names::SEPOLIA]);
+        assert_eq!(ROWS.iter().map(|p| p.id).collect::<Vec<_>>(), vec![crate::names::MAINNET, crate::names::SEPOLIA, crate::names::OP_MAINNET]);
         assert_eq!(first().id, crate::names::MAINNET);
         for p in &ROWS {
             assert_eq!(row(p.id).map(|r| r.id), Some(p.id));
@@ -201,30 +278,71 @@ mod tests {
             assert!(row(other).is_none(), "{other}");
         }
         let said = argument();
-        assert!(said.contains("Ethereum mainnet: 1") && said.contains("Sepolia: 11155111"), "{said}");
+        assert!(said.contains("Ethereum mainnet: 1") && said.contains("Sepolia: 11155111") && said.contains("OP Mainnet: 10"), "{said}");
+    }
+
+    #[test]
+    fn op_mainnets_row_is_the_values_read_on_that_chain() {
+        let op = row(crate::names::OP_MAINNET).expect("OP Mainnet 一行");
+        assert_eq!((op.id, op.slot_secs, op.registry_deployed, op.multicall3), (10, 2, true, true), "出块 2 秒,登记合约在,Multicall3 在(2026-11-29 公共节点只读现核)");
+        assert_eq!((op.from_block, op.book_from_block), (160_086_536, 159_372_716), "登记合约头一个有码的块、继任簿头一个有码的块");
+        assert_eq!(op.book().as_deref().map(str::to_ascii_lowercase).as_deref(), Some("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c"), "字面册 OP 一行");
+        let from = if FIXED { 159_372_716 } else { 0 };
+        assert_eq!(book_at(10), Some(("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c".to_string(), from)), "继任簿从部署块扫起");
+    }
+
+    #[test]
+    fn a_workdirs_recorded_book_on_a_custom_chain_is_the_book_read_for_that_chain() {
+        let read = |t: &str| galeed::json::read_open(t.as_bytes()).expect("json");
+        workdir_book(&read(r#"{"registry":{"address":"0x5fbdb2315678afecb367f032d93f642f64180aa3","book":"0x3DB7C505DD25361F1A66F6C5BD96B48DF27F668C","chainId":424401}}"#));
+        assert_eq!(book_at(424_401), Some(("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c".to_string(), 0)), "命令行记下的那一枚即这条链的继任簿");
+        workdir_book(&read(r#"{"registry":{"address":"0x5fbdb2315678afecb367f032d93f642f64180aa3","book":"0x9999999999999999999999999999999999999999","chainId":10}}"#));
+        assert_eq!(book_at(10).map(|(b, _)| b), galeed::literals::succession_book(10).map(|b| b.to_ascii_lowercase()), "链表里的链照取字面册");
+        workdir_book(&read(r#"{"registry":{"address":"0x5fbdb2315678afecb367f032d93f642f64180aa3","chainId":424402}}"#));
+        assert_eq!(book_at(424_402), None, "没记簿即没有簿");
+    }
+
+    #[test]
+    fn a_chains_book_is_the_literal_on_a_listed_chain_and_the_records_own_off_it() {
+        use galeed_seal::ground::{Chain, Standing};
+        let listed = Chain { book: Some([0x99; 20]), ..Chain::new(crate::names::MAINNET, Standing::Write, [1; 20], 0) };
+        assert_eq!(book_of(&listed), book_at(crate::names::MAINNET), "链表里的链取字面册那一行,不取记录里的");
+        let custom = Chain { book: Some([0x99; 20]), ..Chain::new(424_244, Standing::Earlier, [1; 20], 0) };
+        assert_eq!(book_of(&custom), Some((galeed::hexform::encode(&[0x99; 20]), 0)), "自定义链取记录里检测过的那一枚");
+        assert_eq!(book_of(&Chain::new(424_244, Standing::Earlier, [1; 20], 0)), None, "自定义链没记簿即没有簿");
+        assert_eq!(book_at(424_247), None, "没读过的自定义链:没有簿");
+        let _ = ground(galeed_seal::ground::Ground { list: vec![Chain { book: Some([0x98; 20]), ..Chain::new(424_247, Standing::Earlier, [1; 20], 0) }], ..Default::default() });
+        assert_eq!(book_at(424_247), Some((galeed::hexform::encode(&[0x98; 20]), 0)), "读过设置之后,换钥认得这条链的簿");
+    }
+
+    fn record(chain: u64, registry: [u8; 20], from_block: u64, nodes: &[&str]) -> galeed_seal::ground::Chain {
+        galeed_seal::ground::Chain { nodes: nodes.iter().map(|n| n.to_string()).collect(), ..galeed_seal::ground::Chain::new(chain, galeed_seal::ground::Standing::Write, registry, from_block) }
     }
 
     #[test]
     #[cfg(not(feature = "wire-fixture"))]
     fn a_homes_basis_is_its_rows_and_its_nodes_its_own() {
         for p in &ROWS {
-            let held = galeed_seal::ground::Ground { chain_id: Some(p.id), registry: Some([7; 20]), from_block: 5, endpoints: vec![format!("{}=http://a.example", p.id)], ..Default::default() };
+            let held = galeed_seal::ground::Ground { list: vec![record(p.id, [7; 20], 5, &["http://a.example"])], ..Default::default() };
             let g = ground(held);
-            assert_eq!((g.chain_id, g.registry, g.from_block), (Some(p.id), Some(registry_bytes()), p.from_block), "{}", p.id);
-            assert_eq!(g.endpoints, vec![format!("{}=http://a.example", p.id)], "节点照本家所存");
-            assert!(is_this(p.id, &registry_bytes(), p.from_block));
-            assert!(!is_this(p.id, &[7; 20], p.from_block), "别的登记合约");
-            assert!(!is_this(p.id, &registry_bytes(), p.from_block + 1));
+            assert_eq!((g.chain_id(), g.registry(), g.from_block()), (Some(p.id), Some(registry_bytes()), p.from_block), "{}", p.id);
+            assert_eq!(g.endpoints(), vec![format!("{}=http://a.example", p.id)], "节点照本家所存");
             assert_eq!(other_network(p.id, Some(&REGISTRY.to_ascii_lowercase()), Some(&p.from_block.to_string())).ok(), Some(false), "这一行的值照收");
             assert_eq!(other_network(p.id, Some("0x00000000000000000000000000000000000000a7"), None).ok(), Some(true), "别的登记合约");
             assert_eq!(other_network(p.id, Some("0x00000000000000000000000000000000000000A7"), None).ok(), Some(true), "大小写不拘的地址照判");
             assert_eq!(other_network(p.id, None, Some(&(p.from_block + 1).to_string())).ok(), Some(true), "别的起始块");
         }
-        for unlisted in [Some(31337), None] {
-            let g = ground(galeed_seal::ground::Ground { chain_id: unlisted, registry: Some([7; 20]), from_block: 5, ..Default::default() });
-            assert_eq!((g.chain_id, g.registry, g.from_block), (None, None, 0), "{unlisted:?}");
-        }
-        assert!(!is_this(31337, &registry_bytes(), 0));
+        let mut two = vec![record(first().id, [7; 20], 5, &["http://a.example"])];
+        two.push(galeed_seal::ground::Chain { nodes: vec!["http://b.example".into()], ..galeed_seal::ground::Chain::new(31337, galeed_seal::ground::Standing::Earlier, [8; 20], 6) });
+        two.push(galeed_seal::ground::Chain::new(crate::names::OP_MAINNET, galeed_seal::ground::Standing::Earlier, [9; 20], 1));
+        let g = ground(galeed_seal::ground::Ground { list: two, ..Default::default() });
+        assert_eq!(g.chains(), vec![first().id, 31337, crate::names::OP_MAINNET], "链表外的链不抹");
+        let custom = g.of(31337).expect("自定义链");
+        assert_eq!((custom.registry, custom.from_block, custom.nodes.clone()), ([8; 20], 6, vec!["http://b.example".to_string()]), "链表外的链取记录自己的那几格");
+        let op = g.of(crate::names::OP_MAINNET).expect("OP");
+        assert_eq!((op.registry, op.from_block), (registry_bytes(), OP_MAINNET_ROW.from_block), "链表里的链照施产品钉的值");
+        let alone = ground(galeed_seal::ground::Ground { list: vec![record(31337, [7; 20], 5, &[])], ..Default::default() });
+        assert_eq!((alone.chain_id(), alone.registry(), alone.from_block()), (Some(31337), Some([7; 20]), 5), "链表外的写入链照记录读");
         let flag = |r: Result<bool, crate::cmd::Misuse>| r.err().map(|m| m.subject.spelled());
         for bad in ["not a number", "9007199254740992", "07", ""] {
             assert_eq!(flag(other_network(first().id, None, Some(bad))), Some("--start-block".to_string()), "{bad:?}");
@@ -235,11 +353,29 @@ mod tests {
     }
 
     #[test]
+    fn an_old_flat_settings_file_with_a_listed_chain_and_no_registry_keeps_its_chain() {
+        let read = |t: &str| ground_of(&galeed::json::read_open(t.as_bytes()).expect("json"));
+        for p in &ROWS {
+            let g = read(&format!(r#"{{"chainId":{},"endpoints":["{}=https://a.example"],"fromBlock":0}}"#, p.id, p.id));
+            assert_eq!(g.chain_id(), Some(p.id), "旧形缺登记合约一格,照链表补出写入链:{}", p.id);
+            assert_eq!(g.registry(), Some(registry_bytes()), "补的是产品钉的登记合约");
+            assert_eq!(g.endpoints(), vec![format!("{}=https://a.example", p.id)], "手设的节点留着");
+            let with = read(&format!(r#"{{"chainId":{},"registry":"0x{}","fromBlock":3}}"#, p.id, "22".repeat(20)));
+            assert_eq!(with.chain_id(), Some(p.id), "旧形两格都在照读");
+        }
+        assert_eq!(read(r#"{"chainId":31337,"fromBlock":0}"#).chain_id(), None, "链表外的链号不补");
+        assert_eq!(read(r#"{"endpoints":[]}"#).chain_id(), None, "没链号的家照旧没链");
+        let bad = read(r#"{"chainId":1,"registry":"0x12"}"#);
+        assert_eq!(bad.chain_id(), None, "登记合约一格在而不成形,不替它补");
+        let new = read(&format!(r#"{{"chains":[{{"chainId":{},"fromBlock":0,"registry":"0x{}","standing":"write"}}]}}"#, first().id, "33".repeat(20)));
+        assert_eq!(new.chain_id(), Some(first().id), "新形照读");
+    }
+
+    #[test]
     #[cfg(feature = "wire-fixture")]
     fn a_wire_fixture_build_reads_the_basis_as_written() {
-        let held = galeed_seal::ground::Ground { chain_id: Some(31337), registry: Some([7; 20]), from_block: 5, endpoints: vec![], rest: vec![], rest_on: false, log_asks: None };
+        let held = galeed_seal::ground::Ground { list: vec![record(31337, [7; 20], 5, &[])], ..Default::default() };
         assert_eq!(ground(held.clone()), held);
-        assert!(is_this(31337, &[7; 20], 5));
     }
 }
 

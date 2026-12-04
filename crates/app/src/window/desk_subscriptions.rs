@@ -24,9 +24,10 @@ pub fn mine(s: &Shell) -> Vec<String> {
 
 pub fn refresh(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, pressed: bool) {
     let Some(me) = s.account() else { return };
-    let (data, mine, wire, now) = (s.data.clone(), mine(s), super::roster::wire_of(s), super::now());
+    let (data, mine, wire, now) = (s.data.clone(), mine(s), s.line_first(), super::now());
+    let lines = panel::home_lines(&data, &me, &wire);
     crate::desk_action::read(s, ctx, pressed, READ_SUBS, move || {
-        let got = panel::refresh(&data, &me, &mine, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, now);
+        let got = panel::refresh_home(&data, &me, &mine, &wire, lines, now);
         Box::new(move |s: &mut Shell| match got {
             Ok(_) => s.refusal = None,
             Err(e) if pressed => s.fail(crate::actions::Refusal::named(e)),
@@ -176,15 +177,10 @@ fn write_listed(s: &mut Shell, me: &str, rows: &[panel::Sub], roster: Option<&mu
             s.toast.say(said(n, Key::SubsBenchNextGuild));
         }
         None => {
-            let Some(mut draft) = crate::amanah::Draft::read(&s.data, me) else {
-                s.fail(crate::actions::Refusal::named(crate::amanah::DRAFT_UNREADABLE.into()));
-                return;
-            };
-            let n = panel::bench_list_into(&mut draft.verifiers, rows);
-            match draft.write(&s.data, me) {
-                Ok(()) => {
-                    if let Some(d) = s.draft.as_mut() {
-                        d.verifiers = draft.verifiers;
+            match crate::desk_action::write_bench(s, me.to_string(), rows.to_vec(), false) {
+                Ok(n) => {
+                    if let (Some(d), Some(disk)) = (s.draft.as_mut(), crate::amanah::Draft::read(&s.data, me)) {
+                        d.verifiers = disk.verifiers;
                     }
                     s.toast.say(said(n, Key::SubsBenchNextJudge));
                 }

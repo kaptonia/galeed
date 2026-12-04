@@ -76,10 +76,13 @@ pub enum Read {
     Ledger,
     VerifierBooks,
     RosterBook,
+    ChainAlign,
+    CarryPlan,
+    WalletGas,
 }
 
 impl Read {
-    pub const ALL: [Read; 73] = [
+    pub const ALL: [Read; 76] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
@@ -153,6 +156,9 @@ impl Read {
         Read::Ledger,
         Read::VerifierBooks,
         Read::RosterBook,
+        Read::ChainAlign,
+        Read::CarryPlan,
+        Read::WalletGas,
     ];
 
     pub fn starts_now(self, pressed: bool, guild: bool, auto: impl FnOnce() -> bool) -> bool {
@@ -234,6 +240,9 @@ impl Read {
             Read::Ledger => false,
             Read::VerifierBooks => false,
             Read::RosterBook => false,
+            Read::ChainAlign => false,
+            Read::CarryPlan => false,
+            Read::WalletGas => false,
         }
     }
 
@@ -312,6 +321,9 @@ impl Read {
             Read::Ledger => "desk-ledger",
             Read::VerifierBooks => "verifier-books",
             Read::RosterBook => "roster-book",
+            Read::ChainAlign => "chain-align",
+            Read::CarryPlan => "carry-plan",
+            Read::WalletGas => "wallet-gas",
         }
     }
 
@@ -449,8 +461,17 @@ pub fn new_epoch(home: &std::path::Path) {
     epoch_of(home).fetch_add(1, Ordering::SeqCst);
 }
 
+thread_local! {
+    static HELD: std::cell::RefCell<Option<Ticket>> = const { std::cell::RefCell::new(None) };
+}
+
 pub fn hold_ticket(t: Option<Ticket>) {
+    HELD.with(|h| *h.borrow_mut() = t.clone());
     galeed_store::ticket::hold(t.map(|t| (t.at, t.now)));
+}
+
+pub fn held_ticket() -> Option<Ticket> {
+    HELD.with(|h| h.borrow().clone())
 }
 
 pub fn panic_said(p: &(dyn std::any::Any + Send)) -> String {

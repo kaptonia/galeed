@@ -11,6 +11,55 @@ impl Exit {
     pub const ALL: [Exit; 1] = [Exit::Send];
 }
 
+pub trait Held {
+    type Fail: From<Trouble>;
+    fn pile(&self) -> Result<Vec<Vec<u8>>, Self::Fail>;
+    fn behind(&self, lacks: &[String]) -> Self::Fail;
+    fn unread(&self, f: Self::Fail) -> Self::Fail;
+    fn unread_on(&self, chains: &[u64], f: Self::Fail) -> Self::Fail {
+        let _ = chains;
+        self.unread(f)
+    }
+    fn placed(&self) -> Vec<Placed> {
+        Vec::new()
+    }
+}
+
+impl<E: End> Held for E {
+    type Fail = E::Fail;
+    fn pile(&self) -> Result<Vec<Vec<u8>>, E::Fail> {
+        End::pile(self)
+    }
+    fn behind(&self, lacks: &[String]) -> E::Fail {
+        End::behind(self, lacks)
+    }
+    fn unread(&self, f: E::Fail) -> E::Fail {
+        End::unread(self, f)
+    }
+    fn unread_on(&self, chains: &[u64], f: E::Fail) -> E::Fail {
+        End::unread_on(self, chains, f)
+    }
+    fn placed(&self) -> Vec<Placed> {
+        End::read_queue(self).map(|q| placed_in(&q)).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Placed {
+    pub id: String,
+    pub chain: u64,
+    pub sent: bool,
+}
+
+pub fn placed_in(q: &galeed_seal::queue::Queue) -> Vec<Placed> {
+    let mut out: Vec<Placed> = q.items.iter().map(|i| Placed { id: bare(&i.id), chain: i.step.awaited().map_or(i.chain, |(_, c)| c), sent: i.step.in_flight() }).collect();
+    out.extend(q.anchored.iter().map(|(id, c)| Placed { id: bare(id), chain: *c, sent: true }));
+    out.extend(q.blocks.iter().map(|b| Placed { id: bare(&b.id), chain: b.chain, sent: true }));
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[derive(Clone, Debug)]
 pub struct Ask {
     pub root: PathBuf,
@@ -38,10 +87,10 @@ impl Ask {
 }
 
 pub fn ask(root: PathBuf, ground: &galeed_seal::ground::Ground, eps: &[Endpoint], own: Option<String>) -> Result<Ask, Trouble> {
-    let chain = ground.chain_id.ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
-    let registry = ground.registry.ok_or_else(|| Trouble::text(Code::NoRegistry, ""))?;
+    let chain = ground.chain_id().ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
+    let registry = ground.registry().ok_or_else(|| Trouble::text(Code::NoRegistry, ""))?;
     let of = |c: u64| -> Vec<Endpoint> { eps.iter().filter(|e| e.chain == c).cloned().collect() };
-    let first = Lane { chain, registry, from_block: ground.from_block, eps: of(chain) };
+    let first = Lane { chain, registry, from_block: ground.from_block(), eps: of(chain) };
     if first.eps.is_empty() {
         return Err(Trouble::text(Code::NoEndpoint, chain.to_string()));
     }
@@ -62,6 +111,7 @@ pub struct Reading {
     pub verified: Vec<String>,
     pub missing: Vec<String>,
     pub unread: Vec<Why>,
+    pub on_unread: Vec<String>,
     pub single_source: bool,
 }
 
@@ -87,9 +137,31 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     let mut got = None;
     end.checked(&mut |record| got = Some(crate::scanx::scan_kept(&lane.eps, &basis, record)));
     let scanned = got.unwrap_or_else(|| crate::scanx::scan(&lane.eps, &basis))?;
+    let others: Vec<galeed_chain::endpoints::Each<Lane>> = ask.lanes.iter().skip(1).map(|l| galeed_chain::endpoints::Each::new(l.chain, l.clone(), None)).collect();
+    let given = senders.clone();
+    let others = if others.is_empty() { Vec::new() } else { galeed_chain::endpoints::each_chain(others, move |_, l: Lane| read_lane(&l, &given), |_, _| {}) };
     let several = crate::node::places(&lane.eps) >= 2;
-    let single_source = several && scanned.sourcing != galeed_scan::scan::SOURCING_AGREED;
-    let fragment = scanned.fragment;
+    let mut single_source = several && scanned.sourcing != galeed_scan::scan::SOURCING_AGREED;
+    let mut fragments = vec![scanned.fragment];
+    let (mut unread, mut unread_chains) = (Vec::new(), Vec::new());
+    for (chain, got) in others {
+        let got = match got {
+            galeed_chain::endpoints::Got::Read(r) => Ok(r),
+            galeed_chain::endpoints::Got::Failed(t) => Err(t),
+            galeed_chain::endpoints::Got::Late | galeed_chain::endpoints::Got::Lost => Err(Trouble::text(Code::Unreachable, chain.to_string())),
+        };
+        match got {
+            Ok((fragment, single)) => {
+                single_source |= single;
+                fragments.push(fragment);
+            }
+            Err(t) => {
+                unread_chains.push(chain);
+                unread.push(Why::AtChain { chain, why: Box::new(Why::Each(vec![Why::Text(t.code.as_str().to_string()), t.why])) });
+            }
+        }
+    }
+    let fragment = crate::scanx::merged(&fragments);
     let mut on_chain: Vec<(u64, String)> = match fragment.member("anchors") {
         Some(galeed::json::Value::Arr(a)) => a
             .iter()
@@ -103,7 +175,35 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     on_chain.sort();
     on_chain.dedup();
     let (anchored, missing) = crate::scanx::behind(&pile, &fragment, ask.own.as_deref(), &verified)?;
-    Ok(Reading { senders, anchored, on_chain, verified, missing, unread: Vec::new(), single_source })
+    let unanchored: Vec<String> = verified.iter().filter(|h| anchored.binary_search(h).is_err()).cloned().collect();
+    let on_unread = on_unread_of(&unanchored, &unread_chains, &end.placed());
+    Ok(Reading { senders, anchored, on_chain, verified, missing, unread, on_unread, single_source })
+}
+
+fn read_lane(lane: &Lane, senders: &[String]) -> Result<(galeed::json::Value, bool), Trouble> {
+    if lane.eps.is_empty() {
+        return Err(Trouble::text(Code::NoEndpoint, lane.chain.to_string()));
+    }
+    let (head, _) = crate::node::head_block(&lane.eps, lane.chain)?;
+    let registry = galeed::hexform::encode(&lane.registry);
+    let basis = crate::scanx::basis_of(lane.chain, &registry, lane.from_block, head.max(lane.from_block), senders);
+    let scanned = crate::scanx::scan(&lane.eps, &basis)?;
+    let single = crate::node::places(&lane.eps) >= 2 && scanned.sourcing != galeed_scan::scan::SOURCING_AGREED;
+    Ok((scanned.fragment, single))
+}
+
+pub fn on_unread_of(unanchored: &[String], unread: &[u64], placed: &[Placed]) -> Vec<String> {
+    if unread.is_empty() {
+        return Vec::new();
+    }
+    unanchored
+        .iter()
+        .filter(|id| {
+            let at: Vec<&Placed> = placed.iter().filter(|p| p.id == bare(id)).collect();
+            at.is_empty() || at.iter().any(|p| p.sent && (p.chain == 0 || unread.contains(&p.chain)))
+        })
+        .cloned()
+        .collect()
 }
 
 pub fn lineage(pile: &[Vec<u8>], own: Option<&str>, moved_to: Option<&str>) -> Vec<String> {
@@ -141,14 +241,38 @@ impl Pass {
     }
 }
 
-pub fn pass<E: End>(ask: &Ask, end: &E) -> Result<Pass, E::Fail> {
-    let r = read(ask, end).map_err(|f| end.unread(f))?;
-    judged(r, ask, end)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Touches {
+    All,
+    Only(Vec<String>),
+    None,
 }
 
-fn judged<E: End>(r: Reading, ask: &Ask, end: &E) -> Result<Pass, E::Fail> {
+impl Touches {
+    pub fn held<'a>(&self, on_unread: &'a [String]) -> Vec<&'a String> {
+        match self {
+            Touches::All => on_unread.iter().collect(),
+            Touches::Only(ids) => on_unread.iter().filter(|h| ids.iter().any(|i| bare(i) == bare(h))).collect(),
+            Touches::None => Vec::new(),
+        }
+    }
+}
+
+pub fn pass<E: End>(ask: &Ask, end: &E, touches: &Touches) -> Result<Pass, E::Fail> {
+    let r = read(ask, end).map_err(|f| end.unread(f))?;
+    judged(r, ask, end, touches)
+}
+
+fn judged<E: End>(r: Reading, ask: &Ask, end: &E, touches: &Touches) -> Result<Pass, E::Fail> {
     if !r.missing.is_empty() {
         return Err(end.behind(&r.missing));
+    }
+    if !touches.held(&r.on_unread).is_empty() {
+        let chains: Vec<u64> = r.unread.iter().filter_map(|w| match w {
+            Why::AtChain { chain, .. } => Some(*chain),
+            _ => None,
+        }).collect();
+        return Err(end.unread_on(&chains, Trouble::new(Code::Unreachable, Why::Each(r.unread.clone())).into()));
     }
     end.witnessed(r.single_source)?;
     Ok(Pass { reading: r, root: ask.root.clone() })
@@ -203,10 +327,10 @@ mod tests {
         let ask = Ask { root: PathBuf::from("/h"), lanes: Vec::new(), own: None, basis: None };
         let end = Told(std::cell::Cell::new(false));
         let one = Reading { single_source: true, ..Reading::default() };
-        assert_eq!(judged(one.clone(), &ask, &end).unwrap_err().code, crate::Code::Disagree, "第一次按下:只有一家作证,交给人定");
-        assert!(judged(one.clone(), &ask, &end).is_ok(), "再按一次即发");
-        assert!(judged(Reading::default(), &ask, &Told(std::cell::Cell::new(false))).is_ok(), "两家作证照过");
+        assert_eq!(judged(one.clone(), &ask, &end, &Touches::All).unwrap_err().code, crate::Code::Disagree, "第一次按下:只有一家作证,交给人定");
+        assert!(judged(one.clone(), &ask, &end, &Touches::All).is_ok(), "再按一次即发");
+        assert!(judged(Reading::default(), &ask, &Told(std::cell::Cell::new(false)), &Touches::All).is_ok(), "两家作证照过");
         let behind = Reading { single_source: true, missing: vec!["ab".into()], ..Reading::default() };
-        assert_eq!(judged(behind, &ask, &Told(std::cell::Cell::new(false))).unwrap_err().code, crate::Code::NewerElsewhere, "缺条目先拒");
+        assert_eq!(judged(behind, &ask, &Told(std::cell::Cell::new(false)), &Touches::All).unwrap_err().code, crate::Code::NewerElsewhere, "缺条目先拒");
     }
 }

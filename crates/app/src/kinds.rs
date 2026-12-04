@@ -21,6 +21,8 @@ pub enum Kind {
     Regain,
     Keep,
     Peek,
+    ChainCheck,
+    ChainReads,
 }
 
 impl Kind {
@@ -40,7 +42,9 @@ impl Kind {
             | Kind::CliPath
             | Kind::Look
             | Kind::Regain
-            | Kind::Peek => false,
+            | Kind::Peek
+            | Kind::ChainCheck
+            | Kind::ChainReads => false,
         }
     }
 
@@ -59,11 +63,13 @@ impl Kind {
             | Kind::CliPath
             | Kind::Look
             | Kind::Regain
-            | Kind::Peek => false,
+            | Kind::Peek
+            | Kind::ChainCheck
+            | Kind::ChainReads => false,
         }
     }
 
-    pub const ALL: [Kind; 21] = [
+    pub const ALL: [Kind; 23] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -85,6 +91,8 @@ impl Kind {
         Kind::Regain,
         Kind::Keep,
         Kind::Peek,
+        Kind::ChainCheck,
+        Kind::ChainReads,
     ];
 
     pub fn follows_source(self) -> bool {
@@ -99,7 +107,7 @@ impl Kind {
             | Kind::Migrate
             | Kind::Look => true,
             Kind::Regain | Kind::Keep => false,
-            Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek => false,
+            Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek | Kind::ChainCheck | Kind::ChainReads => false,
         }
     }
 
@@ -126,6 +134,8 @@ impl Kind {
             Kind::Regain => "regain",
             Kind::Keep => "keep",
             Kind::Peek => "peek",
+            Kind::ChainCheck => "chain-check",
+            Kind::ChainReads => "chain-reads",
         }
     }
 
@@ -151,7 +161,9 @@ impl Kind {
             | Kind::Look
             | Kind::Regain
             | Kind::Keep
-            | Kind::Peek => true,
+            | Kind::Peek
+            | Kind::ChainCheck
+            | Kind::ChainReads => true,
         }
     }
 

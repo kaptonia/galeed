@@ -157,6 +157,49 @@ impl Endpoints {
 
 static BUILD_STARTS: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
 
+thread_local! {
+    static SHOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub struct Shown(bool);
+
+pub fn shown() -> Shown {
+    Shown(SHOWN.with(|c| c.replace(true)))
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        SHOWN.with(|c| c.set(self.0));
+    }
+}
+
+pub fn only_shown() -> bool {
+    SHOWN.with(|c| c.get())
+}
+
+type Answer = Result<W, Trouble>;
+
+#[allow(clippy::type_complexity)]
+fn each_node(nodes: Vec<(String, Box<dyn Endpoint + Send>)>, method: &str, params: &Value, mut enough: impl FnMut(&[(String, Option<&Answer>)]) -> bool, shown: bool) -> Vec<(String, Option<Answer>)> {
+    let names: Vec<String> = nodes.iter().map(|(n, _)| n.clone()).collect();
+    let (m, p) = (method.to_string(), params.clone());
+    let seen = names.clone();
+    crate::endpoints::until_enough(
+        nodes,
+        move |(_, mut ep)| crate::patience::ask(ep.as_mut(), &m, &p),
+        || Err(Trouble::Transport(crate::rpc::Broke::Short)),
+        |slots| {
+            let view: Vec<(String, Option<&Answer>)> = seen.iter().cloned().zip(slots.iter().map(Option::as_ref)).collect();
+            enough(&view)
+        },
+        move |got: &Answer| shown && got.is_ok(),
+    )
+    .into_iter()
+    .zip(names)
+    .map(|(got, name)| (name, got))
+    .collect()
+}
+
 pub fn build_starts(chain_id: u64, block: u64) {
     BUILD_STARTS.lock().unwrap_or_else(|e| e.into_inner()).insert(chain_id, block);
 }
@@ -509,6 +552,7 @@ impl Nodes {
             },
             || (),
             crate::endpoints::every,
+            |_| false,
         );
     }
 
@@ -535,7 +579,8 @@ impl Nodes {
             let arrived: Vec<(String, Result<W, crate::judge::Missing>)> = view.iter().filter(|(n, _)| !aside.contains(n)).filter_map(|(n, a)| a.map(|a| (n.clone(), a.clone().map_err(crate::judge::Missing::Trouble)))).collect();
             crate::judge::enough(&m, &p, &arrived, floor)
         };
-        let mut got = crate::endpoints::ask_each(self.channels(names), method, params, &enough);
+        let shown = only_shown();
+        let mut got = each_node(self.channels(names), method, params, &enough, shown);
         let viewed = |got: &[(String, Option<Result<W, Trouble>>)]| -> Vec<(String, Option<Result<W, Trouble>>)> { got.to_vec() };
         let view_of = |got: &[(String, Option<Result<W, Trouble>>)]| enough(&got.iter().map(|(n, a)| (n.clone(), a.as_ref())).collect::<Vec<_>>());
         let had_enough = view_of(&got);
@@ -560,7 +605,7 @@ impl Nodes {
                 all_in.extend(view.iter().cloned());
                 enough(&all_in)
             };
-            for (name, a) in crate::endpoints::ask_each(self.channels(&names), method, params, more) {
+            for (name, a) in each_node(self.channels(&names), method, params, more, shown) {
                 if let Some(slot) = got.iter_mut().find(|(n, _)| *n == name) {
                     slot.1 = a;
                 }
@@ -1026,19 +1071,19 @@ mod tests {
     #[test]
     fn a_question_a_rest_row_does_not_serve_leaves_it_asked_for_the_rest_of_the_round() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let n = Nodes::new(|name| (format!("t36-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(|name| (format!("t63-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
         let eps = crate::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
         let p = Value::Arr(vec![]);
         let _round = crate::phase::open();
         let first = crate::consensus::load_bearing(&n, &eps, 1, "eth_getCode", &p);
         assert!(matches!(&first, crate::consensus::Reading::SingleSource { .. }), "{first:?}");
-        assert!(crate::phase::passed_over("t36-b").is_none(), "不答这一问不算节点有病");
+        assert!(crate::phase::passed_over("t63-b").is_none(), "不答这一问不算节点有病");
         let later = crate::consensus::load_bearing(&n, &eps, 1, "eth_call", &p);
         assert!(later.green(), "它答得了的下一问照问照比:{later:?}");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::NoKey { node: "b".into() })));
-        assert!(crate::phase::passed_over("t36-b").is_none(), "这里没钥的 REST 行不跳过");
+        assert!(crate::phase::passed_over("t63-b").is_none(), "这里没钥的 REST 行不跳过");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() })));
-        assert!(crate::phase::passed_over("t36-b").is_some(), "断了的路照跳过");
+        assert!(crate::phase::passed_over("t63-b").is_some(), "断了的路照跳过");
     }
 
     struct Held3 {

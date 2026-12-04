@@ -23,6 +23,17 @@ pub const REMIND_EVERY: u64 = 60;
 
 pub const DRAW_EVERY: u64 = galeed_cli::chain::ROWS[0].slot_secs;
 
+pub fn draw_every(chain: u64, kept: Option<galeed_chain::chaintime::Interval>, first: u64) -> u64 {
+    match galeed_cli::chain::row(chain) {
+        Some(r) => r.slot_secs,
+        None => kept.filter(|i| !i.fallback && i.secs > 0).map_or_else(|| galeed_cli::chain::slot_secs(first), |i| i.secs),
+    }
+}
+
+pub fn draws_due(chains: &[u64], last: &[(u64, u64)], now: u64, every: impl Fn(u64) -> u64) -> Vec<u64> {
+    chains.iter().copied().filter(|c| last.iter().find(|(x, _)| x == c).is_none_or(|(_, at)| *at == 0 || now.saturating_sub(*at) >= every(*c))).collect()
+}
+
 pub const WITHDRAW_PREFIX: &str = "withdraw:";
 
 #[derive(Clone, Debug, Default)]
@@ -31,6 +42,8 @@ pub struct Background {
     pub caught: Vec<Chore>,
     pub last_remind: u64,
     pub last_draw: u64,
+    pub last_draws: Vec<(u64, u64)>,
+    pub draw_chains: Option<(u64, Vec<u64>)>,
     pub sent: usize,
 }
 

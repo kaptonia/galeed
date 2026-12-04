@@ -11,7 +11,7 @@ pub const REQUEST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 pub const ANSWER_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 struct Row {
-    make: fn(&Request) -> Action,
+    make: fn(&Shell, &Request) -> Result<Action, Fault>,
 }
 
 fn one(q: &Request, f: &str) -> String {
@@ -19,9 +19,9 @@ fn one(q: &Request, f: &str) -> String {
 }
 
 const ROWS: [Row; galeed_glue::doorverbs::HOME.len()] = [
-    Row { make: |q| Action::Genesis { statement: one(q, "statement") } },
-    Row { make: |q| Action::Annotate { subject: one(q, "subject"), note_md: one(q, "note-md") } },
-    Row { make: |_| Action::SendBatch { count: 0 } },
+    Row { make: |_, q| Ok(Action::Genesis { statement: one(q, "statement") }) },
+    Row { make: |_, q| Ok(Action::Annotate { subject: one(q, "subject"), note_md: one(q, "note-md") }) },
+    Row { make: |_, _| Ok(Action::SendBatch { count: 0 }) },
 ];
 
 pub fn verbs() -> Vec<(&'static str, Vec<&'static str>)> {
@@ -105,7 +105,7 @@ pub fn turn_of(shell: &Shell, q: &Request) -> Result<Turn, Fault> {
     let Some(row) = galeed_glue::doorverbs::HOME.iter().position(|(v, _)| *v == q.verb).map(|i| &ROWS[i]) else {
         return Err(Fault::known(Known::DoorUnread, q.verb.clone()));
     };
-    let act = (row.make)(q);
+    let act = (row.make)(shell, q)?;
     if let Action::SendBatch { .. } = act {
         if shell.machine.cli_anchor == galeed_seal::machine::CliAnchor::Send && shell.queue.submitted().is_empty() && !shell.door_followed && shell.queue_uncovered_now() {
             return Ok(Turn::Follow);
@@ -366,7 +366,7 @@ impl Shell {
                 }
             }
             Turn::Act(act) => {
-                if act.pin_asked().is_some() {
+                if crate::action::pin_wanted(&act).is_some() {
                     self.door_send(&answer, Reply::OnDesktop);
                     return;
                 }
@@ -558,10 +558,11 @@ mod rows {
 
     #[test]
     fn each_row_of_the_door_makes_the_verb_the_one_table_names_there() {
+        let (_turn, _machine) = crate::desk_port::bench::empty();
+        let shell = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
         let empty = Request { verb: String::new(), home: String::new(), args: Vec::new() };
-        let made: Vec<&str> = ROWS.iter().map(|r| (r.make)(&empty).verb().unwrap_or_default()).collect();
+        let made: Vec<&str> = ROWS.iter().map(|r| (r.make)(&shell, &empty).ok().and_then(|a| a.verb()).unwrap_or_default()).collect();
         let named: Vec<&str> = galeed_glue::doorverbs::HOME.iter().map(|(v, _)| *v).collect();
         assert_eq!(made, named);
     }
 }
-

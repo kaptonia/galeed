@@ -302,6 +302,7 @@ pub fn logs_ahead<'e>(nodes: &mut [&mut (dyn Endpoint + Send + 'e)], chain: u64,
         },
         String::new,
         |slots: &[Option<String>]| crate::endpoints::distinct_places(slots.iter().flatten().filter(|p| !p.is_empty()).map(String::as_str)) >= 2,
+        |p: &String| !p.is_empty(),
     );
     if crate::endpoints::distinct_places(done.iter().flatten().filter(|p| !p.is_empty()).map(String::as_str)) >= 2 {
         return;
@@ -387,6 +388,7 @@ pub fn logs_agreed(nodes: Vec<Box<dyn Endpoint + Send>>, chain: u64, filter: &Lo
                 }).collect();
                 crate::judge::two_places_alike(&read) || crate::action::read_while_cut(read.iter().map(|(p, _)| *p))
             },
+            |g: &Option<Got>| crate::nodes::only_shown() && matches!(g, Some((_, Ok(_)))),
         )
         .into_iter()
         .map(Option::flatten)

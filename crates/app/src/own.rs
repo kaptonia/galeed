@@ -119,7 +119,7 @@ impl OwnProgress {
     }
 }
 
-pub const DEPLOYMENTS: [crate::deploy::Deployment; 2] = [MAINNET, SEPOLIA];
+pub const DEPLOYMENTS: [crate::deploy::Deployment; 3] = [MAINNET, SEPOLIA, OP_MAINNET];
 
 const MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
     name: "mainnet",
@@ -127,8 +127,9 @@ const MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
     chain_id: galeed_cli::chain::ROWS[0].id,
     registry: galeed_cli::chain::REGISTRY,
     from_block: galeed_cli::chain::ROWS[0].from_block,
+    kind: crate::deploy::Kind::Wizard,
     nodes: preset(["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io"]),
-    own: (),
+    own: third("https://ethereum-rpc.publicnode.com"),
 };
 
 const SEPOLIA: crate::deploy::Deployment = crate::deploy::Deployment {
@@ -137,8 +138,20 @@ const SEPOLIA: crate::deploy::Deployment = crate::deploy::Deployment {
     chain_id: galeed_cli::chain::ROWS[1].id,
     registry: galeed_cli::chain::REGISTRY,
     from_block: galeed_cli::chain::ROWS[1].from_block,
+    kind: crate::deploy::Kind::TestOnly,
     nodes: preset(["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io"]),
-    own: (),
+    own: third("https://ethereum-sepolia-rpc.publicnode.com"),
+};
+
+const OP_MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
+    name: "op-mainnet",
+    label: crate::lang::Key::ChainOpMainnet,
+    chain_id: galeed_cli::chain::ROWS[2].id,
+    registry: galeed_cli::chain::REGISTRY,
+    from_block: galeed_cli::chain::ROWS[2].from_block,
+    kind: crate::deploy::Kind::Preset,
+    nodes: preset(["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co"]),
+    own: third("https://optimism-rpc.publicnode.com"),
 };
 
 const fn preset(public: [&'static str; 2]) -> [&'static str; 2] {
@@ -147,37 +160,251 @@ const fn preset(public: [&'static str; 2]) -> [&'static str; 2] {
 
 pub const CLOSED_NODES: [&str; 2] = ["https://127.0.0.1:1", "https://127.0.0.1:2"];
 
-pub type DeployOwn = ();
+pub const CLOSED_THIRD: &str = "https://127.0.0.1:3";
+
+const fn third(public: &'static str) -> &'static str {
+    if cfg!(feature = "no-public-nodes") { CLOSED_THIRD } else { public }
+}
+
+pub type DeployOwn = &'static str;
+
+pub fn preset_urls(d: &crate::deploy::Deployment) -> Vec<&'static str> {
+    d.nodes.iter().copied().chain(std::iter::once(d.own)).collect()
+}
+
+pub fn preset_specs(d: &crate::deploy::Deployment) -> Vec<String> {
+    preset_urls(d).iter().map(|u| format!("{}={u}", d.chain_id)).collect()
+}
 
 pub const DEPLOY_DEFAULT: &str = DEPLOYMENTS[0].name;
 
 pub const DEPLOY_CODE_HASH: &str = "0x5e12bdb00bad03039a110c509428bbb7cd2247c80d27a867c391a92bd4140443";
 
-pub fn home_keeps_chain(was: Option<u64>, chain_id: Option<u64>, endpoints: &[String]) -> Result<(), crate::fault::Fault> {
-    let unlisted = |c: u64| galeed_cli::chain::FIXED && galeed_cli::chain::row(c).is_none();
-    let node_chain = || endpoints.iter().filter_map(|e| galeed_chain::rpc::endpoint_spec(e).ok()).map(|(c, _)| c).find(|c| Some(*c) != chain_id);
+fn other_chain(c: u64) -> crate::fault::Fault {
+    crate::fault::Fault::unknown(crate::lang::with_detail(crate::lang::t(crate::lang::Key::EndpointsOtherChain), c.to_string()))
+}
+
+pub fn write_keeps_chain(was: Option<u64>, chain_id: Option<u64>) -> Result<(), crate::fault::Fault> {
     let other = match (was, chain_id) {
         (Some(w), now) if now != Some(w) => Some(now.unwrap_or(0)),
-        (_, Some(c)) if unlisted(c) => Some(c),
-        (_, Some(_)) => node_chain(),
-        (_, None) => None,
+        _ => None,
     };
     match other {
-        Some(c) => Err(crate::fault::Fault::unknown(crate::lang::with_detail(crate::lang::t(crate::lang::Key::EndpointsOtherChain), c.to_string()))),
+        Some(c) => Err(other_chain(c)),
+        None => Ok(()),
+    }
+}
+
+pub fn home_keeps_chain(was: &[galeed_seal::ground::Chain], now: &[galeed_seal::ground::Chain]) -> Result<(), crate::fault::Fault> {
+    let write = |l: &[galeed_seal::ground::Chain]| l.iter().find(|c| c.standing == galeed_seal::ground::Standing::Write).map(|c| c.chain_id);
+    write_keeps_chain(write(was), write(now))?;
+    match was.iter().find(|w| !now.iter().any(|c| c.chain_id == w.chain_id)) {
+        Some(gone) => Err(crate::fault::Fault::known(crate::fault::Known::ChainNotAdded, gone.chain_id.to_string())),
         None => Ok(()),
     }
 }
 
 pub fn chosen_keeps_chain(shell: &crate::shell::Shell, name: &str) -> Result<(), crate::fault::Fault> {
-    let was = shell.home.as_ref().and(shell.settings.chain_id);
-    home_keeps_chain(was, crate::deploy::named(name).map(|d| d.chain_id), &[])
+    let was = shell.home.as_ref().and(shell.settings.chain_id());
+    write_keeps_chain(was, crate::deploy::named(name).map(|d| d.chain_id))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contract {
+    Registry,
+    Book,
+}
+
+impl Contract {
+    pub const ALL: [Contract; 2] = [Contract::Registry, Contract::Book];
+
+    pub fn pin(self) -> String {
+        match self {
+            Contract::Registry => DEPLOY_CODE_HASH.to_string(),
+            Contract::Book => galeed::literals::datum_text(galeed::literals::DATA_BOOK_CODE_HASH).unwrap_or_default(),
+        }
+    }
+
+    pub fn label(self) -> crate::lang::Key {
+        match self {
+            Contract::Registry => crate::lang::Key::SetRegistry,
+            Contract::Book => crate::lang::Key::SetBook,
+        }
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Contract::Registry => "registry",
+            Contract::Book => "book",
+        }
+    }
+
+    pub fn at(self, c: &galeed_seal::ground::Chain) -> Option<[u8; 20]> {
+        match self {
+            Contract::Registry => Some(c.registry),
+            Contract::Book => c.book.or_else(|| Contract::Book.table(c.chain_id).map(|a| a.0)),
+        }
+    }
+
+    pub fn table(self, chain: u64) -> Option<crate::key::Address> {
+        match self {
+            Contract::Registry => crate::key::Address::parse(&galeed_cli::chain::REGISTRY.to_ascii_lowercase()),
+            Contract::Book => galeed::literals::succession_book(chain).and_then(|b| crate::key::Address::parse(&b)),
+        }
+    }
+}
+
+pub type Verdicts = Vec<(Contract, crate::chainx::Checked)>;
+
+pub fn check_contracts(c: &galeed_seal::ground::Chain, nodes: &[String]) -> Verdicts {
+    crate::chainpages::each(&Contract::ALL, |k| match k.at(c) {
+        Some(at) => crate::chainx::contract_check(c.chain_id, &at, nodes, &k.pin()),
+        None => crate::chainx::Checked::NoContract,
+    })
+}
+
+fn chain_said(served: &str) -> String {
+    let bare = served.trim().strip_prefix("0x").unwrap_or(served.trim());
+    u64::from_str_radix(bare, 16).map(|n| n.to_string()).unwrap_or_else(|_| served.to_string())
+}
+
+pub fn verdict_word(x: &crate::chainx::Checked) -> Option<String> {
+    use crate::chainx::Checked;
+    use crate::lang::{fill1, t, Key};
+    match x {
+        Checked::Pass(_) => None,
+        Checked::NoContract => Some(t(Key::CheckNoContract).to_string()),
+        Checked::NotPinned => Some(t(Key::CheckNotPinned).to_string()),
+        Checked::OtherChain(said) => Some(fill1(Key::CheckOtherChain, &chain_said(said))),
+        Checked::Down(_) => Some(t(Key::CheckDown).to_string()),
+    }
+}
+
+pub fn verdict_kind(x: &crate::chainx::Checked) -> &'static str {
+    use crate::chainx::Checked;
+    match x {
+        Checked::Pass(_) => "pass",
+        Checked::NoContract => "noContract",
+        Checked::NotPinned => "notPinned",
+        Checked::OtherChain(_) => "otherChain",
+        Checked::Down(_) => "down",
+    }
+}
+
+pub fn chain_named(chain: u64) -> Option<String> {
+    crate::lang::Key::of_chain_name(&chain.to_string())
+        .or_else(|| crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain).map(|d| d.label))
+        .map(|k| crate::lang::t(k).to_string())
+}
+
+pub fn chain_word(data: &std::path::Path, account: &str, chain: u64) -> String {
+    let own = crate::endpoints::family_home(data, account).and_then(|h| crate::settings::Settings::read(&h).ok()).and_then(|s| s.chain(chain).and_then(|c| c.name.clone()));
+    chain_name(own.as_deref(), chain).unwrap_or_else(|| crate::lang::fill1(crate::lang::Key::ChainNumbered, &chain.to_string()))
+}
+
+pub fn chain_name(own: Option<&str>, chain: u64) -> Option<String> {
+    own.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).or_else(|| chain_named(chain))
+}
+
+pub fn served_chain(x: &crate::chainx::Checked) -> Option<u64> {
+    match x {
+        crate::chainx::Checked::OtherChain(said) => chain_said(said).parse().ok(),
+        _ => None,
+    }
+}
+
+pub fn said_of(v: &Verdicts) -> Option<(crate::fault::Known, String)> {
+    use crate::chainx::Checked;
+    use crate::fault::Known;
+    let failed: Vec<&(Contract, Checked)> = v.iter().filter(|(_, x)| !x.passed()).collect();
+    if failed.is_empty() {
+        return None;
+    }
+    if failed.iter().all(|(_, x)| matches!(x, Checked::Down(_) | Checked::OtherChain(_))) {
+        let one = failed.iter().map(|(_, x)| x).find(|x| matches!(x, Checked::OtherChain(_))).unwrap_or(&failed[0].1);
+        return Some((Known::Unreachable, verdict_word(one).unwrap_or_default()));
+    }
+    let words: Vec<(String, String)> = failed.iter().filter_map(|(k, x)| verdict_word(x).map(|w| (crate::lang::t(k.label()).to_string(), w))).collect();
+    Some((Known::ContractCheck, crate::chainpages::said(&words).unwrap_or_default()))
+}
+
+pub fn check_said(v: &Verdicts) -> Option<crate::fault::Fault> {
+    let (known, _) = said_of(v)?;
+    let f = crate::fault::Fault::known(known, crate::lang::both_of(|| said_of(v).map(|(_, w)| w).unwrap_or_default()));
+    let other = v.iter().any(|(_, x)| matches!(x, crate::chainx::Checked::OtherChain(_)));
+    Some(if known == crate::fault::Known::Unreachable && other { f.worded(Some(crate::lang::Key::FaultWhatWrongChain), Some(crate::lang::Key::FaultNextWrongChain)) } else { f })
+}
+
+pub fn root_checked(r: &galeed_cli::vault_own::Root) -> Result<galeed_seal::ground::Chain, crate::fault::Fault> {
+    use crate::fault::{Fault, Known};
+    let at = |k: Contract, typed: Option<[u8; 20]>| typed.or_else(|| crate::key::Address::parse(&prefilled(k, Some(r.chain))).map(|a| a.0)).ok_or_else(|| Fault::known(Known::AddressShape, k.word().to_string()));
+    let registry = at(Contract::Registry, r.registry)?;
+    let book = if galeed::literals::succession_book(r.chain).is_some() { None } else { Some(at(Contract::Book, r.book)?) };
+    let mut record = galeed_seal::ground::Chain { book, ..galeed_seal::ground::Chain::new(r.chain, galeed_seal::ground::Standing::Write, registry, r.from_block) };
+    if let Some(f) = check_said(&check_contracts(&record, &r.nodes)) {
+        return Err(f);
+    }
+    record.nodes = r.nodes.clone();
+    Ok(record)
+}
+
+pub fn custom_of(c: &galeed_seal::ground::Chain) -> crate::deploy::Custom {
+    crate::deploy::Custom { name: c.name.clone(), chain_id: c.chain_id, registry: crate::key::Address(c.registry), from_block: c.from_block, endpoints: c.specs(), revocations: c.revocations.map(crate::key::Address), book: c.book.map(crate::key::Address), rest: Vec::new() }
+}
+
+pub fn prefilled(k: Contract, chain: Option<u64>) -> String {
+    let home = crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(1, |d| d.chain_id);
+    chain.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()
+}
+
+pub fn preset_cells(d: &crate::deploy::Deployment) -> Vec<String> {
+    let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), preset_urls(d).join("\n"), String::new()];
+    cells.extend(Contract::ALL.iter().map(|k| prefilled(*k, Some(d.chain_id))));
+    cells
+}
+
+pub fn online(v: &Verdicts) -> bool {
+    v.iter().any(|(k, x)| *k == Contract::Registry && x.passed())
+}
+
+pub fn chain_before_add(shell: &crate::shell::Shell, chain: u64) -> crate::chainpages::Next {
+    let _ = (shell, chain);
+    crate::chainpages::Next::Hold
 }
 
 pub fn chain_pick(s: &crate::settings::Settings, d: &crate::deploy::Deployment) -> crate::action::Action {
-    if s.registry.is_none() && s.endpoints.is_empty() {
-        crate::action::Action::ChooseNetwork { name: d.name.to_string() }
-    } else {
-        crate::action::Action::SetBasis { chain: d.chain_id.to_string(), registry: d.registry.to_ascii_lowercase(), from_block: d.from_block.to_string() }
+    let _ = s;
+    crate::action::Action::ChooseNetwork { name: d.name.to_string() }
+}
+
+pub fn pick_rows() -> Vec<&'static str> {
+    let mut rows: Vec<&'static str> = crate::deploy::of_kind(crate::deploy::Kind::Wizard).map(|d| d.name).collect();
+    rows.push(crate::deploy::CUSTOM);
+    rows.extend(crate::deploy::test_row().map(|d| d.name));
+    rows
+}
+
+pub fn pick_label(name: &str) -> String {
+    match crate::deploy::named(name) {
+        Some(d) if crate::deploy::is_test_row(d.name) => format!("{} \u{b7} {}", crate::lang::t(crate::lang::Key::ChainTagTest), crate::lang::t(d.label)),
+        Some(d) => crate::lang::t(d.label).to_string(),
+        None => crate::lang::t(crate::lang::Key::U3Custom).to_string(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NetPick(&'static str);
+
+impl NetPick {
+    pub fn of_name(name: &str) -> NetPick {
+        if name == crate::deploy::CUSTOM {
+            return NetPick(crate::deploy::CUSTOM);
+        }
+        NetPick(crate::deploy::named(name).map_or(crate::deploy::DEFAULT, |d| d.name))
+    }
+
+    pub fn name(self) -> &'static str {
+        self.0
     }
 }
 
@@ -186,9 +413,451 @@ pub fn untouched(machine: &crate::machine::Machine) -> String {
     if crate::deploy::named(&pick).is_some() { pick } else { crate::deploy::DEFAULT.to_string() }
 }
 
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub chain: u64,
+    pub nodes: Vec<crate::chainx::Endpoint>,
+    pub registry: String,
+    pub from_block: u64,
+    pub sender: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Ledger(usize),
+    None,
+    Unasked(String),
+}
+
+fn preset_nodes(chain: u64) -> Vec<crate::chainx::Endpoint> {
+    if cfg!(feature = "no-public-nodes") {
+        return Vec::new();
+    }
+    crate::deploy::KNOWN.iter().filter(|d| d.chain_id == chain).flat_map(preset_specs).filter_map(|x| crate::chainx::Endpoint::parse(&x)).collect()
+}
+
+fn own_nodes(held: &[crate::chainx::Endpoint], chain: u64) -> Vec<crate::chainx::Endpoint> {
+    let closed: Vec<String> = crate::own::CLOSED_NODES.iter().chain(std::iter::once(&CLOSED_THIRD)).map(|u| u.to_string()).collect();
+    held.iter().filter(|e| e.chain == chain && !closed.contains(&e.url.to_string())).cloned().collect()
+}
+
+fn read_at(s: Option<&crate::settings::Settings>, chain: u64) -> Option<(String, u64)> {
+    match (s.and_then(|s| s.chain(chain)), galeed_cli::chain::row(chain)) {
+        (Some(r), _) => Some((galeed::hexform::encode(&r.registry), r.from_block)),
+        (None, Some(p)) => Some((galeed_cli::chain::REGISTRY.to_ascii_lowercase(), p.from_block)),
+        (None, None) => None,
+    }
+}
+
+pub fn asked_chains(s: &crate::settings::Settings) -> Vec<Asked> {
+    let held = crate::chainx::nodes_of(s);
+    let mut chains: Vec<u64> = galeed_cli::chain::ROWS.iter().map(|p| p.id).collect();
+    for c in s.ground().chains() {
+        if !chains.contains(&c) {
+            chains.push(c);
+        }
+    }
+    chains
+        .into_iter()
+        .filter_map(|c| {
+            let mine = own_nodes(&held, c);
+            let nodes = if mine.is_empty() { preset_nodes(c) } else { mine };
+            let (registry, from_block) = read_at(Some(s), c)?;
+            (!nodes.is_empty()).then_some(Asked { chain: c, nodes, registry, from_block, sender: String::new() })
+        })
+        .collect()
+}
+
+pub struct Called {
+    pub chain: u64,
+    pub nodes: Vec<crate::chainx::Endpoint>,
+    pub registry: Option<String>,
+    pub from_block: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unset {
+    Nodes,
+    Registry,
+    FromBlock,
+}
+
+pub fn called_chains(s: Option<&crate::settings::Settings>, called: Option<Called>) -> Result<Vec<Asked>, Unset> {
+    let mut out: Vec<Asked> = Vec::new();
+    if let Some(s) = s {
+        let held = crate::chainx::nodes_of(s);
+        for c in s.ground().chains() {
+            let nodes = own_nodes(&held, c);
+            if let (false, Some((registry, from_block))) = (nodes.is_empty(), read_at(Some(s), c)) {
+                out.push(Asked { chain: c, nodes, registry, from_block, sender: String::new() });
+            }
+        }
+    }
+    let Some(n) = called else { return Ok(out) };
+    let at = out.iter().position(|a| a.chain == n.chain);
+    let nodes = if n.nodes.is_empty() { at.map(|i| out[i].nodes.clone()).unwrap_or_default() } else { n.nodes };
+    if nodes.is_empty() {
+        return Err(Unset::Nodes);
+    }
+    let known = read_at(s, n.chain);
+    let registry = n.registry.or_else(|| known.as_ref().map(|k| k.0.clone())).ok_or(Unset::Registry)?;
+    let from_block = n.from_block.or_else(|| known.as_ref().map(|k| k.1)).ok_or(Unset::FromBlock)?;
+    let a = Asked { chain: n.chain, nodes, registry, from_block, sender: String::new() };
+    match at {
+        Some(i) => out[i] = a,
+        None => out.push(a),
+    }
+    Ok(out)
+}
+
+pub fn ask_each(asks: Vec<Asked>) -> Vec<(u64, Found)> {
+    let each: Vec<galeed_chain::endpoints::Each<Asked>> = asks.into_iter().map(|a| galeed_chain::endpoints::Each::new(a.chain, a, Some(galeed_chain::patience::within(2)))).collect();
+    galeed_chain::endpoints::each_chain(
+        each,
+        |_, a: Asked| -> Result<Vec<String>, String> { crate::scanx::anchored_by(&a.nodes, a.chain, &a.registry, a.from_block, &a.sender).map_err(|f| f.which().map_or_else(|| f.class().as_str().to_string(), |k| k.as_str().to_string())) },
+        |_, _| {},
+    )
+    .into_iter()
+    .map(|(c, got)| {
+        (c, match got {
+            galeed_chain::endpoints::Got::Read(hashes) if hashes.is_empty() => Found::None,
+            galeed_chain::endpoints::Got::Read(hashes) => Found::Ledger(hashes.len()),
+            galeed_chain::endpoints::Got::Failed(why) => Found::Unasked(why),
+            galeed_chain::endpoints::Got::Late | galeed_chain::endpoints::Got::Lost => Found::Unasked(crate::fault::Known::Unreachable.as_str().to_string()),
+        })
+    })
+    .collect()
+}
+
+fn unasked_confirmed() -> std::sync::MutexGuard<'static, Option<(String, Vec<u64>)>> {
+    static SEEN: std::sync::Mutex<Option<(String, Vec<u64>)>> = std::sync::Mutex::new(None);
+    SEEN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn asked_by(asks: &[Asked], key: &str) -> Vec<Asked> {
+    let sender = galeed::hexform::prefixed(key.to_ascii_lowercase().trim_start_matches("0x"));
+    asks.iter().map(|a| Asked { sender: sender.clone(), ..a.clone() }).collect()
+}
+
+pub fn ledger_elsewhere(asks: &[Asked], first: Option<u64>, key: &str, ask: &mut dyn FnMut(Vec<Asked>) -> Vec<(u64, Found)>) -> Result<(), crate::fault::Fault> {
+    if asks.is_empty() {
+        return Ok(());
+    }
+    let found = ask(asked_by(asks, key));
+    let mut seen = unasked_confirmed();
+    judged(&found, first, None, key, &mut seen)
+}
+
+pub fn judged(found: &[(u64, Found)], first: Option<u64>, named: Option<u64>, key: &str, seen: &mut Option<(String, Vec<u64>)>) -> Result<(), crate::fault::Fault> {
+    use crate::fault::{Fault, Known};
+    use crate::lang::Key;
+    let key = key.to_ascii_lowercase();
+    let on: Vec<u64> = found.iter().filter(|(_, f)| matches!(f, Found::Ledger(_))).map(|(c, _)| *c).collect();
+    if !on.is_empty() {
+        return Err(Fault::known(Known::AlreadyRooted, crate::moves::chain_names(&on)).worded(Some(Key::GenesisElsewhere), Some(Key::GenesisElsewhereNext)));
+    }
+    if let Some(c) = named.filter(|c| found.iter().any(|(x, f)| x == c && matches!(f, Found::Unasked(_)))) {
+        return Err(Fault::known(Known::Unreachable, crate::moves::chain_names(&[c])));
+    }
+    let mut unasked: Vec<u64> = found.iter().filter(|(c, f)| matches!(f, Found::Unasked(_)) && Some(*c) != first && Some(*c) != named).map(|(c, _)| *c).collect();
+    unasked.sort_unstable();
+    if unasked.is_empty() {
+        return Ok(());
+    }
+    if seen.as_ref() == Some(&(key.clone(), unasked.clone())) {
+        *seen = None;
+        return Ok(());
+    }
+    *seen = Some((key, unasked.clone()));
+    Err(Fault::known(Known::Unreachable, crate::moves::chain_names(&unasked)).worded(Some(Key::GenesisUnasked), None))
+}
+
+
+pub const UNASKED_FILE: &str = "genesis-unasked.txt";
+
+fn unasked_at(home: &crate::home::Home) -> std::path::PathBuf {
+    home.dir(crate::home::Slot::Desk).join(UNASKED_FILE)
+}
+
+fn unasked_kept(home: &crate::home::Home) -> Result<Option<(String, Vec<u64>)>, crate::fault::Fault> {
+    let at = unasked_at(home);
+    let raw = galeed_store::local::read_opt(&at).map_err(|e| crate::fault::classify(&e, &at.display().to_string()))?;
+    Ok(raw.and_then(|raw| {
+        let text = String::from_utf8_lossy(&raw);
+        let (key, chains) = text.trim().split_once(' ')?;
+        Some((key.to_string(), chains.split(',').filter_map(|c| c.parse().ok()).collect()))
+    }))
+}
+
+fn keep_unasked(home: &crate::home::Home, seen: &Option<(String, Vec<u64>)>) -> Result<(), crate::fault::Fault> {
+    let at = unasked_at(home);
+    let done = match seen {
+        Some((key, chains)) => {
+            let line = format!("{key} {}\n", chains.iter().map(u64::to_string).collect::<Vec<_>>().join(","));
+            galeed_store::local::write(&at, line.as_bytes())
+        }
+        None => match galeed_store::local::remove_file(&at) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            other => other,
+        },
+    };
+    done.map_err(|e| crate::fault::classify(&e, &at.display().to_string()))
+}
+
+pub enum Genesis {
+    Asked(Vec<u64>),
+    Refused(galeed::json::Value),
+    Unset(Unset),
+}
+
+pub fn genesis_asked(data: &std::path::Path, home: &str, key: &str, called: Option<Called>) -> Genesis {
+    let named = called.as_ref().map(|c| c.chain);
+    let home = crate::endpoints::family_home(data, home);
+    let s = match home.as_ref().map(crate::settings::Settings::read) {
+        Some(Err(f)) => return Genesis::Refused(crate::cli_family::fault_answer(&f)),
+        Some(Ok(s)) => Some(s),
+        None => None,
+    };
+    let asks = match called_chains(s.as_ref(), called) {
+        Ok(a) => a,
+        Err(u) => return Genesis::Unset(u),
+    };
+    if asks.is_empty() {
+        return Genesis::Asked(Vec::new());
+    }
+    let found = ask_each(asked_by(&asks, key));
+    let mut seen = match home.as_ref().map(unasked_kept).transpose() {
+        Ok(s) => s.flatten(),
+        Err(f) => return Genesis::Refused(crate::cli_family::fault_answer(&f)),
+    };
+    let got = judged(&found, s.as_ref().and_then(|s| s.chain_id()), named, key, &mut seen);
+    if got.is_ok() {
+        seen = None;
+    }
+    if let Some(Err(f)) = home.as_ref().map(|h| keep_unasked(h, &seen)) {
+        return Genesis::Refused(crate::cli_family::fault_answer(&f));
+    }
+    match got {
+        Ok(()) => Genesis::Asked(asks.iter().map(|a| a.chain).collect()),
+        Err(f) => {
+            let mut answer = crate::cli_family::fault_answer(&f);
+            if f.which() == Some(crate::fault::Known::AlreadyRooted) {
+                answer = galeed_cli::cmd::with(answer, galeed_cli::names::K_THEN, galeed_cli::cmd::s(galeed_cli::names::A_LEDGER_RETRIEVE));
+            }
+            Genesis::Refused(answer)
+        }
+    }
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use crate::chainx::Checked;
+
+    #[test]
+    fn a_named_chain_is_asked_with_what_the_call_gives_and_a_chain_off_the_table_needs_its_registry_and_start() {
+        let node = |c: u64| crate::chainx::Endpoint::parse(&format!("{c}=http://127.0.0.1:8545/")).unwrap();
+        assert_eq!(called_chains(None, None).map(|a| a.len()), Ok(0), "没有家、没点名:一条都不问");
+        let on_table = called_chains(None, Some(Called { chain: 1, nodes: vec![node(1)], registry: None, from_block: None })).unwrap();
+        assert_eq!((on_table.len(), on_table[0].chain, on_table[0].registry.clone()), (1, 1, galeed_cli::chain::REGISTRY.to_ascii_lowercase()), "链表内的链取表上的登记合约与起始块");
+        assert_eq!(called_chains(None, Some(Called { chain: 1, nodes: vec![], registry: None, from_block: None })).err(), Some(Unset::Nodes), "点了名没给节点、家里也没有:具名缺");
+        assert_eq!(called_chains(None, Some(Called { chain: 424_301, nodes: vec![node(424_301)], registry: None, from_block: Some(0) })).err(), Some(Unset::Registry));
+        assert_eq!(called_chains(None, Some(Called { chain: 424_301, nodes: vec![node(424_301)], registry: Some("0x5fbdb2315678afecb367f032d93f642f64180aa3".into()), from_block: None })).err(), Some(Unset::FromBlock));
+        let off = called_chains(None, Some(Called { chain: 424_301, nodes: vec![node(424_301)], registry: Some("0x5fbdb2315678afecb367f032d93f642f64180aa3".into()), from_block: Some(7) })).unwrap();
+        assert_eq!((off[0].chain, off[0].from_block), (424_301, 7));
+        let bare = crate::settings::Settings::default();
+        assert_eq!(called_chains(Some(&bare), None).map(|a| a.len()), Ok(0), "家里没有带节点的链:不问");
+    }
+
+    #[test]
+    fn a_named_chain_not_asked_is_refused_by_name_each_time_and_a_home_chain_not_asked_lets_the_same_group_through_once_more() {
+        let key = "0xabc";
+        let mut seen = None;
+        let rooted = judged(&[(1, Found::Ledger(1))], None, Some(1), key, &mut seen).unwrap_err();
+        assert_eq!(rooted.which(), Some(crate::fault::Known::AlreadyRooted));
+        for _ in 0..2 {
+            let f = judged(&[(424_301, Found::Unasked("unreachable".into()))], None, Some(424_301), key, &mut seen).unwrap_err();
+            assert_eq!(f.which(), Some(crate::fault::Known::Unreachable), "点名的链没问成:回回具名拒,不当没锚过");
+            assert!(f.tail().contains("424301"), "{}", f.tail());
+        }
+        assert!(judged(&[(424_301, Found::None)], None, Some(424_301), key, &mut seen).is_ok(), "点名问成、没有锚:照建");
+        let home = [(10, Found::Unasked("unreachable".into()))];
+        assert_eq!(judged(&home, Some(1), None, key, &mut seen).unwrap_err().which(), Some(crate::fault::Known::Unreachable));
+        assert_eq!(seen, Some((key.to_string(), vec![10])));
+        assert!(judged(&home, Some(1), None, key, &mut seen).is_ok(), "同一组再来一次即许");
+        assert!(judged(&[(1, Found::Unasked("unreachable".into()))], Some(1), None, key, &mut None).is_ok(), "首链没问成不拦");
+    }
+
+    #[test]
+    fn the_group_let_through_once_more_is_kept_in_the_home_across_command_line_runs() {
+        let dir = std::env::temp_dir().join(format!("t23-unasked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::home::lay(&dir).unwrap();
+        let h = crate::home::Home::open(&dir).unwrap();
+        assert_eq!(unasked_kept(&h), Ok(None));
+        keep_unasked(&h, &Some(("0xabc".into(), vec![10, 424_301]))).unwrap();
+        assert_eq!(unasked_kept(&h), Ok(Some(("0xabc".to_string(), vec![10, 424_301]))), "下一个进程读得回上一回拒的那一组");
+        assert_eq!(std::fs::read(unasked_at(&h)).unwrap(), b"0xabc 10,424301\n", "没有钥匙库的家照 A1 那一判落明文");
+        keep_unasked(&h, &None).unwrap();
+        assert_eq!(unasked_kept(&h), Ok(None), "放行或建成之后清掉");
+        keep_unasked(&h, &None).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn under_a_keybox_the_group_let_through_once_more_is_sealed_in_the_home_and_read_back_only_through_the_seal() {
+        let (_turn, data, me) = crate::desk_port::bench::vault(&[0x32u8; 16], "judge");
+        let h = crate::endpoints::family_home(&data, &me).expect("the judge's home is on record");
+        let bare = me.trim_start_matches("0x").to_ascii_lowercase();
+        keep_unasked(&h, &Some((me.clone(), vec![10, 424_301]))).unwrap();
+        let raw = std::fs::read(unasked_at(&h)).expect("the record is on disk");
+        assert!(crate::local::is_sealed(&raw), "钥匙库之下的家里这一记以本机封装写");
+        let text = String::from_utf8_lossy(&raw).to_ascii_lowercase();
+        assert!(!text.contains(&bare) && !text.contains("424301"), "盘上原字节里读不到这把钥的地址与链号");
+        assert_eq!(unasked_kept(&h), Ok(Some((me.clone(), vec![10, 424_301]))), "下一个进程从盘上经封那一扇读得回");
+        std::fs::write(unasked_at(&h), b"0xabc 10\n").unwrap();
+        assert!(unasked_kept(&h).is_err(), "钥匙库之下换成明文的这一档读不成即具名答,不当没有");
+        keep_unasked(&h, &None).unwrap();
+        assert_eq!(unasked_kept(&h), Ok(None), "放行或建成之后清掉");
+    }
+
+    #[test]
+    fn a_chain_is_named_by_its_own_name_then_by_the_table_and_a_chain_in_neither_has_none() {
+        assert_eq!(chain_name(Some("示例链"), 424242).as_deref(), Some("示例链"));
+        assert_eq!(chain_name(None, 1).as_deref(), Some(crate::lang::t(crate::lang::Key::DeployMainnet)), "a home on mainnet reads mainnet's name, not its number");
+        assert_eq!(chain_name(None, 10).as_deref(), Some(crate::lang::t(crate::lang::Key::ChainOpMainnet)));
+        assert_eq!(chain_name(Some(" "), 424242), None);
+        assert_eq!(chain_name(None, 424242), None);
+    }
+
+    #[test]
+    fn a_chains_book_is_its_records_own_else_the_literals_line_for_that_chain() {
+        let bare = |chain: u64, book: Option<[u8; 20]>| galeed_seal::ground::Chain { book, ..galeed_seal::ground::Chain::new(chain, galeed_seal::ground::Standing::Write, [0; 20], 0) };
+        let literal = |chain: u64| galeed::literals::succession_book(chain).and_then(|b| crate::key::Address::parse(&b)).map(|a| a.0);
+        assert!(literal(1).is_some());
+        assert_eq!(Contract::Book.at(&bare(1, None)), literal(1), "mainnet's record keeps no book; the book is the literals' line");
+        assert_eq!(Contract::Book.at(&bare(10, None)), literal(10));
+        assert_eq!(Contract::Book.at(&bare(424242, Some([7; 20]))), Some([7; 20]), "a custom chain's checked book is its record's own");
+        assert_eq!(Contract::Book.at(&bare(1, Some([7; 20]))), Some([7; 20]));
+        assert_eq!(Contract::Book.at(&bare(424242, None)), None);
+    }
+
+    #[test]
+    fn the_two_required_contracts_are_pinned_to_the_registrys_code_hash_and_the_books_from_the_literals() {
+        assert_eq!(Contract::Registry.pin(), DEPLOY_CODE_HASH);
+        assert_eq!(Some(Contract::Book.pin()), galeed::literals::datum_text(galeed::literals::DATA_BOOK_CODE_HASH));
+        assert!(!Contract::Book.pin().is_empty());
+        assert_eq!(prefilled(Contract::Book, Some(10)), galeed::literals::succession_book(10).unwrap().to_ascii_lowercase(), "OP Mainnet's book from the literals");
+        assert_eq!(prefilled(Contract::Book, Some(424242)), prefilled(Contract::Book, None), "a chain off the literals is prefilled with the same address");
+        assert_eq!(prefilled(Contract::Registry, Some(424242)), galeed_cli::chain::REGISTRY.to_ascii_lowercase());
+        let op = crate::deploy::of_kind(crate::deploy::Kind::Preset).next().unwrap();
+        let cells = preset_cells(op);
+        assert_eq!((cells[crate::chainpages::CHAIN].as_str(), cells[crate::chainpages::FROM].as_str()), ("10", "160086536"));
+        assert_eq!(cells.len(), crate::chainpages::CONTRACTS + Contract::ALL.len());
+    }
+
+    #[test]
+    fn a_check_with_one_contract_failing_names_that_contract_and_a_check_no_node_answered_is_unreachable() {
+        let v = |reg: Checked, book: Checked| vec![(Contract::Registry, reg), (Contract::Book, book)];
+        assert!(said_of(&v(Checked::Pass(2), Checked::Pass(2))).is_none());
+        for (reg, book, named) in [(Checked::NoContract, Checked::Pass(2), Contract::Registry), (Checked::Pass(2), Checked::NoContract, Contract::Book), (Checked::NotPinned, Checked::Pass(1), Contract::Registry)] {
+            let (k, said) = said_of(&v(reg, book)).unwrap();
+            assert_eq!(k, crate::fault::Known::ContractCheck);
+            assert!(said.starts_with(crate::lang::t(named.label())), "{said}");
+            assert!(!said.contains(crate::lang::t(if named == Contract::Registry { Contract::Book.label() } else { Contract::Registry.label() })), "only the failing one is named: {said}");
+        }
+        let (k, _) = said_of(&v(Checked::Down(Vec::new()), Checked::Down(Vec::new()))).unwrap();
+        assert_eq!(k, crate::fault::Known::Unreachable);
+        let f = check_said(&v(Checked::OtherChain("0xa".into()), Checked::Down(Vec::new()))).unwrap();
+        assert_eq!(f.what_key(), Some(crate::lang::Key::FaultWhatWrongChain));
+        assert_eq!(served_chain(&Checked::OtherChain("0xa".into())), Some(10));
+        assert_eq!(verdict_kind(&Checked::NotPinned), "notPinned");
+    }
+
+    #[test]
+    fn the_wizard_and_the_identity_menu_list_mainnet_custom_and_test_mode_on_sepolia() {
+        assert_eq!(pick_rows(), vec!["mainnet", crate::deploy::CUSTOM, "sepolia"]);
+        assert!(pick_label("sepolia").contains(crate::lang::t(crate::lang::Key::ChainTagTest)));
+        assert_eq!(pick_label(crate::deploy::CUSTOM), crate::lang::t(crate::lang::Key::U3Custom));
+    }
+}
+
+#[cfg(test)]
+mod same_key_tests {
+    use super::*;
+
+    #[test]
+    fn a_key_already_on_this_machine_is_pointed_to_adding_the_network_like_the_ledger_found_on_a_chain() {
+        let page = [crate::lang::t(crate::lang::Key::NavSettings), crate::lang::t(crate::lang::Key::SetChain)];
+        for k in [crate::fault::Known::IdentityExists, crate::fault::Known::IdentityHereAs] {
+            let next = k.next().map(crate::lang::t).unwrap_or_default();
+            assert!(page.iter().all(|w| next.contains(w)), "{k:?} 的去处引到设置里的网络页:{next}");
+        }
+        let elsewhere = crate::lang::t(crate::lang::Key::GenesisElsewhereNext);
+        assert!(page.iter().all(|w| elsewhere.contains(w)), "与链上那一道的去处同一处");
+    }
+
+    fn asked(chain: u64) -> Asked {
+        Asked { chain, nodes: vec![crate::chainx::Endpoint::at(chain, "http://127.0.0.1:1/")], registry: "0x".to_string() + &"11".repeat(20), from_block: 0, sender: String::new() }
+    }
+
+    #[test]
+    fn a_key_with_a_ledger_on_any_chain_starts_no_other_and_a_chain_not_asked_is_named_until_confirmed() {
+        let key = "0x00000000000000000000000000000000000000c1";
+        let answer = |found: Vec<(u64, Found)>| move |_: Vec<Asked>| found.clone();
+        let had = ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut answer(vec![(1, Found::None), (10, Found::Ledger(3))])).unwrap_err();
+        assert_eq!((had.which(), had.what_key(), had.then_key()), (Some(crate::fault::Known::AlreadyRooted), Some(crate::lang::Key::GenesisElsewhere), Some(crate::lang::Key::GenesisElsewhereNext)), "有即不许创世,去处引到添链");
+        assert!(had.tail().contains(&crate::moves::chain_names(&[10])), "说出在哪条链:{had:?}");
+        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut answer(vec![(1, Found::None), (10, Found::None)])).is_ok(), "各链都无即许");
+        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(10), key, &mut answer(vec![(1, Found::Ledger(1)), (10, Found::None)])).is_err(), "首链之外的链上有也拦");
+        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut answer(vec![(1, Found::Unasked("E_UNREACHABLE".into())), (10, Found::None)])).is_ok(), "首链没问成不拦:锚首链时出口闸头一道读的就是它");
+        let unasked = || answer(vec![(1, Found::None), (10, Found::Unasked("E_UNREACHABLE".into()))]);
+        let first = ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut unasked()).unwrap_err();
+        assert_eq!((first.which(), first.what_key()), (Some(crate::fault::Known::Unreachable), Some(crate::lang::Key::GenesisUnasked)), "没问成点名");
+        assert!(first.tail().contains(&crate::moves::chain_names(&[10])));
+        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut unasked()).is_ok(), "人确认之后(再按一次)才许");
+        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut unasked()).is_err(), "确认只算那一次");
+        assert!(ledger_elsewhere(&[], Some(1), key, &mut answer(Vec::new())).is_ok(), "无处可问即照旧");
+    }
+
+    #[test]
+    fn the_chains_asked_are_the_tables_rows_and_the_homes_own_each_with_its_nodes() {
+        let mut s = crate::settings::Settings::default();
+        let reg = crate::key::Address(galeed_cli::chain::registry_bytes());
+        s.put_write_specs(galeed_cli::names::SEPOLIA, reg, 0, &[format!("{}=https://s.example", galeed_cli::names::SEPOLIA)]);
+        s.put_chain(galeed_seal::ground::Chain { nodes: vec!["https://c.example".into()], ..galeed_seal::ground::Chain::new(424_248, galeed_seal::ground::Standing::Earlier, [0x77; 20], 4) });
+        let got = asked_chains(&s);
+        let chains: Vec<u64> = got.iter().map(|a| a.chain).collect();
+        let want: Vec<u64> = if cfg!(feature = "no-public-nodes") { vec![galeed_cli::names::SEPOLIA, 424_248] } else { vec![galeed_cli::names::MAINNET, galeed_cli::names::SEPOLIA, galeed_cli::names::OP_MAINNET, 424_248] };
+        assert_eq!(chains, want, "链表各行(本机没节点的用预置节点)加这个家自己的链");
+        let custom = got.iter().find(|a| a.chain == 424_248).unwrap();
+        assert_eq!((custom.registry.clone(), custom.from_block), (galeed::hexform::encode(&[0x77; 20]), 4), "自定义链用它自己的登记合约与起始块");
+    }
+}
+
 #[cfg(test)]
 mod deploy_own {
     use crate::deploy::{CUSTOM, DEFAULT, KNOWN};
+
+    #[test]
+    fn each_preset_row_has_a_third_node_read_in_one_place_and_a_build_without_public_nodes_has_none() {
+        let want = [(1, "https://ethereum-rpc.publicnode.com"), (11_155_111, "https://ethereum-sepolia-rpc.publicnode.com"), (10, "https://optimism-rpc.publicnode.com")];
+        for d in KNOWN {
+            let urls = super::preset_urls(&d);
+            assert_eq!(urls.len(), 3, "{}:三个预置", d.name);
+            assert_eq!(&urls[..2], &d.nodes[..], "前两个照旧");
+            assert!(urls.iter().all(|u| u.starts_with("https://")), "{urls:?}");
+            assert_eq!(super::preset_specs(&d), urls.iter().map(|u| format!("{}={u}", d.chain_id)).collect::<Vec<_>>());
+            assert_eq!(super::preset_nodes(d.chain_id).len(), if cfg!(feature = "no-public-nodes") { 0 } else { 3 }, "问链取的同一份");
+            assert_eq!(super::preset_cells(&d)[crate::chainpages::NODES], urls.join("\n"), "添链单与向导预填同一份");
+            let third = want.iter().find(|(c, _)| *c == d.chain_id).map(|(_, u)| *u).expect("一行一个");
+            if cfg!(feature = "no-public-nodes") {
+                assert!(urls.iter().all(|u| u.starts_with("https://127.0.0.1:")), "不连外网的构建没有公共地址:{urls:?}");
+            } else {
+                assert_eq!(urls[2], third, "第三个是 publicnode");
+            }
+        }
+    }
 
     #[test]
     fn the_pinned_code_hash_is_the_registrys_datum() {
@@ -221,35 +890,63 @@ mod deploy_own {
     fn a_homes_chain_is_kept_where_settings_are_written() {
         let (one, two) = (KNOWN[0].chain_id, KNOWN[1].chain_id);
         for (this, other) in [(one, two), (two, one)] {
-            assert!(super::home_keeps_chain(None, Some(this), &[format!("{this}=https://a.example")]).is_ok(), "没链的家取哪一行都成");
-            assert!(super::home_keeps_chain(Some(this), Some(this), &[format!("{this}=https://a.example")]).is_ok());
-            let said = super::home_keeps_chain(Some(this), Some(other), &[]).unwrap_err();
+            assert!(super::write_keeps_chain(None, Some(this)).is_ok(), "没链的家取哪一行都成");
+            assert!(super::write_keeps_chain(Some(this), Some(this)).is_ok());
+            let said = super::write_keeps_chain(Some(this), Some(other)).unwrap_err();
             assert!(said.said().contains(&other.to_string()), "{said:?}");
-            assert!(super::home_keeps_chain(Some(this), None, &[]).is_err(), "改成没链也拒");
-            assert!(super::home_keeps_chain(Some(this), Some(this), &[format!("{other}=https://a.example")]).is_err(), "别链的节点拒");
+            assert!(super::write_keeps_chain(Some(this), None).is_err(), "改成没链也拒");
         }
-        assert!(super::home_keeps_chain(None, None, &[]).is_ok());
-        assert_eq!(super::home_keeps_chain(None, Some(31337), &[]).is_err(), galeed_cli::chain::FIXED, "链表外的链");
+        assert!(super::write_keeps_chain(None, None).is_ok());
+        assert!(super::write_keeps_chain(None, Some(31337)).is_ok(), "t19:没链的家定到链表外的链,两种构建都许(检测在写之前)");
+    }
+
+    #[test]
+    fn a_homes_chains_only_grow_and_its_write_chain_stays() {
+        use galeed_seal::ground::{Chain, Standing};
+        let reg = galeed_cli::chain::registry_bytes();
+        let first = Chain::new(KNOWN[0].chain_id, Standing::Write, reg, 0);
+        let added = Chain::new(galeed_cli::names::OP_MAINNET, Standing::Earlier, reg, 0);
+        let custom = Chain { book: Some([0x55; 20]), ..Chain::new(424_245, Standing::Earlier, [0x66; 20], 3) };
+        let keeps = |was: &[Chain], now: &[Chain]| super::home_keeps_chain(was, now);
+        assert!(keeps(&[], &[first.clone()]).is_ok(), "光家定首链");
+        assert!(keeps(&[first.clone()], &[first.clone(), added.clone()]).is_ok(), "添一条链表里的链");
+        assert!(keeps(&[first.clone(), added.clone()], &[first.clone(), added.clone(), custom.clone()]).is_ok(), "添一条链表外的链");
+        let dropped = keeps(&[first.clone(), added.clone()], &[first.clone()]).unwrap_err();
+        assert_eq!((dropped.which(), dropped.tail().contains(&added.chain_id.to_string())), (Some(crate::fault::Known::ChainNotAdded), true), "少一条即拒,说出是哪条");
+        let swapped = keeps(&[first.clone(), added.clone()], &[Chain { standing: Standing::Earlier, ..first.clone() }, Chain { standing: Standing::Write, ..added.clone() }]).unwrap_err();
+        assert!(swapped.said().contains(&added.chain_id.to_string()), "第二条写入链顶替首链即拒:{swapped:?}");
+        assert!(keeps(&[first.clone()], &[Chain { nodes: vec!["https://n.example".into()], ..first.clone() }, added]).is_ok(), "节点改了不算换链");
     }
 
     #[test]
     fn a_chain_picked_for_a_home_on_no_chain_takes_effect_or_is_refused_by_name() {
         use crate::action::Action;
-        for (i, d) in KNOWN.iter().enumerate() {
-            let other = KNOWN[1 - i].chain_id;
+        for d in KNOWN.iter() {
+            let other = KNOWN.iter().map(|x| x.chain_id).find(|c| *c != d.chain_id).expect("another row");
             let bare = crate::settings::Settings::default();
             assert!(matches!(super::chain_pick(&bare, d), Action::ChooseNetwork { name } if name == d.name), "光家整行取");
-            for nodes in [vec![format!("{}=https://a.example", d.chain_id)], vec![format!("{other}=https://a.example")]] {
-                let s = crate::settings::Settings { endpoints: nodes.clone(), ..Default::default() };
-                let Action::SetBasis { chain, registry, from_block } = super::chain_pick(&s, d) else { panic!("手填的家走依据那一写") };
-                assert_eq!((chain, registry, from_block), (d.chain_id.to_string(), d.registry.to_ascii_lowercase(), d.from_block.to_string()));
-                let judged = super::home_keeps_chain(None, Some(d.chain_id), &nodes);
-                if nodes[0].starts_with(&format!("{other}=")) {
-                    assert!(judged.unwrap_err().said().contains(&other.to_string()), "别链节点具名拒");
-                } else {
-                    assert!(judged.is_ok(), "同链节点即生效");
-                }
-            }
+            let mut s = crate::settings::Settings::default();
+            s.put_write_specs(other, crate::key::Address(galeed_cli::chain::registry_bytes()), 0, &[format!("{other}=https://a.example")]);
+            assert!(matches!(super::chain_pick(&s, d), Action::ChooseNetwork { name } if name == d.name), "有链的家也只走选网络那一写,别链由守卫具名拒");
+            assert!(super::write_keeps_chain(s.chain_id(), Some(d.chain_id)).unwrap_err().said().contains(&d.chain_id.to_string()), "别链具名拒");
         }
     }
+}
+
+pub fn consent_hex(identity: &str) -> &str {
+    let text = identity.trim();
+    text.strip_prefix(galeed_glue::face::MARKER_PREFIX).unwrap_or(text)
+}
+
+pub fn consent_root(identity: &str) -> Option<crate::key::Address> {
+    crate::key::Address::parse(consent_hex(identity))
+}
+
+pub fn consent_role(seat: crate::roles::Role) -> &'static str {
+    let at = match seat {
+        crate::roles::Role::Judge => 0,
+        crate::roles::Role::Guild => 1,
+        crate::roles::Role::Verifier => 2,
+    };
+    galeed_cli::names::CONSENT_ROLES[at]
 }

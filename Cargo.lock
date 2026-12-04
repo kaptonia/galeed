@@ -279,7 +279,7 @@ dependencies = [
 
 [[package]]
 name = "app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "app",
  "base64 0.22.1",
@@ -2008,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "galeed"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "age",
@@ -2028,7 +2028,7 @@ dependencies = [
 
 [[package]]
 name = "galeed-anchor"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "alloy-primitives",
  "alloy-sol-types",
@@ -2038,15 +2038,16 @@ dependencies = [
 
 [[package]]
 name = "galeed-chain"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-net",
+ "galeed-together",
 ]
 
 [[package]]
 name = "galeed-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-anchor",
@@ -2065,21 +2066,21 @@ dependencies = [
 
 [[package]]
 name = "galeed-evidence"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
 ]
 
 [[package]]
 name = "galeed-face"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "zikaron",
 ]
 
 [[package]]
 name = "galeed-glue"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-face",
@@ -2090,7 +2091,7 @@ dependencies = [
 
 [[package]]
 name = "galeed-net"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed-os",
  "rquickjs",
@@ -2100,15 +2101,15 @@ dependencies = [
 
 [[package]]
 name = "galeed-os"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "galeed-pack"
-version = "0.1.0"
+version = "0.1.1"
 
 [[package]]
 name = "galeed-papers"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-roster",
@@ -2116,14 +2117,14 @@ dependencies = [
 
 [[package]]
 name = "galeed-roster"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
 ]
 
 [[package]]
 name = "galeed-scan"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-chain",
@@ -2131,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "galeed-seal"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "chacha20poly1305",
@@ -2148,7 +2149,7 @@ dependencies = [
 
 [[package]]
 name = "galeed-send"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-chain",
@@ -2162,15 +2163,19 @@ dependencies = [
 
 [[package]]
 name = "galeed-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-os",
 ]
 
 [[package]]
+name = "galeed-together"
+version = "0.1.1"
+
+[[package]]
 name = "galeed-ui"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "egui",
  "galeed-os",
@@ -2178,7 +2183,7 @@ dependencies = [
 
 [[package]]
 name = "galeed-venue"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "galeed",
  "galeed-anchor",

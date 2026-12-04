@@ -206,6 +206,14 @@ pub enum Page {
     Subs,
 }
 
+#[derive(Default)]
+pub struct ConsentSheet {
+    pub identity: String,
+    pub pin: crate::secret::Secret,
+    pub out: Option<String>,
+    pub shake: Option<f64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Modal {
     RotateKey,
@@ -344,6 +352,8 @@ pub struct Shell {
     pub refusal_states: Vec<String>,
     pub read_keys: Vec<(crate::desk_task::Read, crate::work::KeyId)>,
     pub landed_keys: Vec<(crate::work::KeyId, bool, f64)>,
+    pub read_landed: Vec<(crate::work::KeyId, bool)>,
+    pub read_outcome: Option<bool>,
     pub stamp_queue: Vec<crate::seat_desk::Stampable>,
     pub batch: Batch,
     pub toast: Toast,
@@ -366,6 +376,12 @@ pub struct Shell {
     pub rotate_mark: Option<u64>,
     pub rotate_failed: Option<(u8, String)>,
     pub accede_holder: String,
+    pub carry_ready: Option<galeed_seal::ground::Chain>,
+    pub custom_chain: Option<crate::deploy::Custom>,
+    pub carry: Option<crate::align::Carry>,
+    pub aligned: Option<crate::align::Shown>,
+    pub settings_moved: bool,
+    pub choosing_custom: bool,
     pub sweeps: Vec<crate::moves::Due>,
     pub sweep_balances: Vec<(String, Result<u128, String>)>,
     pub sweep_opening: u64,
@@ -420,8 +436,16 @@ pub struct Shell {
     pub chain_says: Option<String>,
     pub chain_now: crate::chaintime::ChainNow,
     pub block_interval: Option<galeed_chain::chaintime::Interval>,
+    pub chain_times: Vec<(u64, crate::chaintime::ChainNow, Option<galeed_chain::chaintime::Interval>)>,
+    pub chains_unread: Vec<(u64, String, String)>,
+    pub wallet_gas: Vec<(u64, String, Result<u128, String>)>,
+    pub reader_chains: Option<galeed_cli::v4::ReaderChains>,
+    pub consent: Option<ConsentSheet>,
+    pub quote_types: Vec<((u64, String), Result<String, String>)>,
+    pub chain_words: Vec<(u64, String)>,
     pub cases_read: bool,
     pub cases_unqueried: usize,
+    pub cases_unqueried_off: usize,
     pub enter_asked: Option<crate::roles::Role>,
     pub identity_asked: Option<String>,
     pub current_refused: Option<String>,
@@ -434,6 +458,7 @@ pub struct Shell {
     pub close_waiting: bool,
     pub verifier: crate::verifier_books::Desk,
     pub token_rows: Vec<galeed_store::global::TokenRow>,
+    pub tokens_chain: Option<u64>,
     pub tokens_unread: Option<String>,
     pub net_check: Option<(Vec<(u64, Vec<String>)>, bool)>,
     pub sub_release: Option<String>,
@@ -471,6 +496,7 @@ pub struct Shell {
     pub venue_code: Option<(String, Result<Option<String>, String>)>,
     pub venue_edit: Option<crate::window::desk::studio::VenueEdit>,
     pub venue_new: crate::window::desk::studio::VenueNew,
+    pub venue_on: Option<crate::window::desk::studio::VenueOn>,
     pub wallet_chain_at: crate::chaintime::ChainNow,
     pub stuck_asked: Option<String>,
     pub cases_filter: usize,
@@ -520,6 +546,7 @@ pub struct Shell {
     pub guilds_now: Vec<(String, Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), String>)>,
     pub guild_follow_ask: Option<String>,
     pub guild_says: Option<String>,
+    pub guild_miss: Option<(String, crate::publish::GuildMiss)>,
     pub guild_leaving: Option<String>,
     pub guild_leave_note: String,
     pub guild_at: Option<String>,
@@ -730,6 +757,8 @@ impl Shell {
             refusal_states: Vec::new(),
             read_keys: Vec::new(),
             landed_keys: Vec::new(),
+            read_landed: Vec::new(),
+            read_outcome: None,
             stamp_queue: Vec::new(),
             batch: Batch::default(),
             toast: Toast::default(),
@@ -753,6 +782,12 @@ impl Shell {
             rotate_mark: None,
             rotate_failed: None,
             accede_holder: String::new(),
+            carry_ready: None,
+            custom_chain: None,
+            carry: None,
+            settings_moved: false,
+            aligned: None,
+            choosing_custom: false,
             sweeps: Vec::new(),
             sweep_balances: Vec::new(),
             sweep_opening: 0,
@@ -802,8 +837,16 @@ impl Shell {
             chain_says: None,
             chain_now: crate::chaintime::ChainNow::default(),
             block_interval: None,
+            chain_times: Vec::new(),
+            chains_unread: Vec::new(),
+            wallet_gas: Vec::new(),
+            reader_chains: None,
+            consent: None,
+            quote_types: Vec::new(),
+            chain_words: Vec::new(),
             cases_read: false,
             cases_unqueried: 0,
+            cases_unqueried_off: 0,
             enter_asked: None,
             identity_asked: None,
             current_refused: None,
@@ -816,6 +859,7 @@ impl Shell {
             close_waiting: false,
             verifier: crate::verifier_books::Desk::default(),
             token_rows: Vec::new(),
+            tokens_chain: None,
             tokens_unread: None,
             net_check: None,
             sub_release: None,
@@ -854,6 +898,7 @@ impl Shell {
             venue_code: None,
             venue_edit: None,
             venue_new: Default::default(),
+            venue_on: None,
             wallet_chain_at: crate::chaintime::ChainNow::default(),
             stuck_asked: None,
             cases_filter: 1,
@@ -900,6 +945,7 @@ impl Shell {
             guilds_now: Vec::new(),
             guild_follow_ask: None,
             guild_says: None,
+            guild_miss: None,
             guild_leaving: None,
             guild_leave_note: String::new(),
             guild_at: None,
@@ -1187,6 +1233,7 @@ impl Shell {
             return;
         }
         let born = self.context_gen;
+        let claimed = if pressed { ctx.and_then(|c| c.claim_press()) } else { None };
         let guarded = move || -> crate::work::Apply {
             let apply = read();
             Box::new(move |s: &mut Shell| {
@@ -1195,19 +1242,23 @@ impl Shell {
                         s.faults_said.clear();
                     }
                     let was = std::mem::replace(&mut s.landing_auto, !pressed);
+                    let seq = s.refusal_seq;
+                    s.read_outcome = None;
                     apply(s);
                     s.landing_auto = was;
+                    let outcome = if s.refusal_seq != seq { Some(false) } else { s.read_outcome.take() };
+                    if let (Some(id), Some(ok)) = (claimed, outcome) {
+                        s.read_landed.push((id, ok));
+                    }
                 } else if pressed {
                     s.fail(Refusal::named(R_CONTEXT_MOVED.into()));
                 }
             })
         };
         let running = self.reader.running(key);
-        if pressed {
-            if let Some(id) = ctx.and_then(|c| c.claim_press()) {
-                self.read_keys.retain(|(k, _)| *k != key);
-                self.read_keys.push((key, id));
-            }
+        if let Some(id) = claimed {
+            self.read_keys.retain(|(k, _)| *k != key);
+            self.read_keys.push((key, id));
         }
         if !self.reader.spawn(ctx, key, false, guarded) && pressed {
             let why = if running { crate::actions::Refusal::Busy } else { crate::actions::Refusal::named(crate::work::READ_BROKE.to_string()) };
@@ -1382,6 +1433,19 @@ impl Shell {
 
     pub fn tokens(&self) -> Vec<galeed_store::global::TokenRow> {
         self.token_rows.clone()
+    }
+
+    pub fn tokens_on(&self, chain: u64) -> Vec<galeed_store::global::TokenRow> {
+        if Some(chain) == self.seat_chain() || chain == 0 {
+            return self.token_rows.clone();
+        }
+        crate::tokens::rows_in(self.global.as_ref().and_then(|g| g.tokens.clone()).unwrap_or_default(), chain)
+    }
+
+    pub fn tokens_page_chain(&self) -> u64 {
+        let acct = self.account();
+        let key = format!("{}:{:?}", acct.as_deref().unwrap_or_default(), self.tokens_chain);
+        crate::kept::held("tokens.page.chain", &key, || crate::tokens::chain_here(&self.data, acct.as_deref(), self.tokens_chain).ok()).or(self.seat_chain()).unwrap_or(0)
     }
 
     pub fn zone(&self) -> crate::clock::Zone {
@@ -1623,11 +1687,73 @@ impl Shell {
         }
     }
 
-    pub fn line(&self) -> crate::publish::Wire {
+    pub fn line_first(&self) -> crate::publish::Wire {
         if let Some(w) = &self.line_over {
             return w.clone();
         }
         crate::endpoints::given(&self.data, &self.account().unwrap_or_default(), &self.wire)
+    }
+
+    pub fn reader_line(&self) -> crate::publish::Wire {
+        let w = self.line_first();
+        match self.account() {
+            Some(a) => w.with_home_nodes(&self.data, &a),
+            None => w,
+        }
+    }
+
+    pub fn first_chain(&self) -> u64 {
+        if self.wire.chain_id != 0 {
+            return self.wire.chain_id;
+        }
+        self.home_chain.unwrap_or(0)
+    }
+
+    pub fn line_on(&self, chain: u64) -> crate::publish::Wire {
+        if chain == 0 || chain == self.first_chain() {
+            return self.line_first();
+        }
+        if let Some(w) = self.line_over.as_ref().filter(|w| w.chain_id == chain) {
+            return w.clone();
+        }
+        let acct = self.account().unwrap_or_default();
+        crate::endpoints::press_line(&self.data, &acct, chain, "").unwrap_or_else(|_| crate::endpoints::line(&self.data, &acct, chain, ""))
+    }
+
+    pub fn case_chain(&self, case_id: &str, at: &str) -> u64 {
+        let hits: Vec<u64> = self.seats.iter().zip(self.seat_items.iter()).filter(|(x, it)| x.case_id.eq_ignore_ascii_case(case_id) && (at.is_empty() || x.venue_at(it).eq_ignore_ascii_case(at) || x.at.eq_ignore_ascii_case(at))).map(|(_, it)| it.chain_id).collect();
+        for picked in [self.verdict_pick.chain, self.pick.chain] {
+            if picked != 0 && hits.contains(&picked) {
+                return picked;
+            }
+        }
+        hits.first().copied().unwrap_or_else(|| self.first_chain())
+    }
+
+    pub fn now_on(&self, chain: u64) -> crate::chaintime::ChainNow {
+        self.chain_times.iter().find(|(c, _, _)| *c == chain).map_or(self.chain_now, |(_, t, _)| *t)
+    }
+
+    pub fn interval_on(&self, chain: u64) -> Option<galeed_chain::chaintime::Interval> {
+        self.chain_times.iter().find(|(c, _, _)| *c == chain).and_then(|(_, _, i)| *i).or(self.block_interval)
+    }
+
+    pub fn keep_time(&mut self, chain: u64, now: crate::chaintime::ChainNow, interval: Option<galeed_chain::chaintime::Interval>) {
+        match self.chain_times.iter_mut().find(|(c, _, _)| *c == chain) {
+            Some(x) => {
+                x.1 = now;
+                if interval.is_some() {
+                    x.2 = interval;
+                }
+            }
+            None => self.chain_times.push((chain, now, interval)),
+        }
+        if chain == self.first_chain() || self.chain_times.len() == 1 {
+            self.chain_now = now;
+            if interval.is_some() {
+                self.block_interval = interval;
+            }
+        }
     }
 
     pub fn no_ledger_here(&self) -> bool {
@@ -1653,9 +1779,31 @@ impl Shell {
 
     pub fn as_seat(&self, run: impl FnOnce() -> crate::work::Apply + Send + 'static) -> impl FnOnce() -> crate::work::Apply + Send + 'static {
         let seat = self.account().map(|a| (self.data.clone(), a));
+        let page = self.page;
         move || {
             let _acting = seat.as_ref().map(|(d, a)| galeed_cli::net::acting_as(Some((d.as_path(), a.as_str()))));
-            run()
+            let before = galeed_cli::v4::reader_chains_take();
+            let applied = run();
+            let got = galeed_cli::v4::reader_chains_take();
+            if let Some(b) = before {
+                galeed_cli::v4::reader_chains_put(b);
+            }
+            match got {
+                None => applied,
+                Some(rc) => Box::new(move |s: &mut Shell| {
+                    applied(s);
+                    galeed_cli::v4::reader_chains_put(rc.clone());
+                    if s.page == page {
+                        s.reader_chains = Some(match s.reader_chains.take() {
+                            Some(mut was) => {
+                                was.merge(rc);
+                                was
+                            }
+                            None => rc,
+                        });
+                    }
+                }),
+            }
         }
     }
 
@@ -1674,7 +1822,7 @@ impl Shell {
 
     pub fn guild_covenant(&self, chain: u64, guild: &str) -> crate::panel::CovenantNow {
         let at = self.guild_chain().unwrap_or_else(|| guild.to_string());
-        let pool = self.panel.pool.as_ref().filter(|(_, c, _)| *c == chain).and_then(|(_, _, r)| r.as_ref().ok());
+        let pool = self.panel.pool.iter().find(|(_, c, _)| *c == chain).and_then(|(_, _, r)| r.as_ref().ok());
         crate::panel::covenant_now(&[self.panel.logs.as_ref(), pool, self.roster.logs.as_ref()], chain, &at)
     }
 
@@ -2117,5 +2265,48 @@ mod cross_said_tests {
         assert_eq!(s.cross_said(), None, "minted, in flight: silent");
         s.pipeline.state = [crate::amanah::StepState::Done; 4];
         assert_eq!(s.cross_said(), Some(crate::amanah::CROSS_ENTRY), "finished: said again");
+    }
+}
+
+#[cfg(test)]
+mod case_chain_tests {
+    #[test]
+    fn a_case_is_found_on_the_chain_the_open_pick_names_and_times_are_kept_per_chain() {
+        let mut s = super::Shell::new(std::path::PathBuf::from("/nonexistent/galeed-case-chain"));
+        let seat = crate::watch::Seat { case_id: "0xc1".into(), at: "0xv1".into(), ..crate::watch::Seat::default() };
+        for c in [1, 10] {
+            s.seats.push(seat.clone());
+            s.seat_items.push(crate::watch::Item { chain_id: c, contract: "0xv1".into(), ..crate::watch::Item::default() });
+        }
+        assert_eq!(s.case_chain("0xc1", "0xv1"), 1, "nothing picked: the first found");
+        s.verdict_pick = crate::verdict::Pick::of(&s.seats[1], s.seat_items.get(1));
+        assert_eq!(s.case_chain("0xc1", "0xv1"), 10, "the pick names the chain");
+        s.keep_time(10, crate::chaintime::ChainNow::at(500), None);
+        s.keep_time(1, crate::chaintime::ChainNow::at(100), None);
+        assert_eq!(s.now_on(10).secs(), 500);
+        assert_eq!(s.now_on(1).secs(), 100);
+        assert_eq!(s.now_on(11), s.chain_now, "a chain with no time of its own reads the first");
+    }
+}
+
+#[cfg(test)]
+mod pick_chain_tests {
+    use crate::verdict::*;
+
+    #[test]
+    fn two_chains_with_the_same_venue_address_and_case_number_are_two_cases() {
+        let seat = crate::watch::Seat { case_id: "0xc1".into(), seat: 0, at: "0xv1".into(), ..crate::watch::Seat::default() };
+        let on = |c: u64| crate::watch::Item { chain_id: c, contract: "0xv1".into(), ..crate::watch::Item::default() };
+        let (a, b) = (Pick::of(&seat, Some(&on(1))), Pick::of(&seat, Some(&on(10))));
+        assert_ne!(a, b);
+        assert_ne!(a.key(), b.key());
+        assert_eq!(Pick::of_key(&b.key()), Some(b.clone()));
+        assert_eq!(Pick::case_in(&b.key()), "0xc1");
+        let items = [on(1), on(10)];
+        let seats = [seat.clone(), seat.clone()];
+        assert_eq!(pick_seat(&seats, &items, &b), Some(1));
+        assert_eq!(pick_seat(&seats, &items, &a), Some(0));
+        let old = Pick { at: "0xv1".into(), case_id: "0xc1".into(), seat: 0, chain: 0 };
+        assert_eq!(old.key(), "0xv1/0xc1/0", "a pick with no chain keeps the three-part key");
     }
 }

@@ -122,6 +122,7 @@ impl Win {
         }
         self.cli_sheet(ctx, now);
         self.pass_sheet(ctx, now);
+        self.chain_add_sheet(ctx, now);
         self.dir_sheet(ctx, now);
         self.estimate_due(ctx);
         match self.ux.u3.confirm.clone() {
@@ -266,6 +267,10 @@ impl Win {
             if gone || landed {
                 self.ux.u3.sending = None;
                 self.ux.u3.confirm = self.shell.failed.get(&crate::task::Kind::Anchor).filter(|_| landed).map(|f| not_sent(count, f));
+                if self.ux.u3.confirm.is_some() {
+                    self.ux.u3.follow = None;
+                    self.ux.u3.card_step = None;
+                }
                 return;
             }
         }
@@ -290,6 +295,10 @@ impl Win {
             Phase::Idle
         };
         let first = fill1(Key::U3FirstN, &count.to_string());
+        let title = match self.card_step() {
+            Some((k, n)) => format!("{} {k}/{n}", t(Key::U3SendTitle)),
+            None => t(Key::U3SendTitle).to_string(),
+        };
         let (mut go, mut close, mut retry) = (false, false, false);
         let step = u64::from(failed.is_some());
         let slide = if failed.is_some() { sheet::Slide::Forward } else { sheet::Slide::Back };
@@ -299,7 +308,7 @@ impl Win {
             self,
             |ui, _me| match &failed {
                 None => {
-                    sheet::title(ui, t(Key::U3SendTitle), "");
+                    sheet::title(ui, &title, "");
                     let cap_say = fill1(Key::SetGasSay, &cap);
                     let gas_say = gas.map(|g| g.to_string()).unwrap_or_default();
                     card::form(ui, |ui, f| {
@@ -340,6 +349,8 @@ impl Win {
         if close || (out.esc && !sending) {
             self.ux.u3.confirm = None;
             self.ux.u3.send_after_estimate = None;
+            self.ux.u3.follow = None;
+            self.ux.u3.card_step = None;
             return;
         }
         if retry {

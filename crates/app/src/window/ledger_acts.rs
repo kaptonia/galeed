@@ -49,7 +49,8 @@ pub(super) fn detail_acts(ui: &mut egui::Ui, a: &DetailActs) -> DetailHit {
     hit
 }
 
-pub(super) fn anchor_rows(ui: &mut egui::Ui, f: &mut card::Form, lamp: crate::ledgerx::Lamp, anchored_at: Option<u64>, at: Option<u64>, refused: Option<&str>) {
+pub(super) fn anchor_rows(ui: &mut egui::Ui, f: &mut card::Form, lamp: crate::ledgerx::Lamp, anchored_at: Option<u64>, at: Option<u64>, (id, shell): (&str, &crate::shell::Shell)) {
+    let refused = crate::ledgerx::refusal_of(id, &shell.queue);
     match anchored_at {
         Some(a) if lamp == crate::ledgerx::Lamp::Anchored => {
             let when = crate::when::when(a);
@@ -68,5 +69,13 @@ pub(super) fn anchor_rows(ui: &mut egui::Ui, f: &mut card::Form, lamp: crate::le
                 let _ = f.info(ui, t(Key::U4RecordFirstAt), card::Show::Mono(&crate::when::when(a)));
             }
         }
+    }
+    for (chain, why) in crate::placing::owed_why(&shell.queue, id, crate::placing::reached(shell)).into_iter().filter(|(c, _)| *c != shell.queue.chain) {
+        let words = match why {
+            crate::placing::Owed::Waiting => lamp_label(crate::ledgerx::Lamp::Queued, true, None),
+            crate::placing::Owed::NoNode => crate::fault::refusal_words(crate::fault::Known::NoEndpoint.as_str()),
+            crate::placing::Owed::Refused(code) => crate::fault::refusal_words(&code),
+        };
+        let _ = f.info(ui, &crate::moves::chain_names(&[chain]), card::Show::Text(&words));
     }
 }

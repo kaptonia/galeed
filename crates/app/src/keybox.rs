@@ -94,7 +94,9 @@ pub fn recoverable() -> Result<bool, Fault> {
 }
 
 pub fn reset_empty() -> Result<(), Fault> {
-    Ok(vault::reset_empty(&may_write()?)?)
+    vault::reset_empty(&may_write()?)?;
+    drop_credential()?;
+    Ok(())
 }
 
 pub fn has_recovery(id: &str) -> Result<bool, Fault> {
@@ -193,27 +195,33 @@ pub fn drop_pass(tag: &str) -> Result<(), Fault> {
     Ok(galeed_seal::credential::drop_row(v.dir(), crate::places::key_account(), tag)?)
 }
 
-pub fn drop_credential() -> Result<bool, Fault> {
-    Ok(galeed_seal::credential::remove(&crate::home::machine_dir()?, crate::places::key_account())?)
-}
+#[derive(Debug)]
+pub struct Opened(());
 
-pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<(), Fault> {
-    let dir = crate::home::machine_dir()?;
+pub fn open_with_credential(now: u64, pass: Option<&str>) -> Result<Opened, galeed_seal::Trouble> {
+    use galeed_seal::{Code, Trouble};
+    let dir = crate::home::machine_dir().map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
     let account = crate::places::key_account();
     let held = galeed_seal::credential::open(&dir, account, now, pass)?;
-    let mk: [u8; 32] = held.bytes().try_into().map_err(|_| Fault::from(galeed_seal::Trouble::new(galeed_seal::Code::CredentialShape, account.to_string())))?;
+    let mk: [u8; 32] = held.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.to_string()))?;
     vault::hold_master(&mk);
-    match vault::master_is_this(&here()?) {
-        Ok(true) => Ok(()),
+    let at = vault::Vault::new(dir.clone(), crate::places::keybox_file(), crate::places::keybox_lock_file());
+    match vault::master_is_this(&at) {
+        Ok(true) => Ok(Opened(())),
         Ok(false) => {
             vault::lock();
-            Err(galeed_seal::Trouble::new(galeed_seal::Code::CredentialShape, format!("{} master", galeed_seal::credential::path(&dir, account).display())).into())
+            galeed_seal::credential::remove(&dir, account)?;
+            Err(Trouble::new(Code::CredentialShape, format!("{} master", galeed_seal::credential::path(&dir, account).display())))
         }
         Err(t) => {
             vault::lock();
-            Err(t.into())
+            Err(t)
         }
     }
+}
+
+pub fn drop_credential() -> Result<bool, Fault> {
+    Ok(galeed_seal::credential::remove(&crate::home::machine_dir()?, crate::places::key_account())?)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

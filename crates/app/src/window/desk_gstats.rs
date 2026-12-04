@@ -71,9 +71,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         return member_page(ui, s, &who);
     }
     let reading = s.reading_now(crate::desk_task::Read::GuildFigures);
-    let refresh = t(if reading { Key::PeekReading } else { Key::GuildRefresh });
     let (audit, _) = super::quality::audit_face(s);
-    match super::head_as(ui, s, &[(refresh, galeed_ui::button::Role::Secondary), (t(audit), galeed_ui::button::Role::Secondary)]) {
+    match super::head_as(ui, s, &[(t(Key::GuildRefresh), galeed_ui::button::Role::Secondary), (t(audit), galeed_ui::button::Role::Secondary)]) {
         Some(0) if !reading => gstats::read_guild(s, Some(ui.ctx()), true),
         Some(1) => {
             if let Some(g) = s.account() {
@@ -99,7 +98,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     };
     let members: Vec<String> = s.roster.draft.as_ref().map(|d| d.judges.iter().map(|j| crate::roster::written_address(&j.addr)).collect()).unwrap_or_default();
-    let wire = super::roster::wire_of(s);
+    let wire = s.reader_line();
     let states: Vec<crate::guildaudit::Open> = members
         .iter()
         .map(|m| {

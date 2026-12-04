@@ -2,6 +2,69 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.1
+
+From this release a home can work on several chains: besides its ledger root chain it can add networks, the covenant, judge document, rosters and cards it already has are carried over step by step, and from then on every chain is read and published together. The command line also catches up with what the desktop can do, addresses can be signed into a Zikaron identity, and a set of interface fixes.
+
+### Upgrading from 0.1.0
+
+- Install over the old version; your data is used as it is, with no step by hand.
+- The app is named Galeed everywhere: on macOS it installs as `Galeed.app`. If you installed 0.1.0, delete the old `GALEED.app` from Applications. Package files are still named `GALEED-<version>-…`.
+- A home's settings now keep one record per chain. The first time 0.1.1 opens a home as its writer, it rewrites the settings in the new form; 0.1.0 does not understand that form and would read the home as having no chain yet. After upgrading, do not open the same data with 0.1.0 again.
+- A home 0.1.0 made on Sepolia is an ordinary home after the upgrade and can add networks; only a home made from 0.1.1 on with "Test mode" switched on in the wizard is in test mode.
+- The "With a credential" credential and its program keys keep working.
+
+### Several chains
+
+- **Ledger root chain**: the network step of the first-run wizard lists two rows, "Ethereum mainnet" and "Custom", with a "Test mode" switch below. The chain chosen is the home's ledger root chain and never changes; every new entry is anchored on it. "Custom" adds a page for the network's details and nodes, and goes on only once the two required contracts, the registry and the succession book, check on that chain. Test mode makes the home on Sepolia, and it can never add networks. Making or importing an identity chooses the network the same way; on the command line `key-new` and `key-import` take the same network values and store the key only once the contracts check.
+- **Add network**: "Add network" at the head of Settings > Network offers OP Mainnet as a preset, or a custom chain (it goes on only once the two required contracts check). Adding runs in steps: first the checks (required contracts; two nodes that answer and agree; no batch in flight in the pending queue; the ledger root chain passing the exit gate; gas for the current key on the new chain), then a confirmation card of fees estimated per transaction and grouped by chain, then this seat's set is sent to the new chain step by step, each step settled before the next; interrupted, it resumes from the first step not done. Venues the new chain does not have, and quotes whose token has no counterpart there, are named on the card and not carried over. A network once added cannot be removed.
+- **Published on every chain**: a judge's covenant (with its venues and quotes), judge document, pause and resume, and referral and dues declarations; a guild's card, directory, covenant and guild status; a verifier's service list: each is now sent to every chain at once. Successions, migrations and every covenant version are anchored on every chain; a dispatch or resignation is anchored once more on its case's chain; a judgment is anchored by the venue on its case's chain, and when that is not the ledger root chain one more anchor goes on the ledger root chain. When one chain cannot be sent to for now, only that chain is owed, and the queue and the entry page name the chain and why.
+- **Changing keys**: done once on each chain of the home; a chain not yet reached is named on the key-change card. On a chain added later, the succession book starts from the current key.
+- **Read on every chain**: cases, reminders and notifications merge every chain, not sorted by chain; when one chain could not be read this time, the cases page names it and the others carry on. The exit gate reads every chain in parallel, and a chain that cannot be read only holds back the actions that touch it. A chain's name shows in two places only: a small tag in a case's details (not shown with a single chain) and the wallet page's gas balance, one line per chain.
+- **Venues and engagements**: adding a venue adds it on every chain by default, and quotes are written on every chain; a guild engages once on every chain by default; a chain that lacks the venue is said. Panels are drawn only on the case's chain. Guilds and verifiers read a judge's ledger on each chain the judge document declares, and a chain that could not be read is named on the page.
+- **Multi-chain alignment check**: with two or more chains the network page gains a card that compares this seat's set chain by chain; "Send n missing" fills what is missing in one go, and a directory member whose address on some chain does not resolve to their current key is named, for the guild to list again under the current address. On the command line, `chain-align`.
+- **Asking the chains before making a home**: before a home is made with a key, every chain is asked whether that key has anchored entries; if it has, no second genesis is made and you are pointed to "Fetch ledger"; a chain that could not be asked is named.
+
+### Networks and tokens
+
+- Every preset network comes with three public nodes from different providers.
+- The preset token table now covers Ethereum Mainnet, Sepolia (USDC, EURC, USDT, WETH, RPT), OP Mainnet, Base, Arbitrum One, Avalanche C-Chain, Polygon PoS, HyperEVM, X Layer and Monad; on a home with added chains the tokens page lets you pick the chain.
+
+### Identities and seats
+
+- The identity page of all three seats has "Sign this address into a Zikaron identity": enter the ZIKARON identity's address and sign a consent with this seat's key (once signed, it can't be withdrawn). On the command line, `face-consent`.
+- Switching identity returns to the seat that identity last left; choosing the seat already in use no longer runs a seat switch. Renaming an identity also checks for a name already taken.
+- Moving a data folder onto a file is refused.
+
+### Command line and AI apps
+
+- Verbs for adding chains: `chain-list`, `chain-test`, `chain-add`, `chain-remove` (always refused), `chain-align`; REST nodes: `rest-add`, `rest-remove`, `rest-mode`; the cap on questions per node: `log-asks`. On a home with added chains, a verb that takes `--chain` takes any chain of the home, the ledger root chain by default.
+- Drafts and cards: a judge's covenant draft and card, a guild's roster and covenant drafts, and a guild's card draft each have a save and a read verb; saving mints no entry and sends nothing.
+- What the desktop could do and the command line could not: writing the verifier list (`bench-write`), "Add judge" on a roster (`roster-judge-add`), "Add to roster" in an admission review, the router address (`router-set`) and the drawing key (`draw-key-set`), plus an estimate-only form for engagements and for referral and dues declarations, and a check-only form for verifier reports.
+- `init` asks the chains first: a key that has already anchored entries on the named chain or on a chain of the home with nodes is refused (`E_ALREADY_ROOTED`).
+- AI apps: every verb is a tool with the same rights as the command line, except `mcp` and the three done only on the desktop (`vault-reseal`, `key-words`, `key-primary`).
+- A resend or fee bump that does not happen says why by name; `queue-entry` says on which chain an entry is still owed and why.
+
+### Interface
+
+- The judge's and the guild's "Tools" pages drop the "Name card" tab: the judge's card is on the covenant's "Publish" page, the guild's card on the "Roster" page. The "Current card" note is a multi-line block.
+- The judge's "Guild" page: the "Covenant" tab shows the guild's card and covenant text, the "Fees" tab every venue's quotes; when "Join guild" cannot read, it says why (no roster or no covenant published, or the pointer or chain is wrong), and the "Read" button shows progress while reading and "Loaded" once done.
+- The guild covenant page's "This guild has not published a covenant" is in plain grey.
+- Card note rows are larger and centred in their cell; in a narrow window a file row keeps its title whole and shortens the file name.
+- The covenant's "Fees" tab: a period left empty only outlines that box in red, and "Publish" still holds; an empty quote group shows only while that venue on that chain has no other quote.
+- The reminders page drops the "Last batch" card.
+
+### Fixes
+
+- Catching up, an entry anchored outside the pending queue is recorded as anchored and no longer queued to be sent again.
+- When a guild reads a member's ledger, entries the judge's retired key signed and anchored after handing off are no longer counted as the judge's.
+- `seat-open` on the command line opens a seat it is already in but has not yet opened.
+
+### Known limits
+
+- A network once added cannot be removed; a home in test mode cannot add networks.
+- A guild's router is not carried over to an added chain.
+
 ## 0.1.0
 
 The first public release of Galeed, the judge's desk of the Galeed family. One desktop app on your own machine holds three seats, a judge, a guild and a verifier, each with its own key and its own signed, append-only ledger, anchored to the registry contract on an Ethereum chain. A judge publishes a covenant, rules on cases at the venues it declares and dispatches verifiers; a guild publishes the roster of its judges and engages panels for venues; a verifier issues exit passes and reports. Whoever is handed these can check them against the chain themselves, on any machine, with no server or account in between. One package knows Ethereum mainnet and the Sepolia testnet, and each home is made on one of them; the `galeed` command line comes with it, with packages for macOS, Linux and Windows.

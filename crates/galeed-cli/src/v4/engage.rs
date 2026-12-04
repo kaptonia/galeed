@@ -11,13 +11,15 @@ pub struct EngageIn {
     pub guild: String,
     pub logs: ro::Logs,
     pub chain: u64,
+    pub first: u64,
+    pub chains: Vec<u64>,
     pub registry: String,
     pub book_file: OsString,
     pub record_rows: Vec<Value>,
 }
 
-pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, g: &ro::Guild, sha: &str) -> Result<Result<Seats, Value>, Misuse> {
-    let of_guild = guild_pointer_test(chain, logs, &g.guild);
+pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], registry: &str, g: &ro::Guild, sha: &str) -> Result<Result<Seats, Value>, Misuse> {
+    let of_guild = guild_pointer_test(chains.to_vec(), logs, &g.guild);
     let mut members: Vec<[u8; 20]> = Vec::new();
     let mut excluded = Vec::new();
     let mut rows = Vec::new();
@@ -103,7 +105,7 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
     let word: [u8; 32] = hexform::decode_form(&sha).try_into().unwrap_or([0u8; 32]);
     let line = conn.open()?;
     let (net, eps) = (line.net(), line.eps());
-    let Seats { members, excluded, roots, .. } = match pool_seats(&net, logs, chain, registry, &g, &sha)? {
+    let Seats { members, excluded, roots, .. } = match pool_seats(&net, logs, chain, &a.chains, registry, &g, &sha)? {
         Ok(seats) => seats,
         Err(refusal) => return Ok(refusal),
     };
@@ -133,7 +135,7 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
             (book.clone(), n::K_BOOK, standard.clone())
         }
     };
-    let in_record: Vec<Value> = prior.iter().chain(&a.record_rows).cloned().collect();
+    let in_record: Vec<Value> = prior.iter().filter(|r| super::panel::row_chain(r, a.first) == chain).chain(&a.record_rows).cloned().collect();
     if let Some(in_force) = expires_early(&in_record, &target_addr, &terms_hex, expires, now) {
         return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::R_EXPIRES, Value::Int(in_force)), (n::K_WHY, cmd::s(n::PANEL_EXPIRES_EARLY))]));
     }
@@ -158,6 +160,7 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
     let recorded = if matches!(sent.get(n::K_OK), Some(Value::Bool(true))) {
         let row = cmd::obj(vec![
             (n::K_AMANAH_HASHES, Value::Arr(vec![cmd::s(&sha); members.len()])),
+            (n::K_CHAIN, Value::Int(chain)),
             (n::K_BLOCK, receipt.as_ref().and_then(|r| r.get(n::L_BLOCK_NUMBER).cloned()).unwrap_or(Value::Null)),
             (n::R_EXPIRES, Value::Int(expires)),
             (n::K_GUILD, cmd::s(&g.guild)),

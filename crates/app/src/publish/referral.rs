@@ -96,7 +96,9 @@ fn replaced_already(line: &pr::Line, i: usize) -> bool {
 
 
 fn held_already<'a>(own: &'a Issued, asked: &Client) -> Option<&'a Placed<Client>> {
-    own.clients.iter().filter(|c| c.item.client.eq_ignore_ascii_case(&asked.client)).filter(|c| !(c.block == 0 && one_note(&c.item, asked))).find(|c| c.item.until >= asked.until)
+    let chain_of = |id: &str| own.declarations.iter().find(|d| d.id.eq_ignore_ascii_case(id)).map(|d| d.item.chain_id);
+    let here = chain_of(&asked.declaration);
+    own.clients.iter().filter(|c| c.item.client.eq_ignore_ascii_case(&asked.client)).filter(|c| here.is_none() || chain_of(&c.item.declaration) == here).filter(|c| !(c.block == 0 && one_note(&c.item, asked))).find(|c| c.item.until >= asked.until)
 }
 
 
@@ -161,14 +163,33 @@ pub fn own_issued(data: &Path, addr: &str, chain: u64) -> Result<Issued, String>
     }
     let report = crate::audit::last(data, addr);
     let kits = ledger_at(data, addr).and_then(|(_, dir)| galeed_cli::ledger::kits_dir(&dir).ok()).map(std::path::PathBuf::from);
+    let notes: Vec<(String, rf::JudgeNote)> = rows.iter().filter_map(|r| super::body_of(r, galeed::body::ANNOTATION).and_then(|b| rf::judge_note(&b)).and_then(Result::ok).map(|n| (r.entry_id.to_ascii_lowercase(), n))).collect();
     let entries: Vec<(Vec<u8>, Option<(u64, u64)>, Option<String>)> = rows
         .iter()
         .map(|r| {
-            let p = placed_here(report.as_ref(), kits.as_deref(), &r.entry_id, chain);
+            let p = placed_here(report.as_ref(), kits.as_deref(), &r.entry_id, note_chain(&notes, &r.entry_id).unwrap_or(chain));
             (r.bytes.clone(), p.as_ref().map(|(b, t, _)| (*b, *t)), p.and_then(|(_, _, tx)| tx))
         })
         .collect();
     Ok(rf::judge_issued(&entries))
+}
+
+pub fn seen_on(mut i: Issued, chain: u64) -> Issued {
+    i.declarations.retain(|d| d.item.chain_id == chain);
+    let kept: Vec<String> = i.declarations.iter().map(|d| d.id.to_ascii_lowercase()).collect();
+    i.clients.retain(|c| kept.contains(&c.item.declaration.to_ascii_lowercase()));
+    i
+}
+
+pub fn note_chain(notes: &[(String, rf::JudgeNote)], id: &str) -> Option<u64> {
+    let of = |id: &str| notes.iter().find(|(x, _)| x.eq_ignore_ascii_case(id)).map(|(_, n)| n);
+    match of(id)? {
+        rf::JudgeNote::Declaration(t) => Some(t.chain_id),
+        rf::JudgeNote::Client(c) => match of(&c.declaration)? {
+            rf::JudgeNote::Declaration(t) => Some(t.chain_id),
+            rf::JudgeNote::Client(_) => None,
+        },
+    }
 }
 
 fn is_referral(kind: &str, bytes: &[u8]) -> bool {
@@ -241,7 +262,7 @@ pub fn declare(data: &Path, who: &crate::account::Signer, w: &Wire, ask: &Declar
         Some(t) => t,
         None => return bad(super::CHAIN_UNREAD.to_string()),
     };
-    let own = match own_issued(data, address, w.chain_id) {
+    let own = match own_issued(data, address, w.chain_id).map(|i| seen_on(i, w.chain_id)) {
         Ok(i) => i,
         Err(r) => return bad(r),
     };
@@ -275,7 +296,7 @@ pub fn add_client(data: &Path, who: &crate::account::Signer, w: &Wire, ask: &Cli
         Some(t) => t,
         None => return bad(super::CHAIN_UNREAD.to_string()),
     };
-    let own = match own_issued(data, address, w.chain_id) {
+    let own = match own_issued(data, address, w.chain_id).map(|i| seen_on(i, w.chain_id)) {
         Ok(i) => i,
         Err(r) => return bad(r),
     };
@@ -390,11 +411,19 @@ pub fn guild_send(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &
     }
 }
 
+pub fn guild_declaration_doc(at: &str, now: u64, t: &Terms, ask: &DeclarationAsk) -> Result<Vec<u8>, String> {
+    rf::declaration_doc(at, now, t, Some(&ask.note_md)).map_err(|t| t.name().to_string())
+}
+
+pub fn guild_dues_doc(at: &str, now: u64, d: &Dues, ask: &DuesAsk) -> Result<Vec<u8>, String> {
+    rf::dues_doc(at, now, d, (!ask.stop).then_some(ask.note_md.as_str())).map_err(|t| t.name().to_string())
+}
+
 pub fn guild_declare(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &Wire, ask: &DeclarationAsk) -> Sent {
     let make = |at: &str, now: u64, own: &Issued| -> Result<Vec<u8>, String> {
         let t = terms_of(ask, w.chain_id, now, own)?;
         crate::actions::payout_gate(&t.payout, &hexform::encode(&key.address()))?;
-        rf::declaration_doc(at, now, &t, Some(&ask.note_md)).map_err(|t| t.name().to_string())
+        guild_declaration_doc(at, now, &t, ask)
     };
     let payout = rf::read_address(&ask.payout, ask.strict).unwrap_or_default();
     guild_send(data, guild, key, w, rf::KIND_REFERRAL, &make, &payout)
@@ -453,7 +482,7 @@ pub fn guild_dues_declare(data: &Path, guild: &str, key: &galeed::cryptox::Privk
     let make = |at: &str, now: u64, own: &Issued| -> Result<Vec<u8>, String> {
         let d = dues_of(ask, w.chain_id, now, own)?;
         crate::actions::payout_gate(&d.payout, &hexform::encode(&key.address()))?;
-        rf::dues_doc(at, now, &d, (!ask.stop).then_some(ask.note_md.as_str())).map_err(|t| t.name().to_string())
+        guild_dues_doc(at, now, &d, ask)
     };
     let payout = if ask.stop { String::new() } else { rf::read_address(&ask.payout, ask.strict).unwrap_or_default() };
     guild_send(data, guild, key, w, rf::KIND_DUES, &make, &payout)
@@ -507,7 +536,7 @@ pub fn judge_figures(data: &Path, who: &crate::account::Signer, w: &Wire, draft:
     let address = who.account();
     let (net, eps) = registry_net(w)?;
     let now = galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id).seconds.ok_or_else(|| super::CHAIN_UNREAD.to_string())?;
-    let own = own_issued(data, address, w.chain_id)?;
+    let own = seen_on(own_issued(data, address, w.chain_id)?, w.chain_id);
     let body = match draft {
         Draft::Declaration(ask) => {
             let version = version_in_force(data, address)?;
@@ -1062,7 +1091,8 @@ pub fn declaration_face(d: &Placed<Terms>, i: &Issued, lines: &[pr::Line], now: 
 }
 
 pub fn client_face(c: &Placed<Client>, i: &Issued, now: u64) -> Value {
-    let earlier = i.clients.iter().filter(|o| o.id != c.id && o.item.client.eq_ignore_ascii_case(&c.item.client) && (o.block, o.order) < (c.block, c.order)).map(|o| o.item.until).max();
+    let chain_of = |x: &Placed<Client>| i.declarations.iter().find(|d| d.id.eq_ignore_ascii_case(&x.item.declaration)).map(|d| d.item.chain_id);
+    let earlier = i.clients.iter().filter(|o| o.id != c.id && o.item.client.eq_ignore_ascii_case(&c.item.client) && chain_of(o) == chain_of(c) && (o.block, o.order) < (c.block, c.order)).map(|o| o.item.until).max();
     let status = if c.block == 0 {
         "unplaced".to_string()
     } else if c.item.until < now {
@@ -1360,21 +1390,78 @@ pub fn is_judge(data: &Path, addr: &str) -> bool {
     crate::ledger::read(data, addr).rows().is_ok_and(|r| !r.is_empty())
 }
 
-pub fn cases_of(sh: &mut crate::state::Shell, w: &Wire) -> Result<Vec<Value>, String> {
+pub fn cases_of(sh: &mut crate::state::Shell, w: &Wire) -> Result<Cases, String> {
     registry_here(w)?;
+    let set = sh.account().and_then(|a| crate::endpoints::home_chains(&sh.data, &a)).unwrap_or_default();
     let was = sh.desk.reading_only;
     sh.desk.reading_only = true;
-    crate::window::desk::cases::read_chain_over(sh, w.clone());
+    if set.len() > 1 && set.contains(&w.chain_id) {
+        crate::window::desk::cases::read_chain(sh);
+    } else {
+        crate::window::desk::cases::read_chain_over(sh, w.clone());
+    }
     sh.desk.reading_only = was;
-    if sh.cases_unqueried > 0 {
-        return Err(crate::lang::with_detail(crate::desk_fault::Name::ChainUnreadable.as_str(), sh.cases_unqueried));
+    let unqueried = sh.cases_unqueried.saturating_sub(sh.cases_unqueried_off);
+    if unqueried > 0 {
+        return Err(crate::lang::with_detail(crate::desk_fault::Name::ChainUnreadable.as_str(), unqueried));
     }
     if let Some(why) = sh.chain_says.clone().filter(|w| sh.seats.is_empty() && !crate::window::desk::cases::is_state(w)) {
         return Err(why);
     }
     let Some(addr) = sh.account() else { return Err(crate::ledger::REFUSED_KEY.to_string()) };
-    let seats: Vec<(String, crate::watch::Seat)> = sh.seats.iter().zip(&sh.seat_items).map(|(x, i)| (i.code_hash.clone(), x.clone())).collect();
-    judge_cases(&sh.data, &addr, w, &seats)
+    let mut got = judge_cases_on(&sh.data, &addr, w, &seats_on(&sh.seats, &sh.seat_items))?;
+    got.unread = unread_with(sh.chains_unread.iter().map(|(c, _, why)| (*c, why.clone())).collect(), got.unread);
+    Ok(got)
+}
+
+pub fn unread_with(mut found: Vec<(u64, String)>, more: Vec<(u64, String)>) -> Vec<(u64, String)> {
+    for (c, why) in more {
+        if !found.iter().any(|(x, _)| *x == c) {
+            found.push((c, why));
+        }
+    }
+    found.sort_by_key(|(c, _)| *c);
+    found
+}
+
+pub type OnChain = (u64, String, crate::watch::Seat);
+
+pub fn seats_on(seats: &[crate::watch::Seat], items: &[crate::watch::Item]) -> Vec<OnChain> {
+    seats.iter().zip(items).map(|(x, i)| (i.chain_id, i.code_hash.clone(), x.clone())).collect()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Cases {
+    pub rows: Vec<Value>,
+    pub unread: Vec<(u64, String)>,
+}
+
+impl Cases {
+    pub fn face(&self) -> Vec<(&'static str, Value)> {
+        let unread = self.unread.iter().map(|(c, why)| cmd::obj(vec![(n::K_CHAIN, Value::Int(*c)), (n::K_WHY, cmd::s(why))])).collect();
+        vec![(n::K_SEATS, Value::Arr(self.rows.clone())), (n::K_UNREAD_ON, Value::Arr(unread))]
+    }
+}
+
+pub fn judge_cases_on(data: &Path, addr: &str, w: &Wire, seats: &[OnChain]) -> Result<Cases, String> {
+    let set = crate::endpoints::home_chains(data, addr).unwrap_or_default();
+    let of = |c: Option<u64>| -> Vec<(String, crate::watch::Seat)> { seats.iter().filter(|(on, _, _)| c.is_none_or(|c| *on == c)).map(|(_, h, x)| (h.clone(), x.clone())).collect() };
+    if !(set.len() > 1 && set.contains(&w.chain_id)) {
+        return judge_cases(data, addr, w, &of(None)).map(|rows| Cases { rows, unread: Vec::new() });
+    }
+    let mut out = Cases::default();
+    for c in &set {
+        let these = of(Some(*c));
+        if these.is_empty() {
+            continue;
+        }
+        let line = if *c == w.chain_id { Some(w.clone()) } else { crate::endpoints::chain_line(data, addr, *c) };
+        match line.ok_or_else(|| crate::align::R_NO_NODE.to_string()).and_then(|l| judge_cases(data, addr, &l, &these)) {
+            Ok(rows) => out.rows.extend(rows),
+            Err(why) => out.unread.push((*c, why)),
+        }
+    }
+    Ok(out)
 }
 
 pub fn client_signing(data: &Path, addr: &str, wire: Wire, ask: ClientAsk) -> crate::work::Signing {
@@ -1441,7 +1528,10 @@ pub fn guild_cases_read(data: &Path, guild: &str, w: &Wire) -> Result<(Vec<Value
     let at = crate::roster::written_address(&crate::roster::on_chain(data, guild, None)?);
     let pointer = format!("{}{}:{}", ro::POINTER_PREFIX, chain, at);
     let reading = crate::gstats::guild_now(data, guild, w, &pointer, &at);
-    let (facts, _) = reading.got.clone()?;
+    let (facts, _) = match reading.got.clone() {
+        Err(why) if why == ro::Refusal::NoDocument.name() => return Ok((Vec::new(), Vec::new())),
+        got => got?,
+    };
     let issued = guild_issued_now(&net, &eps, chain, &w.registry, &at);
     let from = GuildFrom::Given(&issued);
     let mut judged = Vec::new();
@@ -1521,7 +1611,7 @@ mod tests {
 
     #[test]
     fn an_unread_ledger_keeps_the_client_note_on_the_seats_own_road() {
-        let data = std::env::temp_dir().join(format!("gd-t12-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gd-t39-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let judge = "0x00000000000000000000000000000000000000e1";
         let ask = || ClientAsk { declaration: format!("0x{}", "01".repeat(32)), client: "0x00000000000000000000000000000000000000c1".into(), until: Some(900), strict: false };
@@ -1546,6 +1636,33 @@ mod tests {
         assert_eq!(face.get(n::K_REPLACED_BY), Some(&Value::Null), "nothing replaced it: {face:?}");
         let face = declaration_face(&first, &issued, &lines, 500);
         assert_eq!(face.get(n::K_STATUS).and_then(Value::as_str), Some("live"), "{face:?}");
+    }
+
+    #[test]
+    fn each_note_is_placed_on_its_own_chain_and_a_chain_reads_only_its_own_notes() {
+        let first = placed_decl(1, 10, 0, 1000, None);
+        let twin = Placed { item: Terms { chain_id: 10, ..first.item.clone() }, id: format!("0x{}", "0a".repeat(32)), ..first.clone() };
+        let client = "0x00000000000000000000000000000000000000c1";
+        let note = |id: u8, under: &str, block: u64| Placed { item: Client { declaration: under.to_string(), client: client.into(), until: 900 }, id: format!("0x{}", format!("{id:02x}").repeat(32)), block, order: 0, at: Some(block), tx: None };
+        let (on_one, on_ten) = (note(0x51, &first.id, 400), note(0x5a, &twin.id, 20));
+        let notes = vec![(first.id.clone(), rf::JudgeNote::Declaration(first.item.clone())), (twin.id.clone(), rf::JudgeNote::Declaration(twin.item.clone())), (on_ten.id.clone(), rf::JudgeNote::Client(on_ten.item.clone()))];
+        assert_eq!(note_chain(&notes, &twin.id), Some(10), "a declaration is placed on the chain it names");
+        assert_eq!(note_chain(&notes, &on_ten.id), Some(10), "a client note on the chain of the declaration it is under");
+        assert_eq!(note_chain(&notes, &first.id.to_ascii_uppercase().replace("0X", "0x")), Some(1));
+        assert_eq!(note_chain(&notes, "0xffff"), None, "not one of these notes: the caller's chain stands");
+        let i = Issued { declarations: vec![first.clone(), twin.clone()], clients: vec![on_one.clone(), on_ten.clone()], ..Issued::default() };
+        let ten = seen_on(i.clone(), 10);
+        assert_eq!((ten.declarations.iter().map(|d| d.id.clone()).collect::<Vec<_>>(), ten.clients.iter().map(|c| c.id.clone()).collect::<Vec<_>>()), (vec![twin.id.clone()], vec![on_ten.id.clone()]), "the checks on chain 10 see chain 10's notes, as before");
+        let face = client_face(&on_one, &i, 500);
+        assert_ne!(face.get(n::K_STATUS).and_then(Value::as_str), Some("from:901"), "the twin note on chain 10 (block 20) is not earlier than chain 1's note (block 400): blocks of two chains are not compared: {face:?}");
+    }
+
+    #[test]
+    fn chains_found_unread_and_chains_failed_on_the_cases_are_named_once_each() {
+        let got = unread_with(vec![(10, "a".into())], vec![(1, "b".into()), (10, "c".into())]);
+        assert_eq!(got, vec![(1, "b".to_string()), (10, "a".to_string())]);
+        let face = cmd::obj(Cases { rows: Vec::new(), unread: got }.face());
+        assert_eq!(galeed::json::canonical_text(&face), r#"{"seats":[],"unreadOn":[{"chain":1,"why":"b"},{"chain":10,"why":"a"}]}"#);
     }
 
     fn placed_decl(id: u8, block: u64, from: u64, until: u64, replaces: Option<String>) -> Placed<Terms> {
@@ -1641,5 +1758,10 @@ mod tests {
         assert!(client_of(&ClientAsk { until: Some(899_999_999), ..base.clone() }, 200, &unplaced).is_err(), "未上链的另一条照样占着");
         let replaced = Issued { declarations: vec![d.clone(), placed_decl(2, 20, 100, 1000, Some(d.id.clone()))], ..Issued::default() };
         assert_eq!(client_of(&base, 200, &replaced).unwrap_err(), refused(n::R_REFERRAL_REPLACED, &d.id));
+        let mut on10 = placed_decl(3, 30, 100, 1000, None);
+        on10.item.chain_id = 10;
+        let both = Issued { declarations: vec![d.clone(), on10.clone()], clients: vec![held.clone()], ..Issued::default() };
+        assert!(client_of(&ClientAsk { declaration: on10.id.clone(), until: Some(900_000_000), ..base.clone() }, 200, &both).is_ok(), "the same client under the declaration on another chain is not an overlap");
+        assert!(client_of(&ClientAsk { until: Some(900_000_000), ..base.clone() }, 200, &both).is_err(), "on the same chain it still is");
     }
 }

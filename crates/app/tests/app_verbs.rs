@@ -184,9 +184,9 @@ fn seat_open_opens_each_seat_its_own_way_and_a_refusal_leaves_the_seat_it_was_in
     let b = Bench::new("seatopen");
     b.made();
     let open = |more: &[&str]| b.on("seat-open", more);
-    for _ in 0..2 {
+    for applied in ["Opened", "SeatKept"] {
         let got = open(&["--seat", "verifier"]);
-        assert!(ok(&got) && s(&got.1, "applied") == "Opened" && s(&got.1, "seat") == "verifier", "验证人以开设记录开设,再开同答:{got:?}");
+        assert!(ok(&got) && s(&got.1, "applied") == applied && s(&got.1, "seat") == "verifier", "验证人以开设记录开设,再开答已在此席:{got:?}");
     }
     let got = open(&["--seat", "judge", "--statement", "genesis"]);
     assert!(ok(&got) && s(&got.1, "applied") == "Genesised" && s(&got.1, "seat") == "judge", "判官以创世开设:{got:?}");
@@ -197,6 +197,27 @@ fn seat_open_opens_each_seat_its_own_way_and_a_refusal_leaves_the_seat_it_was_in
     assert_eq!(s(&got.1, "seat"), "guild", "拒了即回到原来那一席");
     let got = open(&["--seat", "nobody"]);
     assert_eq!(got.0, 2, "三席之外是误用:{got:?}");
+}
+
+#[test]
+fn seat_open_in_the_seat_the_home_is_in_opens_that_seat_when_it_was_never_opened() {
+    let b = Bench::new("seatopen-in");
+    b.made();
+    let open = |more: &[&str]| b.on("seat-open", more);
+    let got = open(&["--seat", "judge", "--statement", "genesis"]);
+    assert!(ok(&got) && s(&got.1, "applied") == "Genesised" && s(&got.1, "seat") == "judge", "家起在判官席、判官席没开:照开、创世:{got:?}");
+    let got = open(&["--seat", "judge"]);
+    assert_eq!((got.0, s(&got.1, "reason")), (1, "E_ALREADY_ROOTED"), "创世条在,再开照旧具名拒:{got:?}");
+    for seat in ["guild", "verifier"] {
+        let got = b.on("seat-switch", &["--seat", seat]);
+        assert!(ok(&got), "{seat}:先进这一席而不开:{got:?}");
+        let got = b.on("seat-switch", &["--seat", seat]);
+        assert!(ok(&got) && s(&got.1, "applied") == "SeatKept", "{seat}:家现在在这一席:{got:?}");
+        let got = open(&["--seat", seat]);
+        assert!(ok(&got) && s(&got.1, "applied") == "Opened" && s(&got.1, "seat") == seat, "{seat}:在这一席而没开过,照开:{got:?}");
+        let got = open(&["--seat", seat]);
+        assert!(ok(&got) && s(&got.1, "applied") == "SeatKept" && s(&got.1, "seat") == seat, "{seat}:开过又在这一席,照旧答已在:{got:?}");
+    }
 }
 
 #[test]

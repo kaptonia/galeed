@@ -104,6 +104,8 @@ fn publish_key_phases(ctx: &egui::Context, s: &mut Shell) {
     s.read_keys.retain(|(k, _)| running.contains(k));
     let mut busy: Vec<crate::work::KeyId> = s.read_keys.iter().map(|(_, id)| *id).collect();
     busy.extend(s.worker.running_key());
+    let landed: Vec<(crate::work::KeyId, bool, f64)> = s.read_landed.drain(..).map(|(id, ok)| (id, ok, now)).collect();
+    s.landed_keys.extend(landed);
     s.landed_keys.retain(|(_, _, at)| now - at < 2.0);
     crate::window::desk::keys::set_phases(ctx, crate::window::desk::keys::Phases { busy, landed: s.landed_keys.clone() });
 }
@@ -248,10 +250,16 @@ fn framed(ui: &mut egui::Ui, s: &mut Shell, page: Page, body: impl FnOnce(&mut e
     } else {
         page
     };
+    if s.page != page {
+        s.page_entered(page);
+    }
     s.page = page;
     s.apply_frame();
     crate::window::desk::banners(ui, s);
     for line in s.state_lines.clone() {
+        galeed_ui::states::hint(ui, &line);
+    }
+    if let Some(line) = s.reader_chains.as_ref().and_then(reader_chains_line) {
         galeed_ui::states::hint(ui, &line);
     }
     if s.frame_gone {
@@ -261,6 +269,16 @@ fn framed(ui: &mut egui::Ui, s: &mut Shell, page: Page, body: impl FnOnce(&mut e
     } else {
         body(ui, s);
     }
+}
+
+pub fn reader_chains_line(rc: &galeed_cli::v4::ReaderChains) -> Option<String> {
+    if rc.unread.is_empty() {
+        return None;
+    }
+    let read: Vec<u64> = rc.read.iter().copied().collect();
+    let unread: Vec<u64> = rc.unread.keys().copied().collect();
+    let off = crate::lang::fill1(crate::lang::Key::AuditChainsOff, &crate::moves::chain_names(&unread));
+    Some(if read.is_empty() { off } else { format!("{} · {off}", crate::lang::fill1(crate::lang::Key::AuditChainsRead, &crate::moves::chain_names(&read))) })
 }
 
 fn paint(ui: &mut egui::Ui, s: &mut Shell, page: Page) {

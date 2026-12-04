@@ -136,12 +136,14 @@ pub fn cleared(shell: &Shell) -> Vec<String> {
 }
 
 pub fn requeue(home: &crate::home::Home, on_chain: &[String], owed: &[String], at: u64) -> Result<crate::queue::Queue, crate::fault::Fault> {
+    let set = crate::placing::set_of(&crate::settings::Settings::read(home)?);
+    let pile = if owed.is_empty() || set.len() < 2 { Vec::new() } else { home.ledger()?.pile()?.items };
     crate::queue::amend(home, |q| {
         q.seen_out(on_chain);
         q.anchored.retain(|(x, _)| !owed.iter().any(|o| o.eq_ignore_ascii_case(x)));
         q.blocks.retain(|b| !owed.iter().any(|o| o.eq_ignore_ascii_case(&b.id)));
         for id in owed {
-            let _ = q.push(id, at);
+            let _ = crate::placing::push(q, id, &pile, &set, at);
         }
     })
     .map(|(_, q)| q)
@@ -256,5 +258,5 @@ pub fn queue_own(data: &std::path::Path, addr: &str, entry_id: &str) {
     let Some(Some(dir)) = galeed_store::local::seat_dir(data, addr) else { return };
     let Ok(home) = crate::home::Home::open(dir) else { return };
     let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    let _ = crate::queue::amend(&home, |q| q.push(entry_id, at));
+    let _ = crate::placing::queue_on(&home, entry_id, at);
 }

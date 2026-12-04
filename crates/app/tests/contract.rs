@@ -217,7 +217,9 @@ fn with_home_a_verb_takes_exactly_its_home_row() {
             let second = err.lines().nth(1).unwrap_or_default().to_string();
             asked += 1;
             if galeed_cli::verbs::BY_HAND.contains(&verb) {
-                if own.contains(&f) || (f == galeed_cli::args::KEY_FILE && own.contains(&"key")) {
+                if f == galeed_cli::verbs_own::DATA && own.contains(&f) {
+                    assert_eq!((code, first.as_str(), second.as_str()), (2, "E_ARGS --data", "not taken with --home (through the desktop the verb takes its row's flags only)"), "{verb} --home --data: {err}");
+                } else if own.contains(&f) || (f == galeed_cli::args::KEY_FILE && own.contains(&"key")) {
                     assert_eq!((code, String::from_utf8_lossy(&out).trim()), (1, r#"{"ok":false,"reason":"E_ON_DESKTOP"}"#), "{verb} --home --{f}: done on the desktop by hand: {err}");
                 } else {
                     assert_eq!((code, first.as_str(), second.as_str()), (2, format!("E_ARGS --{f}").as_str(), "not among this verb's flags"), "{verb} --home --{f}: {err}");

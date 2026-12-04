@@ -68,14 +68,6 @@ impl Banner {
 
 pub use crate::nav::Page;
 
-fn chain_answered(d: &Done) -> bool {
-    match d {
-        Done::Chain { .. } | Done::Audited { .. } => true,
-        Done::Anchored { confirmed, .. } => *confirmed,
-        _ => false,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Vault {
     Read(crate::keybox::State),
@@ -160,7 +152,7 @@ impl Hydrated {
         let rooted = crate::ledgerx::head(home).map(|h| h.is_some()).unwrap_or(false);
         let remembered = match crate::lastread::load_anchored(home) {
             Ok(a) => {
-                let chain = settings.chain_id;
+                let chain = settings.chain_id();
                 a.map(|mut x| {
                     x.rows.retain(|(_, (c, _))| Some(*c) == chain);
                     x
@@ -235,6 +227,14 @@ struct GatesShown {
     said: Result<(), Fault>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendNow {
+    Can(usize),
+    Reading,
+    Out,
+    Nothing,
+}
+
 pub struct Shell {
     pub desk: crate::state::Shell,
     pub page: Page,
@@ -255,6 +255,7 @@ pub struct Shell {
     pub identities: Option<crate::identity::Registry>,
     pub new_words: Option<crate::identity::Fresh>,
     pub new_label: Option<String>,
+    pub opened: Option<crate::keybox::Opened>,
     pub words: Option<Vec<crate::secret::Secret>>,
     pub home: Option<Home>,
     pub lock: Option<Lock>,
@@ -307,6 +308,9 @@ pub struct Shell {
     pub peeks: Vec<(crate::peekx::Ask, crate::peekx::Got)>,
     pub keeps: Vec<Keep>,
     pub keep_inline: bool,
+    pub chain_check: Option<crate::chainpages::Judged<(crate::own::Contract, crate::chainx::Checked)>>,
+    pub chain_saved: Option<Result<(), crate::fault::Fault>>,
+    pub chain_reads: Vec<(u64, crate::own::Verdicts)>,
     pub rooted: bool,
     pub attention: bool,
     pub notices: Vec<crate::watchx::Notice>,
@@ -400,6 +404,7 @@ impl Shell {
             identities: None,
             new_words: None,
             new_label: None,
+            opened: None,
             words: None,
             home: None,
             lock: None,
@@ -448,6 +453,9 @@ impl Shell {
             peeks: Vec::new(),
             keeps: Vec::new(),
             keep_inline: false,
+            chain_check: None,
+            chain_saved: None,
+            chain_reads: Vec::new(),
             unfetched: None,
             handed_off: None,
             seen_pens: None,
@@ -723,6 +731,10 @@ impl Shell {
     }
 
 
+    pub fn other_role(&self) -> crate::roles::Role {
+        self.seat_wish.unwrap_or(self.settings.role).other()
+    }
+
     pub fn identity_listed(&self) -> bool {
         self.identities.as_ref().and_then(|r| r.now()).is_some()
     }
@@ -750,6 +762,19 @@ impl Shell {
 
     pub fn sendable_now(&self) -> usize {
         self.next_batch(usize::MAX).len()
+    }
+
+    pub fn send_now(&self) -> SendNow {
+        let n = self.sendable_now();
+        if n > 0 {
+            SendNow::Can(n)
+        } else if self.sendable_reading() {
+            SendNow::Reading
+        } else if !self.queue.submitted().is_empty() {
+            SendNow::Out
+        } else {
+            SendNow::Nothing
+        }
     }
 
     pub fn sendable_reading(&self) -> bool {
@@ -782,6 +807,25 @@ impl Shell {
         self.next_lane(n)
     }
 
+    pub fn batches_through(&self, own: &str) -> Option<usize> {
+        let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
+        let placed = crate::queue::place_in(rows);
+        let key = (self.book_mark, self.rows_gen, self.home.as_ref().map(|h| h.root().to_path_buf()));
+        let places = self.places_read.get(&key);
+        let by_rows = self.queue.items.iter().all(|q| placed(&q.id).is_some());
+        let place = |id: &str| if by_rows { placed(id) } else { places.as_ref().and_then(|p| p.get(&id.to_ascii_lowercase()).copied()) };
+        let mut left = self.queue.clone();
+        left.items.retain(|q| !q.step.in_flight());
+        for n in 1..=left.items.len() {
+            let (_, ids) = left.next_batch(usize::MAX, &place)?;
+            if ids.iter().any(|i| i.eq_ignore_ascii_case(own)) {
+                return Some(n);
+            }
+            left.items.retain(|q| !ids.contains(&q.id));
+        }
+        None
+    }
+
     pub fn next_batch(&self, n: usize) -> Vec<String> {
         self.next_lane(n).map(|(_, ids)| ids).unwrap_or_default()
     }
@@ -789,21 +833,27 @@ impl Shell {
     pub fn next_lane(&self, n: usize) -> Option<(u64, Vec<String>)> {
         let rows = self.rows.as_ref().map(|(r, _)| r.as_slice());
         let placed = crate::queue::place_in(rows);
-        let anchoring = |(c, ids): (u64, Vec<String>)| (if c == 0 { self.settings.chain_id.unwrap_or(0) } else { c }, ids);
-        if self.queue.items.iter().all(|q| placed(&q.id).is_some()) {
-            return self.queue.next_batch(n, placed).map(anchoring);
+        let anchoring = |(c, ids): (u64, Vec<String>)| (if c == 0 { self.settings.chain_id().unwrap_or(0) } else { c }, ids);
+        if crate::placing::lanes_open(self).items.iter().all(|q| placed(&q.id).is_some()) {
+            return crate::placing::lanes_open(self).next_batch(n, placed).map(anchoring);
         }
         let key = (self.book_mark, self.rows_gen, self.home.as_ref().map(|h| h.root().to_path_buf()));
         let Some(places) = self.places_read.get(&key) else {
             self.rows_wanted.store(true, std::sync::atomic::Ordering::Relaxed);
             return None;
         };
-        self.queue.next_batch(n, |id| places.get(&id.to_ascii_lowercase()).copied()).map(anchoring)
+        crate::placing::lanes_open(self).next_batch(n, |id| places.get(&id.to_ascii_lowercase()).copied()).map(anchoring)
     }
 
     pub fn basis_chains(&self) -> Vec<(u64, crate::key::Address, u64)> {
-        let (Some(chain), Some(registry)) = (self.settings.chain_id, self.settings.registry) else { return Vec::new() };
-        vec![(chain, registry, self.settings.from_block)]
+        let (Some(chain), Some(registry)) = (self.settings.chain_id(), self.settings.registry()) else { return Vec::new() };
+        let mut out = vec![(chain, registry, self.settings.from_block())];
+        for e in &self.settings.earlier() {
+            if !out.iter().any(|(c, _, _)| *c == e.chain_id) {
+                out.push((e.chain_id, crate::key::Address(e.registry), e.from_block));
+            }
+        }
+        out
     }
 
     pub fn rest_key_tail(&self, base: &str) -> Option<String> {
@@ -1146,7 +1196,7 @@ impl Shell {
         if !self.lock.as_ref().is_some_and(|l| l.mode().writable()) {
             return false;
         }
-        let (Some(root), Some(chain)) = (self.home.as_ref().map(|h| h.root().to_path_buf()), self.settings.chain_id) else { return false };
+        let (Some(root), Some(chain)) = (self.home.as_ref().map(|h| h.root().to_path_buf()), self.settings.chain_id()) else { return false };
         let Some(pile) = self.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()) else { return false };
         let published = self.published_ids();
         let local = crate::queue::uncovered(&self.queue, &pile.items, &published);
@@ -1167,14 +1217,14 @@ impl Shell {
     }
 
     pub fn chain_set(&self) -> bool {
-        self.settings.chain_id.is_some() && self.settings.registry.is_some() && !self.endpoints.is_empty()
+        self.settings.chain_id().is_some() && self.settings.registry().is_some() && !self.endpoints.is_empty()
     }
 
     fn audit_possible(&self) -> bool {
         if self.home.is_none() || !self.rooted {
             return false;
         }
-        if self.settings.chain_id.is_none() || self.settings.registry.is_none() || self.endpoints.is_empty() {
+        if self.settings.chain_id().is_none() || self.settings.registry().is_none() || self.endpoints.is_empty() {
             return false;
         }
         !self.tasks.in_flight(crate::task::Kind::Audit)
@@ -1209,8 +1259,8 @@ impl Shell {
     pub fn tail_due(&self) -> bool {
         self.home.is_some()
             && (self.unfetched.is_some() || self.tail_wanted)
-            && self.settings.chain_id.is_some()
-            && self.settings.registry.is_some()
+            && self.settings.chain_id().is_some()
+            && self.settings.registry().is_some()
             && !self.endpoints.is_empty()
             && !self.tasks.in_flight(crate::task::Kind::Fetch)
             && self.tail_asked != Some(self.book_mark)
@@ -1265,8 +1315,8 @@ impl Shell {
         if !self.rooted {
             return false;
         }
-        if self.settings.chain_id.is_none()
-            || self.settings.registry.is_none()
+        if self.settings.chain_id().is_none()
+            || self.settings.registry().is_none()
             || self.endpoints.is_empty()
         {
             return false;
@@ -1514,6 +1564,7 @@ impl Shell {
             backup_seen: _,
             new_words: _,
             new_label: _,
+            opened: _,
             words: _,
             book_mark: _,
             send_backoff: _,
@@ -1524,6 +1575,9 @@ impl Shell {
             peeks: _,
             keeps: _,
             keep_inline: _,
+            chain_check: _,
+            chain_saved: _,
+            chain_reads,
             unfetched,
             handed_off,
             seen_pens,
@@ -1633,6 +1687,7 @@ impl Shell {
         }
         *landed = None;
         *followed = false;
+        chain_reads.clear();
         if !home {
             return;
         }
@@ -1782,7 +1837,7 @@ impl Shell {
                 }
             }
             if let Ok(d) = &o.result {
-                if chain_answered(d) {
+                if crate::landing::chain_answered(d) {
                     self.status = None;
                     self.chain_read_at = Some(now);
                 }
@@ -1886,6 +1941,20 @@ impl Shell {
                     }
                     self.stale_rows();
                 }
+                Ok(Done::ChainChecked { cells, record, verdicts, then }) => {
+                    if !crate::action::chain_checked(self, cells, record, verdicts, *then) {
+                        o.stale = true;
+                    }
+                }
+                Ok(Done::ChainRead { chain, verdicts }) => {
+                    self.chain_reads.retain(|(c, _)| c != chain);
+                    self.chain_reads.push((*chain, verdicts.clone()));
+                    self.chain_reads.sort_by_key(|(c, _)| *c);
+                }
+                Ok(Done::ChainsRead(reads)) => {
+                    self.chain_reads = reads.clone();
+                    self.chain_reads.sort_by_key(|(c, _)| *c);
+                }
                 Ok(Done::Ledger { rows, strays, handed, places, r#gen }) => {
                     if *r#gen == self.rows_gen {
                         self.rows = Some((rows.clone(), *strays));
@@ -1929,11 +1998,11 @@ impl Shell {
                                 }
                             }
                             Some((Err(f), _)) => {
-                                self.queue = crate::queue::Queue { chain: self.settings.chain_id.unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
                                 self.faults.push(f.clone());
                             }
                             None => {
-                                self.queue = crate::queue::Queue { chain: self.settings.chain_id.unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
+                                self.queue = crate::queue::Queue { chain: self.settings.chain_id().unwrap_or(0), items: queue.clone(), anchored: Vec::new(), blocks: Vec::new(), passed: Vec::new() };
                                 if let Some(root) = root {
                                     self.leave(Keep::Queue { root });
                                 }
@@ -2008,7 +2077,7 @@ impl Shell {
             self.note_audit_lag(now);
         }
         if std::mem::take(&mut self.tail_again) && !self.rekeying && !self.swapping && self.take_tail_due() {
-            let _ = crate::action::apply(self, crate::action::Action::CheckTail);
+            let _ = crate::action::apply(self, crate::action::Action::CheckTail { every: false });
         }
         self.keep_turn();
         self.door_turn(&got);
@@ -2133,9 +2202,12 @@ fn primary_reading() -> Option<(String, crate::keybox::PrimaryKind)> {
     }
 }
 
-fn gas_source(s: &Settings) -> (Option<u64>, Option<crate::key::Address>, std::collections::BTreeSet<&str>, std::collections::BTreeSet<&str>) {
-    let rest = if s.rest_on { s.rest.iter().map(String::as_str).collect() } else { std::collections::BTreeSet::new() };
-    (s.chain_id, s.registry, s.endpoints.iter().map(String::as_str).collect(), rest)
+fn gas_source(s: &Settings) -> (Option<u64>, Option<crate::key::Address>, std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) {
+    let rest = match s.write_chain() {
+        Some(w) if s.rest_on => w.rest.iter().cloned().collect(),
+        _ => std::collections::BTreeSet::new(),
+    };
+    (s.chain_id(), s.registry(), s.endpoints().into_iter().collect(), rest)
 }
 
 pub const FOLLOW_EVERY: f64 = 1.0;

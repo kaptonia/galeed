@@ -24,6 +24,8 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::Regain => Key::TaskRegain,
         Kind::Keep => Key::TaskKeep,
         Kind::Peek => Key::PeekReading,
+        Kind::ChainCheck => Key::TaskChainCheck,
+        Kind::ChainReads => Key::TaskChainReads,
     }
 }
 
@@ -72,6 +74,17 @@ impl Win {
 
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
         crate::window::desk_window::chores(ctx, &mut self.shell);
+        if self.shell.desk.custom_chain.is_some() {
+            crate::action::custom_settle(&mut self.shell);
+        }
+        if !self.ux.chain_sheet {
+            self.shell.desk.choosing_custom = false;
+            if let Some(record) = self.shell.desk.carry_ready.take() {
+                self.carry_open(ctx, record);
+            }
+        }
+        self.carry_sheet(ctx, now);
+        self.consent_sheet(ctx, now);
         if let Some(evidence) = self.shell.desk.take_status_said() {
             self.shell.status = Some((Key::StatusNet, evidence));
         }
@@ -115,6 +128,7 @@ impl Win {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum OwnIdPress {
     Rotate,
+    Consent,
 }
 
 pub(super) fn own_delete_effect(seat: crate::roles::Role) -> Key {
@@ -138,14 +152,92 @@ pub(super) enum OwnBk {}
 
 impl Win {
     pub(super) fn own_id_rows(&self, ui: &mut egui::Ui, f: &mut card::Form, current: bool, unseated: bool, can_sign: bool) -> Option<OwnIdPress> {
-        let _ = can_sign;
-        f.go(ui, t(Key::SettingsRotate), "", current && !unseated, "").clicked().then_some(OwnIdPress::Rotate)
+        let rotate = f.go(ui, t(Key::SettingsRotate), "", current && !unseated, "").clicked();
+        let consent = f.go(ui, t(Key::SetConsentRow), "", current && !unseated && can_sign, "").clicked();
+        if rotate {
+            Some(OwnIdPress::Rotate)
+        } else {
+            consent.then_some(OwnIdPress::Consent)
+        }
     }
 
     pub(super) fn own_id_pressed(&mut self, p: OwnIdPress, now: f64) {
         let _ = now;
         match p {
             OwnIdPress::Rotate => crate::window::desk::settings::rotate_key(&mut self.shell.desk),
+            OwnIdPress::Consent => self.shell.desk.consent = Some(crate::state::ConsentSheet::default()),
+        }
+    }
+
+    pub(super) fn consent_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(st) = self.shell.desk.consent.as_ref() else { return };
+        let out_text = st.out.clone();
+        let shake = st.shake;
+        let busy = self.shell.tasks.in_flight(crate::task::Kind::Vault);
+        let role = crate::own::consent_role(self.shell.settings.role);
+        let mine = self.shell.desk.account().unwrap_or_default();
+        let (mut go, mut close) = (false, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("own-consent", tk::SHEET_NARROW).shake(shake),
+            self,
+            |ui, me| {
+                let Some(p) = me.shell.desk.consent.as_mut() else { return };
+                match &out_text {
+                    Some(text) => {
+                        sheet::title(ui, t(Key::ConsentDone), "");
+                        let mut copied = None;
+                        fields::stack(ui, |ui, st| {
+                            st.field(ui, t(Key::ConsentText), None, None, |ui, w| copied = card::whole(ui, text, w));
+                        });
+                        tell_copied(ui.ctx(), copied);
+                    }
+                    None => {
+                        sheet::title(ui, t(Key::SetConsentRow), "");
+                        let id_bad = !p.identity.trim().is_empty() && crate::own::consent_root(&p.identity).is_none();
+                        fields::stack(ui, |ui, st| {
+                            st.field(ui, t(Key::ConsentIdentity), None, id_bad.then(|| (t(Key::ConsentIdentityWhy), true)), |ui, w| fields::line(ui, &mut p.identity, t(Key::ConsentIdentityHint), w, fields::Look { mono: true, bad: id_bad, ..Default::default() }));
+                        });
+                        card::form(ui, |ui, f| {
+                            let _ = f.info(ui, t(Key::PsRole), card::Show::Mono(role));
+                            let _ = f.info(ui, t(Key::Address), card::Show::Mono(&mine));
+                        });
+                        fields::stack(ui, |ui, st| {
+                            let _ = pin_field(st, ui, t(Key::IdPinGate), None, "own-consent-pin", &mut p.pin, shake, !busy);
+                        });
+                        sheet::foot_note(ui, t(Key::ConsentSaid));
+                    }
+                }
+            },
+            |ui, me| {
+                if out_text.is_some() {
+                    close = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked();
+                    return;
+                }
+                let Some(p) = me.shell.desk.consent.as_ref() else { return };
+                let len = crate::keybox::PIN_LEN;
+                let id_bad = crate::own::consent_root(&p.identity).is_none();
+                let still = if id_bad && !p.identity.trim().is_empty() { t(Key::ConsentIdentityWhy).to_string() } else { still_needs(&[(p.identity.trim().is_empty(), Key::ConsentIdentity), (p.pin.chars() != len, Key::IdPinGate)]) };
+                let ready = still.is_empty() && !busy;
+                let k = key::Key::new(t(Key::ConsentGo), Role::Primary).enabled(ready).phase(if busy { Phase::Busy { frac: None } } else { Phase::Idle });
+                go = key::show(ui, k.why(&still)).clicked() && ready;
+                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+            },
+        );
+        if close || (out.esc && !busy) {
+            self.shell.desk.consent = None;
+            return;
+        }
+        if go {
+            let Some(p) = self.shell.desk.consent.as_mut() else { return };
+            let a = Action::FaceConsent { identity: p.identity.trim().to_string(), role: role.to_string(), pin: std::mem::take(&mut p.pin) };
+            if let Applied::Trouble(f) = self.act_carded(a, now) {
+                if f.which() == Some(crate::fault::Known::PinWrong) {
+                    if let Some(p) = self.shell.desk.consent.as_mut() {
+                        p.shake = Some(now);
+                    }
+                }
+            }
         }
     }
 
@@ -174,7 +266,7 @@ impl Win {
 
     pub(super) fn own_network_pick(&self) -> String {
         let here = if self.ux.wizard.is_some() { self.ux.wiz_network.clone() } else { self.ux.id_network.clone() };
-        here.filter(|n| crate::deploy::named(n).is_some()).unwrap_or_else(|| crate::own::untouched(&self.shell.machine))
+        here.filter(|n| crate::deploy::is_choice(n)).unwrap_or_else(|| crate::own::untouched(&self.shell.machine))
     }
 
     pub(super) fn id_network_now(&self) -> String {
@@ -186,22 +278,31 @@ impl Win {
             return;
         }
         let now = self.own_network_pick();
-        let labels: Vec<String> = crate::deploy::KNOWN.iter().map(|d| t(d.label).to_string()).collect();
-        let at = crate::deploy::KNOWN.iter().position(|d| d.name == now).unwrap_or(0);
+        let names: Vec<&str> = crate::own::pick_rows();
+        let labels: Vec<String> = names.iter().map(|n| crate::own::pick_label(n)).collect();
+        let at = names.iter().position(|d| *d == now).unwrap_or(0);
         let items: Vec<menu::Item> = labels.iter().enumerate().map(|(i, l)| menu::Item::Row(menu::Row { label: l, check: Some(i == at), ..Default::default() })).collect();
         let mut picked = None;
         f.row_with(ui, None, t(Key::SetChain), "", card::Value::None, |ui| picked = menu::menu_key(ui, salt, &labels[at], false, 160.0, &items));
         if let Some(i) = picked {
-            self.ux.id_network = crate::deploy::KNOWN.get(i).map(|d| d.name.to_string());
+            let name = names.get(i).map(|n| n.to_string());
+            if name.as_deref() == Some(crate::deploy::CUSTOM) {
+                self.shell.desk.choosing_custom = true;
+                self.chain_sheet_open(None);
+                self.ux.chain_tab = self.own_chain_presets().len();
+                self.typed.chain_cells = crate::chainpages::blank(&self.own_chain_contracts().into_iter().map(|(_, a)| a).collect::<Vec<_>>());
+            }
+            self.ux.id_network = name;
         }
     }
 
     pub(super) fn own_chain_unset(f: &mut card::Form, ui: &mut egui::Ui, s: &crate::settings::Settings) -> Option<Action> {
-        let labels: Vec<String> = crate::deploy::KNOWN.iter().map(|d| t(d.label).to_string()).collect();
+        let rows: Vec<&crate::deploy::Deployment> = crate::deploy::of_kind(crate::deploy::Kind::Wizard).collect();
+        let labels: Vec<String> = rows.iter().map(|d| t(d.label).to_string()).collect();
         let items: Vec<menu::Item> = labels.iter().map(|l| menu::Item::Row(menu::Row { label: l, check: Some(false), ..Default::default() })).collect();
         let mut picked = None;
         f.row_with(ui, None, t(Key::BasisChain), "", card::Value::None, |ui| picked = menu::menu_key(ui, "net-chain-unset", t(Key::SetNone), false, 160.0, &items));
-        picked.and_then(|i| crate::deploy::KNOWN.get(i)).map(|d| crate::own::chain_pick(s, d))
+        picked.and_then(|i| rows.get(i).copied()).map(|d| crate::own::chain_pick(s, d))
     }
 
     pub(super) fn own_gas_fact(&self) -> Option<(Mark, galeed_ui::layer::Amount)> {
@@ -243,24 +344,29 @@ impl Win {
 
     pub(super) fn own_net_go(&mut self, now: f64) {
         let _ = self.act(Action::ReadChain, now);
+        if crate::placing::set_of(&self.shell.settings).len() > 1 {
+            let _ = self.act(Action::ReadChains, now);
+            self.shell.desk.aligned = None;
+        }
     }
 
-    pub(super) fn own_after_rest(&mut self, ui: &mut egui::Ui, now: f64) {
-        self.set_chain_group(ui, now);
+    pub(super) fn own_net_rows(&mut self, ui: &mut egui::Ui, now: f64) {
+        if self.shell.settings.bare() {
+            let s = self.shell.settings.clone();
+            let mut chose = None;
+            card::section(ui, t(Key::NetGroup), "", |ui| {
+                card::form(ui, |ui, f| chose = Win::own_chain_unset(f, ui, &s));
+            });
+            if let Some(a) = chose {
+                self.act(a, now);
+            }
+        }
+        self.carry_entry(ui);
+        self.align_card(ui);
+        if crate::placing::set_of(&self.shell.settings).len() > 1 && self.shell.chain_reads.is_empty() && !self.shell.tasks.in_flight(crate::task::Kind::ChainReads) && !self.shell.failed.contains_key(&crate::task::Kind::ChainReads) {
+            self.auto(Action::ReadChains, now);
+        }
         crate::window::desk_window::seat_rows(ui, &mut self.shell, crate::nav::Section::Network, now);
-    }
-
-    pub(super) fn own_net_overview(&mut self, ui: &mut egui::Ui, now: f64) -> bool {
-        let _ = (ui, now);
-        false
-    }
-
-    pub(super) fn own_net_details(&self) -> Option<Vec<(&'static str, Val)>> {
-        None
-    }
-
-    pub(super) fn own_home_chain(&self) -> Option<u64> {
-        self.shell.settings.chain_id
     }
 
     pub(super) fn own_rail_extra(&self, ui: &mut egui::Ui) -> bool {
@@ -281,6 +387,9 @@ impl Win {
     }
 
     pub(super) fn own_step_title(&self, step: crate::nav::Step) -> Key {
+        if step == crate::nav::Step::Seat && self.ux.wiz_own_page {
+            return Key::WizCustomTitle;
+        }
         step.title_for(self.shell.settings.role)
     }
 
@@ -300,5 +409,729 @@ impl Win {
 impl Win {
     pub(super) fn own_pushed(&self, place: Place, hist: &mut History) {
         let _ = (place, hist);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OwnChainPress {}
+
+fn rank_of(s: galeed_seal::ground::Standing) -> u8 {
+    match s {
+        galeed_seal::ground::Standing::Write => 0,
+        galeed_seal::ground::Standing::Earlier => 1,
+        galeed_seal::ground::Standing::Watch => 2,
+    }
+}
+
+pub(super) fn chain_whole(chain: u64, name: Option<&str>) -> String {
+    match chain_called(chain, name) {
+        (head, sub) if sub.is_empty() => head,
+        (head, sub) => format!("{head} \u{b7} {sub}"),
+    }
+}
+
+fn chain_called(chain: u64, name: Option<&str>) -> (String, String) {
+    let number = fill1(Key::ChainNumbered, &chain.to_string());
+    match crate::own::chain_name(name, chain) {
+        Some(n) => (n, number),
+        None => (number, String::new()),
+    }
+}
+
+impl Win {
+    pub(super) fn own_chain_ids(&self) -> Vec<(u64, (String, String), u8)> {
+        self.shell.settings.chains.iter().filter(|c| c.standing.anchors()).map(|c| (c.chain_id, chain_called(c.chain_id, c.name.as_deref()), rank_of(c.standing))).collect()
+    }
+
+    pub(super) fn own_chain_fixed(&self) -> bool {
+        self.shell.settings.test_mode() || self.shell.settings.bare() || self.shell.home.is_none()
+    }
+
+    pub(super) fn own_chain_tag(&self, chain: u64) -> Option<(String, PillTone)> {
+        let c = self.shell.settings.chain(chain)?;
+        match c.standing {
+            galeed_seal::ground::Standing::Write if self.shell.settings.test_mode() => Some((t(Key::ChainTagTest).to_string(), PillTone::Warn)),
+            galeed_seal::ground::Standing::Write => Some((t(Key::ChainTagFirst).to_string(), PillTone::Blue)),
+            galeed_seal::ground::Standing::Earlier | galeed_seal::ground::Standing::Watch => None,
+        }
+    }
+
+    pub(super) fn own_chain_online(&self, chain: u64) -> Option<(String, PillTone, bool)> {
+        if self.shell.settings.chain_id() != Some(chain) {
+            use crate::chainx::Checked;
+            let (_, v) = self.shell.chain_reads.iter().find(|(c, _)| *c == chain)?;
+            let (_, reg) = v.iter().find(|(k, _)| *k == crate::own::Contract::Registry)?;
+            let up = crate::own::online(v);
+            let (words, tone) = match reg {
+                Checked::Pass(1) => (t(Key::SetSingleSource).to_string(), PillTone::Warn),
+                Checked::Pass(n) => (fill1(Key::SetAgreed, &n.to_string()), PillTone::Ok),
+                Checked::Down(_) | Checked::OtherChain(_) => (t(Key::BadgeDown).to_string(), PillTone::Bad),
+                Checked::NoContract => (t(Key::CheckNoContract).to_string(), PillTone::Bad),
+                Checked::NotPinned => (t(Key::CheckNotPinned).to_string(), PillTone::Bad),
+            };
+            return Some((words, tone, up));
+        }
+        match self.chain_read() {
+            Err(_) => Some((t(Key::BadgeDown).to_string(), PillTone::Bad, false)),
+            Ok(Some(Done::Chain { sources, single_source, .. })) if *single_source => {
+                let _ = sources;
+                Some((t(Key::SetSingleSource).to_string(), PillTone::Warn, true))
+            }
+            Ok(Some(Done::Chain { sources, .. })) => Some((fill1(Key::SetAgreed, &sources.to_string()), PillTone::Ok, true)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn own_chain_nodes(&self, chain: u64) -> Vec<String> {
+        self.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_rest(&self, chain: u64) -> Option<Vec<(String, String, String)>> {
+        if !self.shell.settings.rest_on {
+            return None;
+        }
+        let c = self.shell.settings.chain(chain)?;
+        Some(c.rest.iter().map(|b| (b.clone(), self.shell.rest_key_said(b), t(super::network::service_label(b)).to_string())).collect())
+    }
+
+    pub(super) fn own_chain_registry(&self, chain: u64) -> Vec<(String, String)> {
+        self.shell.settings.chain(chain).map(|c| vec![(t(Key::SetRegistry).to_string(), galeed::hexform::encode(&c.registry))]).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_removable(&self, chain: u64) -> Result<(), String> {
+        let _ = chain;
+        Err(t(Key::FaultWhatChainKeptHere).to_string())
+    }
+
+    pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
+        if self.shell.settings.chain_id() == Some(chain) {
+            self.own_write_folds(ui, f);
+            return None;
+        }
+        let read = self.shell.chain_reads.iter().find(|(c, _)| *c == chain).map(|(_, v)| v);
+        if let Some(v) = read.filter(|v| !crate::own::online(v)) {
+            if let Some((_, w)) = crate::own::said_of(v) {
+                f.note(ui, &fill1(Key::SetReadFailedNow, &w));
+            }
+        }
+        None
+    }
+
+    fn own_write_folds(&self, ui: &mut egui::Ui, f: &mut card::Form) {
+        if let Err(e) = self.chain_read() {
+            f.note(ui, &fill1(Key::SetReadFailedNow, e.human()));
+        }
+        let unanswered: Vec<String> = match self.chain_read() {
+            Ok(Some(Done::Chain { unanswered, .. })) => crate::chainx::plain_of(unanswered),
+            _ => Vec::new(),
+        };
+        let differed: Vec<String> = match self.chain_read() {
+            Ok(Some(Done::Chain { differed, .. })) => crate::chainx::plain_of(differed),
+            _ => Vec::new(),
+        };
+        let unproven: Vec<String> = self.shell.audit.as_ref().map(|a| crate::chainx::plain_of(&a.unproven)).unwrap_or_default();
+        let refused: Vec<String> = match self.chain_read() {
+            Err(f) => crate::chainx::plain_of(f.nodes()),
+            _ => Vec::new(),
+        };
+        if !unanswered.is_empty() {
+            let _ = f.fold(ui, "chain-unanswered", t(Key::SetWhatEachSaid), &unanswered.len().to_string(), |ui, f| f.note(ui, &fill1(Key::SetUnanswered, &unanswered.join(" \u{b7} "))));
+        }
+        if !differed.is_empty() {
+            let _ = f.fold(ui, "chain-differed", t(Key::SetWhatEachSaid), &differed.len().to_string(), |ui, f| f.note(ui, &differed.join(" \u{b7} ")));
+        }
+        if !unproven.is_empty() {
+            let _ = f.fold(ui, "chain-unproven", t(Key::SetWhatEachSaid), &unproven.len().to_string(), |ui, f| f.note(ui, &fill1(Key::SetUnproven, &unproven.join(" \u{b7} "))));
+        }
+        if !refused.is_empty() {
+            let _ = f.fold(ui, "chain-refused", t(Key::SetWhatEachSaid), &refused.len().to_string(), |ui, f| {
+                for line in &refused {
+                    f.note(ui, line);
+                }
+            });
+        }
+    }
+
+    pub(super) fn own_chain_pressed(&mut self, p: OwnChainPress, now: f64) {
+        let _ = now;
+        match p {}
+    }
+
+    pub(super) fn own_chain_remove(&self, chain: u64) -> Action {
+        Action::RemoveChain { chain: chain.to_string() }
+    }
+
+    pub(super) fn own_chain_nodes_set(&self, chain: u64, urls: &[String]) -> Action {
+        Action::SetEndpoints { specs: urls.iter().map(|u| format!("{chain}={u}")).collect::<Vec<_>>().join(" ") }
+    }
+
+    pub(super) fn own_chain_node_refused(&self, chain: u64, typed: &str, nodes: &[String]) -> Option<String> {
+        let text = typed.trim();
+        if text.is_empty() {
+            return Some(String::new());
+        }
+        if text.chars().any(char::is_whitespace) {
+            return Some(t(Key::NetRpcSpace).to_string());
+        }
+        let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
+        let e = match crate::chainx::typed(&format!("{chain}={text}")) {
+            Ok(e) => e,
+            Err(w) => return Some(w),
+        };
+        nodes.iter().any(|u| crate::chainx::typed(&format!("{chain}={u}")).is_ok_and(|x| x == e)).then(|| t(Key::NetRpcListed).to_string())
+    }
+
+    pub(super) fn own_chain_rest_refused(&self, chain: u64, base: &str, key: &crate::secret::Secret) -> Option<(bool, String)> {
+        if base.is_empty() {
+            return Some((false, String::new()));
+        }
+        let f = crate::action::add_refused(&self.shell, chain, base, key.expose())?;
+        let keyed = galeed_chain::rest::base_of(base).is_ok() && f.which() == Some(crate::fault::Known::SettingsShape);
+        let said = if keyed && key.expose().trim().is_empty() {
+            ""
+        } else if keyed {
+            t(Key::NetRestKeySpaces)
+        } else if f.human() == t(Key::FaultWhatSettingsShape) && !f.tail().is_empty() {
+            f.tail()
+        } else {
+            f.human()
+        };
+        Some((keyed, said.to_string()))
+    }
+
+    pub(super) fn own_chain_rest_add(&self, chain: u64, base: &str, key: crate::secret::Secret) -> Action {
+        Action::AddRest { chain: chain.to_string(), base: base.to_string(), key }
+    }
+
+    pub(super) fn own_chain_rest_remove(&self, chain: u64, base: &str) -> Action {
+        Action::RemoveRest { chain: chain.to_string(), base: base.to_string() }
+    }
+
+    pub(super) fn own_chain_saved(&self, r: &Applied) -> bool {
+        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. })
+    }
+
+    pub(super) fn own_chain_contracts(&self) -> Vec<(String, String)> {
+        crate::own::Contract::ALL.iter().map(|k| (t(k.label()).to_string(), crate::own::prefilled(*k, None))).collect()
+    }
+
+    pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
+        crate::deploy::of_kind(crate::deploy::Kind::Preset)
+            .filter(|d| self.shell.settings.chain(d.chain_id).is_none_or(|c| !c.standing.anchors()))
+            .map(|d| (t(d.label).to_string(), crate::own::preset_cells(d)))
+            .collect()
+    }
+
+    pub(super) fn own_chain_judged(&self, cells: &[String]) -> Option<Vec<Option<String>>> {
+        let j = self.shell.chain_check.as_ref().filter(|j| j.stands(cells))?;
+        Some(j.each.iter().map(|(_, x)| crate::own::verdict_word(x)).collect())
+    }
+
+    pub(super) fn own_chain_said(&self, cells: &[String]) -> Option<String> {
+        let j = self.shell.chain_check.as_ref().filter(|j| j.stands(cells))?;
+        crate::own::said_of(&j.each).map(|(_, w)| w)
+    }
+
+    pub(super) fn own_chain_checking(&self) -> bool {
+        self.shell.tasks.in_flight(crate::task::Kind::ChainCheck)
+    }
+
+    pub(super) fn own_chain_landed(&self, cells: &[String]) -> bool {
+        let passed = self.own_chain_judged(cells).is_some_and(|v| v.iter().all(Option::is_none));
+        let chain = cells.get(crate::chainpages::CHAIN).and_then(|c| c.trim().parse::<u64>().ok());
+        if self.shell.desk.choosing_custom {
+            return passed && matches!(self.shell.chain_saved, Some(Ok(())));
+        }
+        passed && chain.is_some_and(|c| self.shell.desk.carry_ready.as_ref().is_some_and(|r| r.chain_id == c) || self.shell.desk.carry.as_ref().is_some_and(|r| r.record.chain_id == c))
+    }
+
+    pub(super) fn own_chain_wanted(&self, cells: &[String]) -> Vec<usize> {
+        let mut want = vec![crate::chainpages::CHAIN, crate::chainpages::FROM, crate::chainpages::NODES];
+        want.extend((0..crate::own::Contract::ALL.len()).map(|k| crate::chainpages::CONTRACTS + k));
+        want.into_iter().filter(|i| cells.get(*i).is_none_or(|c| c.trim().is_empty())).collect()
+    }
+
+    pub(super) fn own_chain_cell_of(&self, f: &crate::fault::Fault, cells: &[String]) -> Option<(usize, String)> {
+        use crate::chainpages as cp;
+        let cell = |i: usize| cells.get(i).map(String::as_str).unwrap_or("");
+        let said = |f: &crate::fault::Fault| if f.tail().is_empty() { f.human().to_string() } else { f.tail().to_string() };
+        if let Err(e) = crate::fault::whole_within_ceiling(cell(cp::CHAIN), Key::Tail024) {
+            return Some((cp::CHAIN, said(&e)));
+        }
+        if let Err(e) = crate::fault::whole_within_ceiling(cell(cp::FROM), Key::Tail025) {
+            return Some((cp::FROM, said(&e)));
+        }
+        for k in 0..crate::own::Contract::ALL.len() {
+            if crate::key::Address::parse(cell(cp::CONTRACTS + k)).is_none() {
+                return Some((cp::CONTRACTS + k, said(f)));
+            }
+        }
+        if cell(cp::NODES).split_whitespace().any(|u| galeed_net::parse(u).is_none()) {
+            return Some((cp::NODES, said(f)));
+        }
+        None
+    }
+
+    pub(super) fn own_chain_add(&self, cells: &[String]) -> Action {
+        let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
+        use crate::chainpages as cp;
+        if self.shell.desk.choosing_custom {
+            return Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) };
+        }
+        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
+    }
+
+    pub(super) fn own_chain_write(&self, cells: &[String]) -> Action {
+        let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
+        use crate::chainpages as cp;
+        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
+    }
+}
+
+fn chain_label(s: &crate::settings::Settings, chain: u64) -> String {
+    chain_called(chain, s.chain(chain).and_then(|c| c.name.as_deref())).0
+}
+
+fn label_of(c: &galeed_seal::ground::Chain) -> String {
+    chain_called(c.chain_id, c.name.as_deref()).0
+}
+
+fn leg_label(l: crate::align::Leg) -> Key {
+    use crate::align::Leg;
+    match l {
+        Leg::Moves => Key::CarryLegMoves,
+        Leg::Amanah => Key::CarryLegAmanah,
+        Leg::Set => Key::CarryLegSet,
+        Leg::Doc => Key::CarryLegDoc,
+        Leg::Status => Key::AlignStatus,
+        Leg::Card => Key::ToolsCard,
+        Leg::Roster => Key::AlignRoster,
+        Leg::Covenant => Key::GuildTabTerms,
+        Leg::Service => Key::AlignService,
+        Leg::Referral => Key::RefDetailTitle,
+    }
+}
+
+
+fn pre_rows(p: crate::align::Pre) -> (Key, Key) {
+    use crate::align::Pre;
+    match p {
+        Pre::Contracts => (Key::CarryPreContracts, Key::CarryPreContractsOk),
+        Pre::Nodes => (Key::SetNodes, Key::CarryPreNodesOk),
+        Pre::Queue => (Key::PageQueue, Key::CarryPreQueueOk),
+        Pre::FirstChain => (Key::ChainTagFirst, Key::CarryPreFirstOk),
+        Pre::Gas => (Key::CarryPreGas, Key::CarryPreGasOk),
+    }
+}
+
+fn why_said(why: &str) -> String {
+    let (name, detail) = match why.split_once(crate::lang::DETAIL_JOIN) {
+        Some((h, d)) => (h, Some(d)),
+        None => (why, None),
+    };
+    let head = crate::desk_fault::Fault::of(name.to_string()).human();
+    match detail {
+        Some(d) if !d.is_empty() => format!("{head}:{d}"),
+        _ => head,
+    }
+}
+
+impl Win {
+    pub(super) fn own_seat_now(&self) -> Option<crate::align::Seat> {
+        let key = self.shell.desk.key()?;
+        Some(crate::align::Seat::of(&self.shell.desk.data, key, self.shell.settings.role))
+    }
+
+    fn carry_plan_read(&mut self, ctx: &egui::Context) {
+        let Some(seat) = self.own_seat_now() else { return };
+        let Some(record) = self.shell.desk.carry.as_ref().map(|c| c.record.clone()) else { return };
+        let chain = record.chain_id;
+        crate::desk_action::read(&mut self.shell.desk, Some(ctx), true, crate::desk_task::Read::CarryPlan, move || {
+            let held = seat.settings().and_then(|s| s.chain(chain).cloned());
+            let plan = crate::align::plan(&seat, &record, None);
+            let legs = if held.is_some() { crate::align::legs_now(&seat, &record) } else { Vec::new() };
+            Box::new(move |s: &mut crate::state::Shell| {
+                if let Some(c) = s.carry.as_mut().filter(|c| c.record.chain_id == chain) {
+                    c.plan = Some(plan);
+                    if !legs.is_empty() {
+                        c.legs = legs;
+                    }
+                }
+            })
+        });
+    }
+
+    pub(super) fn carry_open(&mut self, ctx: &egui::Context, record: galeed_seal::ground::Chain) {
+        self.shell.desk.carry = Some(crate::align::Carry::new(record, self.shell.settings.role));
+        self.carry_plan_read(ctx);
+    }
+
+    fn carry_go(&mut self, ctx: &egui::Context) {
+        let Some(c) = self.shell.desk.carry.as_mut() else { return };
+        c.running = true;
+        c.said = None;
+        let what = crate::work::DeskJob::Carry { role: c.role, record: c.record.clone(), at: crate::window::desk::now() };
+        if !crate::desk_action::apply(&mut self.shell.desk, Some(ctx), crate::desk_action::Action::Desk { what }).started() {
+            if let Some(c) = self.shell.desk.carry.as_mut() {
+                c.running = false;
+            }
+        }
+    }
+
+    fn carry_nodes(&mut self, ui: &mut egui::Ui, chain: u64, nodes: &[String]) -> Option<Vec<String>> {
+        let err = self.ux.node_err.get(&chain).cloned();
+        let (mut gone, mut add) = (None, false);
+        card::section(ui, t(Key::SetNodes), "", |ui| {
+            card::form(ui, |ui, f| {
+                f.keep(ui);
+                for (i, url) in nodes.iter().enumerate() {
+                    f.key(("carry-node", chain, url));
+                    let (row, hit) = f.line(ui, None, url, "", false, false, c(C::Ink), |ui| galeed_ui::button::icon_key(ui, Glyph::No, 26.0, nodes.len() > 1, t(Key::KitRemove)).clicked());
+                    let _ = galeed_ui::layer::tip(row, url);
+                    if hit {
+                        gone = Some(i);
+                    }
+                }
+                f.key(("carry-node-add", chain));
+                f.panel(ui, |ui| {
+                    fields::stack(ui, |ui, st| {
+                        let look = fields::Look { mono: true, bad: err.is_some(), ..Default::default() };
+                        let line = err.as_deref().map(|e| (e, true));
+                        let typed = self.typed.node_new.entry(chain).or_default();
+                        let (resp, hit) = st.field(ui, t(Key::NetRpcAdd), None, line, |ui, w| fields::joined(ui, typed, "https://\u{2026}", w, look, Some(|ui: &mut egui::Ui| fields::inner_key(ui, t(Key::ReadNetAdd), None).clicked())));
+                        if resp.changed() {
+                            self.ux.node_err.remove(&chain);
+                        }
+                        add = hit.unwrap_or(false) || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                    });
+                });
+            });
+        });
+        if let Some(i) = gone {
+            self.ux.node_err.remove(&chain);
+            return Some(nodes.iter().enumerate().filter(|(k, _)| *k != i).map(|(_, u)| u.clone()).collect());
+        }
+        if !add {
+            return None;
+        }
+        let typed = self.typed.node_new.get(&chain).cloned().unwrap_or_default();
+        if let Some(e) = self.own_chain_node_refused(chain, &typed, nodes) {
+            self.ux.node_err.insert(chain, e);
+            return None;
+        }
+        self.typed.node_new.remove(&chain);
+        self.ux.node_err.remove(&chain);
+        let url = typed.trim();
+        let mut all = nodes.to_vec();
+        all.push(url.strip_prefix(&format!("{chain}=")).unwrap_or(url).to_string());
+        Some(all)
+    }
+
+    fn carry_nodes_set(&mut self, ctx: &egui::Context, nodes: Vec<String>, now: f64) {
+        let Some(chain) = self.shell.desk.carry.as_ref().map(|c| c.record.chain_id) else { return };
+        if self.shell.settings.chain(chain).is_some() {
+            let a = self.own_chain_nodes_set(chain, &nodes);
+            let r = self.act(a, now);
+            if !self.own_chain_saved(&r) {
+                return;
+            }
+        }
+        if let Some(c) = self.shell.desk.carry.as_mut() {
+            c.record.nodes = nodes;
+            c.plan = None;
+            c.said = None;
+        }
+        self.carry_plan_read(ctx);
+    }
+
+    fn pre_said(pre: crate::align::Pre, got: &Result<(), String>, p: &crate::align::Plan, name: &str) -> (Mark, String) {
+        use crate::align::Pre;
+        let gas = p.gas.map(super::common::eth_held).unwrap_or_default();
+        match (pre, got) {
+            (Pre::Nodes, Ok(())) => (Mark::Ok, fill1(Key::CarryPreNodesOk, &p.nodes.to_string())),
+            (Pre::Gas, Ok(())) => (Mark::Ok, fill2(Key::CarryPreGasOk, name, &gas)),
+            (_, Ok(())) => (Mark::Ok, t(pre_rows(pre).1).to_string()),
+            (Pre::Nodes, Err(w)) if w.split(crate::lang::DETAIL_JOIN).next() == Some(crate::align::R_FEW_NODES) => (Mark::Bad, fill1(Key::CarryPreNodesFew, &p.nodes.to_string())),
+            (Pre::Gas, Err(w)) if w == crate::align::R_NO_GAS => (Mark::Bad, fill1(Key::CarryPreGasNone, name)),
+            (_, Err(w)) => (Mark::Bad, why_said(w)),
+        }
+    }
+
+    fn fee_widths(ui: &egui::Ui, rows: &[[String; 3]]) -> (f32, f32) {
+        let wide = |head: Key, at: usize| {
+            let cells = rows.iter().map(|r| galeed_ui::width::width_in(ui, &r[at], Type::MonoSmall.font())).fold(0.0_f32, f32::max);
+            cells.max(galeed_ui::width::width_in(ui, t(head), Type::Small.font())) + galeed_ui::tokens::TAG_PAD
+        };
+        (wide(Key::CarryColCount, 1), wide(Key::CarryColFee, 2))
+    }
+
+    fn fee_table(ui: &mut egui::Ui, id: &str, head: &str, rows: Vec<[String; 3]>, with_head: bool, widths: (f32, f32)) {
+        let cols = [table::col(head, table::Col::Fr(1.0)), table::col_r(t(Key::CarryColCount), table::Col::Px(widths.0)), table::col_r(t(Key::CarryColFee), table::Col::Px(widths.1))];
+        let trs: Vec<table::Row> = rows.into_iter().map(|[a, b, c]| table::Row { cells: vec![table::Cell::Text(a), table::Cell::Mono(b), table::Cell::Mono(c)], click: false, gone: false, on: false }).collect();
+        let _ = table::table(ui, id, &cols, with_head, &trs, "");
+    }
+
+    pub(super) fn carry_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        let Some(cy) = self.shell.desk.carry.clone() else { return };
+        let name = label_of(&cy.record);
+        let reading = self.shell.desk.reading_now(crate::desk_task::Read::CarryPlan);
+        let running = cy.running;
+        let run_view = running || cy.started() || cy.done();
+        let unfinished = cy.unfinished();
+        let editable = !running && !cy.done() && !cy.asked;
+        let title = if cy.done() { fill1(Key::SaidRestAdded, &name) } else { fill1(Key::CarryTitle, &name) };
+        let settings = self.shell.settings.clone();
+        let from = self.shell.desk.tokens();
+        let (mut cancel, mut next, mut back, mut go, mut done, mut resume) = (false, false, false, false, false, false);
+        let out = sheet::show(
+            ctx,
+            sheet::Spec::new("chain-carry", tk::SHEET_WIDE),
+            self,
+            |ui, me| {
+                sheet::title(ui, &title, "");
+                if run_view {
+                    let first_todo = cy.legs.iter().position(|(_, s)| *s == crate::align::LegState::Todo);
+                    card::form(ui, |ui, f| {
+                        for (i, (leg, state)) in cy.legs.iter().enumerate() {
+                            let (mark, sub) = match state {
+                                crate::align::LegState::Done => (Mark::Ok, t(Key::Done).to_string()),
+                                crate::align::LegState::Failed(w) => (Mark::Warn, fill1(Key::CarryLegStopped, &why_said(w))),
+                                crate::align::LegState::Todo if running && Some(i) == first_todo => (Mark::Work, t(Key::GuildColInFlight).to_string()),
+                                crate::align::LegState::Todo => (Mark::Todo, String::new()),
+                            };
+                            f.row_with(ui, Some(mark), t(leg_label(*leg)), &sub, card::Value::None, |_| ());
+                        }
+                    });
+                    if unfinished && !running {
+                        paint::text(ui, t(Key::CarryResumeSays), Type::Note, c(C::Ink2));
+                    }
+                    if let Some(w) = cy.said.as_ref().filter(|_| cy.legs.iter().all(|(_, s)| *s == crate::align::LegState::Todo)) {
+                        states::banner(ui, states::Banner::Bad, &why_said(w), |_| ());
+                    }
+                } else if cy.asked {
+                    if let Some(p) = &cy.plan {
+                        paint::text(ui, &fill1(Key::CarryIntro, &name), Type::Note, c(C::Ink2));
+                        let mut seen: Vec<u64> = Vec::new();
+                        for fee in &p.fees {
+                            if !seen.contains(&fee.chain) {
+                                seen.push(fee.chain);
+                            }
+                        }
+                        let fee_of = |wei: &Result<u128, String>| match wei {
+                            Ok(w) => fill1(Key::SetGasSay, &super::common::eth_held(*w)),
+                            Err(_) => t(Key::CarryFeeUnread).to_string(),
+                        };
+                        let tables: Vec<(u64, Vec<[String; 3]>)> = seen.iter().map(|chain| (*chain, p.fees.iter().filter(|f| f.chain == *chain).map(|f| [t(leg_label(f.leg)).to_string(), f.count.to_string(), fee_of(&f.wei)]).collect())).collect();
+                        let (count, wei, unread) = p.total();
+                        let total = if unread > 0 { format!("{} \u{b7} {}", fill1(Key::SetGasSay, &super::common::eth_held(wei)), t(Key::CarryFeeUnread)) } else { fill1(Key::SetGasSay, &super::common::eth_held(wei)) };
+                        let total_row = [t(Key::WalletTotals).to_string(), count.to_string(), total];
+                        let every: Vec<[String; 3]> = tables.iter().flat_map(|(_, r)| r.iter().cloned()).chain(std::iter::once(total_row.clone())).collect();
+                        let widths = Self::fee_widths(ui, &every);
+                        for (chain, rows) in tables {
+                            let label = if chain == cy.record.chain_id { name.clone() } else { chain_label(&settings, chain) };
+                            Self::fee_table(ui, &format!("carry-fees-{chain}"), &fill1(Key::CarryOn, &label), rows, true, widths);
+                        }
+                        Self::fee_table(ui, "carry-fees-total", "", vec![total_row], false, widths);
+                        if !p.left.is_empty() {
+                            card::form(ui, |ui, f| {
+                                let shown: Vec<String> = p.left.iter().map(|a| crate::ledgerx::short(a)).collect();
+                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryLeft, &p.left.len().to_string()), &fill2(Key::CarryLeftSays, &name, &shown.join(", ")), card::Value::None, |_| ());
+                            });
+                        }
+                        if !p.quotes_left.is_empty() {
+                            card::form(ui, |ui, f| {
+                                let shown: Vec<String> = p.quotes_left.iter().map(|q| crate::tokens::label_in(&from, &q.token).unwrap_or_else(|| crate::ledgerx::short(&q.token))).collect();
+                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryQuotesLeft, &p.quotes_left.len().to_string()), &fill2(Key::CarryQuotesLeftSays, &name, &shown.join(", ")), card::Value::None, |_| ());
+                            });
+                        }
+                    }
+                } else {
+                    card::form(ui, |ui, f| {
+                        for pre in crate::align::Pre::ALL {
+                            let head = t(pre_rows(pre).0);
+                            let got = cy.plan.as_ref().and_then(|p| p.pre.iter().find(|(k, _)| *k == pre).map(|(_, r)| (p, r.clone())));
+                            let (mark, sub) = match &got {
+                                Some((p, r)) => Self::pre_said(pre, r, p, &name),
+                                None => (Mark::Busy, String::new()),
+                            };
+                            f.row_with(ui, Some(mark), head, &sub, card::Value::None, |_| ());
+                        }
+                    });
+                }
+                if editable {
+                    ui.add_space(tk::S2);
+                    me.carry_nodes(ui, cy.record.chain_id, &cy.record.nodes)
+                } else {
+                    None
+                }
+            },
+            |ui, _me| {
+                if run_view {
+                    if cy.done() {
+                        done = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked();
+                    } else if unfinished && !running {
+                        resume = page::Page::new().primary(ui, t(Key::TenureContinue)).1.clicked();
+                        cancel = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
+                    } else {
+                        cancel = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
+                    }
+                } else if cy.asked {
+                    go = key::show(ui, key::Key::new(t(Key::CarryGo), Role::Primary).enabled(cy.plan.as_ref().is_some_and(|p| p.ready()))).clicked();
+                    back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
+                } else {
+                    let ready = cy.plan.as_ref().is_some_and(|p| p.ready());
+                    next = key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(ready && !reading)).clicked();
+                    cancel = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                }
+            },
+        );
+        if let Some(nodes) = out.body {
+            self.carry_nodes_set(ctx, nodes, now);
+            return;
+        }
+        if cancel || out.esc {
+            self.shell.desk.carry = None;
+            self.shell.desk.aligned = None;
+        } else if done {
+            self.shell.desk.carry = None;
+            self.shell.desk.aligned = None;
+            let _ = self.act(Action::ReadChains, now);
+        } else if back {
+            if let Some(m) = self.shell.desk.carry.as_mut() {
+                m.asked = false;
+            }
+        } else if next {
+            if let Some(m) = self.shell.desk.carry.as_mut() {
+                m.asked = true;
+            }
+        } else if go || resume {
+            self.carry_go(ctx);
+        }
+    }
+
+    pub(super) fn align_read(&mut self, ctx: &egui::Context) {
+        let Some(seat) = self.own_seat_now() else { return };
+        crate::desk_action::read(&mut self.shell.desk, Some(ctx), true, crate::desk_task::Read::ChainAlign, move || {
+            let shown = crate::align::check(&seat);
+            Box::new(move |s: &mut crate::state::Shell| s.aligned = Some(shown))
+        });
+    }
+
+    pub(super) fn align_card(&mut self, ui: &mut egui::Ui) {
+        let set = crate::placing::set_of(&self.shell.settings);
+        if set.len() < 2 || self.shell.desk.key().is_none() {
+            return;
+        }
+        let reading = self.shell.desk.reading_now(crate::desk_task::Read::ChainAlign);
+        let fixing = self.shell.desk.worker.busy();
+        if self.shell.desk.aligned.is_none() && !reading {
+            self.align_read(ui.ctx());
+        }
+        let shown = self.shell.desk.aligned.clone();
+        let settings = self.shell.settings.clone();
+        let seat = self.shell.settings.role;
+        let all_says = match seat {
+            crate::roles::Role::Judge => Key::AlignAllJudge,
+            crate::roles::Role::Guild => Key::AlignAllGuild,
+            crate::roles::Role::Verifier => Key::AlignAllVerifier,
+        };
+        let (mut again, mut fix, mut price) = (false, false, false);
+        card::section(ui, t(Key::AlignTitle), "", |ui| {
+            card::form(ui, |ui, f| match &shown {
+                None => {
+                    f.row_with(ui, Some(Mark::Busy), t(Key::AlignTitle), "", card::Value::None, |_| ());
+                }
+                Some(s) if s.aligned() => {
+                    f.row_with(ui, Some(Mark::Ok), t(Key::AlignAll), t(all_says), card::Value::None, |_| ());
+                }
+                Some(s) => {
+                    for chain in &set {
+                        let rows: Vec<&crate::align::Row> = s.rows.iter().filter(|r| r.chain == *chain && r.have != crate::align::Have::In).collect();
+                        if rows.is_empty() {
+                            f.row_with(ui, Some(Mark::Ok), &chain_label(&settings, *chain), t(all_says), card::Value::None, |_| ());
+                            continue;
+                        }
+                        for r in rows {
+                            let head = format!("{} \u{b7} {}", chain_label(&settings, *chain), t(r.thing.label()));
+                            let (mark, sub) = match &r.have {
+                                crate::align::Have::Unread(w) => (Mark::Bad, fill1(Key::SetReadFailedNow, &why_said(w))),
+                                crate::align::Have::Absent => (Mark::Warn, t(Key::AlignLackNone).to_string()),
+                                crate::align::Have::Lack(ids) => match r.thing {
+                                    crate::align::Thing::Moves | crate::align::Thing::Amanah => (Mark::Warn, fill1(Key::AlignLackEntries, &ids.len().to_string())),
+                                    crate::align::Thing::Doc => (Mark::Warn, t(Key::AlignLackDoc).to_string()),
+                                    crate::align::Thing::Members => (Mark::Warn, fill1(Key::AlignLackMembers, &ids.iter().map(|a| crate::ledgerx::short(a)).collect::<Vec<_>>().join(", "))),
+                                    _ => (Mark::Warn, t(Key::AlignLackSame).to_string()),
+                                },
+                                crate::align::Have::In => (Mark::Ok, String::new()),
+                            };
+                            f.row_with(ui, Some(mark), &head, &sub, card::Value::None, |_| ());
+                        }
+                    }
+                }
+            });
+            if let Some(sh) = &shown {
+                if !sh.unquoted.is_empty() {
+                    card::form(ui, |ui, f| {
+                        for (chain, venue) in &sh.unquoted {
+                            let head = format!("{} \u{b7} {}", chain_label(&settings, *chain), crate::ledgerx::short(venue));
+                            if f.go(ui, &head, t(Key::AlignUnquoted), true, "").clicked() {
+                                price = true;
+                            }
+                        }
+                    });
+                }
+            }
+            let lacking = shown.as_ref().map_or(0, |s| s.lacking().len());
+            ui.add_space(tk::S2);
+            ui.horizontal(|ui| {
+                again = key::key(ui, t(Key::AlignRecheck), Role::Secondary, !reading && !fixing).clicked();
+                let words = if lacking > 0 { fill1(Key::AlignFixN, &lacking.to_string()) } else { t(Key::AlignFix).to_string() };
+                fix = key::show(ui, key::Key::new(&words, Role::Primary).enabled(lacking > 0 && !reading && !fixing).why(t(Key::AlignNothing))).clicked();
+            });
+        });
+        if again {
+            self.shell.desk.aligned = None;
+            self.align_read(ui.ctx());
+        }
+        if price {
+            self.shell.desk.studio_tab = 2;
+            self.shell.desk.go_wanted = Some(crate::state::Go::Page(crate::state::Page::Studio));
+        }
+        if fix {
+            let what = crate::work::DeskJob::AlignFix { role: seat, only: None, at: crate::window::desk::now() };
+            let _ = crate::desk_action::apply(&mut self.shell.desk, Some(ui.ctx()), crate::desk_action::Action::Desk { what });
+        }
+    }
+
+    pub(super) fn carry_entry(&mut self, ui: &mut egui::Ui) {
+        if self.shell.desk.carry.is_some() || self.shell.desk.key().is_none() {
+            return;
+        }
+        let Some(half) = crate::align::half_added(&self.shell.settings).cloned() else { return };
+        let mut open = false;
+        card::form(ui, |ui, f| open = f.go(ui, &fill1(Key::CarryTitle, &label_of(&half)), "", true, "").clicked());
+        if open {
+            self.carry_open(ui.ctx(), half);
+        }
+    }
+}
+
+#[cfg(test)]
+mod fee_table_tests {
+    #[test]
+    fn the_count_and_fee_columns_are_as_wide_as_their_widest_cell_and_one_width_serves_every_table() {
+        let ctx = egui::Context::default();
+        let widest_fee = format!("{} \u{b7} {}", crate::lang::fill1(crate::lang::Key::SetGasSay, "0.000309"), crate::lang::t(crate::lang::Key::CarryFeeUnread));
+        let rows = vec![[crate::lang::t(crate::lang::Key::CarryLegAmanah).to_string(), "1".to_string(), crate::lang::fill1(crate::lang::Key::SetGasSay, "0.000112")], [crate::lang::t(crate::lang::Key::WalletTotals).to_string(), "12".to_string(), widest_fee.clone()]];
+        let _ = ctx.run_ui(Default::default(), |ui| {
+            {
+                let (count, fee) = super::Win::fee_widths(ui, &rows);
+                let wide = |s: &str, t: galeed_ui::tokens::Type| galeed_ui::width::width_in(ui, s, t.font());
+                assert!(count >= wide("12", galeed_ui::tokens::Type::MonoSmall) && count >= wide(crate::lang::t(crate::lang::Key::CarryColCount), galeed_ui::tokens::Type::Small));
+                assert!(fee >= wide(&widest_fee, galeed_ui::tokens::Type::MonoSmall), "the widest fee is not cut");
+                assert!(fee < 320.0 && count < 120.0, "the name column keeps the rest of the sheet");
+                assert_eq!(super::Win::fee_widths(ui, &rows), (count, fee), "the same rows give the same widths to each table");
+            }
+        });
     }
 }

@@ -603,13 +603,29 @@ pub fn carried(input: &Input) -> BTreeSet<&[u8]> {
     input.anchors.iter().filter_map(|r| r.entry.as_deref()).collect()
 }
 
+struct Sorted<'a> {
+    lineage: BTreeSet<String>,
+    kept: Vec<&'a Record>,
+    discarded: Vec<&'a Record>,
+}
+
+fn sorted<'a>(input: &'a Input, entries: &[Parsed]) -> Sorted<'a> {
+    let lineage = lineage(&input.root, entries, &input.anchors);
+    let retire = retirements(entries, &input.anchors);
+    let by_bytes = signed_by_bytes(entries);
+    let (kept, discarded): (Vec<&Record>, Vec<&Record>) =
+        input.anchors.iter().partition(|r| lineage.contains(&r.sender) && !has_retired(&retire, &r.sender, r.block_timestamp, carried_by(&by_bytes, r)));
+    Sorted { lineage, kept, discarded }
+}
+
+pub fn kept_carried(input: &Input) -> BTreeSet<&[u8]> {
+    let (entries, _) = tested(carried(input));
+    sorted(input, &entries).kept.into_iter().filter_map(|r| r.entry.as_deref()).collect()
+}
+
 pub fn audit(input: &Input) -> Value {
     let (entries, mut malformed) = tested(carried(input));
-    let lineage = lineage(&input.root, &entries, &input.anchors);
-    let retire = retirements(&entries, &input.anchors);
-    let by_bytes = signed_by_bytes(&entries);
-    let (kept, mut discarded): (Vec<&Record>, Vec<&Record>) =
-        input.anchors.iter().partition(|r| lineage.contains(&r.sender) && !has_retired(&retire, &r.sender, r.block_timestamp, carried_by(&by_bytes, r)));
+    let Sorted { lineage, kept, mut discarded } = sorted(input, &entries);
     let counted: Vec<&Record> = kept.iter().copied().filter(|r| r.verdict == Verdict::Counted).collect();
     let counted_hashes: BTreeSet<&str> = counted.iter().map(|r| r.hash.as_str()).collect();
     let counted_carries: BTreeSet<&str> = counted.iter().filter(|r| r.entry.is_some()).map(|r| r.hash.as_str()).collect();

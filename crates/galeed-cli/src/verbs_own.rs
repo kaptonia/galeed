@@ -8,7 +8,20 @@ pub const PROGRAM: &str = n::BINARY;
 
 pub const WRITE: [&str; 1] = [n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 191] = [
+const NEEDS: [(&str, &[Need]); 214] = [
+    (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
+    (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
+    (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
+    (n::A_DRAW_KEY_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FROM)]),
+    (n::A_REST_MODE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_STATE)]),
+    (n::A_REST_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BASE)]),
+    (n::A_REST_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BASE)]),
+    (n::A_LOG_ASKS, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ASKS)]),
+    (n::A_CHAIN_LIST, &[Need::Flag(n::O_DATA)]),
+    (n::A_CHAIN_TEST, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_PRESET, n::O_CHAIN])]),
+    (n::A_CHAIN_ADD, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_PRESET, n::O_CHAIN])]),
+    (n::A_CHAIN_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_CHAIN)]),
+    (n::A_CHAIN_ALIGN, &[Need::Flag(n::O_DATA)]),
     (n::V_ANCHOR, &[Need::OneOf(&[n::O_DATA, n::O_LEDGER])]),
     (n::V_INIT, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::Flag(n::O_DATA), Need::Flag(n::O_STATEMENT)]),
     (n::V_AMANAH, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_VERSION), Need::Flag(n::O_TEXT)]),
@@ -76,6 +89,16 @@ const NEEDS: [(&str, &[Need]); 191] = [
     (n::V_HAND_OVER, &[Need::Flag(n::O_LEDGER), Need::Flag(n::O_OUT)]),
     (n::V_TAKE_OVER, &[Need::Flag(n::O_LEDGER), Need::Flag(n::O_HANDOFF)]),
     (n::A_PARTY_LABEL, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
+    (n::A_DRAFT_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FILE)]),
+    (n::A_DRAFT_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_CARD_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_CARD_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_ROSTER_DRAFT_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FILE)]),
+    (n::A_ROSTER_DRAFT_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_COVENANT_DRAFT_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FILE)]),
+    (n::A_COVENANT_DRAFT_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_GUILD_CARD_DRAFT_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_GUILD_CARD_DRAFT_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
     (n::A_MEMBER_LABEL, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD), Need::Flag(n::O_ADDRESS)]),
     (n::A_COMPLAINT_RECEIVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD), Need::Flag(n::O_FILE)]),
     (n::A_COMPLAINT_DISPOSE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD), Need::Flag(n::O_ID), Need::Flag(n::O_DISPOSITION)]),
@@ -326,7 +349,30 @@ pub const BY_HAND: [&str; 1] = [n::V_SUCCESSION];
 
 pub const KEYED_TOO: [&str; 0] = [];
 
-pub(crate) const ALL_FLAGS: [&str; 166] = [
+pub const DATA: &str = n::O_DATA;
+
+pub static HOMED_NEEDS: std::sync::LazyLock<Vec<(&'static str, Vec<Need>)>> =
+    std::sync::LazyLock::new(|| crate::verbs::HOME.iter().map(|(v, _)| (*v, crate::verbs::required(v, true).to_vec())).collect());
+
+pub const AT_DESK: [&str; 3] = [n::A_VAULT_RESEAL, n::A_KEY_WORDS, n::A_KEY_PRIMARY];
+
+pub fn at_desk(verb: &str) -> bool {
+    AT_DESK.contains(&verb)
+}
+
+pub(crate) const ALL_FLAGS: [&str; 178] = [
+    n::O_PRESET,
+    n::O_ENDPOINT,
+    n::O_BOOK_ADDRESS,
+    n::O_FIX,
+    n::O_STATE,
+    n::O_REST_KEY_FILE,
+    n::O_ASKS,
+    n::O_CARRY,
+    n::O_ESTIMATE,
+    n::O_CHECK_ONLY,
+    n::O_IDENTITY,
+    n::O_ROLE,
     n::O_DUES_BPS,
     n::O_STOP,
     n::O_AUTO_REGISTER,
@@ -508,8 +554,10 @@ pub fn said_chain(chain: Option<&str>, issuer: Option<&str>) -> Result<Option<u6
     }
 }
 
+pub const ROOTING: [&str; 2] = [n::KEY_NEW, n::KEY_IMPORT];
+
 pub(crate) fn network_gate(a: &Args) -> Option<Answer> {
-    if a.homed() {
+    if a.homed() || ROOTING.contains(&a.verb()) {
         return None;
     }
     let takes = crate::verbs::accepts(a.verb(), false).unwrap_or_default();
@@ -522,6 +570,9 @@ pub(crate) fn network_gate(a: &Args) -> Option<Answer> {
     };
     let said = workdir.flatten();
     let desk_verb = crate::app_own::ROWS.iter().any(|(v, _, _)| *v == a.verb());
+    if desk_verb && said.is_none() && named.is_some_and(|c| crate::chain::row(c).is_none()) {
+        return None;
+    }
     if (matches!(workdir, Some(None)) || (workdir.is_none() && desk_verb)) && named.is_none() {
         return match crate::chain::other_on_every_row(registry.as_deref(), start.as_deref()) {
             Ok(true) => Some(out::denied(Reason::DeskRule, vec![(Key::Token, s(crate::chain::R_NETWORK_FIXED))])),

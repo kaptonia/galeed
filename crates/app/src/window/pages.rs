@@ -158,6 +158,7 @@ fn log_tabs(role: crate::roles::Role) -> &'static [u8] {
 }
 
 
+
 pub(super) fn view_page(v: View, tab: u8, _role: crate::roles::Role) -> Page {
     match (v, tab) {
         (View::Log, T::LOG_PENDING) => Page::Queue,
@@ -193,8 +194,6 @@ impl Win {
         crate::window::desk_shell::part(ui, &mut self.shell.desk, crate::state::Page::Alerts, |ui, s| reread = crate::window::desk::alerts::top(ui, s));
         if family.lines > 0 {
             self.alerts_page(ui, now);
-        } else {
-            self.last_batch_card(ui, false);
         }
         crate::window::desk::alerts::rest(ui, &mut self.shell.desk, family, reread);
     }

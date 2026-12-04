@@ -183,12 +183,23 @@ fn tracks_of(b: &Value) -> Vec<(String, Track, u64)> {
 }
 
 pub fn check_tracks(data: &Path, verifier: &str, line: &crate::publish::Line, chain: u64, registry: &str, now: u64) -> Result<usize, String> {
+    check_tracks_where(data, verifier, line, chain, registry, now, &|_| true)
+}
+
+pub fn case_chain_of(n: &Note) -> u64 {
+    match n.case.get(galeed_cli::names::B_CHAIN_ID) {
+        Some(Value::Int(c)) => *c,
+        _ => 0,
+    }
+}
+
+pub fn check_tracks_where(data: &Path, verifier: &str, line: &crate::publish::Line, chain: u64, registry: &str, now: u64, keep: &dyn Fn(&Note) -> bool) -> Result<usize, String> {
     let Some(listed) = crate::served::listed(data, verifier) else { return Ok(0) };
     let known = tracks(data, verifier)?;
     let mut judged: Vec<(String, Track)> = Vec::new();
     let open: Vec<Note> = all_notes(data, verifier)?
         .into_iter()
-        .filter(|n| !n.abandoned)
+        .filter(|n| !n.abandoned && keep(n))
         .filter(|n| !known.iter().any(|(h, t, _)| *h == n.hash && !matches!(t, Track::Unread(_))) && !crate::served::guilds_listing(&listed, std::slice::from_ref(&n.judge)).is_empty())
         .collect();
     let mut judges: Vec<String> = open.iter().map(|n| crate::amanah::canon_addr(&n.judge)).collect();

@@ -21,11 +21,12 @@ fn the_node_cell_reads_an_address_as_the_command_line_does() {
         return;
     }
     vault_open();
-    let base = std::env::temp_dir().join(format!("gl-t8-cell-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t35-cell-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
     answers!(apply(&mut shell, Action::OpenHome { root: base.join("home").display().to_string() }), Applied::Homed { .. });
+    shell.commit_settings(|s| s.put_write(1, app::key::Address([0x11; 20]), 0, Vec::new())).expect("a chain");
     for (spec, reads) in FORMS {
         let one = galeed_chain::rpc::endpoint_spec(spec).map(|(_, a)| galeed_chain::rpc::read_address(&a).is_ok());
         assert_eq!(one, Ok(reads), "the one reader on {spec:?}");
@@ -58,7 +59,7 @@ fn a_lock_past_the_process_limit_is_refused_by_name_at_the_app() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("gl-t8-limit-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t35-limit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir.join("home")).expect("a home");
     std::fs::create_dir_all(dir.join("fill")).expect("fill");
@@ -82,7 +83,7 @@ fn a_lock_let_go_while_children_start_is_taken_again_as_a_writer() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("gl-t8-lock-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t35-lock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("a home");
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

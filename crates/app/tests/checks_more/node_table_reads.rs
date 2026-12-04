@@ -129,9 +129,7 @@ fn a_marked_homes_tail_is_asked_again_when_its_ledger_changes() {
     let mut shell = bench("node_table_reads-a1", &[&laid]);
     let spec = format!("{}={}", this(), n.url);
     shell.commit_settings(|s| {
-        s.chain_id = Some(this());
-        s.registry = Some(app::key::Address([0x11; 20]));
-        s.endpoints = vec![spec.clone()];
+        s.put_write_specs(this(), app::key::Address([0x11; 20]), 0, std::slice::from_ref(&spec));
     }).expect("saved");
     shell.endpoints = vec![app::chainx::Endpoint::at(this(), app::chainx::NodeAddr::new(&n.url))];
     let home = app::home::Home::bare(shell.home.as_ref().map(|h| h.root().to_path_buf()).expect("a home"));
@@ -191,7 +189,7 @@ fn the_chain_is_read_again_when_the_node_table_changes() {
     let (a, b) = (this_node(), this_node());
     let laid = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("node_table_reads-c16", &[&laid]);
-    shell.settings.chain_id = Some(this());
+    shell.settings.put_write(this(), app::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
     let specs = |ns: &[&Node]| ns.iter().map(|n| format!("{}={}", this(), n.url)).collect::<Vec<_>>().join(" ");
     assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: specs(&[&a, &b]) }), Applied::Endpoints(2)));
     assert!(shell.chain.is_none(), "the reading over the table before is gone");
@@ -230,7 +228,7 @@ fn the_exit_gate_reads_over_the_nodes_that_serve_the_chain() {
         "eth_blockNumber" => Reply::Result("\"0x100000\"".into()),
         _ => chain(m, b, PLENTY),
     });
-    let mut shell = bench("t68-gate-serving", &[&live]);
+    let mut shell = bench("t95-gate-serving", &[&live]);
     app::chainx::forget_serving();
     shell.endpoints.push(app::chainx::Endpoint::at(31337, far.url.clone()));
     let ask = app::exitgate::ask_of(&shell).expect("the gate's question");

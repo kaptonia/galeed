@@ -139,6 +139,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         assert_eq!(q.home, b.home().to_string(), "the home as the system resolves it");
         match &reply {
             Reply::Answer { body } => assert_eq!(&v, body),
+            Reply::Done { .. } | Reply::Unchecked { .. } | Reply::Judged { .. } => {}
             Reply::Wrote { .. } => assert_eq!((text(&v, "entry_id"), text(&v, "ledger"), v.get("seq")), ("0xe".to_string(), "/l".to_string(), Some(&Value::Int(7)))),
             Reply::Anchored { .. } => assert_eq!((text(&v, "txHash"), v.get("block")), ("0xt".to_string(), Some(&Value::Int(9)))),
             Reply::Reverted { .. } => assert_eq!((text(&v, "txHash"), v.get("status")), ("0xt".to_string(), Some(&Value::Int(0)))),

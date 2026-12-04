@@ -386,9 +386,14 @@ fn dedup_committed(mut raw: Vec<(crate::verdict::Committed, u64)>) -> Vec<crate:
 }
 
 
+fn code_unread(face: &Value) -> Option<&Value> {
+    let unavailable = galeed_anchor::codehash::CodeCheck::Unavailable { reading: String::new(), who: Vec::new() };
+    face.get(n::K_CODE_HASH).filter(|c| c.get(n::K_CODE_HASH).and_then(Value::as_str) == Some(unavailable.kind()))
+}
+
 fn detail_of(face: &Value) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
-    if let Some(h) = face.get(n::K_CODE_HASH).and_then(|c| c.get(n::K_CODE_HASH)).and_then(Value::as_str) {
+    if let Some(h) = face.get(n::K_CODE_HASH).and_then(|c| c.get(n::K_CODE_HASH)).and_then(Value::as_str).filter(|_| code_unread(face).is_none()) {
         parts.push(h.to_string());
     }
     let who = galeed_chain::consensus::who_in(face);
@@ -591,6 +596,7 @@ pub fn registry_code_hash() -> String {
 const NET_SPEC: Spec = Spec { single: &[n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_SENDS_OUT, n::O_KITS], multi: &[n::O_RPC], dirs: &[] };
 
 pub fn net_with(args: &[OsString], chain_id: u64) -> Result<(Net, galeed_chain::endpoints::Endpoints), String> {
+    galeed_cli::net::reader_rows_by(crate::endpoints::reader_rows);
     let net = net_only(args)?;
     let eps = net.endpoints(&[chain_id]).map_err(|e| e.text())?;
     Ok((net, eps))
@@ -620,7 +626,19 @@ pub fn net_with_wire(w: &Wire) -> Result<(Net, galeed_chain::endpoints::Endpoint
     net_of(w)
 }
 
+pub fn net_on(w: &Wire, rows: &[galeed_cli::net::Row]) -> Result<(Net, galeed_chain::endpoints::Endpoints), String> {
+    galeed_cli::net::reader_rows_by(crate::endpoints::reader_rows);
+    let args = line_args(w)?;
+    let shape = |e: String| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e);
+    let o = Opts::parse(&args, &NET_SPEC).map_err(|e| shape(e.text()))?;
+    let net = Net::from(&o).map_err(|e| shape(e.text()))?.started(rows);
+    let chains: Vec<u64> = rows.iter().map(|r| r.chain).collect();
+    let eps = net.endpoints(&chains).map_err(|e| shape(e.text()))?;
+    Ok((net, eps))
+}
+
 fn net_of(w: &Wire) -> Result<(Net, galeed_chain::endpoints::Endpoints), String> {
+    galeed_cli::net::reader_rows_by(crate::endpoints::reader_rows);
     let args = line_args(w)?;
     let shape = |e: String| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e);
     let o = Opts::parse(&args, &NET_SPEC).map_err(|e| shape(e.text()))?;
@@ -633,7 +651,7 @@ pub fn line_args(w: &Wire) -> Result<Vec<OsString>, String> {
     if w.chain_id == 0 {
         return Err(crate::endpoints::NO_CHAIN.to_string());
     }
-    if galeed_cli::chain::row(w.chain_id).is_none() {
+    if !w.held() && galeed_cli::chain::row(w.chain_id).is_none() {
         return Err(crate::endpoints::OTHER_CHAIN.to_string());
     }
     if w.endpoint.trim().is_empty() {
@@ -738,6 +756,7 @@ fn anchor_ids(data: &Path, address: &str, key: &Privkey, w: &Wire, entry_id: &st
             let step = Step { entry_id: entry_id.to_string(), ..step_of(&face) };
             if step.ok {
                 crate::exit::recheck(data, address, &crate::exit::of(w));
+                crate::placing::after_anchored(data, address, ids, w.chain_id);
             }
             let _ = galeed_cli::v3::dequeue(&dir, &[], Some(&face));
             (step, anchors_of(&face))
@@ -1064,8 +1083,11 @@ pub fn build_doc(data: &Path, who: &crate::account::Signer, draft: &amanah::Draf
     }
     let entries: Vec<Vec<u8>> = read.rows()?.iter().map(|r| r.bytes.clone()).collect();
 
-    let basis = galeed_cli::basisgen::SeatMaterial::of(who.account(), &entries).window(w.chain_id, Some(&w.registry), head.0);
-    let issued = crate::chaintime::ChainNow::read_said(&net.wire, &eps, w.chain_id)?.secs();
+    let set = crate::endpoints::home_chains(data, who.account()).filter(|s| s.len() > 1);
+    let (basis, issued) = match set {
+        Some(set) => crate::align::basis_over(data, who.account(), &set)?,
+        None => (galeed_cli::basisgen::SeatMaterial::of(who.account(), &entries).window(w.chain_id, Some(&w.registry), head.0), crate::chaintime::ChainNow::read_said(&net.wire, &eps, w.chain_id)?.secs()),
+    };
     let card = card_over(data, who.account(), card, Some(&card_now(w, who.account())?))?;
     let doc = amanah::judge_doc(who.key(), issued, entry_id, who.account(), basis, &card).map_err(|t| t.name().to_string())?;
     let hash = galeed::hexform::encode(&galeed::cryptox::keccak256(&doc));
@@ -1106,9 +1128,40 @@ pub fn republish_doc(data: &Path, who: &crate::account::Signer, w: &Wire) -> Ste
         Ok(e) => e,
         Err(why) => return Step { ok: false, says: why, entry_id: String::new() },
     };
+    if let Some(set) = crate::endpoints::home_chains(data, who.account()).filter(|s| s.len() > 1) {
+        return republish_over(data, who, w, &set, entry.as_deref());
+    }
     match signing_key(data, who) {
         Ok(key) => republish_doc_as(data, who.account(), &key, &root, &dir, w, entry.as_deref()),
         Err(r) => Step { ok: false, says: r.name(), entry_id: String::new() },
+    }
+}
+
+fn republish_over(data: &Path, who: &crate::account::Signer, w: &Wire, set: &[u64], entry: Option<&str>) -> Step {
+    let bad = |says: String| Step { ok: false, says, entry_id: String::new() };
+    let entry = match entry {
+        Some(e) => e.to_string(),
+        None => match crate::ledger::read(data, who.account()).rows().map(|r| amanah::versions(r).into_iter().max_by_key(|v| v.seq).map(|v| v.entry_id)) {
+            Ok(Some(e)) => e,
+            Ok(None) => return bad(R_NO_VERSION.to_string()),
+            Err(why) => return bad(why),
+        },
+    };
+    let now = match card_now(w, who.account()) {
+        Ok(r) => r,
+        Err(e) => return bad(e),
+    };
+    let card = match card_over(data, who.account(), &amanah::Card::read(data, who.account()), Some(&now)) {
+        Ok(c) => c,
+        Err(e) => return bad(e),
+    };
+    let key = match signing_key(data, who) {
+        Ok(k) => k,
+        Err(r) => return bad(r.name()),
+    };
+    match crate::align::doc_over(data, who.account(), who.key(), set, &entry, &card) {
+        Ok(doc) => register(data, who.account(), &key, w, &doc),
+        Err(e) => bad(e),
     }
 }
 
@@ -1319,6 +1372,9 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
     let tail = galeed_cli::v3::after_venue_entry(&net, &eps, x.chain, &contract, &sending, &seat_key(data), (&queue, &ledger_dir), &covered, call, &minted.entry_id, &entry, face);
     let sent_face = tail.get(n::K_SENT).cloned().unwrap_or(Value::Null);
     let ok = tail.get(n::K_OK) == Some(&Value::Bool(true));
+    if ok {
+        crate::placing::after_venue(data, address, &minted.entry_id, x.chain, tail.get(n::K_ANCHORED) == Some(&Value::Bool(true)));
+    }
     let mut sent = Step { ok, says: if ok { sent_face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string() } else { says_of(&sent_face) }, entry_id: minted.entry_id.clone() };
     if sent.ok {
         crate::exit::recheck(data, address, x);
@@ -1528,6 +1584,9 @@ pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wir
     let tail = galeed_cli::v3::after_venue_entry(&net, &eps, x.chain, &contract, &sending, &seat_key(data), (&queue, &ledger_dir), &covered, call, &minted.entry_id, &entry, face);
     let sent_face = tail.get(n::K_SENT).cloned().unwrap_or(Value::Null);
     let ok = tail.get(n::K_OK) == Some(&Value::Bool(true));
+    if ok {
+        crate::placing::after_venue(data, address, &minted.entry_id, x.chain, tail.get(n::K_ANCHORED) == Some(&Value::Bool(true)));
+    }
     let sent = Step { ok, says: if ok { sent_face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string() } else { says_of(&sent_face) }, entry_id: minted.entry_id.clone() };
     if sent.ok {
         crate::exit::recheck(data, address, x);
@@ -1763,13 +1822,57 @@ pub fn declared_cell(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_
     }
 }
 
+pub fn guild_wire(data: &Path, addr: &str, pointer: &str, w: &Wire) -> Wire {
+    let set = crate::endpoints::home_chains(data, addr).unwrap_or_default();
+    match galeed_roster::pointer(pointer) {
+        Some((c, _)) if c != w.chain_id && set.contains(&c) => crate::endpoints::read_line(data, addr, c),
+        _ => w.clone(),
+    }
+}
+
 pub fn read_guild(w: &Wire, pointer: &str) -> Result<galeed_cli::v4::GuildRead, String> {
     read_guild_logs(w, pointer).map(|(g, _)| g)
 }
 
 pub fn read_guild_logs(w: &Wire, pointer: &str) -> Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), String> {
-    let (net, eps) = net_of(w)?;
-    galeed_cli::v4::read_guild_logs(&net, &eps, w.chain_id, &w.registry, pointer, 0).map_err(|face| says_of(&face))
+    read_guild_seen(w, pointer).map_err(|m| m.says)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuildMiss {
+    Pointer,
+    NoRoster,
+    NoCovenant,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GuildUnread {
+    pub miss: GuildMiss,
+    pub says: String,
+}
+
+pub fn guild_miss(face: &Value) -> GuildMiss {
+    use galeed_cli::codes::Reason;
+    let member = |k: &str| face.get(k).and_then(Value::as_str);
+    let reason = member(n::K_REASON);
+    if reason == Some(Reason::RosterUnresolved.as_str()) {
+        return match member(n::K_ERROR) {
+            None => GuildMiss::Pointer,
+            Some(e) if e == galeed_roster::PointerResult::E_POINTER_CHAIN || e == galeed_roster::PointerResult::E_POINTER => GuildMiss::Pointer,
+            Some(e) if e == galeed_roster::Refusal::NoDocument.name() => GuildMiss::NoRoster,
+            Some(_) => GuildMiss::Other,
+        };
+    }
+    if reason == Some(Reason::NoCovenant.as_str()) && member(n::K_TOKEN).is_none() {
+        return GuildMiss::NoCovenant;
+    }
+    GuildMiss::Other
+}
+
+pub fn read_guild_seen(w: &Wire, pointer: &str) -> Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), GuildUnread> {
+    let (net, eps) = net_of(w).map_err(|says| GuildUnread { miss: GuildMiss::Other, says })?;
+    galeed_cli::v4::read_guild_logs(&net, &eps, w.chain_id, &w.registry, pointer, 0).map_err(|face| GuildUnread { miss: guild_miss(&face), says: says_of(&face) })
 }
 
 pub fn join_guild_on(data: &Path, who: &crate::account::Signer, w: &Wire, pointer: &str) -> (Step, Step) {
@@ -1797,7 +1900,7 @@ pub fn join_guild_anchors(data: &Path, who: &crate::account::Signer, w: &Wire, p
         codes.push(w.registry.trim().to_ascii_lowercase());
         galeed_venue::deployment::codes_ahead(&net.wire, &eps, w.chain_id, &codes);
     }
-    let guild = match read_guild(&w, pointer) {
+    let guild = match read_guild(&guild_wire(data, address, pointer, &w), pointer) {
         Ok(g) => g,
         Err(why) => return nowhere(&why),
     };
@@ -2072,6 +2175,11 @@ pub fn rotate_judge(data: &Path, who: &crate::account::Signer, new: &crate::move
     step(3);
     let mut face = galeed_cli::v4::move_record(&net, &eps, w.chain_id, &from, Some(&key), &taker.taker());
     if crate::moves::landed(&face) {
+        let carried = crate::moves::carry_on(data, address, w.chain_id, &from, &key, &taker.taker());
+        if let Err(why) = crate::moves::keep_carry(data, address, &from, &to, &carried) {
+            face = galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(why));
+        }
+        face = crate::moves::carried_face(face, &carried);
         let held = match new {
             crate::moves::NewKey::Held(s) => Some(s),
             crate::moves::NewKey::Request(_) | crate::moves::NewKey::Declared(_) => None,
@@ -2183,6 +2291,12 @@ fn state_now(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id: u64,
 
 
 fn why_of(face: &Value) -> String {
+    if let Some(c) = code_unread(face) {
+        return match c.get("reading").and_then(Value::as_str) {
+            Some(r) if r == galeed_chain::consensus::SOURCING_SINGLE => SINGLE_SOURCE.to_string(),
+            _ => CHAIN_UNREAD.to_string(),
+        };
+    }
     if let Some(kind) = face.get(PRECHECK).and_then(Value::as_str) {
         if face.get(WOULD_SEND) == Some(&Value::Bool(false)) {
             return kind.to_string();
@@ -2522,6 +2636,17 @@ mod tests {
         let named = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(reading_failure(&apart)));
         assert!(named.contains("端点 1") && named.contains("端点 2"), "{named}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_registry_code_that_could_not_be_read_is_said_as_a_read_and_only_a_code_that_differs_as_a_mismatch() {
+        let face = |c: galeed_anchor::codehash::CodeCheck| galeed_cli::cmd::refused(galeed_cli::codes::Reason::CodeHash, vec![(n::K_CODE_HASH, c.face())]);
+        let single = face(galeed_anchor::codehash::CodeCheck::Unavailable { reading: galeed_chain::consensus::SOURCING_SINGLE.into(), who: Vec::new() });
+        assert_eq!(says_of(&single), SINGLE_SOURCE, "one node answering is not a contract that does not match");
+        let split = face(galeed_anchor::codehash::CodeCheck::Unavailable { reading: "disagree".into(), who: Vec::new() });
+        assert_eq!(says_of(&split), CHAIN_UNREAD);
+        let differs = face(galeed_anchor::codehash::CodeCheck::Differs { want: [1; 32], got: [2; 32] });
+        assert_eq!(why_of(&differs), galeed_cli::names::R_CODE_HASH);
     }
 
     #[test]

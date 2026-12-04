@@ -163,16 +163,17 @@ impl Draft {
         galeed_store::local::write(&path, &json::canonical(&self.value()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
     }
 
-    pub fn settle_amounts(&mut self, decimals: &mut dyn FnMut(&str) -> Result<u8, &'static str>) -> Result<(), (&'static str, crate::lang::Key)> {
+    pub fn settle_amounts(&mut self, decimals: &mut dyn FnMut(u64, &str) -> Result<u8, &'static str>) -> Result<(), (&'static str, crate::lang::Key)> {
         for q in &mut self.quotes {
             let token = q.amount_token().unwrap_or_default().to_string();
+            let chain = q.chain();
             let fields = q.fields();
             for (i, (_, name)) in fields.iter().enumerate() {
                 if !super::field::ABSOLUTE.iter().any(|f| super::field::is(name, f)) {
                     continue;
                 }
                 let Some(cell) = q.cells.get_mut(i) else { continue };
-                crate::money::settle(cell, &mut || decimals(&token)).map_err(|why| (why, super::field_words(name).unwrap_or(crate::lang::Key::StudioQuoteOthers)))?;
+                crate::money::settle(cell, &mut || decimals(chain, &token)).map_err(|why| (why, super::field_words(name).unwrap_or(crate::lang::Key::StudioQuoteOthers)))?;
             }
         }
         Ok(())

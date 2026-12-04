@@ -91,3 +91,54 @@ fn a_hand_left_empty_takes_the_disk_whatever_copy_was_kept() {
     assert_eq!(addrs(&s.roster.draft), vec![A.to_string()], "a draft dropped from the hand alone is read back from the disk");
     assert!(!s.roster.disk_moved);
 }
+
+fn judge_shell(seed: u8) -> (std::sync::MutexGuard<'static, ()>, Shell) {
+    let (turn, d, me) = crate::desk_port::bench::vault(&[seed; 16], galeed::literals::SEAT_JUDGE);
+    let mut s = Shell::new(d);
+    s.seat = SEATS[0];
+    s.seat_key = Some(me);
+    (turn, s)
+}
+
+#[test]
+fn the_wallet_page_shows_its_gas_card_on_entry_on_each_branch() {
+    for (cases_read, landed) in [(false, false), (true, false), (true, true)] {
+        let (_turn, mut s) = judge_shell(0x47 + cases_read as u8 * 2 + landed as u8);
+        s.cases_read = cases_read;
+        s.wallet_landed = landed;
+        s.wallet_chain_at = s.chain_now;
+        s.wallet_gas = vec![(1, "chain".to_string(), Ok(7))];
+        s.page_entered(crate::state::Page::Wallet);
+        s.enter_reads(crate::state::Page::Wallet);
+        assert!(s.reading_now(crate::desk_task::Read::WalletGas), "案件读过 {cases_read} · 酬金落定 {landed}:进页即起 gas 那一读");
+        assert!(!s.wallet_gas.is_empty(), "卡有行");
+        assert_eq!(s.reading_now(crate::desk_task::Read::Wallet), cases_read && !landed, "酬金那一读照旧");
+    }
+}
+
+#[test]
+fn entering_the_wallet_from_the_rail_draws_the_gas_card_at_once() {
+    crate::lang::set(crate::lang::Lang::Zh);
+    let (_turn, mut s) = judge_shell(0x4b);
+    s.page = crate::state::Page::Home;
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let mut texts = Vec::new();
+    for i in 0..2 {
+        let raw = egui::RawInput { time: Some(i as f64 * 0.1), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))), ..Default::default() };
+        let out = ctx.run_ui(raw, |ui| crate::window::desk_shell::body(ui, &mut s, crate::state::Page::Wallet));
+        fn walk(sh: &egui::Shape, t: &mut Vec<String>) {
+            match sh {
+                egui::Shape::Vec(v) => v.iter().for_each(|x| walk(x, t)),
+                egui::Shape::Text(x) => t.push(x.galley.text().to_string()),
+                _ => {}
+            }
+        }
+        texts.clear();
+        for c in &out.shapes {
+            walk(&c.shape, &mut texts);
+        }
+    }
+    assert!(s.reading_now(crate::desk_task::Read::WalletGas) || s.wallet_gas.iter().any(|(_, _, g)| g.is_ok() || g.as_ref().err().is_some_and(|e| !e.is_empty())), "从侧栏进页也起 gas 那一读");
+    assert!(texts.iter().any(|x| x == crate::lang::t(crate::lang::Key::IdGas)), "进页即有卡:{texts:?}");
+}

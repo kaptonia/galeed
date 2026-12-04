@@ -4,6 +4,15 @@ use std::sync::OnceLock;
 
 pub const NO_DESK: &str = "no-desk";
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Root {
+    pub chain: u64,
+    pub nodes: Vec<String>,
+    pub registry: Option<[u8; 20]>,
+    pub from_block: u64,
+    pub book: Option<[u8; 20]>,
+}
+
 pub const KIND_WORDS: &str = "words";
 pub const KIND_EXISTING: &str = "existing";
 
@@ -113,7 +122,7 @@ pub trait Port: Send + Sync {
 
     fn head(&self) -> Result<Head, Value>;
     fn unlock(&self, passcode: &[u8]) -> Result<(), Value>;
-    fn unlock_credential(&self, pass: Option<&str>) -> Result<(), Value>;
+    fn unlock_credential(&self, now: u64, pass: Option<&str>) -> Result<(), Value>;
     fn is_open(&self) -> bool;
     fn lock(&self);
     fn passcode_rule(&self, passcode: &[u8]) -> Option<&'static str>;
@@ -128,6 +137,14 @@ pub trait Port: Send + Sync {
     }
     fn add_existing(&self, secret: &[u8; 32], seat: &'static str, label: &str, created: u64) -> Result<String, Value>;
     fn add_words(&self, entropy: &[u8], seat: &'static str, label: &str, created: u64) -> Result<String, Value>;
+    fn add_existing_on(&self, secret: &[u8; 32], seat: &'static str, label: &str, created: u64, root: &Root) -> Result<String, Value> {
+        let _ = (secret, seat, label, created, root);
+        Err(refused(NO_DESK))
+    }
+    fn add_words_on(&self, entropy: &[u8], seat: &'static str, label: &str, created: u64, root: &Root) -> Result<String, Value> {
+        let _ = (entropy, seat, label, created, root);
+        Err(refused(NO_DESK))
+    }
     fn remove(&self, address: &str) -> Result<(Ident, bool), Value>;
     fn mark_retired(&self, address: &str, to: &str) -> Result<Ident, Value>;
     fn hold_writer(&self, at: &std::path::Path, keep: bool) -> Result<(), Value>;
@@ -176,7 +193,7 @@ impl Port for Absent {
     fn unlock(&self, _: &[u8]) -> Result<(), Value> {
         Err(refused(NO_DESK))
     }
-    fn unlock_credential(&self, _: Option<&str>) -> Result<(), Value> {
+    fn unlock_credential(&self, _: u64, _: Option<&str>) -> Result<(), Value> {
         Err(refused(NO_DESK))
     }
     fn is_open(&self) -> bool {

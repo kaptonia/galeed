@@ -10,8 +10,6 @@ pub(super) fn kv_section(ui: &mut egui::Ui, title: &str, rows: &[(&str, Val)]) {
     });
 }
 
-impl Win {
-}
 
 impl Win {
     pub(super) fn notify_rows(&mut self, ui: &mut egui::Ui, now: f64) {

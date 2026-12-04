@@ -1,7 +1,6 @@
 use super::*;
 
 impl Win {
-
     pub(super) fn audit_unread(&self) -> Option<String> {
         if self.shell.audit.is_some() {
             return None;

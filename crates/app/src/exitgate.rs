@@ -49,9 +49,15 @@ pub fn tail(ask: &Ask) -> Result<crate::restorex::Tail, Fault> {
     Ok(if missing == 0 { crate::restorex::Tail::Pass { anchors } } else { crate::restorex::Tail::NewerElsewhere { missing, anchors, lacks } })
 }
 
+pub use galeed_send::gate::Touches;
+
 pub fn pass(ask: &Ask) -> Result<Pass, Fault> {
+    pass_touching(ask, &Touches::All)
+}
+
+pub fn pass_touching(ask: &Ask, touches: &Touches) -> Result<Pass, Fault> {
     let desk = crate::sendx::Desk::open(&ask.root).map_err(|f| f.worded(None, Some(crate::lang::Key::ExitRetryLater)))?;
-    galeed_send::gate::pass(ask, &desk)
+    galeed_send::gate::pass(ask, &desk, touches)
 }
 
 #[cfg(test)]

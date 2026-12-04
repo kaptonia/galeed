@@ -51,8 +51,8 @@ impl Pool {
         Ok(Pool::of_logs(logs, chain, pointer))
     }
 
-    pub fn holds(&self, chain: u64, pointer: &str) -> bool {
-        crate::v4::guild_pointer_test(chain, &self.logs, &self.guild)(pointer)
+    pub fn holds(&self, chains: &[u64], pointer: &str) -> bool {
+        crate::v4::guild_pointer_test(chains.to_vec(), &self.logs, &self.guild)(pointer)
     }
 
     pub fn quote(&self, copy: &v3::Version, chain: u64, contract: &str, code_hash: Option<&str>, token: &str) -> Option<Vec<u8>> {
@@ -144,9 +144,9 @@ mod tests {
 
 }
 
-pub fn pool_version<'a>(word: &str, versions: &'a [v3::Version], pool: &Pool, chain: u64) -> Option<&'a v3::Version> {
+pub fn pool_version<'a>(word: &str, versions: &'a [v3::Version], pool: &Pool, chains: &[u64]) -> Option<&'a v3::Version> {
     match v3::resolve(word, versions, &std::collections::BTreeSet::new()) {
-        v3::Frozen::Pool(v) if pool.holds(chain, &v.track) => Some(v),
+        v3::Frozen::Pool(v) if pool.holds(chains, &v.track) => Some(v),
         _ => None,
     }
 }
@@ -177,9 +177,21 @@ mod pool_tests {
         let pool = Pool::of_logs(handed_over(), CHAIN, &galeed_roster::pointer_string(CHAIN, B));
         let old = copy(&galeed_roster::pointer_string(CHAIN, A), Value::Null);
         let versions = vec![old.clone()];
-        assert!(pool_version(&old.text_sha256, &versions, &pool, CHAIN).is_some(), "交接前的抄本照认");
+        assert!(pool_version(&old.text_sha256, &versions, &pool, &[CHAIN]).is_some(), "交接前的抄本照认");
         let other = vec![copy(&galeed_roster::pointer_string(CHAIN, X), Value::Null)];
-        assert!(pool_version(&other[0].text_sha256, &other, &pool, CHAIN).is_none(), "别会的抄本不认");
+        assert!(pool_version(&other[0].text_sha256, &other, &pool, &[CHAIN]).is_none(), "别会的抄本不认");
+    }
+
+    #[test]
+    fn on_an_added_chain_a_copy_tracked_to_the_guilds_first_chain_is_the_guilds() {
+        const FIRST: u64 = 1;
+        let pool = Pool::of_logs(handed_over(), CHAIN, &galeed_roster::pointer_string(CHAIN, B));
+        let joined_on_first = copy(&galeed_roster::pointer_string(FIRST, B), Value::Null);
+        let versions = vec![joined_on_first.clone()];
+        assert!(pool_version(&joined_on_first.text_sha256, &versions, &pool, &[CHAIN, FIRST]).is_some(), "行会链集合里的首链指针照认");
+        assert!(pool_version(&joined_on_first.text_sha256, &versions, &pool, &[CHAIN]).is_none(), "行会只有这一条链时,别链的指针不认");
+        let elsewhere = vec![copy(&galeed_roster::pointer_string(42, B), Value::Null)];
+        assert!(pool_version(&elsewhere[0].text_sha256, &elsewhere, &pool, &[CHAIN, FIRST]).is_none(), "集合外的链不认");
     }
 
     #[test]

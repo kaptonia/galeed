@@ -173,11 +173,11 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
     galeed_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = home.ground()?;
     let queue = home.read_queue()?;
-    let queue = match ground.chain_id {
+    let queue = match ground.chain_id() {
         Some(chain) if cli.cli_anchor == galeed_seal::machine::CliAnchor::Send && batch::out_first(&queue).is_none() => {
             let at = Place::of(&ground, chain)?;
             let published: Vec<String> = home.last_anchored()?.map(|a| a.rows.into_iter().map(|(id, _)| id.to_ascii_lowercase()).collect()).unwrap_or_default();
-            galeed_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| galeed_send::keep::owed_on(&at.eps, chain, &at.registry, ground.from_block, pile))?
+            galeed_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| galeed_send::keep::owed_on(&at.eps, chain, &at.registry, ground.from_block(), pile))?
         }
         _ => queue,
     };
@@ -205,7 +205,7 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
             None => Err(Trouble::text(Code::QueueEmpty, "").into()),
         },
         galeed_seal::machine::Turn::Send => {
-            ground.chain_id.ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
+            ground.chain_id().ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
             let chain = lane.as_ref().map(|(c, _)| *c).unwrap_or_default();
             let at = Place::of(&ground, chain)?;
             let mut ids = next;
@@ -368,7 +368,7 @@ impl Place {
 }
 
 fn lanes_of(g: &galeed_seal::ground::Ground) -> Vec<galeed_send::batch::Lane> {
-    g.chain_id
+    g.chain_id()
         .into_iter()
         .chain(g.other_chains())
         .filter_map(|c| {

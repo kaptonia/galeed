@@ -122,5 +122,8 @@ mod tests {
         assert_eq!(e.panel_on(1), Some("0x4ed1d231cd27a84517f183f1455188713dbd06d1"));
         assert_eq!(e.panel_on(11155111), e.panel_on(1));
         assert_eq!(e.panel_on(5), None);
+        assert_eq!(e.on(10), Some(("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", 160086565)), "OP Mainnet:实例码哈希与主网同,标准合约头一个有码的块(2026-11-29 现核)");
+        assert_eq!(e.panel_on(10), e.panel_on(1), "陪审合约 OP 同址");
+        assert!(preset_for(10, "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f").is_some(), "OP 上的 ERAVON 场所认得出");
     }
 }

@@ -558,6 +558,11 @@ pub fn migrate(data: &Path, household: &str, key: &galeed::cryptox::Privkey, new
         return face;
     }
     if crate::moves::landed(&face) {
+        let carried = crate::moves::carry_on(data, household, chain, &from, key, &taker.taker());
+        if let Err(why) = crate::moves::keep_carry(data, household, &from, &to, &carried) {
+            face = galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(why));
+        }
+        face = crate::moves::carried_face(face, &carried);
         match crate::moves::settle_landed(data, household, &from, &to) {
             Ok(retired) => face = galeed_cli::cmd::with(face, "retired", retired),
             Err(e) => return galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(e)),
@@ -741,7 +746,7 @@ mod tests {
 
     #[test]
     fn inviting_the_same_verifier_again_lands_beside_the_last_invitation() {
-        let dir = std::env::temp_dir().join(format!("gl-t37-invite-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t64-invite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let v = "0x2222222222222222222222222222222222222222";

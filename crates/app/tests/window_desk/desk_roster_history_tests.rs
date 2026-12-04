@@ -100,8 +100,8 @@ fn the_guild_page_saves_where_it_is_typed() {
     w.press(t(Key::RosterAdd), 0);
     w.p.shell().desk.roster.adding = format!("0x{}", "5b".repeat(20));
     w.idle(2);
-    let n = w.all(t(Key::LedgerAnnotateGo)).len();
-    w.press(t(Key::LedgerAnnotateGo), n - 1);
+    let n = w.all(t(Key::ReadNetAdd)).len();
+    w.press(t(Key::ReadNetAdd), n - 1);
     assert_eq!(disk(&mut w).judges.len(), 1, "加一位判官即落盘");
     w.type_on_row(t(Key::RosterBenchAllProtocols), "sha256:abc");
     w.press_on_row(t(Key::ReadNetSave), t(Key::RosterBenchAllProtocols));

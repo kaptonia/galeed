@@ -39,7 +39,8 @@ fn line_filled(shell: &Shell, ask: &Ask) -> Vec<(&'static str, String)> {
         _ => None,
     }).collect();
     let wanted = |f: &str| needs.contains(&f) && !ask.args.iter().any(|(k, _)| k == f);
-    let w = shell.desk.line();
+    let said = ask.args.iter().find(|(k, _)| k == n::O_CHAIN).and_then(|(_, v)| v.trim().parse::<u64>().ok());
+    let w = said.map_or_else(|| shell.desk.line_first(), |c| shell.desk.line_on(c));
     let mut out = Vec::new();
     if wanted(n::O_RPC) {
         out.extend(w.endpoint.split([',', ' ', '\t', '\n']).map(str::trim).filter(|x| !x.is_empty()).map(|e| (n::O_RPC, e.to_string())));
@@ -63,6 +64,10 @@ fn filled(shell: &Shell) -> Vec<(&'static str, String)> {
     out
 }
 
+fn estimates(ask: &Ask) -> bool {
+    ask.args.iter().any(|(f, v)| f == n::O_ESTIMATE && v == galeed_cli::cmd::ON)
+}
+
 fn key_behind(shell: &Shell) -> bool {
     let d = &shell.desk;
     !d.pinned && d.worker.busy() && shell.anchor.is_some_and(|a| d.key().is_none_or(|k| !k.eq_ignore_ascii_case(&a.hex())))
@@ -77,7 +82,7 @@ pub fn apply(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
     match way(&ask.verb) {
         None => Applied::Desk(Reply::Refused { code: "E_ARGS".into(), tail: ask.verb, network: false, zh: String::new(), en: String::new(), own: None }),
         Some(Way::OnDesktop) => Applied::Desk(Reply::OnDesktop),
-        Some(Way::Send) if shell.machine.cli_anchor != crate::machine::CliAnchor::Send => Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(R_NOT_QUEUED) }),
+        Some(Way::Send) if shell.machine.cli_anchor != crate::machine::CliAnchor::Send && !estimates(&ask) => Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(R_NOT_QUEUED) }),
         Some(_) if ask.verb == n::V_AUDIT && ask.args.iter().all(|(f, _)| f == n::O_INPUT_OUT) => self_audit(shell, ask),
         Some(_) if crate::cli_app::presses(&ask.verb) && !ask.args.iter().any(|(f, _)| f == n::O_ALL) => press(shell, ask),
         Some(_) if crate::cli_family::VERBS.contains(&ask.verb.as_str()) => family(shell, ask),
@@ -95,18 +100,14 @@ fn endpoints_set(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         Ok(o) => o,
         Err(body) => return Applied::Desk(Reply::Answer { body }),
     };
-    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id) {
+    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings)) {
         Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
         Ok(None) => {}
         Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
     }
-    let found = match (shell.settings.chain_id, o.get(n::O_CHAIN)) {
-        (Some(c), _) => Some(c),
-        (None, Some(_)) => match galeed_cli::cmd::chain(&o) {
-            Ok(c) => Some(c),
-            Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
-        },
-        (None, None) => None,
+    let found = match crate::cli_app::endpoints_chain(&o, shell.settings.chain_id()) {
+        Ok(c) => c,
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
     };
     let Some(open_chain) = crate::cli_app::chain_taken(found) else { return Applied::Desk(Reply::Answer { body: crate::cli_app::ruled(galeed_cli::chain::R_CHAIN_UNSET) }) };
     let (account, section) = match crate::cli_app::endpoints_asked(&o, |_| open_chain) {
@@ -118,20 +119,25 @@ fn endpoints_set(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
     if open.is_none() || open != theirs {
         return run(shell, ask);
     }
-    let body = match crate::endpoints::checked(&section) {
+    let body = match crate::endpoints::checked_for(&shell.settings, &section) {
         Err(why) => crate::cli_app::ruled(&why),
         Ok(table) => {
             let mut next = shell.settings.clone();
             crate::endpoints::into_family(&mut next, &table, &section);
-            let kept = if (next.chain_id, next.from_block) == (shell.settings.chain_id, shell.settings.from_block) {
+            let kept = if (next.chain_id(), next.from_block()) == (shell.settings.chain_id(), shell.settings.from_block()) {
                 Ok(())
             } else {
                 shell.commit_settings(|st| {
-                    st.chain_id = next.chain_id;
-                    st.from_block = next.from_block;
+                    if let Some(w) = next.write_chain() {
+                        let mut w = w.clone();
+                        w.nodes = st.chain(w.chain_id).map(|c| c.nodes.clone()).unwrap_or_default();
+                        st.put_chain(w);
+                    }
                 })
             };
-            match kept.map(|()| crate::action::apply(shell, crate::action::Action::SetEndpoints { specs: next.endpoints.join(" ") })) {
+            let written = format!("{}=", table.chain_ids().first().copied().unwrap_or(0));
+            let specs: Vec<String> = next.endpoints().into_iter().filter(|e| e.starts_with(&written)).collect();
+            match kept.map(|()| crate::action::apply(shell, crate::action::Action::SetEndpoints { specs: specs.join(" ") })) {
                 Ok(crate::action::Applied::Endpoints(_)) => galeed_cli::cmd::obj(vec![(n::K_OK, Value::Bool(true))]),
                 Ok(crate::action::Applied::Trouble(f)) | Err(f) => crate::cli_app::ruled(&crate::actions::Refusal::of(&f).name()),
                 Ok(_) => crate::cli_app::ruled(crate::fault::Known::OutcomeLost.as_str()),
@@ -299,18 +305,29 @@ fn family(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         Ok(o) => o,
         Err(body) => return Applied::Desk(Reply::Answer { body }),
     };
-    match crate::cli_app::network_fixed(verb, &o, shell.settings.chain_id) {
+    match crate::cli_app::network_fixed(verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings)) {
         Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
         Ok(None) => {}
         Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
     }
+    if verb == n::A_AUDIT_BASIS {
+        let cell = |name: &'static str| o.get(name).map(|v| galeed_cli::cmd::text(v).map(str::to_string)).transpose();
+        let (chain, registry, from) = match (cell(n::O_CHAIN), cell(n::O_REGISTRY), cell(n::O_START_BLOCK)) {
+            (Ok(c), Ok(r), Ok(f)) => (c.unwrap_or_default(), r.unwrap_or_default(), f.unwrap_or_default()),
+            (Err(m), _, _) | (_, Err(m), _) | (_, _, Err(m)) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+        };
+        return Applied::Desk(Reply::Answer { body: crate::cli_family::basis_answer(verb, shell, &chain, &registry, &from) });
+    }
     let action = match crate::cli_family::action_of(verb, &o) {
-        Some(Ok(a)) => crate::cli_family::fill(shell, a),
+        Some(Ok(a)) => match crate::cli_family::fill(shell, a) {
+            Ok(a) => a,
+            Err(f) => return Applied::Desk(Reply::Answer { body: crate::cli_family::answer_of(verb, shell, &crate::action::Applied::Trouble(f)) }),
+        },
         Some(Err(m)) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
         None => return Applied::Desk(Reply::OnDesktop),
     };
     let faults = shell.faults.len();
-    match crate::action::apply(shell, action) {
+    match crate::cli_family::resumed(crate::action::apply(shell, action)) {
         Applied::Started(kind) => {
             shell.desk.door_runs.serial += 1;
             let id = shell.desk.door_runs.serial;
@@ -348,6 +365,11 @@ fn press(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         Ok(o) => o,
         Err(body) => return Applied::Desk(Reply::Answer { body }),
     };
+    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings)) {
+        Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
+        Ok(None) => {}
+        Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+    }
     let action = match crate::cli_app::press(&ask.verb, &o) {
         Ok(crate::cli_app::Press::Sign(what)) => crate::desk_action::Action::Sign { what, key: None, batched: false },
         Ok(crate::cli_app::Press::Desk(what)) => crate::desk_action::Action::Desk { what },
@@ -436,6 +458,7 @@ pub fn landed(shell: &mut Shell, id: u64, landed: &[crate::task::Outcome]) -> Op
     shell.desk.refresh();
     shell.desk.read_verifier(crate::verifier_books::AFTER_READ_OR_DOOR);
     shell.desk.follow_roster_disk();
+    shell.desk.follow_draft_disk();
     crate::window::desk_window::follow(shell);
     crate::window::desk_window::follow(shell);
     if shell.tasks.in_flight(crate::task::Kind::Seat) {
@@ -479,12 +502,46 @@ mod tests {
         };
         let set = answer(apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_RPC.to_string(), "http://127.0.0.1:9/".to_string())] }));
         assert_eq!(set.get(n::K_OK), Some(&Value::Bool(true)), "{set:?}");
-        assert!(sh.settings.endpoints.iter().any(|e| e.ends_with("http://127.0.0.1:9/")), "the shell holds the new nodes: {:?}", sh.settings.endpoints);
+        assert!(sh.settings.endpoints().iter().any(|e| e.ends_with("http://127.0.0.1:9/")), "the shell holds the new nodes: {:?}", sh.settings.endpoints());
         let disk = crate::settings::Settings::read(sh.home.as_ref().unwrap()).unwrap();
-        assert_eq!(disk.endpoints, sh.settings.endpoints, "memory and file are one");
+        assert_eq!(disk.endpoints(), sh.settings.endpoints(), "memory and file are one");
         let got = answer(apply(&mut sh, Ask { verb: n::A_ACCOUNT_RECEIVE.to_string(), args: vec![(n::O_DIR.to_string(), "/nonexistent-galeed-bundle".to_string())] }));
         let token = got.get(n::K_TOKEN).and_then(Value::as_str).unwrap_or_default().to_string();
         assert!(got.get(n::K_OK) == Some(&Value::Bool(false)) && token != crate::desk_fault::Name::PenElsewhere.as_str(), "the bundle's own refusal, never another writer: {got:?}");
+    }
+
+    #[test]
+    fn nodes_set_for_an_added_chain_land_on_that_chain_and_the_first_chain_keeps_its_own() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x5du8; 16], "judge");
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let (first, added) = (galeed_cli::chain::ROWS[0].id, galeed_cli::names::OP_MAINNET);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| s.put_write(first, registry, 7, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+        sh.commit_settings(|s| s.put_chain(galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8/".to_string()], ..galeed_seal::ground::Chain::new(added, galeed_seal::ground::Standing::Earlier, registry.0, 0) })).expect("the added chain");
+        sh.door_sync();
+        let body = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_CHAIN.to_string(), added.to_string()), (n::O_RPC.to_string(), "http://127.0.0.1:7/".to_string())] }) {
+            crate::action::Applied::Desk(Reply::Answer { body }) => body,
+            other => panic!("answered at once: {other:?}"),
+        };
+        assert_eq!(body.get(n::K_OK), Some(&Value::Bool(true)), "{body:?}");
+        let disk = crate::settings::Settings::read(sh.home.as_ref().unwrap()).unwrap();
+        assert_eq!(disk.chain(added).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:7/".to_string()]), "the added chain's nodes");
+        assert_eq!(disk.chain(first).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:9/".to_string()]), "the first chain untouched");
+        let other = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_CHAIN.to_string(), "42".to_string()), (n::O_RPC.to_string(), "http://127.0.0.1:6/".to_string())] }) {
+            crate::action::Applied::Desk(Reply::Answer { body }) => body,
+            other => panic!("answered at once: {other:?}"),
+        };
+        assert_eq!(other.get(n::K_OK), Some(&Value::Bool(false)), "a chain outside the set is refused by name: {other:?}");
+    }
+
+    #[test]
+    fn an_estimate_only_ask_is_not_a_send_and_passes_the_queue_only_door() {
+        let est = |v: &str| Ask { verb: n::P_ENGAGE_VERB.to_string(), args: vec![(n::O_ESTIMATE.to_string(), v.to_string())] };
+        assert!(estimates(&est("on")));
+        assert!(!estimates(&est("off")));
+        assert!(!estimates(&Ask { verb: n::P_ENGAGE_VERB.to_string(), args: Vec::new() }));
+        assert_eq!(way(n::P_ENGAGE_VERB), Some(Way::Send), "the verb itself sends");
     }
 }
 

@@ -89,7 +89,7 @@ pub fn learn(data: &Path, addr: &str, token: &str) {
     }
 }
 
-pub fn action_decimals(data: &Path, addr: &str, rows: &[TokenRow], token: &str) -> Result<u8, &'static str> {
+pub fn action_decimals(data: &Path, addr: &str, rows: &[TokenRow], chain: u64, token: &str) -> Result<u8, &'static str> {
     use galeed_store::global as g;
     let row = rows.iter().find(|r| r.address.eq_ignore_ascii_case(token.trim()));
     let source = match row.map(|r| r.decimals_source.as_str()) {
@@ -99,7 +99,8 @@ pub fn action_decimals(data: &Path, addr: &str, rows: &[TokenRow], token: &str) 
         Some(g::DECIMALS_MANUAL) => units::Source::Typed,
         Some(_) => units::Source::Pending,
     };
-    let mut ask = || match crate::tokens::read_chain(&crate::endpoints::seat_line(data, addr), token.trim()) {
+    let line = crate::endpoints::chain_line(data, addr, chain).unwrap_or_else(|| crate::endpoints::seat_line(data, addr));
+    let mut ask = || match crate::tokens::read_chain(&line, token.trim()) {
         crate::tokens::Reading::Decimals(d, _) => units::Asked::Decimals(d),
         crate::tokens::Reading::NoDecimals => units::Asked::NoFunction,
         crate::tokens::Reading::NoCode => units::Asked::NoContract,

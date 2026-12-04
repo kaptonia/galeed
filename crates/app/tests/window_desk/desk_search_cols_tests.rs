@@ -6,8 +6,8 @@ fn laid(w: f32) -> (f32, egui::Rect, egui::Rect, Vec<egui::Rect>) {
     let (mut l, mut r, mut aw) = (egui::Rect::NOTHING, egui::Rect::NOTHING, 0.0);
     let mut run = |ctx: &egui::Context| {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w + 40.0, 600.0))), ..Default::default() };
-        ctx.run_ui(raw, |root| {
-            egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(20.0)).show_inside(root, |ui| {
+        ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().frame(egui::Frame::new().inner_margin(20.0)).show_inside(ui, |ui| {
                 let (mut q, mut a, mut b) = (String::new(), String::new(), String::new());
                 let _ = search_row(ui, crate::clock::Zone::Utc, "t.search", &mut q, "");
                 ui.add_space(16.0);

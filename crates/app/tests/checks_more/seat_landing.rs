@@ -27,8 +27,8 @@ fn seat_now(shell: &app::shell::Shell) -> (Option<Role>, Role) {
 }
 
 #[test]
-fn an_identity_lands_on_the_seat_in_use_when_it_has_it() {
-    if super::alone_in(module_path!(), "an_identity_lands_on_the_seat_in_use_when_it_has_it") {
+fn an_identity_is_entered_at_the_seat_it_was_left_in() {
+    if super::alone_in(module_path!(), "an_identity_is_entered_at_the_seat_it_was_left_in") {
         return;
     }
     super::vault_open();
@@ -42,12 +42,14 @@ fn an_identity_lands_on_the_seat_in_use_when_it_has_it() {
     assert_eq!(seat_now(&shell), (Some(Role::Guild), Role::Guild), "imported on the guild seat: stays");
     let key = app::action::ImportForm::PrivateKey { key: format!("0x{}", "11".repeat(32)).into(), keyfile: None };
     let c = import(&mut shell, key, Role::Judge, "c");
-    assert_eq!(seat_now(&shell), (Some(Role::Judge), Role::Judge), "an judge-only key lands on the judge seat");
+    assert_eq!(seat_now(&shell), (Some(Role::Judge), Role::Judge), "a judge-only key lands on the judge seat");
     answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: a.clone() }), Applied::IdentitySwitched { .. });
-    assert_eq!(seat_now(&shell), (Some(Role::Judge), Role::Judge));
-    answers!(app::action::apply_settled(&mut shell, Action::SwitchRole { to: Role::Guild }), Applied::Seated(Role::Guild));
+    assert_eq!(seat_now(&shell), (Some(Role::Guild), Role::Guild), "a was left on the guild seat: entered there, not at the judge seat in use");
+    answers!(app::action::apply_settled(&mut shell, Action::SwitchRole { to: Role::Judge }), Applied::Seated(Role::Judge));
     answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: b }), Applied::IdentitySwitched { .. });
-    assert_eq!(seat_now(&shell), (Some(Role::Guild), Role::Guild), "switched on the guild seat: stays");
+    assert_eq!(seat_now(&shell), (Some(Role::Guild), Role::Guild), "b was left on the guild seat: entered there, not at the judge seat in use");
+    answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: a }), Applied::IdentitySwitched { .. });
+    assert_eq!(seat_now(&shell), (Some(Role::Judge), Role::Judge), "a was last left on the judge seat: entered there");
     answers!(app::action::apply_settled(&mut shell, Action::SwitchIdentity { id: c }), Applied::IdentitySwitched { .. });
-    assert_eq!(seat_now(&shell), (Some(Role::Judge), Role::Judge), "the seat in use is not its: the judge seat");
+    assert_eq!(seat_now(&shell), (Some(Role::Judge), Role::Judge), "c holds the judge seat alone: entered there");
 }

@@ -66,6 +66,7 @@ pub fn address_of_privkey(privkey: &[u8; 32]) -> Option<[u8; 20]> {
     Some(address_of_key(sk.verifying_key()))
 }
 
+
 fn bytes32(fb: &FieldBytes) -> [u8; 32] {
     let mut out = [0u8; 32];
     out.copy_from_slice(fb);

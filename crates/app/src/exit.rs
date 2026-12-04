@@ -183,21 +183,85 @@ pub fn check(data: &Path, addr: &str, w: &Wire<'_>) -> Result<Gate, Refusal> {
     check_witnessed(data, addr, w).map(|(g, _)| g)
 }
 
+pub fn touched(set: &[u64], chain: u64) -> Option<Vec<u64>> {
+    let first = *set.first()?;
+    if set.len() < 2 {
+        return None;
+    }
+    Some(if chain != first && set.contains(&chain) { vec![first, chain] } else { vec![first] })
+}
+
+fn adding(data: &Path, addr: &str, mut set: Vec<u64>, chain: u64) -> Vec<u64> {
+    if !set.contains(&chain) && crate::endpoints::chain_line(data, addr, chain).is_some() {
+        set.push(chain);
+    }
+    set
+}
+
+pub fn basis_on(basis: &Value, keep: &[u64]) -> Value {
+    let Value::Obj(m) = basis else { return basis.clone() };
+    let at = |w: &Value| match w.get("chainId") {
+        Some(Value::Int(c)) => Some(*c),
+        _ => None,
+    };
+    Value::Obj(m.iter().map(|(k, v)| match (k.as_str(), v) {
+        ("chains", Value::Arr(ws)) => (k.clone(), Value::Arr(ws.iter().filter(|w| at(w).is_none_or(|c| keep.contains(&c))).cloned().collect())),
+        _ => (k.clone(), v.clone()),
+    }).collect())
+}
+
+pub fn doc_on(doc: &Value, keep: &[u64]) -> Value {
+    let Value::Obj(m) = doc else { return doc.clone() };
+    Value::Obj(m.iter().map(|(k, v)| match (k.as_str(), v) {
+        (galeed_roster::key::LEDGER, Value::Obj(l)) => (k.clone(), Value::Obj(l.iter().map(|(lk, lv)| if lk == galeed_roster::key::BASIS { (lk.clone(), basis_on(lv, keep)) } else { (lk.clone(), lv.clone()) }).collect())),
+        _ => (k.clone(), v.clone()),
+    }).collect())
+}
+
+fn lines_on(data: &Path, addr: &str, w: &Wire<'_>, keep: &[u64]) -> Result<(galeed_cli::net::Net, galeed_chain::endpoints::Endpoints), Gate> {
+    let unset = |c: u64| Gate::Unreadable { why: Unread::Unset, chain: Some(c), who: Vec::new() };
+    let [first, other] = keep else { return w.line.open(w.chain).map_err(|_| unset(w.chain)) };
+    let Line::Wire(x) = &w.line else { return w.line.open(w.chain).map_err(|_| unset(w.chain)) };
+    let (net, eps) = crate::publish::net_with_wire(x).map_err(|_| unset(*other))?;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    if galeed_cli::exit::chain_head(net.read_value(&eps, *other, galeed_cli::names::M_BLOCK_NUMBER, Value::Arr(vec![]), &mut weakest)).is_err() {
+        return Err(Gate::Unreadable { why: Unread::Unreachable, chain: Some(*other), who: Vec::new() });
+    }
+    let home = crate::endpoints::wire(data, addr, Some(*first)).ok_or_else(|| unset(*first))?;
+    let joined = (*x).clone().with_tape(format!("{}{}{}", x.endpoint, crate::endpoints::SEP, home.endpoint), None, x.tape().to_vec());
+    let row = |w: &crate::publish::Wire, chain: u64| galeed_cli::net::Row { chain, nodes: Vec::new(), start: w.start() };
+    crate::publish::net_on(&joined, &[row(&home, *first), row(x, *other)]).map_err(|_| unset(*first))
+}
+
 fn check_witnessed(data: &Path, addr: &str, w: &Wire<'_>) -> Result<(Gate, bool), Refusal> {
     let (root, dir) = crate::publish::ledger_at(data, addr).ok_or_else(|| Refusal::named(crate::audit::NO_KEY.into()))?;
-    let (net, eps) = match w.line.open(w.chain) {
-        Ok(x) => x,
-        Err(_) => return Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(w.chain), who: Vec::new() }, false)),
+    let scoped = crate::endpoints::home_chains(data, addr).map(|set| adding(data, addr, set, w.chain)).and_then(|set| touched(&set, w.chain));
+    let (net, eps) = match scoped.as_deref() {
+        Some(keep) => match lines_on(data, addr, w, keep) {
+            Ok(x) => x,
+            Err(g) => return Ok((g, false)),
+        },
+        None => match w.line.open(w.chain) {
+            Ok(x) => x,
+            Err(_) => return Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(w.chain), who: Vec::new() }, false)),
+        },
     };
     let several = galeed_chain::endpoints::distinct_places(eps.of(w.chain).iter().map(String::as_str)) >= 2;
     let pile = galeed_cli::exit::pile_or_empty(&dir).map_err(|face| Refusal::named(face.get(galeed_cli::names::K_REASON).and_then(Value::as_str).map(galeed_cli::codes::word_of_str).unwrap_or("store").to_string()))?;
-    let docs = crate::audit::my_docs(data, addr);
+    let docs: Vec<Value> = match scoped.as_deref() {
+        Some(keep) => crate::audit::my_docs(data, addr).iter().map(|d| doc_on(d, keep)).collect(),
+        None => crate::audit::my_docs(data, addr),
+    };
     let amanah = crate::audit::newest_amanah(data, addr);
     let registry = (!w.registry.trim().is_empty()).then(|| (w.chain, w.registry.trim()));
     let basis = match w.basis.cloned().map(Ok).map(Ok).unwrap_or_else(|| galeed_cli::exit::basis(&net, &dir, &docs, &root, amanah.as_ref(), registry)) {
         Ok(Ok(b)) => b,
         Ok(Err(face)) => return Ok((Gate::Unreadable { why: galeed_cli::exit::unread_of(&face), chain: None, who: galeed_chain::consensus::who_in(&face) }, false)),
         Err(_) => return Ok((Gate::Unreadable { why: Unread::Unreachable, chain: None, who: Vec::new() }, false)),
+    };
+    let basis = match scoped.as_deref() {
+        Some(keep) => basis_on(&basis, keep),
+        None => basis,
     };
     if let Some(c) = uncovered_chain(data, addr, w.chain, &basis) {
         return Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(c), who: Vec::new() }, false));
@@ -666,5 +730,27 @@ mod tests {
         assert_eq!(unanchored_of(Some(&report("BROKEN_CHAIN")), &[a.clone(), b.clone()]), None, "读数不整即不知");
         assert_eq!(unanchored_of(Some(&report("UNPROVEN")), &[a.clone(), b.clone()]), None, "读数不整即不知");
         assert_eq!(unanchored_of(None, &[a, b]), None, "没有读数即不知,不说全数未上链");
+    }
+}
+
+#[cfg(test)]
+mod chains_touched {
+    use galeed::json::Value;
+
+    #[test]
+    fn an_act_reads_the_first_chain_and_the_chain_it_writes_and_no_other() {
+        assert_eq!(super::touched(&[1], 1), None, "只有首链的家:照旧读基底全部");
+        assert_eq!(super::touched(&[], 1), None);
+        assert_eq!(super::touched(&[1, 10], 1), Some(vec![1]), "首链上的动作只读首链");
+        assert_eq!(super::touched(&[1, 10], 10), Some(vec![1, 10]), "添的链上的动作读首链与那条链");
+        assert_eq!(super::touched(&[1, 10], 5), Some(vec![1]), "链集合外的链不读");
+        let basis = galeed::json::read_open(br#"{"chains":[{"chainId":1,"fromBlock":0},{"chainId":10,"fromBlock":3},{"chainId":42,"fromBlock":9}],"kinds":[]}"#).unwrap();
+        let kept = super::basis_on(&basis, &[1, 10]);
+        let ids: Vec<u64> = match kept.get("chains") {
+            Some(Value::Arr(ws)) => ws.iter().filter_map(|w| w.get("chainId").and_then(Value::as_int)).collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(ids, vec![1, 10], "基底只留动作涉及的链");
+        assert_eq!(kept.get("kinds"), basis.get("kinds"), "基底别的成员原样");
     }
 }

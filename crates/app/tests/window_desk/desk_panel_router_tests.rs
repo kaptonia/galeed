@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn the_router_keys_table_and_its_refusal_in_words() {
     assert_eq!(router_table("").unwrap(), galeed_anchor::router::catch_all(), "none chosen: one catch-all uniform rule");
-    let dir = std::env::temp_dir().join(format!("gd-t55-router-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gd-t82-router-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let bad = dir.join("rules.json");
     std::fs::write(&bad, r#"[{"mode":"random"}]"#).unwrap();

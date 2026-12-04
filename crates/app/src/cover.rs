@@ -10,7 +10,7 @@ pub type Row = (&'static str, Verb, bool);
 use galeed_cli::names as n;
 use Verb::{ClientOnly, Cli, Itself};
 
-pub const CLIENT_ONLY: [&str; 50] = [
+pub const CLIENT_ONLY: [&str; 47] = [
     "Show",
     "Quit",
     "NewIdentity",
@@ -38,10 +38,6 @@ pub const CLIENT_ONLY: [&str; 50] = [
     "RestoreBackup",
     "SetMachineAside",
     "Peek",
-    "SetRestMode",
-    "SetLogAsks",
-    "AddRest",
-    "RemoveRest",
     "TakeNext",
     "MissItem",
     "CheckRuns",
@@ -61,9 +57,10 @@ pub const CLIENT_ONLY: [&str; 50] = [
     "Read.SweepBalances",
     "StartRun.Stamps",
     "StartRun.Wallet",
+    "ChooseChain",
 ];
 
-pub const FAMILY: [Row; 74] = [
+pub const FAMILY: [Row; 80] = [
     ("Show", ClientOnly, false),
     ("SelfCheck", Cli(n::A_SELF_CHECK), false),
     ("Measure", Cli(n::A_HOME_MEASURE), false),
@@ -105,17 +102,22 @@ pub const FAMILY: [Row; 74] = [
     ("Reconcile", Cli(n::A_RECONCILE), false),
     ("ReadChain", Cli(n::A_CHAIN_READ), false),
     ("SetEndpoints", Cli(n::A_ENDPOINTS_SET), false),
-    ("SetRestMode", ClientOnly, false),
-    ("SetLogAsks", ClientOnly, false),
-    ("AddRest", ClientOnly, false),
-    ("RemoveRest", ClientOnly, false),
+    ("SetRestMode", Cli(n::A_REST_MODE), false),
+    ("SetLogAsks", Cli(n::A_LOG_ASKS), false),
+    ("AddRest", Cli(n::A_REST_ADD), false),
+    ("RemoveRest", Cli(n::A_REST_REMOVE), false),
+    ("AddChain", Cli(n::A_CHAIN_ADD), false),
+    ("ChooseChain", ClientOnly, false),
+    ("CheckChain", Cli(n::A_CHAIN_TEST), false),
+    ("RemoveChain", Cli(n::A_CHAIN_REMOVE), false),
+    ("ReadChains", Cli(n::A_CHAIN_LIST), false),
+    ("ListChains", Cli(n::A_CHAIN_LIST), false),
     ("Genesis", Cli(n::V_INIT), false),
     ("Adopt", Cli(n::A_ADOPT), false),
     ("ReadLedger", Cli(n::V_SHOW), false),
     ("OpenEntry", Cli(n::V_SHOW), false),
     ("Annotate", Cli(n::V_ANNOTATION), false),
     ("Audit", Cli(n::V_AUDIT), false),
-    ("SetBasis", Cli(n::A_AUDIT_BASIS), false),
     ("SetAuditEvery", Cli(n::A_AUDIT_EVERY), false),
     ("SetAutoAnchor", Cli(n::A_AUTO_ANCHOR), false),
     ("EstimateGas", Cli(n::A_ANCHOR_ESTIMATE), false),
@@ -137,10 +139,11 @@ pub const FAMILY: [Row; 74] = [
     ("CliPassDrop", ClientOnly, false),
     ("SendAsked", Cli(n::V_ANCHOR), true),
     ("SetProxy", Cli(n::A_PROXY_SET), false),
+    ("FaceConsent", Cli(n::A_FACE_CONSENT), false),
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 173] = [
+pub const DESK: [Row; 185] = [
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
     ("HandOver", Cli(n::A_ACCOUNT_HAND_OVER), false),
     ("TakeNext", ClientOnly, false),
@@ -203,6 +206,8 @@ pub const DESK: [Row; 173] = [
     ("Desk.ReportCommit", Cli(n::A_PAPERS_REPORT_COMMIT), true),
     ("Desk.ServicePublish", Cli(n::P_SERVICE_PUBLISH), true),
     ("Desk.ServiceMigrate", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
+    ("Desk.AlignFix", Cli(n::A_CHAIN_ALIGN), true),
+    ("Desk.Carry", Cli(n::A_CHAIN_ADD), true),
     ("LongRead.Profiles", Cli(n::A_QUALITY), false),
     ("LongRead.Door", Cli(n::P_DOOR), false),
     ("Export.Archive", Cli(n::V_EXPORT), false),
@@ -281,7 +286,17 @@ pub const DESK: [Row; 173] = [
     ("Read.Ledger", ClientOnly, false),
     ("Read.VerifierBooks", ClientOnly, false),
     ("Read.RosterBook", ClientOnly, false),
+    ("Read.ChainAlign", Cli(n::A_CHAIN_ALIGN), false),
+    ("Read.CarryPlan", Cli(n::A_CHAIN_ADD), false),
+    ("Read.WalletGas", Cli(n::A_WALLET), false),
     ("Record.LabelParty", Cli(n::A_PARTY_LABEL), false),
+    ("Record.WriteBench", Cli(n::A_BENCH_WRITE), false),
+    ("Record.SetRouter", Cli(n::A_ROUTER_SET), false),
+    ("Record.SetDrawer", Cli(n::A_DRAW_KEY_SET), false),
+    ("Record.SaveJudgeDraft", Cli(n::A_DRAFT_SAVE), false),
+    ("Record.SaveJudgeCard", Cli(n::A_CARD_SAVE), false),
+    ("Record.SaveRoster", Cli(n::A_ROSTER_DRAFT_SAVE), false),
+    ("Record.SaveGuildCard", Cli(n::A_GUILD_CARD_DRAFT_SAVE), false),
     ("Record.LabelMember", Cli(n::A_MEMBER_LABEL), false),
     ("Record.DisposeComplaint", Cli(n::A_COMPLAINT_DISPOSE), false),
     ("Record.ImportDispatch", Cli(n::A_PAPERS_IMPORT), false),

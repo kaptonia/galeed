@@ -34,6 +34,7 @@ pub mod key {
     pub const SINCE: &str = "since";
     pub const RELEASED: &str = "released";
     pub const READ: &str = "read";
+    pub const ON: &str = "on";
     pub const SAID: &str = "said";
     pub const NAMES_ME: &str = "namesMe";
     pub const AT: &str = "at";
@@ -106,6 +107,7 @@ pub struct Sub {
     pub released: Option<u64>,
     pub read: Option<Read>,
     pub ever_listed: bool,
+    pub on: Vec<(u64, Read)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,7 +127,7 @@ pub fn subs(data: &Path, guild: &str) -> Result<Vec<Sub>, String> {
                     Some(Value::Int(x)) => Some(*x),
                     _ => None,
                 };
-                let read = r.get(key::READ).and_then(|x| {
+                let read_of = |x: &Value| {
                     Some(Read {
                         said: crate::served::Said::of_face(x.get(key::SAID)?)?,
                         names_me: x.get(key::NAMES_ME) == Some(&Value::Bool(true)),
@@ -135,8 +137,13 @@ pub fn subs(data: &Path, guild: &str) -> Result<Vec<Sub>, String> {
                         },
                         sourcing: x.get(key::SOURCING).and_then(Value::as_str).unwrap_or_default().to_string(),
                     })
-                });
-                Some(Sub { addr: r.get(key::ADDR)?.as_str()?.to_string(), since: int(key::SINCE).unwrap_or(0), released: int(key::RELEASED), read, ever_listed: r.get(key::EVER_LISTED) == Some(&Value::Bool(true)) })
+                };
+                let read = r.get(key::READ).and_then(read_of);
+                let on = match r.get(key::ON) {
+                    Some(Value::Obj(m)) => m.iter().filter_map(|(c, x)| Some((c.parse::<u64>().ok()?, read_of(x)?))).collect(),
+                    _ => Vec::new(),
+                };
+                Some(Sub { addr: r.get(key::ADDR)?.as_str()?.to_string(), since: int(key::SINCE).unwrap_or(0), released: int(key::RELEASED), read, ever_listed: r.get(key::EVER_LISTED) == Some(&Value::Bool(true)), on })
             })
             .collect(),
         _ => Vec::new(),
@@ -147,9 +154,15 @@ fn write_subs(data: &Path, guild: &str, rows: &[Sub]) -> Result<(), String> {
     let rows: Vec<Value> = rows
         .iter()
         .map(|r| {
+            let face = |x: &Read| Value::Obj(vec![(key::AT.to_string(), Value::Int(x.at)), (key::NAMES_ME.to_string(), Value::Bool(x.names_me)), (key::SAID.to_string(), x.said.face()), (key::SOURCING.to_string(), Value::Str(x.sourcing.clone()))]);
             let mut o = vec![(key::ADDR.to_string(), s(&r.addr)), (key::EVER_LISTED.to_string(), Value::Bool(r.ever_listed))];
+            if !r.on.is_empty() {
+                let mut on: Vec<(String, Value)> = r.on.iter().map(|(c, x)| (c.to_string(), face(x))).collect();
+                on.sort_by(|a, b| a.0.cmp(&b.0));
+                o.insert(1, (key::ON.to_string(), Value::Obj(on)));
+            }
             if let Some(x) = &r.read {
-                o.push((key::READ.to_string(), Value::Obj(vec![(key::AT.to_string(), Value::Int(x.at)), (key::NAMES_ME.to_string(), Value::Bool(x.names_me)), (key::SAID.to_string(), x.said.face()), (key::SOURCING.to_string(), Value::Str(x.sourcing.clone()))])));
+                o.push((key::READ.to_string(), face(x)));
             }
             o.push((key::RELEASED.to_string(), r.released.map_or(Value::Null, Value::Int)));
             o.push((key::SINCE.to_string(), Value::Int(r.since)));
@@ -161,7 +174,7 @@ fn write_subs(data: &Path, guild: &str, rows: &[Sub]) -> Result<(), String> {
 
 fn row_for(rows: &mut Vec<Sub>, v: &str, now: u64) {
     if !rows.iter().any(|r| r.addr == v && r.released.is_none()) {
-        rows.push(Sub { addr: v.to_string(), since: now, released: None, read: None, ever_listed: false });
+        rows.push(Sub { addr: v.to_string(), since: now, released: None, read: None, ever_listed: false, on: Vec::new() });
         galeed::marks::mark(galeed::marks::Feature::G11);
     }
 }
@@ -208,9 +221,78 @@ pub const R_INVITATION_UNWRITTEN: &str = galeed_glue::pack::R_UNWRITABLE;
 
 #[allow(clippy::too_many_arguments)]
 pub fn refresh(data: &Path, me: &str, mine: &[String], line: &crate::publish::Line, chain: u64, registry: &str, now: u64) -> Result<usize, String> {
-    let (net, eps) = line.open(chain)?;
     let rows = subs(data, me)?;
-    let (mut read, mut failed) = (0usize, None);
+    let got = read_subs(&rows, mine, line, chain, registry, now)?;
+    keep_reads(data, me, &[(chain, got.0.clone())], chain)?;
+    galeed::marks::mark(galeed::marks::Feature::G11);
+    match got.1 {
+        Some(why) if got.0.is_empty() => Err(why),
+        _ => Ok(got.0.len()),
+    }
+}
+
+pub fn home_lines(data: &Path, acct: &str, wire: &crate::publish::Wire) -> Vec<(u64, crate::publish::Wire)> {
+    let set = crate::endpoints::home_chains(data, acct).unwrap_or_default();
+    if set.len() < 2 {
+        return Vec::new();
+    }
+    set.iter().map(|c| (*c, if *c == wire.chain_id { wire.clone() } else { crate::endpoints::read_line(data, acct, *c) })).collect()
+}
+
+pub fn refresh_home(data: &Path, me: &str, mine: &[String], wire: &crate::publish::Wire, lines: Vec<(u64, crate::publish::Wire)>, now: u64) -> Result<usize, String> {
+    if lines.is_empty() {
+        return refresh(data, me, mine, &crate::publish::Line::Wire(wire), wire.chain_id, &wire.registry, now);
+    }
+    refresh_each(data, me, mine, lines, wire.chain_id, now)
+}
+
+type Reads = (Vec<(String, Read)>, Option<String>);
+
+pub fn refresh_each(data: &Path, me: &str, mine: &[String], lines: Vec<(u64, crate::publish::Wire)>, first: u64, now: u64) -> Result<usize, String> {
+    let rows = subs(data, me)?;
+    let (r, m) = (rows.clone(), mine.to_vec());
+    let got = crate::endpoints::together(lines, move |chain, w: crate::publish::Wire| read_subs(&r, &m, &crate::publish::Line::Wire(&w), chain, &w.registry, now));
+    let mut kept: Vec<(u64, Vec<(String, Read)>)> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    for (c, g) in got {
+        match g {
+            crate::endpoints::Got::Read((list, why)) => {
+                if let Some(w) = why {
+                    failed.push(crate::lang::with_detail(&w, &c.to_string()));
+                }
+                kept.push((c, list));
+            }
+            other => failed.push(crate::lang::with_detail(&crate::endpoints::said_of(&other).unwrap_or_default(), &c.to_string())),
+        }
+    }
+    keep_reads(data, me, &kept, first)?;
+    galeed::marks::mark(galeed::marks::Feature::G11);
+    let read: usize = kept.iter().map(|(_, l)| l.len()).sum();
+    if failed.is_empty() { Ok(read) } else { Err(failed.join(" ")) }
+}
+
+fn keep_reads(data: &Path, me: &str, got: &[(u64, Vec<(String, Read)>)], first: u64) -> Result<(), String> {
+    let mut rows = subs(data, me)?;
+    for r in rows.iter_mut().filter(|r| r.released.is_none()) {
+        for (c, list) in got {
+            if let Some((_, x)) = list.iter().find(|(a, _)| a.eq_ignore_ascii_case(&r.addr)) {
+                r.ever_listed |= x.names_me;
+                if *c == first {
+                    r.read = Some(x.clone());
+                } else {
+                    r.on.retain(|(k, _)| k != c);
+                    r.on.push((*c, x.clone()));
+                    r.on.sort_by_key(|(k, _)| *k);
+                }
+            }
+        }
+    }
+    write_subs(data, me, &rows)
+}
+
+fn read_subs(rows: &[Sub], mine: &[String], line: &crate::publish::Line, chain: u64, registry: &str, now: u64) -> Result<Reads, String> {
+    let (net, eps) = line.open(chain)?;
+    let mut failed = None;
     let mut got: Vec<(String, Read)> = Vec::new();
     galeed_cli::v4::currents_ahead(&net, &eps, chain, &rows.iter().filter(|r| r.released.is_none()).map(|r| r.addr.clone()).collect::<Vec<String>>());
     let unread = |face: &Value| galeed_cli::codes::said_by(face).unwrap_or_else(|| crate::served::R_CHAIN_UNREAD.to_string());
@@ -238,24 +320,11 @@ pub fn refresh(data: &Path, me: &str, mine: &[String], line: &crate::publish::Li
                 let resolved = resolved_by.as_ref().map(|logs| galeed_papers::served::served_addresses(&serves, logs)).unwrap_or_else(|| serves.clone());
                 let names_me = resolved.iter().any(|a| mine.iter().any(|m| m.eq_ignore_ascii_case(a)));
                 got.push((addr.clone(), Read { said, names_me, at: now, sourcing: sourcing.to_string() }));
-                read += 1;
             }
             Err(face) => failed = Some(unread(&face)),
         }
     }
-    let mut rows = subs(data, me)?;
-    for r in rows.iter_mut().filter(|r| r.released.is_none()) {
-        if let Some((_, x)) = got.iter().find(|(a, _)| a.eq_ignore_ascii_case(&r.addr)) {
-            r.ever_listed |= x.names_me;
-            r.read = Some(x.clone());
-        }
-    }
-    write_subs(data, me, &rows)?;
-    galeed::marks::mark(galeed::marks::Feature::G11);
-    match failed {
-        Some(why) if read == 0 => Err(why),
-        _ => Ok(read),
-    }
+    Ok((got, failed))
 }
 
 pub fn sub_state(sub: &Sub) -> &'static str {
@@ -571,6 +640,7 @@ pub struct EngageForm {
     pub standard_code_hash: String,
     pub router: String,
     pub expires: String,
+    pub chains: Vec<u64>,
 }
 
 pub fn covenant_word(logs: &ro::Logs, chain: u64, guild: &str) -> Option<String> {
@@ -582,6 +652,72 @@ pub fn engage_now(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &
     let line = Line::Wire(w);
     let logs = pool_logs(data, guild, Some(key), &line, w.chain_id, &w.registry, &draft.judges).map_err(|e| crate::roster::refused(&e))?;
     engage(data, guild, key, &line, w.chain_id, &logs, &draft.judges, form, now, ask)
+}
+
+pub fn target_addr_of(form: &EngageForm) -> String {
+    canon(if form.book { &form.panel_book } else { &form.venue })
+}
+
+pub fn target_on(form: &EngageForm, w: &crate::publish::Wire) -> Result<bool, String> {
+    let at = target_addr_of(form);
+    let code = crate::publish::venue_code_at(w, &at)?;
+    let want = if form.book { "" } else { form.venue_code_hash.trim() };
+    Ok(code.is_some_and(|c| want.is_empty() || c.eq_ignore_ascii_case(want)))
+}
+
+pub fn lacking_on(data: &Path, guild: &str, form: &EngageForm, chains: &[u64]) -> Vec<(u64, String)> {
+    let lines: Vec<(u64, Option<crate::publish::Wire>)> = chains.iter().map(|c| (*c, crate::endpoints::chain_line(data, guild, *c))).collect();
+    let f = form.clone();
+    crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| {
+        let w = w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?;
+        target_on(&f, &w)
+    })
+    .into_iter()
+    .filter_map(|(c, g)| match g {
+        crate::endpoints::Got::Read(true) => None,
+        crate::endpoints::Got::Read(false) => Some((c, R_NO_TARGET.to_string())),
+        other => Some((c, crate::endpoints::said_of(&other).unwrap_or_default())),
+    })
+    .collect()
+}
+
+pub const R_NO_TARGET: &str = "panel-target-absent";
+
+pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &crate::publish::Wire, form: &EngageForm, now: u64, ask: crate::company::Ask) -> Result<Sent, Value> {
+    let others: Vec<u64> = form.chains.iter().copied().filter(|c| *c != w.chain_id).collect();
+    let mut head = engage_now(data, guild, key, w, form, now, ask)?;
+    if others.is_empty() {
+        return Ok(head);
+    }
+    let lacking = lacking_on(data, guild, form, &others);
+    let mut rows = vec![chain_row(w.chain_id, "landed", None)];
+    for c in others {
+        if let Some((_, why)) = lacking.iter().find(|(x, _)| *x == c) {
+            rows.push(chain_row(c, "absent", Some(why)));
+            continue;
+        }
+        let Some(line) = crate::endpoints::chain_line(data, guild, c) else {
+            rows.push(chain_row(c, "owed", Some(crate::align::R_NO_NODE)));
+            continue;
+        };
+        match engage_now(data, guild, key, &line, form, now, ask) {
+            Ok(_) => rows.push(chain_row(c, "landed", None)),
+            Err(face) => rows.push(chain_row(c, "owed", Some(&roster::reason_of(&face)))),
+        }
+    }
+    if let Value::Obj(m) = &mut head.face {
+        m.push((n::K_CHAINS.to_string(), Value::Arr(rows)));
+        m.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    Ok(head)
+}
+
+fn chain_row(chain: u64, state: &str, why: Option<&str>) -> Value {
+    let mut m = vec![(n::K_CHAIN, Value::Int(chain)), ("state", s(state))];
+    if let Some(w) = why {
+        m.push((n::K_WHY, s(w)));
+    }
+    json_obj(m)
 }
 
 pub fn pool_logs(data: &Path, guild: &str, signer: Option<&galeed::cryptox::Privkey>, line: &Line, chain: u64, registry: &str, judges: &[Judge]) -> Result<ro::Logs, String> {
@@ -649,6 +785,8 @@ fn prepared(data: &Path, guild: &str, key: Option<&galeed::cryptox::Privkey>, li
         guild: at.clone(),
         logs: drafted,
         chain,
+        first: apart(data, &guild, chain).unwrap_or(chain),
+        chains: guild_chains(data, &guild, chain),
         registry,
         book_file: book_file.into_os_string(),
         record_rows,
@@ -768,8 +906,8 @@ pub fn seat_reasons(seats: &v4::Seats) -> Vec<(String, String, &'static str)> {
 }
 
 pub fn forget_pool(desk: &mut Desk) {
-    desk.pool = None;
-    desk.seats = None;
+    desk.pool.clear();
+    desk.seats.clear();
 }
 
 pub fn pool_judged(data: &Path, guild: &str, line: &Line, chain: u64, registry: &str, logs: &ro::Logs) -> Result<v4::Seats, String> {
@@ -777,7 +915,7 @@ pub fn pool_judged(data: &Path, guild: &str, line: &Line, chain: u64, registry: 
     let g = ro::guild_of(logs, chain, &at).map_err(|e| crate::lang::with_detail(galeed_cli::names::R_ROSTER_UNREAD, e.name()))?;
     let sha = g.current_covenant().map(|c| c.sha256.clone()).ok_or_else(|| galeed_cli::names::R_NO_COVENANT.to_string())?;
     let (net, _) = line.open(chain)?;
-    let got = v4::pool_seats(&net, logs, chain, registry, &g, &sha);
+    let got = v4::pool_seats(&net, logs, chain, &guild_chains(data, guild, chain), registry, &g, &sha);
     match got {
         Ok(Ok(seats)) => Ok(seats),
         Ok(Err(face)) => Err(crate::publish::says_of(&face)),
@@ -793,25 +931,21 @@ pub fn read_pool(data: &Path, guild: &str, line: &Line, chain: u64, registry: &s
 
 pub fn keep_pool(desk: &mut Desk, chain: u64, judges: &[Judge], read: (Result<ro::Logs, String>, Result<v4::Seats, String>)) {
     let names = pool_names(judges);
-    desk.pool = Some((names.clone(), chain, read.0));
-    desk.seats = Some((names, chain, read.1));
+    desk.pool.retain(|(_, c, _)| *c != chain);
+    desk.seats.retain(|(_, c, _)| *c != chain);
+    desk.pool.push((names.clone(), chain, read.0));
+    desk.seats.push((names, chain, read.1));
 }
 
 pub fn pool_seats_of<'a>(desk: &'a Desk, chain: u64, judges: &[Judge]) -> Option<&'a Result<v4::Seats, String>> {
     let names = pool_names(judges);
-    match &desk.seats {
-        Some((for_names, for_chain, got)) if *for_names == names && *for_chain == chain => Some(got),
-        _ => None,
-    }
+    desk.seats.iter().find(|(for_names, for_chain, _)| *for_names == names && *for_chain == chain).map(|(_, _, got)| got)
 }
 
 
 pub fn pool_histories<'a>(desk: &'a Desk, chain: u64, judges: &[Judge]) -> Option<&'a Result<ro::Logs, String>> {
     let names = pool_names(judges);
-    match &desk.pool {
-        Some((for_names, for_chain, got)) if *for_names == names && *for_chain == chain => Some(got),
-        _ => None,
-    }
+    desk.pool.iter().find(|(for_names, for_chain, _)| *for_names == names && *for_chain == chain).map(|(_, _, got)| got)
 }
 
 pub fn judged_over<'a>(desk: &'a Desk, chain: u64, judges: &[Judge]) -> &'a ro::Logs {
@@ -988,6 +1122,25 @@ pub fn latest_row<'a>(rows: &'a [Value], target: &str) -> Option<&'a Value> {
     engage_rows(rows).filter(|r| target_addr(r).eq_ignore_ascii_case(target)).last()
 }
 
+pub fn latest_on<'a>(rows: &'a [Value], target: &str, chain: u64, first: u64) -> Option<&'a Value> {
+    engage_rows(rows).filter(|r| target_addr(r).eq_ignore_ascii_case(target) && v4::row_chain(r, first) == chain).last()
+}
+
+pub fn row_chain(r: &Value, first: u64) -> u64 {
+    v4::row_chain(r, first)
+}
+
+pub fn engaged_chains(rows: &[Value], first: u64) -> Vec<u64> {
+    let mut out: Vec<u64> = Vec::new();
+    for r in engage_rows(rows) {
+        let c = v4::row_chain(r, first);
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 pub fn row_members(r: &Value) -> Vec<String> {
     match r.get(n::K_MEMBERS) {
         Some(Value::Arr(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -1076,8 +1229,8 @@ pub fn form_whole(form: &EngageForm) -> bool {
 
 #[derive(Clone, Debug, Default)]
 pub struct Desk {
-    pub pool: Option<(Vec<String>, u64, Result<ro::Logs, String>)>,
-    pub seats: Option<(Vec<String>, u64, Result<v4::Seats, String>)>,
+    pub pool: Vec<(Vec<String>, u64, Result<ro::Logs, String>)>,
+    pub seats: Vec<(Vec<String>, u64, Result<v4::Seats, String>)>,
     pub form: EngageForm,
     pub item: Option<(Value, Value)>,
     pub paper_path: String,
@@ -1087,6 +1240,7 @@ pub struct Desk {
     pub confirming: bool,
     pub fee: Option<Result<(u64, u128, bool), String>>,
     pub fee_asked: bool,
+    pub on: Option<(Vec<u64>, Vec<(u64, String)>)>,
     pub router_rules: String,
     pub router_confirming: bool,
     pub last: Option<Value>,
@@ -1107,7 +1261,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t37-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t64-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1117,7 +1271,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t53-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t80-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -1256,7 +1410,21 @@ mod subscription_tests {
     const W: &str = "0x00000000000000000000000000000000000000c2";
 
     fn sub(addr: &str, said: Option<Said>, names_me: bool, ever: bool) -> Sub {
-        Sub { addr: addr.into(), since: 1, released: None, read: said.map(|said| Read { said, names_me, at: 9, sourcing: "agreed".into() }), ever_listed: ever || names_me }
+        Sub { addr: addr.into(), since: 1, released: None, read: said.map(|said| Read { said, names_me, at: 9, sourcing: "agreed".into() }), ever_listed: ever || names_me, on: Vec::new() }
+    }
+
+    #[test]
+    fn a_subscription_keeps_the_first_chains_reading_in_its_old_cell_and_each_added_chains_beside_it() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "guild");
+        let g = crate::account::root_of(&d, &me);
+        write_subs(&d, &g, &[sub(V, None, false, false)]).expect("an old row with no chain");
+        assert!(subs(&d, &g).expect("reads")[0].on.is_empty(), "an old row is the first chain's");
+        let read = |names_me: bool| Read { said: Said::Service(vec![g.clone()]), names_me, at: 9, sourcing: "agreed".into() };
+        keep_reads(&d, &g, &[(1, vec![(V.to_string(), read(false))]), (10, vec![(V.to_string(), read(true))])], 1).expect("kept");
+        let back = subs(&d, &g).expect("reads back");
+        assert_eq!(back[0].read, Some(read(false)), "the first chain in the old cell");
+        assert_eq!(back[0].on, vec![(10, read(true))], "the added chain beside it");
+        assert!(back[0].ever_listed, "listed on any chain counts");
     }
 
     #[test]
@@ -1387,13 +1555,16 @@ mod pool_tests {
             v4::SeatRow { listed: canon(b), final_addr: canon(b), why: Some(galeed_cli::names::EXCLUDE_UNANCHORED) },
         ];
         let seats = v4::Seats { members: vec![galeed::hexform::decode_form(&canon(a)).try_into().unwrap()], rows, excluded: Vec::new(), roots: Vec::new() };
-        desk.seats = Some((pool_names(&judges), 1, Ok(seats.clone())));
+        desk.seats = vec![(pool_names(&judges), 1, Ok(seats.clone()))];
         assert_eq!(pool_ready(&desk, &d, guild, 1, &judges), Some(Ok(vec![(canon(a), roster::Standing::Confirmed), (canon(b), roster::Standing::Pending)])), "每一席即承接那一判");
         assert_eq!(seat_reasons(&seats), vec![(canon(b), canon(b), galeed_cli::names::EXCLUDE_UNANCHORED)], "被排除者与原因");
         assert_eq!(pool_ready(&desk, &d, guild, 2, &judges), None, "another chain");
         assert_eq!(pool_ready(&desk, &d, guild, 1, &[]), None, "other members");
-        desk.seats = Some((pool_names(&judges), 1, Err("chain-read".into())));
+        desk.seats = vec![(pool_names(&judges), 1, Err("chain-read".into()))];
         assert_eq!(pool_ready(&desk, &d, guild, 1, &judges), Some(Err("chain-read".into())));
+        keep_pool(&mut desk, 10, &judges, (Err("chain-read".into()), Ok(seats.clone())));
+        assert!(pool_ready(&desk, &d, guild, 10, &judges).is_some_and(|r| r.is_ok()), "the pool on an added chain is its own slot");
+        assert_eq!(pool_ready(&desk, &d, guild, 1, &judges), Some(Err("chain-read".into())), "and does not push out the first chain's");
         forget_pool(&mut desk);
         assert_eq!(pool_ready(&desk, &d, guild, 1, &judges), None, "成员读或承接落地即作废,再读");
     }
@@ -1487,6 +1658,20 @@ pub mod draw_key {
     pub const UNREAD: &str = galeed_cli::names::K_UNREAD;
     pub const ROWS: &str = "rows";
     pub const WHY: &str = "why";
+    pub const CHAINS: &str = "chains";
+}
+
+pub fn first_of(data: &Path, guild: &str, or: u64) -> u64 {
+    crate::endpoints::home_chains(data, guild).and_then(|s| s.first().copied()).unwrap_or(or)
+}
+
+pub fn guild_chains(data: &Path, guild: &str, chain: u64) -> Vec<u64> {
+    crate::endpoints::home_chains(data, guild).filter(|set| set.contains(&chain)).unwrap_or_else(|| vec![chain])
+}
+
+fn apart(data: &Path, guild: &str, chain: u64) -> Option<u64> {
+    let set = crate::endpoints::home_chains(data, guild)?;
+    (set.len() > 1 && set.contains(&chain)).then(|| set[0])
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1501,8 +1686,52 @@ pub struct Draws {
 
 impl Draws {
     pub fn read(data: &Path, guild: &str) -> Result<Draws, String> {
-        use draw_key as k;
         let Some(v) = read_json(papers(data, guild).map(|p| p.join(DRAWS_FILE)))? else { return Ok(Draws::default()) };
+        Ok(Draws::of(&v))
+    }
+
+    pub fn read_on(data: &Path, guild: &str, chain: u64) -> Result<Draws, String> {
+        let Some(v) = read_json(papers(data, guild).map(|p| p.join(DRAWS_FILE)))? else { return Ok(Draws::default()) };
+        if apart(data, guild, chain).is_none_or(|first| first == chain) {
+            return Ok(Draws::of(&v));
+        }
+        let drawer = Draws::of(&v).drawer;
+        let on = v.get(draw_key::CHAINS).and_then(|c| c.get(&chain.to_string())).cloned().unwrap_or(Value::Null);
+        Ok(Draws { drawer, ..Draws::of(&on) })
+    }
+
+    pub fn write_on(&self, data: &Path, guild: &str, chain: u64) -> Result<(), String> {
+        let path = papers(data, guild).map(|p| p.join(DRAWS_FILE));
+        let held = read_json(path.clone())?.unwrap_or(Value::Null);
+        let mut chains: Vec<(String, Value)> = match held.get(draw_key::CHAINS) {
+            Some(Value::Obj(m)) => m.clone(),
+            _ => Vec::new(),
+        };
+        let top = if apart(data, guild, chain).is_none_or(|first| first == chain) {
+            self.face()
+        } else {
+            let mut here = self.face();
+            if let Value::Obj(m) = &mut here {
+                m.retain(|(k, _)| k != draw_key::DRAWER);
+            }
+            chains.retain(|(k, _)| *k != chain.to_string());
+            chains.push((chain.to_string(), here));
+            chains.sort_by(|a, b| a.0.cmp(&b.0));
+            if held == Value::Null { Draws::default().face() } else { held.clone() }
+        };
+        let mut out = top;
+        if let Value::Obj(m) = &mut out {
+            m.retain(|(k, _)| k != draw_key::CHAINS);
+            if !chains.is_empty() {
+                m.push((draw_key::CHAINS.to_string(), Value::Obj(chains)));
+                m.sort_by(|a, b| a.0.cmp(&b.0));
+            }
+        }
+        write_json(path, &out)
+    }
+
+    fn of(v: &Value) -> Draws {
+        use draw_key as k;
         let text = |x: &Value, m: &str| x.get(m).and_then(Value::as_str).map(str::to_string);
         let int = |x: &Value, m: &str| match x.get(m) {
             Some(Value::Int(n)) => Some(*n),
@@ -1514,7 +1743,7 @@ impl Draws {
         };
         let (cases, unread) = (rows(k::CASES), rows(k::UNREAD));
         let last = v.get(k::LAST).filter(|l| **l != Value::Null).and_then(|l| Some((text(l, k::CASE)?, int(l, k::BLOCK), text(l, k::TX)?)));
-        Ok(Draws { scanned: int(&v, k::SCANNED), cases, last, said: text(&v, k::SAID), drawer: text(&v, k::DRAWER).unwrap_or_default(), unread })
+        Draws { scanned: int(v, k::SCANNED), cases, last, said: text(v, k::SAID), drawer: text(v, k::DRAWER).unwrap_or_default(), unread }
     }
 
     pub fn face(&self) -> Value {
@@ -1630,9 +1859,10 @@ impl DrawRow {
 }
 
 pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &str, handed: Option<&galeed::cryptox::Privkey>, from: Option<&str>) -> Result<(Draws, Vec<DrawRow>), String> {
-    let mut st = Draws::read(data, guild)?;
+    let mut st = Draws::read_on(data, guild, chain)?;
     let rows = engagements(data, guild)?;
-    let engaged: Vec<Value> = engage_rows(&rows).cloned().collect();
+    let apart = apart(data, guild, chain);
+    let engaged: Vec<Value> = engage_rows(&rows).filter(|r| apart.is_none_or(|first| v4::row_chain(r, first) == chain)).cloned().collect();
     if engaged.is_empty() {
         return Ok((st, Vec::new()));
     }
@@ -1740,7 +1970,7 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
     }
     st.cases = keep;
     st.said = said_of(&out, covenant_said);
-    st.write(data, guild)?;
+    st.write_on(data, guild, chain)?;
     Ok((st, out))
 }
 
@@ -1896,5 +2126,66 @@ pub fn covenant_now(histories: &[Option<&ro::Logs>], chain: u64, guild: &str) ->
         Some((_, c)) => CovenantNow::Read(c),
         None if read.is_empty() => CovenantNow::Unread,
         None => CovenantNow::NonePublished,
+    }
+}
+
+#[cfg(test)]
+mod by_chain_tests {
+    use super::*;
+
+    fn row(target: &str, chain: Option<u64>, expires: u64) -> Value {
+        let mut m = vec![(n::K_KIND, s(n::ENGAGEMENT_ENGAGE)), (n::K_VENUE, s(target)), (n::R_EXPIRES, Value::Int(expires))];
+        if let Some(c) = chain {
+            m.push((n::K_CHAIN, Value::Int(c)));
+        }
+        json_obj(m)
+    }
+
+    #[test]
+    fn an_engagement_row_is_held_by_chain_and_one_without_a_chain_reads_as_the_first() {
+        let rows = vec![row("0xaa", None, 5), row("0xaa", Some(10), 7), row("0xbb", Some(1), 9)];
+        assert_eq!(row_chain(&rows[0], 1), 1, "an old row is the first chain's");
+        assert_eq!(engaged_chains(&rows, 1), vec![1, 10]);
+        assert_eq!(latest_on(&rows, "0xaa", 1, 1).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(5)), "the first chain's row, not the newer one on 10");
+        assert_eq!(latest_on(&rows, "0xaa", 10, 1).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(7)));
+        assert!(latest_on(&rows, "0xbb", 10, 1).is_none(), "no engagement on 10 for that target");
+    }
+
+    #[test]
+    fn a_draw_is_due_on_each_chain_by_that_chains_own_block_time() {
+        let every = |c: u64| crate::background::draw_every(c, None, 1);
+        assert_eq!(every(1), galeed_cli::chain::slot_secs(1));
+        assert_eq!(every(10), 2, "OP Mainnet's row");
+        let kept = Some(galeed_chain::chaintime::Interval { secs: 5, fallback: false });
+        assert_eq!(crate::background::draw_every(424242, kept, 1), 5, "a custom chain by the interval read on it");
+        assert_eq!(crate::background::draw_every(424242, Some(galeed_chain::chaintime::Interval { secs: 5, fallback: true }), 1), galeed_cli::chain::slot_secs(1), "a guessed interval falls to the first chain's row");
+        let last = vec![(1, 100), (10, 100)];
+        assert_eq!(crate::background::draws_due(&[1, 10], &last, 103, every), vec![10], "three seconds on: OP is due, mainnet not");
+        assert_eq!(crate::background::draws_due(&[1, 10, 11], &last, 101, every), vec![11], "a chain never drawn is due");
+    }
+}
+
+#[cfg(test)]
+mod t14_tests {
+    #[test]
+    fn a_guild_on_two_chains_reads_its_members_by_its_chain_set_on_either_chain() {
+        let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x5bu8; 16], "judge");
+        let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let (first, added) = (galeed_cli::chain::ROWS[0].id, 424_252u64);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| s.put_write(first, registry, 0, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+        let account = crate::account::root_of(&d, &_me);
+        assert_eq!(super::guild_chains(&d, &account, first), vec![first], "only the first chain: as before");
+        let home = crate::home::Home::bare(sh.home.as_ref().expect("a home").root().to_path_buf());
+        crate::settings::Settings::amend(&home, |s| s.put_chain(galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8/".to_string()], ..galeed_seal::ground::Chain::new(added, galeed_seal::ground::Standing::Earlier, registry.0, 0) })).expect("the added chain");
+        assert_eq!(super::guild_chains(&d, &account, added), vec![first, added]);
+        assert_eq!(super::guild_chains(&d, &account, first), vec![first, added]);
+        assert_eq!(super::guild_chains(&d, &account, 42), vec![42], "a chain outside the set stands alone");
+        let guild = "0x00000000000000000000000000000000000000b2";
+        let logs = galeed_roster::Logs::default();
+        let on_added = galeed_cli::v4::guild_pointer_test(super::guild_chains(&d, &account, added), &logs, guild);
+        assert!(on_added(&galeed_roster::pointer_string(first, guild)), "a judge who joined by the first chain's pointer is the guild's on the added chain");
+        assert!(!on_added(&galeed_roster::pointer_string(42, guild)));
     }
 }

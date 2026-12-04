@@ -1,1 +1,1 @@
-pub const APP_NAME: &str = "GALEED Desk";
+pub const APP_NAME: &str = "Galeed";

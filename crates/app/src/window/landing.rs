@@ -2,6 +2,10 @@ use super::*;
 use crate::landing::{self, Back, OnErr, OnOk, Then};
 
 impl Win {
+    pub(super) fn gas_readable(&self) -> bool {
+        self.shell.anchor.is_some() && self.shell.settings.chain_id().is_some_and(|c| self.shell.endpoints.iter().any(|e| e.chain == c))
+    }
+
     pub(super) fn chain_read(&self) -> Result<Option<&Done>, &crate::fault::Fault> {
         self.shell.chain_reading()
     }
@@ -13,8 +17,8 @@ impl Win {
             self.u3_open_confirm(U3Confirm::Send { count: n });
         }
         self.paths_landed(ctx, &landed);
-        let then = |w: Then| landed.iter().any(|o| o.result.is_ok() && landing::of(o.kind).then == w);
-        if then(Then::ReadChain) && landed.iter().any(|o| matches!(o.result, Ok(Done::Anchored { .. }))) && self.shell.anchor.is_some() && !self.shell.endpoints.is_empty() {
+        let _then = |w: Then| landed.iter().any(|o| o.result.is_ok() && landing::of(o.kind).then == w);
+        if landed.iter().any(|o| landing::rereads_gas(o, &self.shell.tasks)) && self.gas_readable() {
             self.auto(Action::ReadChain, now);
         }
         self.sync_landed(&landed, now);
@@ -67,6 +71,7 @@ impl Win {
                 Ok(Done::CliPath(_)) => continue,
                 Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => continue,
                 Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) => continue,
+                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) => continue,
                 Ok(Done::GatePassed { .. }) => continue,
                 Ok(Done::FetchConflict { .. }) => continue,
                 Ok(Done::TailChecked { .. }) => continue,
@@ -80,6 +85,10 @@ impl Win {
                 }
                 Ok(Done::Anchored { tx, state, .. }) if crate::action::receipt_failed(&state) => {
                     self.say_fault(&crate::fault::Fault::known(crate::fault::Known::SendFailed, tx), now);
+                    continue;
+                }
+                Ok(Done::Anchored { unbumped: Some(f), .. }) => {
+                    self.say_fault(&f, now);
                     continue;
                 }
                 Ok(Done::Anchored { voided: true, .. }) => continue,

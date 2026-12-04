@@ -33,6 +33,9 @@ pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enq
             crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail010, &[&(checked.len() + survey.skipped.len()).to_string(), &(entries).to_string(), &(refused).to_string(), &(survey.skipped.len()).to_string()])),
         ));
     }
+    if let Some(key) = shell.anchor {
+        crate::own::ledger_elsewhere(&crate::own::asked_chains(&shell.settings), shell.settings.chain_id(), &key.hex(), &mut |asks| crate::own::ask_each(asks))?;
+    }
     let secret = signing_key(shell, crate::sign::Use::Sign(crate::sign::Face::Entry))?;
     let sealed = crate::entryx::genesis(&secret, statement)?;
     let home = shell.home.as_ref().ok_or_else(|| {
@@ -52,7 +55,7 @@ pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enq
 }
 
 pub(super) fn backfill_root(shell: &mut Shell) {
-    if !shell.rooted || shell.unfetched.is_some() || shell.may_write_entries().is_err() || shell.settings.chain_id.is_none() {
+    if !shell.rooted || shell.unfetched.is_some() || shell.may_write_entries().is_err() || shell.settings.chain_id().is_none() {
         return;
     }
     let known: Option<Vec<String>> = match (shell.audit.as_ref(), shell.remembered.as_ref()) {
@@ -110,3 +113,4 @@ pub(super) fn measure(root: &std::path::Path, mark: u64) -> Result<Done, crate::
     let backed = crate::backup::content_now().ok();
     Ok(Done::Archive { bytes, items, skipped, machine_items, backed, mark })
 }
+

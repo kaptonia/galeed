@@ -1,4 +1,3 @@
-
 use std::path::{Path, PathBuf};
 
 include!("macos_sdk.rs");

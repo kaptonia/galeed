@@ -59,6 +59,7 @@ fn lay(p: &Path, bytes: &[u8], reach: Reach) {
     match reach {
         Reach::Owner => {}
         #[cfg(unix)]
+        #[cfg(unix)]
         Reach::Everyone => galeed_os::open_to_others(p, false).unwrap(),
         Reach::OwnerReadOnly => {
             let mut perms = std::fs::metadata(p).unwrap().permissions();

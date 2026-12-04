@@ -1,0 +1,399 @@
+use galeed::json::Value;
+use galeed::tokens::EntryType;
+
+pub const DISPATCH_TYPE: &str = galeed_papers::literals::DISPATCH;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    First,
+    Every,
+    FirstAndCase,
+    CaseAndFirst,
+}
+
+pub fn where_of(kind: EntryType, entry_type: &str) -> Where {
+    match kind {
+        EntryType::Amanah | EntryType::Succession | EntryType::Migration => Where::Every,
+        EntryType::Resignation => Where::FirstAndCase,
+        EntryType::Judgment => Where::CaseAndFirst,
+        EntryType::Other if entry_type == DISPATCH_TYPE => Where::FirstAndCase,
+        EntryType::Genesis | EntryType::Annotation | EntryType::Keybinding | EntryType::Other => Where::First,
+    }
+}
+
+pub fn chains(placed: Where, case: Option<u64>, set: &[u64]) -> Vec<u64> {
+    let Some(first) = set.first().copied() else { return Vec::new() };
+    let case = case.filter(|c| *c != first && set.contains(c));
+    match (placed, case) {
+        (Where::First, _) => vec![first],
+        (Where::Every, _) => set.to_vec(),
+        (Where::FirstAndCase, Some(c)) => vec![first, c],
+        (Where::CaseAndFirst, Some(c)) => vec![c, first],
+        (Where::FirstAndCase | Where::CaseAndFirst, None) => vec![first],
+    }
+}
+
+pub fn case_of(e: &galeed::entry::Entry) -> Option<u64> {
+    let at = |v: &Value| match v.get("chainId") {
+        Some(Value::Int(c)) => Some(*c),
+        _ => None,
+    };
+    e.body.get("subjectRef").and_then(at).or_else(|| e.body.get("case").and_then(at))
+}
+
+pub fn of_entry(bytes: &[u8], set: &[u64]) -> Vec<u64> {
+    match galeed::entry::check(bytes) {
+        Ok(e) => chains(where_of(e.kind, &e.entry_type), case_of(&e), set),
+        Err(_) => set.first().copied().into_iter().collect(),
+    }
+}
+
+pub fn set_of(settings: &crate::settings::Settings) -> Vec<u64> {
+    settings.ground().chains()
+}
+
+fn bytes_of<'a>(pile: &'a [Vec<u8>], id: &str) -> Option<&'a [u8]> {
+    let want = id.trim().trim_start_matches("0x").to_ascii_lowercase();
+    pile.iter().find(|b| galeed::hexform::encode(&galeed::cryptox::sha256(b)).trim_start_matches("0x").eq_ignore_ascii_case(&want)).map(Vec::as_slice)
+}
+
+pub fn push(q: &mut crate::queue::Queue, id: &str, pile: &[Vec<u8>], set: &[u64], at: u64) -> crate::queue::Pushed {
+    use crate::queue::Pushed;
+    let on = match bytes_of(pile, id) {
+        Some(b) => of_entry(b, set),
+        None => set.first().copied().into_iter().collect(),
+    };
+    if on.is_empty() {
+        return q.push(id, at);
+    }
+    let mut first = None;
+    let mut landed = false;
+    for c in on {
+        let got = q.push_on(id, c, at);
+        landed |= got.landed();
+        first.get_or_insert(got);
+    }
+    match first {
+        Some(_) if landed => Pushed::Queued,
+        Some(p) => p,
+        None => q.push(id, at),
+    }
+}
+
+pub fn pass(q: &mut crate::queue::Queue, pile: &[Vec<u8>], set: &[u64], at: u64) -> usize {
+    let mut ids: Vec<String> = q.items.iter().map(|i| i.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let mut added = 0;
+    for id in ids {
+        let Some(b) = bytes_of(pile, &id) else { continue };
+        for c in of_entry(b, set) {
+            if q.push_on(&id, c, at).landed() {
+                added += 1;
+            }
+        }
+    }
+    added
+}
+
+fn home_of(data: &std::path::Path, addr: &str) -> Option<crate::home::Home> {
+    let dir = galeed_store::local::seat_dir(data, addr)??;
+    crate::home::Home::open(dir).ok()
+}
+
+pub fn passed(home: &crate::home::Home, q: crate::queue::Queue) -> crate::queue::Queue {
+    let Ok(s) = crate::settings::Settings::read(home) else { return q };
+    let set = set_of(&s);
+    if set.len() < 2 {
+        return q;
+    }
+    let Ok(pile) = home.ledger().and_then(|l| l.pile()) else { return q };
+    match crate::queue::amend(home, |q| pass(q, &pile.items, &set, now())) {
+        Ok((_, q)) => q,
+        Err(_) => q,
+    }
+}
+
+pub fn queue_on(home: &crate::home::Home, id: &str, at: u64) -> Result<(crate::queue::Pushed, crate::queue::Queue), crate::fault::Fault> {
+    let set = set_of(&crate::settings::Settings::read(home)?);
+    if set.len() < 2 {
+        return crate::queue::amend(home, |q| q.push(id, at));
+    }
+    let pile = home.ledger()?.pile()?;
+    crate::queue::amend(home, |q| push(q, id, &pile.items, &set, at))
+}
+
+pub fn after_anchored(data: &std::path::Path, addr: &str, ids: &[String], chain: u64) {
+    after_on(data, addr, ids, Some(chain), Some(chain));
+}
+
+pub fn after_venue(data: &std::path::Path, addr: &str, id: &str, case_chain: u64, immediate: bool) {
+    let ids = [id.to_string()];
+    if immediate {
+        after_on(data, addr, &ids, Some(case_chain), Some(case_chain));
+    } else {
+        after_on(data, addr, &ids, None, None);
+    }
+}
+
+fn after_on(data: &std::path::Path, addr: &str, ids: &[String], anchored: Option<u64>, covered: Option<u64>) {
+    let Some(home) = home_of(data, addr) else { return };
+    let Ok(s) = crate::settings::Settings::read(&home) else { return };
+    let set = set_of(&s);
+    if set.len() < 2 {
+        return;
+    }
+    let Ok(pile) = home.ledger().and_then(|l| l.pile()) else { return };
+    let covered = covered.unwrap_or(set[0]);
+    let at = now();
+    let _ = crate::queue::amend(&home, |q| {
+        for id in ids {
+            let id = format!("0x{}", id.trim().trim_start_matches("0x").to_ascii_lowercase());
+            let Some(b) = bytes_of(&pile.items, &id) else { continue };
+            if let Some(c) = anchored {
+                if !q.anchored_on(&id, c) {
+                    q.anchored.push((id.clone(), c));
+                }
+            }
+            for c in of_entry(b, &set).into_iter().filter(|c| *c != covered) {
+                let _ = q.push_on(&id, c, at);
+            }
+        }
+    });
+}
+
+pub fn owed_on(q: &crate::queue::Queue) -> Vec<(String, u64)> {
+    let mut out: Vec<(String, u64)> = q.items.iter().filter(|i| !i.step.in_flight()).map(|i| (i.id.to_ascii_lowercase(), if i.chain == 0 { q.chain } else { i.chain })).collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Owed {
+    Waiting,
+    NoNode,
+    Refused(String),
+}
+
+pub fn owed_why(q: &crate::queue::Queue, id: &str, reached: impl Fn(u64) -> bool) -> Vec<(u64, Owed)> {
+    let mut out: Vec<(u64, Owed)> = q
+        .items
+        .iter()
+        .filter(|i| i.id.eq_ignore_ascii_case(id) && !i.step.in_flight())
+        .map(|i| {
+            let c = if i.chain == 0 { q.chain } else { i.chain };
+            let why = match &i.step {
+                _ if !reached(c) => Owed::NoNode,
+                crate::queue::Step::Refused { said } => Owed::Refused(said.clone()),
+                _ => Owed::Waiting,
+            };
+            (c, why)
+        })
+        .collect();
+    out.sort_by_key(|(c, _)| *c);
+    out.dedup_by_key(|(c, _)| *c);
+    out
+}
+
+pub fn owed_face(q: &crate::queue::Queue, id: &str, reached: impl Fn(u64) -> bool) -> galeed::json::Value {
+    use galeed::json::Value;
+    use galeed_cli::names as n;
+    Value::Arr(
+        owed_why(q, id, reached)
+            .into_iter()
+            .map(|(c, why)| {
+                let why = match why {
+                    Owed::Waiting => n::R_QUEUED.to_string(),
+                    Owed::NoNode => crate::fault::Known::NoEndpoint.as_str().to_string(),
+                    Owed::Refused(code) => code,
+                };
+                galeed_cli::cmd::obj(vec![(n::K_CHAIN, Value::Int(c)), (n::K_WHY, galeed_cli::cmd::s(&why))])
+            })
+            .collect(),
+    )
+}
+
+pub fn reached(shell: &crate::shell::Shell) -> impl Fn(u64) -> bool + '_ {
+    let first = shell.settings.chain_id().unwrap_or(0);
+    move |c: u64| c == 0 || c == first || shell.endpoints.iter().any(|e| e.chain == c)
+}
+
+pub fn lanes_open(shell: &crate::shell::Shell) -> std::borrow::Cow<'_, crate::queue::Queue> {
+    match open_lanes(&shell.queue, shell.settings.chain_id().unwrap_or(0), reached(shell)) {
+        Some(q) => std::borrow::Cow::Owned(q),
+        None => std::borrow::Cow::Borrowed(&shell.queue),
+    }
+}
+
+fn open_lanes(queue: &crate::queue::Queue, first: u64, reached: impl Fn(u64) -> bool) -> Option<crate::queue::Queue> {
+    let lane = |c: u64| if c == 0 { first } else { c };
+    let mut fresh: Vec<u64> = queue.items.iter().filter(|i| !i.step.in_flight() && !matches!(i.step, crate::queue::Step::Refused { .. }) && reached(lane(i.chain))).map(|i| lane(i.chain)).collect();
+    fresh.sort_unstable();
+    fresh.dedup();
+    let open = |c: u64| {
+        reached(c)
+            && match () {
+                _ if fresh.contains(&first) => c == first,
+                _ if !fresh.is_empty() => fresh.contains(&c),
+                _ => true,
+            }
+    };
+    if queue.items.iter().all(|i| open(lane(i.chain))) {
+        return None;
+    }
+    let mut q = queue.clone();
+    q.items.retain(|i| open(lane(i.chain)));
+    Some(q)
+}
+
+pub fn stalled(root: Option<&std::path::Path>, lane: &(u64, Vec<String>), f: crate::fault::Fault) -> crate::fault::Fault {
+    let Some(home) = root.and_then(|r| crate::home::Home::open(r).ok()) else { return f };
+    if crate::settings::Settings::read(&home).map_or(true, |s| set_of(&s).len() < 2) {
+        return f;
+    }
+    let said = f.which().map(|k| k.as_str().to_string()).unwrap_or_default();
+    let _ = crate::queue::amend(&home, |q| q.mark_on(&lane.1, lane.0, crate::queue::Step::Refused { said }));
+    f
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST: u64 = 1;
+    const ADDED: u64 = 10;
+    const OTHER: u64 = 424_246;
+
+    #[test]
+    fn each_kind_of_entry_lands_on_the_chains_the_rule_names() {
+        let set = [FIRST, ADDED];
+        let on = |k: EntryType, t: &str, case: Option<u64>| chains(where_of(k, t), case, &set);
+        for k in [EntryType::Genesis, EntryType::Annotation, EntryType::Keybinding] {
+            assert_eq!(on(k, k.as_str(), Some(ADDED)), vec![FIRST], "{k:?}:只首链,带案的注记在内");
+        }
+        assert_eq!(on(EntryType::Other, "galeed.referral/1", None), vec![FIRST], "推介声明与客户注记、入会与退会:首链");
+        for k in [EntryType::Amanah, EntryType::Succession, EntryType::Migration] {
+            assert_eq!(on(k, k.as_str(), None), vec![FIRST, ADDED], "{k:?}:链集合每条链");
+        }
+        assert_eq!(on(EntryType::Other, DISPATCH_TYPE, Some(ADDED)), vec![FIRST, ADDED], "派遣:首链加案件链");
+        assert_eq!(on(EntryType::Resignation, "resignation", Some(ADDED)), vec![FIRST, ADDED], "辞任:首链加案件链");
+        assert_eq!(on(EntryType::Resignation, "resignation", Some(FIRST)), vec![FIRST], "案件在首链:只首链一笔");
+        assert_eq!(on(EntryType::Judgment, "judgment", Some(ADDED)), vec![ADDED, FIRST], "裁决:场所在案件链自锚,首链补锚");
+        assert_eq!(on(EntryType::Judgment, "judgment", Some(FIRST)), vec![FIRST], "案件在首链:场所那一笔即首链");
+        assert_eq!(on(EntryType::Judgment, "judgment", None), vec![FIRST], "没有案件链:首链");
+        assert_eq!(on(EntryType::Resignation, "resignation", Some(OTHER)), vec![FIRST], "案件链不在链集合:不另锚");
+        assert_eq!(chains(Where::Every, None, &[FIRST]), vec![FIRST], "只有首链的家:每类都只首链");
+        assert_eq!(chains(Where::FirstAndCase, Some(ADDED), &[FIRST]), vec![FIRST]);
+        assert!(chains(Where::Every, None, &[]).is_empty(), "没定链即无处可锚");
+    }
+
+    fn entry(typ: &str, seq: u64, prev: Option<&[u8]>, body: &str) -> Vec<u8> {
+        let key = galeed::cryptox::Privkey::from_bytes(&[0x5d; 32]).expect("a key");
+        let author = galeed::hexform::encode(&key.address());
+        let prev = prev.map(|p| galeed::hexform::encode(&galeed::cryptox::sha256(p)));
+        let body = galeed::json::read(body.as_bytes()).expect("body");
+        galeed::envelope::assemble(&author, typ, seq, prev.as_deref(), body, |unsigned| galeed::sign::sign_as(&key, unsigned, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| galeed::hexform::encode(&s.sig))).expect("signed").expect("canonical")
+    }
+
+    fn id(b: &[u8]) -> String {
+        galeed::hexform::encode(&galeed::cryptox::sha256(b)).to_ascii_lowercase()
+    }
+
+    #[test]
+    fn the_queue_holds_each_chain_apart_and_a_pass_adds_what_the_family_queued_on_the_first_alone() {
+        let h32 = "0x".to_string() + &"ab".repeat(32);
+        let c20 = "0x".to_string() + &"cd".repeat(20);
+        let g = entry(galeed::body::GENESIS, 0, None, r#"{"statement_md":"s"}"#);
+        let a = entry(galeed::body::AMANAH, 1, Some(&g), r#"{"text_md":"t","version":1}"#);
+        let r = entry(galeed::body::RESIGNATION, 2, Some(&a), &format!(r#"{{"amanah":"{h32}","category":"unlawful-subject","clause":"c","statement_md":"","subjectRef":{{"chainId":{ADDED},"codeHash":"{h32}","contract":"{c20}","id":"{h32}","kind":"evm"}}}}"#));
+        let n = entry(galeed::body::ANNOTATION, 3, Some(&r), r#"{"note_md":"n"}"#);
+        let pile = vec![g.clone(), a.clone(), r.clone(), n.clone()];
+        let set = [FIRST, ADDED];
+        let mut q = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        for b in &pile[1..] {
+            assert!(push(&mut q, &id(b), &pile, &set, 1).landed());
+        }
+        assert_eq!(owed_on(&q).into_iter().filter(|(i, _)| *i == id(&a)).map(|(_, c)| c).collect::<Vec<_>>(), vec![FIRST, ADDED], "约法:两条链各一行");
+        assert_eq!(owed_on(&q).into_iter().filter(|(i, _)| *i == id(&r)).map(|(_, c)| c).collect::<Vec<_>>(), vec![FIRST, ADDED], "辞任:首链与案件链");
+        assert_eq!(owed_on(&q).into_iter().filter(|(i, _)| *i == id(&n)).map(|(_, c)| c).collect::<Vec<_>>(), vec![FIRST], "注记:只首链");
+        assert_eq!(push(&mut q, &id(&a), &pile, &set, 2), crate::queue::Pushed::InQueue, "再入一次不另立");
+        q.anchored_out_on(&[id(&a)], FIRST);
+        assert_eq!(owed_on(&q).into_iter().filter(|(i, _)| *i == id(&a)).map(|(_, c)| c).collect::<Vec<_>>(), vec![ADDED], "首链锚了,添的链那一笔仍欠着,看得见欠在哪条链");
+        let mut family = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        for b in &pile[1..] {
+            let _ = family.push(&id(b), 1);
+        }
+        assert_eq!(pass(&mut family, &pile, &set, 2), 2, "件只入了首链:补约法与辞任各一条添的链");
+        assert_eq!(pass(&mut family, &pile, &set, 3), 0, "再过一遍无可补");
+        let mut alone = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        let _ = alone.push(&id(&a), 1);
+        assert_eq!(pass(&mut alone, &pile, &[FIRST], 2), 0, "只有首链的家:同件");
+    }
+
+    #[test]
+    fn a_judgment_on_a_case_off_the_first_chain_gets_its_first_chain_anchor_after_the_venue_anchored_it() {
+        let h32 = "0x".to_string() + &"ab".repeat(32);
+        let c20 = "0x".to_string() + &"cd".repeat(20);
+        let g = entry(galeed::body::GENESIS, 0, None, r#"{"statement_md":"s"}"#);
+        let j = entry(galeed::body::JUDGMENT, 1, Some(&g), &format!(r#"{{"amanah":"{h32}","decision":{{}},"subjectRef":{{"chainId":{ADDED},"codeHash":"{h32}","contract":"{c20}","id":"{h32}","kind":"evm"}},"verdict_md":"v"}}"#));
+        assert_eq!(of_entry(&j, &[FIRST, ADDED]), vec![ADDED, FIRST]);
+        let set = [FIRST, ADDED];
+        let mut q = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        let venue_anchored = ADDED;
+        for c in of_entry(&j, &set).into_iter().filter(|c| *c != venue_anchored) {
+            let _ = q.push_on(&id(&j), c, 1);
+        }
+        assert_eq!(owed_on(&q), vec![(id(&j), FIRST)], "场所那一笔落地即算案件链有锚,首链另入队一次");
+    }
+
+    #[test]
+    fn each_chain_is_its_own_lane_and_one_that_cannot_send_holds_back_only_itself() {
+        const THIRD: u64 = 11;
+        let item = |id: &str, chain: u64, step: crate::queue::Step| crate::queue::Queued { id: id.to_string(), at: 1, step, chain };
+        let refused = || crate::queue::Step::Refused { said: "LOW_BALANCE".to_string() };
+        let lanes = |q: &crate::queue::Queue, reached: &dyn Fn(u64) -> bool| {
+            let mut l: Vec<u64> = open_lanes(q, FIRST, reached).as_ref().unwrap_or(q).items.iter().map(|i| i.chain).collect();
+            l.sort_unstable();
+            l.dedup();
+            l
+        };
+        let all = |_: u64| true;
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", FIRST, crate::queue::Step::Queued), item("a", ADDED, crate::queue::Step::Queued), item("a", THIRD, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![FIRST], "首链有可发的即首链先行");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", ADDED, crate::queue::Step::Queued), item("a", THIRD, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![ADDED, THIRD], "首链无欠:添的各链各成一道");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", ADDED, refused()), item("a", THIRD, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![THIRD], "发不成的那条链(有节点而读不成、没气费)不挡另一条添的链");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", FIRST, refused()), item("b", FIRST, crate::queue::Step::Queued), item("a", ADDED, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![FIRST], "首链里还有可发的:首链整道先行,发不成的那一条跟着一同再试");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", FIRST, refused()), item("a", ADDED, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![ADDED], "首链发不成也不挡添的链");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", ADDED, refused()), item("a", THIRD, refused())], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![ADDED, THIRD], "都发不成:各道照旧可再试");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", ADDED, crate::queue::Step::Queued), item("a", THIRD, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &|c| c != ADDED), vec![THIRD], "没节点的链放在一边");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", 0, crate::queue::Step::Queued), item("a", ADDED, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(lanes(&q, &all), vec![0], "旧形无链号的一行即首链");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", FIRST, crate::queue::Step::Queued)], ..Default::default() };
+        assert!(open_lanes(&q, FIRST, all).is_none(), "只有首链的家:队列原样");
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", FIRST, crate::queue::Step::Submitted { tx: "0x1".into(), chain: FIRST, nonce: None }), item("a", ADDED, refused()), item("a", THIRD, crate::queue::Step::Queued)], ..Default::default() };
+        assert_eq!(owed_why(&q, "A", |c| c != THIRD), vec![(ADDED, Owed::Refused("LOW_BALANCE".to_string())), (THIRD, Owed::NoNode)], "每条欠在哪条链、因为什么;在途的不算欠");
+    }
+
+    #[test]
+    fn the_command_lines_owed_face_is_the_entry_pages_owed_rows_chain_by_chain() {
+        const THIRD: u64 = 11;
+        let item = |id: &str, chain: u64, step: crate::queue::Step| crate::queue::Queued { id: id.to_string(), at: 1, step, chain };
+        let refused = || crate::queue::Step::Refused { said: "LOW_BALANCE".to_string() };
+        let q = crate::queue::Queue { chain: FIRST, items: vec![item("a", FIRST, crate::queue::Step::Queued), item("a", ADDED, refused()), item("a", THIRD, crate::queue::Step::Queued), item("b", ADDED, crate::queue::Step::Queued)], ..Default::default() };
+        let face = galeed::json::canonical_text(&owed_face(&q, "A", |c| c != THIRD));
+        let want = format!(r#"[{{"chain":{FIRST},"why":"queued"}},{{"chain":{ADDED},"why":"LOW_BALANCE"}},{{"chain":{THIRD},"why":"{}"}}]"#, crate::fault::Known::NoEndpoint.as_str());
+        assert_eq!(face, want, "逐链欠着与因,与条目页同取 owed_why:等着、发不成的拒因、没节点");
+        assert_eq!(galeed::json::canonical_text(&owed_face(&q, "c", |_| true)), "[]", "不欠的条目答空");
+    }
+}

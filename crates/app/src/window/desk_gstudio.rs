@@ -67,6 +67,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             _ => publish_tab(ui, s, &guild, &mut draft),
         }
     }
+    if save || venues_save {
+        super::studio::quotes_across(&mut draft.terms_draft, &super::studio::home_set(s, s.seat_chain().unwrap_or(0)));
+    }
     if s.roster.draft.as_ref() != Some(&draft) {
         super::roster::draft_moved(s, &guild, &draft);
     }
@@ -186,11 +189,11 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster
             None if s.roster.logs.is_none() => match &s.roster.read_says {
                 Some(why) => super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why),
                 None => {
-                    galeed_ui::paint::text(ui, t(Key::PeekReading), galeed_ui::tokens::Type::Note, c(C::Ink2));
+                    super::note_row(ui, t(Key::PeekReading));
                 }
             },
             None => {
-                galeed_ui::paint::text(ui, &t(Key::GstudioCovenantNone), galeed_ui::tokens::Type::Note, c(C::Warn));
+                super::note_row(ui, t(Key::GstudioCovenantNone));
             }
         }
         super::roster::receipt(ui, s, crate::work::SignedKind::CovenantPublish);
@@ -246,7 +249,7 @@ fn confirm_covenant(ctx: &egui::Context, s: &mut Shell, guild: &str, draft: &ros
     match crate::window::desk::sheets::confirm(ctx, &words) {
         Some(true) => {
             s.roster.covenant_confirming = false;
-            let (wire, at) = (super::roster::wire_of(s), super::now());
+            let (wire, at) = (s.line_first(), super::now());
             let d = Box::new(draft.clone());
             let disk = s.account().and_then(|g| roster::Draft::read(&s.data, &g));
             s.roster.covenant_sent = Some(crate::kept::Sent { draft: d.clone(), disk });

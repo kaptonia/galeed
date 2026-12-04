@@ -129,6 +129,7 @@ impl Shell {
     }
 
     pub fn wallet_refresh(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
+        self.gas_read_async(None, pressed);
         crate::window::desk::cases::read_chain_then(self, ctx, pressed, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
     }
 
@@ -140,7 +141,7 @@ impl Shell {
             self.wallet_landed = false;
             return;
         };
-        let wire = crate::endpoints::read_line(&self.data, &addr, if self.chain_id == 0 { crate::endpoints::listed(&self.data, &addr).first().map_or(0, |(c, _)| *c) } else { self.chain_id });
+        let first = if self.chain_id == 0 { crate::endpoints::listed(&self.data, &addr).first().map_or(0, |(c, _)| *c) } else { self.first_chain() };
         let (seats, items) = (self.seats.clone(), self.seat_items.clone());
         let data = self.data.clone();
         let still = crate::wallet::polled(&self.wallet_rows);
@@ -163,8 +164,16 @@ impl Shell {
                 .filter(|a| !settled.iter().any(|r| r.chain_id == a.item.chain_id && r.contract.eq_ignore_ascii_case(&a.at) && r.token.eq_ignore_ascii_case(&a.token) && r.holder.eq_ignore_ascii_case(&a.holder)))
                 .map(|a| (a.at.clone(), a.holder.clone(), a.token.clone()))
                 .collect();
-            crate::publish::accounts_ahead(&wire, &unsettled);
+            let line_of = |c: u64| crate::endpoints::read_line(&data, &addr, if c == 0 { first } else { c });
+            let mut on: Vec<u64> = accounts.iter().map(|a| a.item.chain_id).collect();
+            on.sort();
+            on.dedup();
+            for c in &on {
+                let these: Vec<(String, String, String)> = accounts.iter().filter(|a| a.item.chain_id == *c).filter(|a| unsettled.iter().any(|(at, h, t)| *at == a.at && *h == a.holder && *t == a.token)).map(|a| (a.at.clone(), a.holder.clone(), a.token.clone())).collect();
+                crate::publish::accounts_ahead(&line_of(*c), &these);
+            }
             for crate::wallet::Account { item, at, token, holder, seats: list } in accounts {
+                let wire = line_of(item.chain_id);
                 let shown = list.iter().find(|(_, _, st)| !galeed_venue::seat::is_final(st)).or(list.first()).cloned().unwrap_or_default();
                 if let Some(old) = settled.iter().find(|r| r.chain_id == item.chain_id && r.contract.eq_ignore_ascii_case(&at) && r.token.eq_ignore_ascii_case(&token) && r.holder.eq_ignore_ascii_case(&holder)) {
                     rows.push(crate::wallet::Row { seats: list.clone(), ..old.clone() });
@@ -203,6 +212,30 @@ impl Shell {
                 crate::desk_trace::mark(galeed::marks::Feature::J14);
                 s.wallet_register_due();
             })
+        });
+    }
+
+    pub fn gas_read_async(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
+        let (Some(me), Some(addr)) = (self.key().map(str::to_string), self.account()) else {
+            self.wallet_gas.clear();
+            return;
+        };
+        let first = self.first_chain();
+        let set = crate::endpoints::home_chains(&self.data, &addr).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![first]);
+        let data = self.data.clone();
+        if self.wallet_gas.is_empty() {
+            self.wallet_gas = set.iter().map(|c| (*c, crate::own::chain_word(&data, &addr, *c), Err(String::new()))).collect();
+        }
+        crate::desk_action::read(self, ctx, pressed, crate::desk_task::Read::WalletGas, move || {
+            let lines: Vec<(u64, crate::publish::Wire)> = set.iter().map(|c| (*c, crate::endpoints::read_line(&data, &addr, *c))).collect();
+            let gas: Vec<(u64, String, Result<u128, String>)> = crate::endpoints::together(lines, move |_, w: crate::publish::Wire| crate::publish::gas_of(&w, &me).map_err(str::to_string))
+                .into_iter()
+                .map(|(c, g)| (c, crate::own::chain_word(&data, &addr, c), match g {
+                    crate::endpoints::Got::Read(x) => Ok(x),
+                    other => Err(crate::endpoints::said_of(&other).unwrap_or_default()),
+                }))
+                .collect();
+            Box::new(move |s: &mut Shell| s.wallet_gas = gas)
         });
     }
 

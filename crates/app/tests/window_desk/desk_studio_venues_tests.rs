@@ -133,8 +133,8 @@ fn walk_the_venues(w: &mut walk::Walk, seat: &str, read_draft: &dyn Fn(&mut walk
     assert!(got.iter().any(|it| !it.standard && it.code_hash == moved), "{seat}:改的那一格存进了盘上草稿:{got:?}");
     w.log.push("内页改代码哈希、按保存场所信息:盘上草稿已改".into());
     w.press(t(Key::StudioVenueDrop), 0);
-    let go = w.all(t(Key::RosterBenchDrop)).len();
-    w.press(t(Key::RosterBenchDrop), go - 1);
+    let go = w.all(t(Key::KitRemove)).len();
+    w.press(t(Key::KitRemove), go - 1);
     assert!(!matches!(w.p.shell().desk.nav.top(crate::state::Page::Studio), Some(crate::desk_nav::Frame::Venue(_))), "{seat}:移除后回到页签");
     let got = read(w);
     assert!(!got.iter().any(|it| !it.standard), "{seat}:移除即落盘,盘上没有那一处:{got:?}");
@@ -144,8 +144,8 @@ fn walk_the_venues(w: &mut walk::Walk, seat: &str, read_draft: &dyn Fn(&mut walk
     w.press(preset.name(), 0);
     assert!(matches!(w.p.shell().desk.nav.top(crate::state::Page::Studio), Some(crate::desk_nav::Frame::Venue(_))), "{seat}:进了预置内页");
     w.press(t(Key::StudioVenueDrop), 0);
-    let go = w.all(t(Key::RosterBenchDrop)).len();
-    w.press(t(Key::RosterBenchDrop), go - 1);
+    let go = w.all(t(Key::KitRemove)).len();
+    w.press(t(Key::KitRemove), go - 1);
     let d = read_draft(w);
     assert!(d.items.is_empty() && d.quotes.is_empty(), "{seat}:预置与它的报价都不在盘上:{d:?}");
     assert!(!unsaved(w), "{seat}:不标未保存");

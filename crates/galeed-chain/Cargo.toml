@@ -8,5 +8,6 @@ publish.workspace = true
 [dependencies]
 galeed = { path = "../galeed" }
 galeed-net = { path = "../galeed-net" }
+galeed-together = { path = "../galeed-together" }
 
 [features]

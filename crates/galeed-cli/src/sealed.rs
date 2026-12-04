@@ -71,16 +71,27 @@ struct Unlocked {
     names: NameKey,
 }
 
-pub fn program_key() -> Option<String> {
-    std::env::var_os(galeed_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")))
+fn unlock(now: u64, open: &mut dyn FnMut(u64, Option<&str>)) {
+    let pass = std::env::var_os(galeed_seal::credential::PASS_ENV).map(|v| v.into_string().unwrap_or_else(|_| String::from("\u{0}")));
+    open(now, pass.as_deref());
+    drop(pass);
 }
 
-fn unlock(now: u64) -> Result<Unlocked, Trouble> {
+pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result<T, Trouble>) -> Result<T, Trouble> {
+    let mut open = Some(open);
+    let mut got = None;
+    unlock(now, &mut |now, pass| {
+        if let Some(o) = open.take() {
+            got = Some(o(now, pass));
+        }
+    });
+    got.unwrap_or_else(|| Err(Trouble::new(Code::CredentialPassMissing, String::new())))
+}
+
+fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
     let machine = galeed_os::machine::here().map(|(m, _)| m).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
     let account = galeed_seal::credential::find(&machine)?;
-    let pass = program_key();
-    let mk = galeed_seal::credential::open(&machine, &account, now, pass.as_deref())?;
-    drop(pass);
+    let mk = by_credential(now, |now, pass| galeed_seal::credential::open(&machine, &account, now, pass))?;
     let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
     keybox::hold_master(&mk);
     let vault = Vault::new(machine.clone(), galeed_seal::places::keybox_file_for(&account), galeed_seal::places::keybox_lock_file_for(&account));
@@ -108,7 +119,7 @@ pub fn open(ledger: &str, now: u64) -> Result<Opened, Trouble> {
     crate::seam();
     let ledger_dir = PathBuf::from(ledger);
     let home = home_of(ledger);
-    let Unlocked { machine, account, vault, local, names } = unlock(now)?;
+    let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
     let lock = take_lock(&home, &machine)?;
     if let Some(u) = galeed_os::user_home() {
         let _ = galeed_os::machine::settle_pointer(&u, &machine);
@@ -146,7 +157,7 @@ pub struct Reading {
 pub fn read(ledger: &str, now: u64) -> Result<Reading, Trouble> {
     crate::seam();
     let home = home_of(ledger);
-    let Unlocked { machine, account, local, names, .. } = unlock(now)?;
+    let Unlocked { machine, account, local, names, .. } = unlocked(now)?;
     this_machines(&home, &machine)?;
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
     let items = galeed_seal::ledger::Ledger::open(Path::new(ledger))?.pile(&keys(&local, &names, &label.number))?.items;
@@ -202,32 +213,45 @@ fn sealed_at(local: &LocalKey, names: &NameKey, dir: &Path, rel: &str, doc: Doc,
 }
 
 fn hold_rest_keys(g: &galeed_seal::ground::Ground, read: impl FnOnce() -> Result<galeed_seal::machine::Cli, Trouble>) -> Result<(), Trouble> {
-    if !g.rest_asked().is_empty() {
+    if g.all().iter().any(|c| !g.rest_asked(c.chain_id).is_empty()) {
         galeed_chain::rest::hold_keys(read()?.rest_keys.0);
     }
     Ok(())
 }
 
-fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str) -> Result<galeed_seal::ground::Ground, Trouble> {
+fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str, _machine: &Path) -> Result<galeed_seal::ground::Ground, Trouble> {
     let rel = format!("{}/{}", env::SETTINGS_DIR, galeed_seal::ground::SETTINGS_FILE);
     match sealed_at(local, names, home, &rel, Doc::Settings, Owner::Home(number.to_string()))? {
         None => Ok(crate::chain::ground(galeed_seal::ground::Ground::default())),
         Some(plain) => {
             let v = galeed::json::parse(&plain).map_err(|t| Trouble::new(Code::SettingsShape, format!("{rel}: {t:?}")))?;
-            let g = crate::chain::ground(galeed_seal::ground::of_settings(&v));
+            let g = crate::chain::ground_of(&v);
             galeed_chain::action::take_asks_cap(g.log_asks.unwrap_or(galeed_chain::action::ASKS_DEFAULT));
             Ok(g)
         }
     }
 }
 
+fn queue_at(local: &LocalKey, names: &NameKey, home: &Path, number: &str, chain: u64) -> Result<galeed_seal::queue::Queue, Trouble> {
+    use galeed_seal::queue::{Queue, FILE};
+    let rel = format!("{}/{FILE}", env::SETTINGS_DIR);
+    match sealed_at(local, names, home, &rel, Doc::Queue, Owner::Home(number.to_string()))? {
+        Some(plain) => Queue::parse(&plain, chain).map_err(|w| Trouble::new(Code::QueueShape, format!("{rel}: {w:?}"))),
+        None => Ok(Queue { chain, ..Queue::default() }),
+    }
+}
+
 impl Reading {
+    pub fn read_queue(&self) -> Result<galeed_seal::queue::Queue, Trouble> {
+        queue_at(&self.local, &self.names, &self.home, &self.number, self.ground()?.chain_id().unwrap_or(0))
+    }
+
     pub fn machine_settings(&self) -> Result<galeed_seal::machine::Cli, Trouble> {
         galeed_seal::machine::read(&self.machine, &self.account, &self.local, &self.names)
     }
 
     pub fn ground(&self) -> Result<galeed_seal::ground::Ground, Trouble> {
-        let g = ground_of(&self.local, &self.names, &self.home, &self.number)?;
+        let g = ground_of(&self.local, &self.names, &self.home, &self.number, &self.machine)?;
         hold_rest_keys(&g, || self.machine_settings())?;
         Ok(g)
     }
@@ -285,12 +309,7 @@ impl Opened {
     }
 
     pub fn read_queue(&self) -> Result<galeed_seal::queue::Queue, Trouble> {
-        use galeed_seal::queue::{Queue, FILE};
-        let rel = format!("{}/{FILE}", env::SETTINGS_DIR);
-        match sealed_at(&self.local, &self.names, &self.home, &rel, Doc::Queue, Owner::Home(self.number.clone()))? {
-            Some(plain) => Queue::parse(&plain, self.ground()?.chain_id.unwrap_or(0)).map_err(|w| Trouble::new(Code::QueueShape, format!("{rel}: {w:?}"))),
-            None => Ok(Queue { chain: self.ground()?.chain_id.unwrap_or(0), ..Queue::default() }),
-        }
+        queue_at(&self.local, &self.names, &self.home, &self.number, self.ground()?.chain_id().unwrap_or(0))
     }
 
     pub fn write_queue(&self, q: &galeed_seal::queue::Queue) -> Result<(), Trouble> {
@@ -312,7 +331,7 @@ impl Opened {
     }
 
     pub fn ground(&self) -> Result<galeed_seal::ground::Ground, Trouble> {
-        let g = ground_of(&self.local, &self.names, &self.home, &self.number)?;
+        let g = ground_of(&self.local, &self.names, &self.home, &self.number, &self.machine)?;
         hold_rest_keys(&g, || self.machine_settings())?;
         Ok(g)
     }

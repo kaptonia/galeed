@@ -26,6 +26,22 @@ impl Win {
 
     pub(super) fn own_wiz_card(&mut self, ui: &mut egui::Ui, st: &mut fields::Stack, o: OwnStep, now: f64) {
         match o {
+            OwnStep::Seat if self.ux.wiz_own_page => {
+                let tabs = self.wiz_tabs();
+                let tab = self.ux.wiz_tab.min(tabs.len() - 1);
+                let checking = self.own_chain_checking();
+                let trouble = self.ux.wiz_trouble.clone();
+                let o = self.chain_cells(ui, super::chainpages::CellsAt::Wizard, &tabs.iter().map(|(l, _)| l.clone()).collect::<Vec<_>>(), tab, checking, trouble.as_ref());
+                if let Some(i) = o.tab {
+                    self.ux.wiz_tab = i;
+                    self.ux.wiz_trouble = None;
+                    self.ux.wiz_empty.clear();
+                    self.typed.wiz_cells = tabs.get(i).map(|(_, c)| c.clone()).unwrap_or_default();
+                } else if o.changed {
+                    self.ux.wiz_trouble = None;
+                    self.ux.wiz_empty.clear();
+                }
+            }
             OwnStep::Seat => {
                 galeed_ui::fields::rows(ui, |ui, f| {
                     for (role, says) in [(crate::roles::Role::Judge, Key::WizSeatJudgeSays), (crate::roles::Role::Guild, Key::WizSeatGuildSays), (crate::roles::Role::Verifier, Key::WizSeatVerifierSays)] {
@@ -40,17 +56,22 @@ impl Win {
                 });
                 fields::name(ui, t(Key::SetChain), None);
                 let picked = self.own_network_pick();
-                galeed_ui::fields::rows(ui, |ui, f| {
-                    for d in crate::deploy::KNOWN.iter() {
-                        let on = picked == d.name;
-                        let (resp, _) = f.line(ui, None, t(d.label), "", false, false, c(C::Ink), |ui| parts::radio(ui, &format!("wiz-network-{}", d.name), on));
-                        let hit = ui.interact(resp.rect, egui::Id::new(("wiz-network", d.name)), egui::Sense::click());
-                        if hit.clicked() {
-                            self.ux.wiz_network = Some(d.name.to_string());
-                        }
-                        let _ = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let test = crate::deploy::is_test_row(&picked);
+                let rows = [t(Key::DeployMainnet).to_string(), t(Key::U3Custom).to_string()];
+                let at = usize::from(picked == crate::deploy::CUSTOM);
+                match self.chain_pick(ui, &rows, at, test) {
+                    Some(super::chainpages::PickHit::Row(i)) => {
+                        self.ux.wiz_network = Some(if i == 1 { crate::deploy::CUSTOM.to_string() } else { crate::deploy::DEFAULT.to_string() });
                     }
-                });
+                    Some(super::chainpages::PickHit::Test(on)) => {
+                        let name = if on { crate::deploy::test_row().map_or(crate::deploy::DEFAULT, |d| d.name) } else { crate::deploy::DEFAULT };
+                        self.ux.wiz_network = Some(name.to_string());
+                    }
+                    None => {}
+                }
+                if test {
+                    paint::text(ui, t(Key::WizTestSays), Type::Note, c(C::Ink2));
+                }
             }
             OwnStep::Genesis if self.shell.settings.role == crate::roles::Role::Judge => {
                 let way = self.ledger_way();
@@ -102,8 +123,31 @@ impl Win {
 
     pub(super) fn own_wiz_keys(&mut self, ui: &mut egui::Ui, o: OwnStep) -> (Option<Action>, bool) {
         match o {
+            OwnStep::Seat if self.ux.wiz_own_page => {
+                let checking = self.own_chain_checking();
+                let failed = self.chain_marks(super::chainpages::CellsAt::Wizard).is_some_and(|m| m.iter().any(Option::is_some));
+                if self.long_key(ui, t(Key::WizardNext), Role::Primary, crate::chainpages::may_next(failed, checking), crate::task::Kind::ChainCheck) {
+                    let empty = self.own_chain_wanted(&self.typed.wiz_cells);
+                    if !empty.is_empty() {
+                        self.ux.wiz_empty = empty;
+                        return (None, false);
+                    }
+                    let a = self.own_chain_write(&self.typed.wiz_cells);
+                    match self.act(a, self.ux.now) {
+                        Applied::Started(_) => self.ux.wiz_asked = true,
+                        Applied::Trouble(f) => self.ux.wiz_trouble = Some(f),
+                        _ => {}
+                    }
+                }
+                (None, false)
+            }
             OwnStep::Seat => {
                 if page::Page::new().primary(ui, t(Key::WizardNext)).1.clicked() {
+                    if self.own_network_pick() == crate::deploy::CUSTOM {
+                        self.shell.desk.seat_choice = Some(self.shell.settings.role);
+                        self.wiz_custom_open();
+                        return (None, false);
+                    }
                     self.shell.desk.seat_picked = true;
                     self.shell.desk.seat_choice = Some(self.shell.settings.role);
                     let name = self.own_network_pick();
@@ -133,9 +177,9 @@ impl Win {
         }
     }
 
-    pub(super) fn own_wiz_next(&self, o: OwnStep) -> Option<Action> {
+    pub(super) fn own_wiz_next(&self, o: OwnStep) -> (Option<Action>, bool) {
         let _ = o;
-        None
+        (None, true)
     }
 
     pub(super) fn own_wiz_readable(&self, o: OwnStep) -> bool {
@@ -150,7 +194,34 @@ impl Win {
     }
 
     pub(super) fn own_wiz_turn(&mut self, ctx: &egui::Context, step: crate::nav::Step, done: bool, now: f64) -> bool {
+        if step == crate::nav::Step::Seat && self.ux.wiz_own_page && self.ux.wiz_asked && !self.own_chain_checking() {
+            let passed = self.own_chain_judged(&self.typed.wiz_cells).is_some_and(|v| v.iter().all(Option::is_none));
+            self.ux.wiz_asked = false;
+            if passed && matches!(self.shell.chain_saved, Some(Ok(()))) {
+                self.ux.wiz_own_page = false;
+                self.ux.wiz_network = Some(crate::deploy::CUSTOM.to_string());
+                self.shell.desk.seat_picked = true;
+                return true;
+            }
+        }
         self.gas_step_turn(ctx, step == crate::nav::Step::Gas, done, now)
+    }
+
+    fn wiz_tabs(&self) -> Vec<(String, Vec<String>)> {
+        let mut tabs: Vec<(String, Vec<String>)> = crate::deploy::of_kind(crate::deploy::Kind::Preset).map(|d| (t(d.label).to_string(), crate::own::preset_cells(d))).collect();
+        let blank = crate::chainpages::blank(&self.own_chain_contracts().into_iter().map(|(_, a)| a).collect::<Vec<_>>());
+        tabs.push((t(Key::WizFillIn).to_string(), blank));
+        tabs
+    }
+
+    fn wiz_custom_open(&mut self) {
+        let tabs = self.wiz_tabs();
+        self.ux.wiz_own_page = true;
+        self.ux.wiz_asked = false;
+        self.ux.wiz_trouble = None;
+        self.ux.wiz_empty.clear();
+        self.ux.wiz_tab = tabs.len() - 1;
+        self.typed.wiz_cells = tabs.last().map(|(_, c)| c.clone()).unwrap_or_default();
     }
 
     pub(super) fn genesis_sheet(&mut self, ctx: &egui::Context, now: f64) {

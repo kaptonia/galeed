@@ -1,6 +1,6 @@
-# GALEED Desk User Manual · This desk's own part
+# Galeed User Manual · This desk's own part
 
-The user manual (`MANUAL-en.md`) describes what GALEED Desk shares with the other desks of its family: installing, getting set up, the window, the passcode, the settings, the command line and the files on this machine. This part describes what is this desk's own: its concepts, one package with a chain per home, its three seats and their pages, its alerts and its own settings. Its sections carry the manual's numbers, so section 7 here is where the manual's section 7 points.
+The user manual (`MANUAL-en.md`) describes what Galeed shares with the other desks of its family: installing, getting set up, the window, the passcode, the settings, the command line and the files on this machine. This part describes what is this desk's own: its concepts, one package with a ledger root chain per home, its three seats and their pages, its alerts and its own settings. Its sections carry the manual's numbers, so section 7 here is where the manual's section 7 points.
 
 ---
 
@@ -31,7 +31,7 @@ A recovery-phrase identity derives its seat keys from the 12 words; the three ad
 | `succession` | The seat changes hands (a key change or a handover) |
 | `keybinding` | The seat names the key that evidence is encrypted to |
 
-**Putting on chain (anchoring).** New entries wait in the pending queue until a transaction to this desk's registry contract on the identity's network carries them; after that they are on chain. The whole queue can go out at once for the cost of a single transaction. Once an entry is on chain, anyone can check against the chain that the ledger held it at that moment.
+**Putting on chain (anchoring).** New entries wait in the pending queue until a transaction to this desk's registry contract on each chain of the home carries them; after that they are on chain. On each chain the whole queue can go out at once for the cost of a single transaction; a chain that cannot be sent to for now is only owed on that chain. Once an entry is on chain, anyone can check against the chain that the ledger held it at that moment.
 
 **Venues and cases.** A venue is a contract on chain where parties file cases. The covenant says which venues a judge serves and on what fees; a case at such a venue is read from the chain, and the judge's ruling goes back to it.
 
@@ -45,9 +45,9 @@ A recovery-phrase identity derives its seat keys from the 12 words; the three ad
 
 ---
 
-## 2 · Installation: one package, a chain per home
+## 2 · Installation: one package, a ledger root chain per home
 
-**One package.** There is one package for every chain. Each home is made on a chain chosen when it is made (Ethereum mainnet or Sepolia, in the first-run wizard's seat step or on the new-identity and import sheets) and stays on it; one machine can hold homes on either chain, each of its own identity.
+**One package.** There is one package for every chain. Each home is made on a ledger root chain chosen when it is made (in the first-run wizard's seat step or on the new-identity and import sheets: Ethereum mainnet, a custom network, or Sepolia in test mode) and stays on it; later, Settings > Network can add networks, the home's set is carried over, and from then on every chain is read and published together (manual 11.4). One machine can hold homes on different chains, each of its own identity.
 
 **Notifications.** The packaged desk says alerts through the system's own notifications. A build made any other way (from source with `cargo build`, for tests and checks) writes them to `notify.log` in the data folder instead, or to the file `GALEED_DESK_NOTIFY_FILE` names.
 
@@ -66,7 +66,7 @@ Clicking a seat not yet opened in the seat segment of the left column does not g
 1. Finish the wizard: passcode, seat, identity, "Create the judge ledger" (required for the judge seat), gas, backup. The network is chosen in the seat step (see "Getting set up" in the manual).
 2. "Covenant" > "Venue": declare the venues you serve ("Add address item" or "Add standard item"), then set "Acceptance", "Fees" and "Text".
 3. "Covenant" > "Publish": "Publish version N" takes four steps: 1 · Create version (an `amanah` entry), 2 · Anchor, 3 · Build the judge document, 4 · Publish the judge document (sent to the registry contract, offering this version; "New cases use this version; publishing cannot be undone"). One confirmation runs the four in turn, anchoring and publishing each sending one transaction; a step that fails stops there, and pressing again goes on from that step.
-4. "Ledger": "Put all on chain" sends whatever waits in the pending queue in one transaction. Under "Ledger check", "Receiving binding": "Publish receiving binding" writes this seat's receiving key into the ledger and anchors it, so that parties and verifiers can seal evidence to you. "Export audit input" hands the verifier the very input the ledger check read. An anchored entry's detail offers "Fetch the proof again", and a ruling's "Export ruling".
+4. "Ledger": "Put all on chain" sends whatever waits in the pending queue in one transaction per chain. Under "Ledger check", "Receiving binding": "Publish receiving binding" writes this seat's receiving key into the ledger and anchors it, so that parties and verifiers can seal evidence to you. "Export audit input" hands the verifier the very input the ledger check read. An anchored entry's detail offers "Fetch the proof again", and a ruling's "Export ruling".
 5. "Case": cases filed at your venues are read from the chain. A case that needs your ruling shows on "Verdicts".
 6. "Verdicts": write the ruling and send it; it is written into the ledger as a `judgment` entry.
 7. "Tools" > "Verifier": invite verifiers and write the bench, so that tasks can be dispatched to them ("Draft dispatch" on "Case").
@@ -107,7 +107,7 @@ The toolbar holds the case filter ("Offers", "In progress" and "Ended", each wit
 The toolbar has "All" | "Pending" (the pending queue, with its count) | "Ledger check" | "Precedent search" and "More".
 
 - **"Ledger status"**: the last ledger check and the root's state, for example "Never checked: no network set yet" or "Root not confirmed on chain". It folds open to the full check.
-- **"Put all on chain"**: sends every pending entry in one transaction, after a confirmation card that shows the cost.
+- **"Put all on chain"**: sends every pending entry in one transaction per chain, after a confirmation card that shows the cost.
 - Search by number, type or summary ("Find by number, type or summary"), with "Start date" and "End date".
 - Each row is one entry: its number, its type ("Create the ledger" for the root), its summary and its anchor state.
 - **Judgment proof kits** (under "Ledger check", the judge seat): when a ruling goes on chain through its venue the desktop keeps its proof kit, by which the ledger still shows it on chain when offline or once the node no longer gives old receipts. Judgments whose kit was not kept then show here as "N judgments have no proof kit yet"; "Take them now" takes them from the transactions that carried them (the command line's `kits-keep` does the same); the row is gone when none is owed.
@@ -120,17 +120,15 @@ The covenant is edited as a draft ("Save draft") and published as an `amanah` en
 |---|---|
 | "Acceptance" | Whether and how new cases are taken; "0 means no new cases" |
 | "Venue" | "Declared venues" ("Type", "Quotes"), with "Add address item" and "Add standard item"; "Remove venue" takes the venue out with its quotes, the confirmation card listing the quotes removed |
-| "Fees" | The quotes per venue; the ruling and offer windows are typed in "Days", "Hours" and "Minutes"; "Settlement price source (contract address)" takes a contract address only; "Same fees for all venues" applies one quote to all; "If the judge does not rule in time", one of two ("First rung", "Last rung"), shown the same in the preview, the judge's detail and the case card |
-| "Data and actions" | What a standard item declares ("Only standard items can declare data and actions") |
+| "Fees" | The quotes per venue; the ruling and offer windows are typed in "Days", "Hours" and "Minutes"; "Settlement price source (contract address)" takes a contract address only; "Same fees for all venues" applies one quote to all; "Resignation terms", one of three ("Full refund", "Amount to the seller", "Split the amount"), shown the same in the preview, the judge's detail and the case card |
 | "Text" | The text of the covenant, in the text editor |
-| "Reconciliation" | How fees are reconciled |
 | "Publish" | The four steps of "Publish version N" (create the version, anchor, build the judge document, publish the judge document); the card's three cells (name, home page, remark) and the "Judge's name card"; after a key change, or when the card changed, "Publish the judge document again" sends it once more from the current key, the covenant version unchanged |
 
 **The text editor** (also used for rulings): it keeps Markdown and shows it formatted; the tool row is "Heading", "Bold", "Italic", "List", "Numbered", "Quote" and "Code", and pressing a tool again takes the format off. "Import text" replaces the whole text with a UTF-8 file you choose; a file that is not UTF-8 is refused by name and the text stays. Under the editor, the character count; the SHA-256 of the text is under "Show details". "Clause templates" keeps clauses by category ("Save as template", "Template name"; "Choose a category first").
 
 ### Guild (Judge)
 
-- "Guild": "My guilds" lists the guilds whose roster lists you ("Guild", "Guild track version"); "Join guild" asks to join one, "Refresh" reads again. A guild opened reads its current covenant by its pointer: a track behind it offers "Follow the new version" (past its confirmation card, one transaction from this seat's key), a roster that no longer lists this seat offers none; "Read the guild again" reads once more.
+- "Guild": "My guilds" lists the guilds whose roster lists you ("Guild", "Guild track version"); "Join guild" asks to join one, "Refresh" reads again. A guild opened reads its current covenant by its pointer: a track behind it offers "Follow the new version" (past its confirmation card, one transaction from this seat's key), a roster that no longer lists this seat offers none; "Read the guild again" reads once more. Its "Covenant" tab has two folds, "Guild card" and "Covenant text"; its "Fees" tab lists that version's quotes for each venue.
 - "Income": "Guild income" per case ("Settled", "In progress", "Receivable").
 
 ### Tools (Judge)
@@ -254,12 +252,12 @@ The settings list carries this desk's own sections after the family's "Local dat
 
 | Section | Seats | Contains |
 |---|---|---|
-| "Tokens" | judge, guild | The tokens listed on this machine ("Built-in" ones and the ones added with "Add a token") |
+| "Tokens" | judge, guild | The tokens listed on this machine ("Built-in" ones and the ones added with "Add a token"); with two or more chains, a chain is picked at the top and the tokens are listed by chain |
 | "Guild" | guild | "Automatic audit" (off by default: nothing reads a member's ledger whole by itself, only "Audit" does; on, the duty refresh does too); "Proof kits folder": the folder of the kits the judges handed over, whose anchors are then taken from their kits, asked of no node, whenever a member's ledger is read ("Choose folder", "Clear") |
 | "Company mode" | guild | Signing as a company: the guild address is a CHELEK company, and the five calls from the guild address (roster, standing, address change, engagement, covenant) become proposals the company sends ("Company address", "Time check") |
 | "ZIKARON" | judge, verifier | The ZIKARON machine folder this desk reads kits from ("ZIKARON folder", optional) |
 
 Three of the family's sections carry rows of this desk's own as well:
 
-- "Identity key": a "Rotate signing key" row; for the judge, a "Case intake" section (the registry's "Taking cases" or "Not taking cases", one key "Pause" or "Resume", its confirmation card saying the effect) and a "Payout wallet" row ("Edit" opens a dialog to change the payout address).
+- "Identity key": "Rotate signing key" and "Sign this address into a Zikaron identity" rows (the latter takes a ZIKARON identity's address and signs a consent with this seat's key; once signed, it can't be withdrawn; on the command line, `face-consent`); for the judge, a "Case intake" section (the registry's "Taking cases" or "Not taking cases", one key "Pause" or "Resume", its confirmation card saying the effect) and a "Payout wallet" row ("Edit" opens a dialog to change the payout address).
 - "Local data": in "Backup and restore", the judge and the verifier have three more rows, "Export archive", "Restore from archive" and "Import an old ledger" (see "Backup and restore" in section 11 of the manual); under the family's rows, "Fetch ledger" while the ledger is behind the chain, or while an identity restored here has not fetched its ledger yet (from a folder or a whole-machine backup file), and the old data set aside when there is some. Two more rows hand the ledger over and take one: "Hand over the ledger" writes this seat's whole ledger as a handoff file into a new file in the chosen folder (pressed again while handed, the same handoff again), after which writing here greys out and says why; "Take over a ledger" takes a handoff file or an archive's folder, landing it where the paper itself says (a handoff's genesis signer, an archive's identity; on a successor's machine, the household whose record names a key of this vault), someone else's ledger refused by name; this machine writes it after. The command line does the same with `hand-over` and `take-over` (see "Handing a ledger over" in section 12 of the manual).

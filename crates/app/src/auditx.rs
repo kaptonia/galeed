@@ -368,3 +368,4 @@ mod pen_tests {
         assert_eq!(pen_after("", 2, &[]), Pen::Held(PenWhy::NoLabel));
     }
 }
+

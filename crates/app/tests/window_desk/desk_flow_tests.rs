@@ -18,8 +18,8 @@ fn frame(s: &mut Shell) {
 
 #[test]
 fn a_network_refusal_is_said_where_it_was_started() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(31);
+    crate::lang::set(crate::lang::Lang::Zh);
     let net = Refusal::named(crate::desk_fault::Name::ChainUnreadable.as_str().to_string());
     assert!(net.fault().is_network(), "网络族");
     s.fail(net.clone());
@@ -40,7 +40,7 @@ fn a_network_refusal_is_said_where_it_was_started() {
 #[test]
 fn a_rows_reason_is_said_on_its_second_line() {
     crate::lang::set(crate::lang::Lang::Zh);
-    let row = |item, detail: &str| crate::duty::Row { item, subject: "0x01".into(), due: None, count: 0, source: "chain", detail: detail.into(), amount: None, key: String::new(), case: None };
+    let row = |item, detail: &str| crate::duty::Row { item, subject: "0x01".into(), due: None, count: 0, source: "chain", detail: detail.into(), amount: None, key: String::new(), case: None, chain: None };
     let r = row(crate::duty::Item::Disagreement, crate::publish::R_POOL_NO_REGISTRY);
     assert_eq!(crate::window::desk::alerts::with_reason("某案".into(), &r), format!("某案 · {}", t(Key::RefusalPoolNoRegistry)));
     let wrapped = format!("{}:1:{}", galeed_cli::names::R_SUCCESSION_REFUSED, galeed_cli::names::R_OWED_ANCHORS);
@@ -196,8 +196,8 @@ fn a_receipts_reread_waits_for_the_run_it_overtook() {
 
 #[test]
 fn a_seat_not_opened_is_pointed_to_the_home_banner() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(35);
+    crate::lang::set(crate::lang::Lang::Zh);
     assert_eq!(crate::window::wizard_own::finished_words(&s, false), Key::WizFinished, "判官席本就开着");
     s.seat = crate::roles::Role::Guild.as_str();
     let unopened = !s.seat_ready(s.seat);
@@ -218,8 +218,8 @@ fn an_archive_bundle_is_named_in_one_place() {
 #[test]
 fn a_resignations_split_says_where_its_figures_come_from() {
     use crate::seat_desk::Split;
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, s, _) = judge(36);
+    crate::lang::set(crate::lang::Lang::Zh);
     let said = crate::window::desk::seats::split_words(&s.tokens(), "0x0000000000000000000000000000000000000000", Split::Lapse { buyer: 500, seller: 501 });
     assert!(said.contains("照 ERAVON 标准从冻结报价算出,实际以合约为准"), "{said}");
     assert!(said.contains("500") && said.contains("501"), "两边的钱数:{said}");

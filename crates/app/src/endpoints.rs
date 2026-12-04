@@ -21,17 +21,16 @@ fn taken_on_open(home: &crate::home::Home) -> Option<u64> {
     let (row, _) = crate::identity::owner_of(&reg, home.root())?;
     match row.network_now()? {
         crate::deploy::Network::Known(d) => Some(d.chain_id),
-        crate::deploy::Network::Custom(c) => Some(c.chain_id).filter(|c| galeed_cli::chain::row(*c).is_some()),
+        crate::deploy::Network::Custom(c) => Some(c.chain_id),
     }
 }
 
 fn settings_chain(home: &crate::home::Home, s: &crate::settings::Settings) -> Option<u64> {
-    let bare = s.chain_id.is_none() && s.registry.is_none() && s.endpoints.is_empty();
-    if bare { taken_on_open(home) } else { s.chain_id }
+    if s.bare() { taken_on_open(home) } else { s.chain_id() }
 }
 
-fn one_listed_chain(chains: &[u64]) -> bool {
-    matches!(chains, [c] if galeed_cli::chain::row(*c).is_some())
+fn one_chain(chains: &[u64]) -> bool {
+    chains.len() == 1
 }
 
 pub fn table(chain: u64, endpoints: &[String], start: Option<u64>) -> Value {
@@ -59,30 +58,110 @@ pub fn family_home(data: &Path, addr: &str) -> Option<crate::home::Home> {
 }
 
 fn family_table(s: &crate::settings::Settings) -> Option<Value> {
-    let chain = s.chain_id?;
-    let eps: Vec<String> = s.endpoints.iter().filter_map(|e| galeed_chain::rpc::endpoint_spec(e).ok()).filter(|(c, _)| *c == chain).map(|(_, u)| u).collect();
-    (!eps.is_empty()).then(|| table(chain, &eps, (s.from_block > 0).then_some(s.from_block)))
+    s.chain_id()?;
+    let rows: Vec<Value> = s
+        .ground()
+        .chains()
+        .into_iter()
+        .filter_map(|chain| s.chain(chain))
+        .filter(|c| !c.nodes.is_empty())
+        .map(|c| {
+            let mut row = vec![
+                (a5::KEY_CHAIN_ID.to_string(), Value::Int(c.chain_id)),
+                (a5::KEY_ENDPOINTS.to_string(), Value::Arr(c.nodes.iter().map(|e| Value::Str(e.clone())).collect())),
+            ];
+            if c.from_block > 0 {
+                row.push((a5::KEY_START_BLOCK.to_string(), Value::Int(c.from_block)));
+            }
+            Value::Obj(row)
+        })
+        .collect();
+    (!rows.is_empty()).then(|| Value::Obj(vec![(a5::KEY_CHAINS.to_string(), Value::Arr(rows)), (a5::KEY_FORMAT.to_string(), Value::Int(a5::FORMAT_VERSION))]))
+}
+
+pub type Got<R> = galeed_chain::endpoints::Got<R, String>;
+
+pub fn together<P, R>(chains: Vec<(u64, P)>, work: impl Fn(u64, P) -> Result<R, String> + Send + Sync + 'static) -> Vec<(u64, Got<R>)>
+where
+    P: Send + 'static,
+    R: Send + 'static,
+{
+    let acting = galeed_cli::net::acting_now();
+    let bare = galeed_cli::net::bare_now();
+    let ticket = crate::desk_task::held_ticket();
+    let each = chains.into_iter().map(|(c, p)| galeed_chain::endpoints::Each::new(c, p, None)).collect();
+    galeed_chain::endpoints::each_chain(
+        each,
+        move |chain, part| {
+            crate::desk_task::hold_ticket(ticket.clone());
+            let _round = galeed_chain::phase::open();
+            let _acting = galeed_cli::net::acting_as(acting.as_ref().map(|(d, s)| (d.as_path(), s.as_str())));
+            let _bare = galeed_cli::net::bare_facts_in(bare.as_deref());
+            work(chain, part)
+        },
+        |_, _| {},
+    )
+}
+
+pub fn reader_rows(data: &Path, addr: &str) -> Vec<galeed_cli::net::Row> {
+    let rows = listed(data, addr);
+    if rows.len() < 2 {
+        return Vec::new();
+    }
+    rows.into_iter().map(|(chain, nodes)| reader_row(data, addr, chain, nodes)).collect()
+}
+
+fn reader_row(data: &Path, addr: &str, chain: u64, nodes: Vec<String>) -> galeed_cli::net::Row {
+    let start = row_of(data, addr, chain).filter(|(c, _, _, _)| *c == chain).and_then(|(_, _, s, _)| s);
+    galeed_cli::net::Row { chain, nodes, start }
+}
+
+pub fn said_of<R>(got: &Got<R>) -> Option<String> {
+    match got {
+        Got::Read(_) => None,
+        Got::Failed(e) => Some(e.clone()),
+        Got::Late | Got::Lost => Some(crate::publish::CHAIN_UNREAD.to_string()),
+    }
+}
+
+pub fn home_chains(data: &Path, addr: &str) -> Option<Vec<u64>> {
+    let home = family(data, addr)?;
+    let s = crate::settings::Settings::read(&home).ok()?;
+    s.chain_id()?;
+    Some(s.ground().chains())
+}
+
+fn in_set(set: &[u64], chains: &[u64]) -> bool {
+    !chains.is_empty() && chains.iter().all(|c| set.contains(c))
 }
 
 pub fn read(data: &Path, addr: &str) -> Option<Value> {
+    read_held(data, addr).map(|(v, _)| v)
+}
+
+fn read_held(data: &Path, addr: &str) -> Option<(Value, bool)> {
     if let Some(home) = family(data, addr) {
         let s = crate::settings::Settings::read(&home).ok()?;
         galeed_chain::action::take_asks_cap(s.log_asks());
-        return family_table(&s);
+        return family_table(&s).map(|v| (v, true));
     }
     galeed_chain::action::take_asks_cap(galeed_chain::action::ASKS_DEFAULT);
-    galeed_store::identity::read_settings(data, addr).ok()?.get(SECTION).cloned()
+    let settings = galeed_store::identity::read_settings(data, addr).ok()?;
+    galeed_cli::chain::workdir_book(&settings);
+    let v = settings.get(SECTION).cloned()?;
+    let own = matches!(v.get(a5::KEY_CHAINS), Some(Value::Arr(rows)) if rows.len() == 1);
+    Some((v, own))
 }
 
 pub fn load(data: &Path, addr: &str) -> Result<Endpoints, &'static str> {
-    if let Some(s) = family(data, addr).and_then(|home| crate::settings::Settings::read(&home).ok()) {
-        if s.endpoints.iter().filter_map(|e| galeed_chain::rpc::endpoint_spec(e).ok()).any(|(c, _)| Some(c) != s.chain_id) {
-            return Err(OTHER_CHAIN);
-        }
-    }
+    let set = home_chains(data, addr);
     let v = read(data, addr).ok_or(NO_SECTION)?;
     let table = Endpoints::from_json(&json::canonical(&v).map_err(|_| BAD_SHAPE)?).map_err(|_| BAD_SHAPE)?;
-    if !one_listed_chain(&table.chain_ids()) {
+    let held = match &set {
+        Some(set) => in_set(set, &table.chain_ids()),
+        None => one_chain(&table.chain_ids()),
+    };
+    if !held {
         return Err(OTHER_CHAIN);
     }
     Ok(table)
@@ -93,12 +172,13 @@ pub const BAD_SHAPE: &str = "endpoints.shape";
 pub const NO_CHAIN: &str = "endpoints.no-chain";
 
 pub fn write(data: &Path, addr: &str, section: &Value) -> Result<(), String> {
-    let table = checked(section)?;
     if let Some(home) = family(data, addr) {
         let mut st = crate::settings::Settings::read(&home).map_err(|f| f.said().to_string())?;
+        let table = checked_for(&st, section)?;
         into_family(&mut st, &table, section);
         return st.write(&home).map_err(|f| f.said().to_string());
     }
+    checked(section)?;
     let current = galeed_store::identity::read_settings(data, addr).map_err(|e| e.kind().to_string())?;
     let Value::Obj(mut members) = current else { return Err(galeed_store::places::SETTINGS.to_string()) };
     members.retain(|(k, _)| k != SECTION);
@@ -138,20 +218,42 @@ impl Kept {
 
 pub fn checked(section: &Value) -> Result<Endpoints, String> {
     let table = Endpoints::from_json(&json::canonical(section).map_err(|_| BAD_SHAPE.to_string())?).map_err(|_| BAD_SHAPE.to_string())?;
-    if !one_listed_chain(&table.chain_ids()) {
+    if !one_chain(&table.chain_ids()) {
         return Err(OTHER_CHAIN.to_string());
     }
+    urls_checked(table)
+}
+
+fn urls_checked(table: Endpoints) -> Result<Endpoints, String> {
     if let Some(why) = table.chain_ids().iter().flat_map(|c| table.of(*c).iter()).find_map(|e| galeed_chain::body::url_of(e).err()) {
         return Err(why.to_string());
     }
     Ok(table)
 }
 
+pub fn checked_for(st: &crate::settings::Settings, section: &Value) -> Result<Endpoints, String> {
+    if st.chain_id().is_none() {
+        return checked(section);
+    }
+    let table = Endpoints::from_json(&json::canonical(section).map_err(|_| BAD_SHAPE.to_string())?).map_err(|_| BAD_SHAPE.to_string())?;
+    if !matches!(table.chain_ids().as_slice(), [c] if st.chain(*c).is_some()) {
+        return Err(OTHER_CHAIN.to_string());
+    }
+    urls_checked(table)
+}
+
 pub fn into_family(st: &mut crate::settings::Settings, table: &Endpoints, section: &Value) {
     let chain = table.chain_ids().first().copied().unwrap_or(0);
-    st.endpoints = table.of(chain).iter().map(|e| format!("{chain}={e}")).collect();
-    st.chain_id = Some(chain);
-    st.from_block = start_of(section).unwrap_or(0);
+    let nodes: Vec<String> = table.of(chain).to_vec();
+    if st.chain_id().is_some_and(|w| w != chain) {
+        if let Some(c) = st.chain_mut(chain) {
+            c.nodes = nodes;
+        }
+        return;
+    }
+    let specs: Vec<String> = nodes.iter().map(|e| format!("{chain}={e}")).collect();
+    let registry = st.chain(chain).map(|c| crate::key::Address(c.registry)).unwrap_or_else(|| crate::key::Address(galeed_cli::chain::registry_bytes()));
+    st.put_write_specs(chain, registry, start_of(section).unwrap_or(0), &specs);
     st.network = None;
 }
 
@@ -183,9 +285,40 @@ pub struct Wire {
     pub registry: String,
     start: Option<u64>,
     tape: Vec<(String, String)>,
+    held: bool,
+    also: Vec<u64>,
+    more: Vec<galeed_cli::net::Row>,
 }
 
 impl Wire {
+    pub fn also(&self) -> &[u64] {
+        &self.also
+    }
+
+    pub fn with_home_nodes(mut self, data: &Path, addr: &str) -> Wire {
+        for (chain, nodes) in listed(data, addr) {
+            if chain == self.chain_id || nodes.is_empty() || self.also.contains(&chain) {
+                continue;
+            }
+            self.more.push(reader_row(data, addr, chain, nodes));
+            self.also.push(chain);
+        }
+        self
+    }
+
+    pub fn reader_rows(&self) -> Vec<galeed_cli::net::Row> {
+        if self.more.is_empty() {
+            return Vec::new();
+        }
+        let own = galeed_cli::net::Row { chain: self.chain_id, nodes: self.endpoint.split(SEP).map(str::trim).filter(|x| !x.is_empty()).map(str::to_string).collect(), start: self.start };
+        std::iter::once(own).chain(self.more.iter().cloned()).collect()
+    }
+
+    pub fn held(&self) -> bool {
+        self.held
+    }
+
+
     pub fn with_tape(self, endpoint: String, start: Option<u64>, tape: Vec<(String, String)>) -> Wire {
         Wire { endpoint, tape, start: start.or(self.start), ..self }
     }
@@ -206,7 +339,7 @@ impl Wire {
     }
 
     pub fn of_nodes(chain_id: u64, nodes: &[&str]) -> Wire {
-        Wire { endpoint: nodes.join(SEP), chain_id, registry: String::new(), start: None, tape: Vec::new() }
+        Wire { endpoint: nodes.join(SEP), chain_id, registry: String::new(), start: None, tape: Vec::new(), held: false, also: Vec::new(), more: Vec::new() }
     }
 
     pub fn with_registry(self, registry: impl Into<String>) -> Wire {
@@ -221,51 +354,61 @@ pub struct Typed {
     pub registry: String,
 }
 
-fn row_of(data: &Path, addr: &str, chain: u64) -> Option<(u64, Vec<String>, Option<u64>)> {
-    let v = read(data, addr)?;
+fn row_of(data: &Path, addr: &str, chain: u64) -> Option<(u64, Vec<String>, Option<u64>, bool)> {
+    let (v, held) = read_held(data, addr)?;
     let Some(Value::Arr(chains)) = v.get(a5::KEY_CHAINS) else { return None };
-    let other = chains.iter().find(|c| !matches!(c.get(a5::KEY_CHAIN_ID), Some(Value::Int(n)) if galeed_cli::chain::row(*n).is_some()));
-    let row = other.or_else(|| chains.iter().find(|c| chain == 0 || matches!(c.get(a5::KEY_CHAIN_ID), Some(Value::Int(n)) if *n == chain)))?;
+    let id_of = |c: &Value| match c.get(a5::KEY_CHAIN_ID) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let unlisted = |c: &&Value| id_of(c).is_some_and(|n| galeed_cli::chain::row(n).is_none());
+    let lone_unlisted = match chains.as_slice() {
+        [only] => Some(only).filter(unlisted),
+        _ if !held => chains.iter().find(unlisted),
+        _ => None,
+    };
+    let row = lone_unlisted.or_else(|| chains.iter().find(|c| chain == 0 || id_of(c) == Some(chain)))?;
     let Some(Value::Int(chain_id)) = row.get(a5::KEY_CHAIN_ID) else { return None };
     let eps: Vec<String> = match row.get(a5::KEY_ENDPOINTS) {
         Some(Value::Arr(eps)) => eps.iter().filter_map(|e| e.as_str().map(str::to_string)).collect(),
         _ => Vec::new(),
     };
-    let start = match row.get(a5::KEY_START_BLOCK) {
-        _ if galeed_cli::chain::FIXED => galeed_cli::chain::row(*chain_id).map(|p| p.from_block).filter(|n| *n > 0),
-        Some(Value::Int(n)) => Some(*n),
+    let start = match (row.get(a5::KEY_START_BLOCK), galeed_cli::chain::row(*chain_id)) {
+        (_, Some(p)) if galeed_cli::chain::FIXED => Some(p.from_block).filter(|n| *n > 0),
+        (Some(Value::Int(n)), _) => Some(*n),
         _ => None,
     };
-    Some((*chain_id, eps, start))
+    Some((*chain_id, eps, start, held))
 }
 
 pub fn wire(data: &Path, addr: &str, chain: Option<u64>) -> Option<Wire> {
-    let (chain_id, eps, start) = row_of(data, addr, chain.unwrap_or(0))?;
-    (!eps.is_empty()).then(|| Wire { endpoint: eps.join(SEP), chain_id, registry: String::new(), start, tape: Vec::new() })
+    let (chain_id, eps, start, held) = row_of(data, addr, chain.unwrap_or(0))?;
+    (!eps.is_empty()).then(|| Wire { endpoint: eps.join(SEP), chain_id, registry: String::new(), start, tape: Vec::new(), held, also: Vec::new(), more: Vec::new() })
 }
 
 pub fn line(data: &Path, addr: &str, chain: u64, registry: &str) -> Wire {
     match row_of(data, addr, chain) {
-        Some((chain_id, eps, start)) => Wire { endpoint: eps.join(SEP), chain_id, registry: registry.to_string(), start, tape: Vec::new() },
-        None => Wire { endpoint: String::new(), chain_id: chain, registry: registry.to_string(), start: None, tape: Vec::new() },
+        Some((chain_id, eps, start, held)) => Wire { endpoint: eps.join(SEP), chain_id, registry: registry.to_string(), start, tape: Vec::new(), held, also: Vec::new(), more: Vec::new() },
+        None => Wire { endpoint: String::new(), chain_id: chain, registry: registry.to_string(), start: None, tape: Vec::new(), held: false, also: Vec::new(), more: Vec::new() },
     }
 }
 
 pub fn given(data: &Path, addr: &str, typed: &Typed) -> Wire {
-    let row = row_of(data, addr, typed.chain_id).filter(|(c, _, _)| *c == typed.chain_id);
+    let row = row_of(data, addr, typed.chain_id).filter(|(c, _, _, _)| *c == typed.chain_id);
     let endpoint = match typed.endpoint.trim() {
-        "" => row.as_ref().map(|(_, eps, _)| eps.join(SEP)).unwrap_or_default(),
+        "" => row.as_ref().map(|(_, eps, _, _)| eps.join(SEP)).unwrap_or_default(),
         e => e.to_string(),
     };
-    Wire { endpoint, chain_id: typed.chain_id, registry: typed.registry.clone(), start: row.and_then(|(_, _, s)| s), tape: Vec::new() }
+    let held = row.as_ref().is_some_and(|(_, _, _, h)| *h);
+    Wire { endpoint, chain_id: typed.chain_id, registry: typed.registry.clone(), start: row.and_then(|(_, _, s, _)| s), tape: Vec::new(), held, also: Vec::new(), more: Vec::new() }
 }
 
 pub fn door(typed: &Typed, start: Option<u64>) -> Wire {
-    Wire { endpoint: typed.endpoint.clone(), chain_id: typed.chain_id, registry: typed.registry.clone(), start, tape: Vec::new() }
+    Wire { endpoint: typed.endpoint.clone(), chain_id: typed.chain_id, registry: typed.registry.clone(), start, tape: Vec::new(), held: false, also: Vec::new(), more: Vec::new() }
 }
 
 pub fn unset(chain: u64) -> Wire {
-    Wire { endpoint: String::new(), chain_id: chain, registry: String::new(), start: None, tape: Vec::new() }
+    Wire { endpoint: String::new(), chain_id: chain, registry: String::new(), start: None, tape: Vec::new(), held: false, also: Vec::new(), more: Vec::new() }
 }
 
 pub const R_NO_NODES: &str = "endpoints-none";
@@ -296,8 +439,29 @@ pub fn account_registry(data: &Path, account: &str, over: &str) -> Result<String
     Ok(registry_read(data, account)?.map(|(_, r)| r).unwrap_or_default())
 }
 
+pub fn registry_on(data: &Path, addr: &str, chain: u64) -> Option<String> {
+    let home = family(data, addr)?;
+    let s = crate::settings::Settings::read(&home).ok()?;
+    let c = s.chain(chain).filter(|c| c.standing.anchors())?;
+    Some(crate::key::Address(c.registry).hex())
+}
+
 pub fn press_line(data: &Path, account: &str, chain: u64, over: &str) -> Result<Wire, String> {
-    Ok(line(data, account, chain, &account_registry(data, account, over)?))
+    let registry = match (over.trim().is_empty(), registry_on(data, account, chain)) {
+        (true, Some(r)) if chain != 0 => r,
+        _ => account_registry(data, account, over)?,
+    };
+    Ok(line(data, account, chain, &registry))
+}
+
+pub fn chain_line(data: &Path, account: &str, chain: u64) -> Option<Wire> {
+    let home = family(data, account)?;
+    let s = crate::settings::Settings::read(&home).ok()?;
+    record_line(s.chain(chain)?)
+}
+
+pub fn record_line(c: &galeed_seal::ground::Chain) -> Option<Wire> {
+    (!c.nodes.is_empty()).then(|| Wire { endpoint: c.nodes.join(SEP), chain_id: c.chain_id, registry: crate::key::Address(c.registry).hex(), start: (c.from_block > 0).then_some(c.from_block), tape: Vec::new(), held: true, also: Vec::new(), more: Vec::new() })
 }
 
 pub fn read_line(data: &Path, account: &str, chain: u64) -> Wire {
@@ -324,11 +488,11 @@ pub fn listed(data: &Path, addr: &str) -> Vec<(u64, Vec<String>)> {
         .collect()
 }
 
-pub const REGISTRY_SECTION: &str = "registry";
+pub const REGISTRY_SECTION: &str = galeed_cli::chain::REGISTRY_SECTION;
 
 pub const R_SETTINGS_UNREAD: &str = "settings-unread";
-pub const K_REG_CHAIN: &str = "chainId";
-pub const K_REG_ADDRESS: &str = "address";
+pub const K_REG_CHAIN: &str = galeed_cli::chain::K_REG_CHAIN;
+pub const K_REG_ADDRESS: &str = galeed_cli::chain::K_REG_ADDRESS;
 
 pub const SAMPLE_REGISTRY: &str = galeed_cli::chain::REGISTRY;
 
@@ -339,7 +503,10 @@ pub fn registry_read(data: &Path, addr: &str) -> Result<Option<(u64, String)>, S
 
 fn registry_or_refuse(data: &Path, addr: &str) -> Result<Option<(u64, String)>, String> {
     let saved = saved_registry(data, addr)?;
-    Ok(if galeed_cli::chain::FIXED { saved.map(|(chain, _)| (chain, crate::amanah::canon_addr(galeed_cli::chain::REGISTRY))) } else { saved })
+    Ok(match saved {
+        Some((chain, _)) if galeed_cli::chain::FIXED && galeed_cli::chain::row(chain).is_some() => Some((chain, crate::amanah::canon_addr(galeed_cli::chain::REGISTRY))),
+        other => other,
+    })
 }
 
 fn saved_registry(data: &Path, addr: &str) -> Result<Option<(u64, String)>, String> {
@@ -353,7 +520,7 @@ fn saved_registry(data: &Path, addr: &str) -> Result<Option<(u64, String)>, Stri
         Some(Some(dir)) => {
             let home = crate::home::Home::open(dir).map_err(|_| unread())?;
             let st = crate::settings::Settings::read(&home).map_err(|_| unread())?;
-            Ok(match (st.registry, settings_chain(&home, &st)) {
+            Ok(match (st.registry(), settings_chain(&home, &st)) {
                 (Some(a), Some(c)) => Some((c, a.hex())),
                 (Some(a), None) if !galeed_cli::chain::FIXED => Some((galeed_cli::chain::first().id, a.hex())),
                 (_, chain) => sample(chain),
@@ -388,11 +555,11 @@ pub fn carry(data: &Path, from: &str, to: &str) -> Result<(), String> {
     if let (Some(old), Some(new)) = (family(data, from), family(data, to)) {
         let was = crate::settings::Settings::read(&old).map_err(|f| f.said().to_string())?;
         let mut st = crate::settings::Settings::read(&new).map_err(|f| f.said().to_string())?;
-        if !was.endpoints.is_empty() {
-            (st.endpoints, st.from_block, st.network) = (was.endpoints.clone(), was.from_block, was.network.clone());
-        }
-        if was.registry.is_some() {
-            (st.registry, st.chain_id) = (was.registry, was.chain_id);
+        if let Some(w) = was.write_chain() {
+            if !w.nodes.is_empty() {
+                st.network = was.network.clone();
+            }
+            st.put_chain(w.clone());
         }
         return st.write(&new).map_err(|f| f.said().to_string());
     }
@@ -441,7 +608,11 @@ pub fn registry_code_checked_over(data: &Path, addr: &str, chain: u64, registry:
 }
 
 pub fn save_registry(data: &Path, addr: &str, chain: u64, address: &str, over: Option<&Wire>) -> Result<Value, (&'static str, Value)> {
-    if galeed_cli::chain::row(chain).is_none() || home_chain(data, addr).is_some_and(|c| c != chain) {
+    save_registry_with(data, addr, chain, address, None, over)
+}
+
+pub fn save_registry_with(data: &Path, addr: &str, chain: u64, address: &str, book: Option<[u8; 20]>, over: Option<&Wire>) -> Result<Value, (&'static str, Value)> {
+    if home_chain(data, addr).is_some_and(|c| c != chain) {
         return Err((OTHER_CHAIN, Value::Int(chain)));
     }
     let a = crate::amanah::canon_addr(address);
@@ -449,7 +620,11 @@ pub fn save_registry(data: &Path, addr: &str, chain: u64, address: &str, over: O
     let check = registry_code_checked_over(data, addr, chain, &bytes, over)?;
     if let Some(home) = family(data, addr) {
         let mut st = crate::settings::Settings::read(&home).map_err(|f| (R_SETTINGS_IO, Value::Str(f.said().to_string())))?;
-        (st.registry, st.chain_id) = (Some(crate::key::Address(bytes)), Some(chain));
+        let (from_block, nodes) = st.chain(chain).map(|c| (c.from_block, c.nodes.clone())).unwrap_or_default();
+        st.put_write(chain, crate::key::Address(bytes), from_block, nodes);
+        if let (Some(b), Some(c)) = (book, st.chain_mut(chain)) {
+            c.book = Some(b);
+        }
         st.write(&home).map_err(|f| (R_SETTINGS_IO, Value::Str(f.said().to_string())))?;
         crate::desk_trace::mark(galeed::marks::Feature::J3);
         return Ok(check);
@@ -457,7 +632,12 @@ pub fn save_registry(data: &Path, addr: &str, chain: u64, address: &str, over: O
     let current = galeed_store::identity::read_settings(data, addr).map_err(|e| (R_SETTINGS_IO, Value::Str(e.kind().to_string())))?;
     let Value::Obj(mut members) = current else { return Err((R_REG_SHAPE, Value::Null)) };
     members.retain(|(k, _)| k != REGISTRY_SECTION);
-    members.push((REGISTRY_SECTION.to_string(), Value::Obj(vec![(K_REG_ADDRESS.to_string(), Value::Str(a)), (K_REG_CHAIN.to_string(), Value::Int(chain))])));
+    let mut record = vec![(K_REG_ADDRESS.to_string(), Value::Str(a)), (K_REG_CHAIN.to_string(), Value::Int(chain))];
+    if let Some(b) = book {
+        record.push((galeed_cli::chain::K_REG_BOOK.to_string(), Value::Str(galeed::hexform::encode(&b))));
+        record.sort_by(|x, y| x.0.cmp(&y.0));
+    }
+    members.push((REGISTRY_SECTION.to_string(), Value::Obj(record)));
     members.sort_by(|x, y| x.0.cmp(&y.0));
     let at = galeed_store::places::settings_path(data, addr).ok_or((R_REG_SHAPE, Value::Null))?;
     galeed_store::local::write(&at, &json::canonical(&Value::Obj(members)).map_err(|t| (R_REG_SHAPE, Value::Str(t.name().to_string())))?).map_err(|e| (R_REG_SHAPE, Value::Str(e.to_string())))?;
@@ -568,11 +748,11 @@ mod tests {
         galeed_store::identity::bed(&d, A).unwrap();
         let row = |chain: u64| Value::Obj(vec![(a5::KEY_CHAIN_ID.to_string(), Value::Int(chain)), (a5::KEY_ENDPOINTS.to_string(), Value::Arr(vec![Value::Str("http://127.0.0.1:8545/".into())]))]);
         let of = |rows: Vec<Value>| Value::Obj(vec![(a5::KEY_CHAINS.to_string(), Value::Arr(rows)), (a5::KEY_FORMAT.to_string(), Value::Int(a5::FORMAT_VERSION))]);
-        for bad in [of(vec![row(5)]), of(vec![row(CHAIN), row(31337)])] {
-            assert_eq!(write(&d, A, &bad), Err(OTHER_CHAIN.to_string()), "别的链写不进去");
+        for bad in [of(vec![row(CHAIN), row(31337)]), of(vec![row(5), row(31337)])] {
+            assert_eq!(write(&d, A, &bad), Err(OTHER_CHAIN.to_string()), "没定链的家一回只定一条链");
         }
         assert!(read(&d, A).is_none(), "拒掉的一份也没落盘");
-        for old in [of(vec![row(31337)]), of(vec![row(CHAIN), row(31337)])] {
+        for old in [of(vec![row(CHAIN), row(31337)])] {
             let mut members = match galeed_store::identity::read_settings(&d, A).unwrap() { Value::Obj(m) => m, _ => unreachable!() };
             members.retain(|(k, _)| k != SECTION);
             members.push((SECTION.to_string(), old));
@@ -582,9 +762,31 @@ mod tests {
             let w = line(&d, A, CHAIN, "");
             assert_eq!(crate::publish::line_args(&w).err().as_deref(), Some(OTHER_CHAIN), "开线处具名拒");
         }
-        assert_eq!(save_registry(&d, A, 5, "0x00000000000000000000000000000000000000aa", None).err().map(|(w, _)| w), Some(OTHER_CHAIN));
+        write(&d, A, &table(CHAIN, &["https://a.example".to_string()], None)).unwrap();
+        assert_eq!(save_registry(&d, A, 5, "0x00000000000000000000000000000000000000aa", None).err().map(|(w, _)| w), Some(OTHER_CHAIN), "定了链的家,别的链的登记合约照拒");
         let _ = std::fs::remove_dir_all(&d);
     }
+    #[test]
+    fn a_homes_node_table_holds_each_chain_and_writes_land_on_the_chain_they_name() {
+        use galeed_seal::ground::{Chain, Standing};
+        let reg = crate::key::Address(galeed_cli::chain::registry_bytes());
+        let mut st = crate::settings::Settings::default();
+        let one = |c: u64, e: &str| table(c, &[e.to_string()], None);
+        assert!(checked_for(&st, &one(31337, "http://127.0.0.1:8545/")).is_ok(), "t19:没定链的家,首链也可取链表外的链(命令行在写之前做合约检测)");
+        st.put_write_specs(CHAIN, reg, 0, &[format!("{CHAIN}=https://a.example")]);
+        st.put_chain(Chain { nodes: vec!["https://b.example".into()], ..Chain::new(galeed_cli::names::OP_MAINNET, Standing::Earlier, reg.0, 0) });
+        let rows = family_table(&st).expect("两条链的节点表");
+        let parsed = Endpoints::from_json(&json::canonical(&rows).unwrap()).unwrap();
+        assert_eq!(parsed.chain_ids(), vec![CHAIN, galeed_cli::names::OP_MAINNET], "节点表每条链一行,首链在前");
+        let second = one(galeed_cli::names::OP_MAINNET, "https://c.example");
+        let t = checked_for(&st, &second).expect("链集合里的链写得进");
+        into_family(&mut st, &t, &second);
+        assert_eq!(st.chain_id(), Some(CHAIN), "写第二条链的节点不换首链");
+        assert_eq!(st.chain(galeed_cli::names::OP_MAINNET).map(|c| c.nodes.clone()), Some(vec!["https://c.example".to_string()]), "节点落在它说的那条链");
+        assert_eq!(checked_for(&st, &one(galeed_cli::names::SEPOLIA, "https://d.example")).err().as_deref(), Some(OTHER_CHAIN), "链集合外的链写不进,添链归添链的动作");
+        assert_eq!(checked_for(&st, &Value::Str("x".into())).err().as_deref(), Some(BAD_SHAPE));
+    }
+
     #[test]
     fn a_table_on_any_row_of_the_chains_is_the_seats_chain() {
         for p in &galeed_cli::chain::ROWS {

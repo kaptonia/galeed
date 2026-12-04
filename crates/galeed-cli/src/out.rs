@@ -539,7 +539,7 @@ impl Said {
             Said::HomeHeld => ("桌面正在写入,未写;稍后再试", "The desktop is writing; nothing was written. Try again shortly"),
             Said::LedgerHeld => ("这本账另一条写入还在进行,未写;稍后再试", "Another write of this ledger is still going; nothing was written. Try again shortly"),
             Said::HomeOtherMachine => ("这份数据由另一台机器写入,未写", "Another machine writes this data; nothing was written"),
-            Said::Adopted => ("这本账已被 GALEED Desk 采用,原目录不再写", "GALEED Desk has adopted this ledger; its folder is no longer written"),
+            Said::Adopted => ("这本账已被 Galeed 采用,原目录不再写", "Galeed has adopted this ledger; its folder is no longer written"),
             Said::AsWord => ("--as 只认 file 或 folder", "--as takes file or folder"),
             Said::NotAHome => ("这不是桌面所管之家的账本,没有底账设置;给 --basis", "this is not the ledger of a home the desktop keeps and has no basis settings; give --basis"),
             Said::HandedOff => ("这本账已交接到另一处;收下交回的交接件之前不在这里写", "This ledger was handed off to another place; it is not written here until its handoff comes back"),

@@ -136,7 +136,10 @@ const fn read(r: Read) -> Landing {
         | Read::Watch
         | Read::Ledger
         | Read::VerifierBooks
-        | Read::RosterBook => own(k),
+        | Read::RosterBook
+        | Read::ChainAlign
+        | Read::CarryPlan
+        | Read::WalletGas => own(k),
     }
 }
 

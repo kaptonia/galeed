@@ -74,7 +74,7 @@ fn read_sweep_balances(ui: &egui::Ui, s: &mut Shell) {
     if want.is_empty() || s.reading_now(crate::desk_task::Read::SweepBalances) {
         return;
     }
-    let (w, opening) = (s.line(), s.sweep_opening);
+    let (w, opening) = (s.line_first(), s.sweep_opening);
     crate::desk_action::read(s, Some(ui.ctx()), false, crate::desk_task::Read::SweepBalances, move || {
         let got: Vec<(String, Result<u128, String>)> = want.iter().map(|a| (a.clone(), crate::publish::gas_of(&w, a).map_err(str::to_string))).collect();
         Box::new(move |s: &mut Shell| {
@@ -102,7 +102,7 @@ pub(crate) fn sweep_confirm(ctx: &egui::Context, s: &mut Shell) {
     match crate::window::desk::sheets::confirm(ctx, &cf) {
         Some(true) => {
             s.sweep_asked = None;
-            let what = crate::work::Signing::Sweep { wire: s.line(), from: d.from.clone(), to: d.to.clone(), pay_to, leave };
+            let what = crate::work::Signing::Sweep { wire: s.line_first(), from: d.from.clone(), to: d.to.clone(), pay_to, leave };
             crate::desk_action::signing(ctx, s, what);
         }
         Some(false) => s.sweep_asked = None,
@@ -120,10 +120,10 @@ pub(crate) fn accede_after(ctx: &egui::Context, s: &mut Shell, taking: Taking, m
     let holder = crate::amanah::canon_addr(&s.accede_holder);
     if let Some(dir) = crate::window::desk::common::pick_at(ctx, egui::Id::new("accede.request.pick"), taking.request_out.then_some(crate::platform::Pick::Folder)) {
         let out = std::path::Path::new(&dir).join(format!("accession-request-{}.json", me.to_ascii_lowercase()));
-        crate::desk_action::signing(ctx, s, crate::work::Signing::Request { wire: s.line(), holder: holder.clone(), out });
+        crate::desk_action::signing(ctx, s, crate::work::Signing::Request { wire: s.line_first(), holder: holder.clone(), out });
     }
     if taking.accede {
-        crate::desk_action::signing(ctx, s, crate::work::Signing::Accede { wire: s.line(), holder });
+        crate::desk_action::signing(ctx, s, crate::work::Signing::Accede { wire: s.line_first(), holder });
     }
     taking.accede
 }
@@ -276,7 +276,7 @@ fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
     }
     if let Some(to) = entry_only {
         let reason = galeed_cli::names::SUCCESSION_REASONS[s.rotate_reason.min(1)].to_string();
-        let what = crate::work::Signing::WriteSuccession { wire: s.line(), to, reason, statement: s.rotate_statement.clone(), now: super::now() };
+        let what = crate::work::Signing::WriteSuccession { wire: s.line_first(), to, reason, statement: s.rotate_statement.clone(), now: super::now() };
         if crate::desk_action::signing(ctx, s, what) {
             close(s);
         }
@@ -308,14 +308,14 @@ fn rotate_go(ctx: &egui::Context, s: &mut Shell, judge: bool, guild: bool, me: &
     let reason = galeed_cli::names::SUCCESSION_REASONS[s.rotate_reason.min(1)];
     if judge {
         let steps = crate::work::Steps::default();
-        let what = crate::work::Signing::RotateKey { wire: s.line(), to: new, reason: reason.to_string(), statement: s.rotate_statement.clone(), now: super::now(), out: None, steps: steps.clone() };
+        let what = crate::work::Signing::RotateKey { wire: s.line_first(), to: new, reason: reason.to_string(), statement: s.rotate_statement.clone(), now: super::now(), out: None, steps: steps.clone() };
         if crate::desk_action::signing(ctx, s, what) {
             s.rotate_steps = Some(steps);
         }
     } else if guild {
         let steps = crate::work::Steps::default();
         let form = crate::tenure::SucceedForm { to: Some(new), understood: true, out: None };
-        let (wire, at, st) = (crate::window::desk::roster::wire_of(s), super::now(), steps.clone());
+        let (wire, at, st) = (s.line_first(), super::now(), steps.clone());
         super::company::job(ctx, s, move |ask| crate::work::Signing::Succeed { wire: wire.clone(), form: form.clone(), now: at, ask, steps: Some(st.clone()) });
         if s.worker.busy() {
             s.rotate_steps = Some(steps);
@@ -348,7 +348,7 @@ fn declare_only(ctx: &egui::Context, s: &mut Shell, dir: &std::path::Path, judge
             return;
         }
         let steps = crate::work::Steps::default();
-        let what = crate::work::Signing::RotateKey { wire: s.line(), to: new, reason: reason.to_string(), statement: s.rotate_statement.clone(), now: super::now(), out, steps: steps.clone() };
+        let what = crate::work::Signing::RotateKey { wire: s.line_first(), to: new, reason: reason.to_string(), statement: s.rotate_statement.clone(), now: super::now(), out, steps: steps.clone() };
         if crate::desk_action::signing(ctx, s, what) {
             s.rotate_steps = Some(steps);
         }
@@ -357,7 +357,7 @@ fn declare_only(ctx: &egui::Context, s: &mut Shell, dir: &std::path::Path, judge
     if s.seat == crate::state::SEATS[1] {
         let steps = crate::work::Steps::default();
         let form = crate::tenure::SucceedForm { to: Some(new), understood: true, out };
-        let (wire, at, st) = (crate::window::desk::roster::wire_of(s), super::now(), steps.clone());
+        let (wire, at, st) = (s.line_first(), super::now(), steps.clone());
         super::company::job(ctx, s, move |ask| crate::work::Signing::Succeed { wire: wire.clone(), form: form.clone(), now: at, ask, steps: Some(st.clone()) });
         if s.worker.busy() {
             s.rotate_steps = Some(steps);
@@ -419,6 +419,8 @@ pub fn close(s: &mut Shell) {
     s.backup_pw2.clear();
     s.restore_confirming = false;
 }
+
+
 
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_modals_keys_tests.rs"]

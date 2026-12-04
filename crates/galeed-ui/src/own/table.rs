@@ -621,8 +621,8 @@ mod tests {
         let mut fit = 0.0;
         let mut widest = 0.0_f32;
         let states: Vec<String> = ["Not audited", "Auditing", "Unproven", "—"].iter().map(|s| s.to_string()).collect();
-        let _ = ctx.run_ui(egui::RawInput::default(), |root| {
-            egui::CentralPanel::default().show_inside(root, |ui| {
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| {
                 fit = fit_of(ui, &states);
                 widest = states.iter().map(|s| paint::galley(ui, s, Type::Body, Color32::PLACEHOLDER).size().x).fold(0.0, f32::max);
             });

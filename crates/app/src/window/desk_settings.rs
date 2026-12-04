@@ -133,11 +133,32 @@ pub fn decimals_words(r: &galeed_store::global::TokenRow) -> String {
 }
 
 fn token_line(s: &Shell) -> crate::publish::Wire {
-    crate::endpoints::seat_line(&s.data, &s.account().unwrap_or_default())
+    let acct = s.account().unwrap_or_default();
+    let chain = s.tokens_page_chain();
+    match s.seat_chain() {
+        Some(c) if c == chain => crate::endpoints::seat_line(&s.data, &acct),
+        _ => crate::endpoints::chain_line(&s.data, &acct, chain).unwrap_or_else(|| crate::endpoints::unset(chain)),
+    }
+}
+
+fn token_chains(ui: &mut egui::Ui, s: &mut Shell) {
+    let acct = s.account().unwrap_or_default();
+    let set = crate::kept::held("tokens.page.set", &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
+    if set.len() < 2 {
+        return;
+    }
+    let words: Vec<String> = set.iter().map(|c| crate::own::chain_word(&s.data, &acct, *c)).collect();
+    let labels: Vec<&str> = words.iter().map(String::as_str).collect();
+    let mut at = set.iter().position(|c| *c == s.tokens_page_chain()).unwrap_or(0);
+    if crate::window::desk::common::segmented(ui, "settings.tokens.chain", &labels, &[], &[], &mut at).is_some() {
+        s.tokens_chain = set.get(at).copied();
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
 }
 
 fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
-    let rows = s.tokens();
+    token_chains(ui, s);
+    let rows = s.tokens_on(s.tokens_page_chain());
     let mut add = false;
     let now = super::now();
     if rows.iter().any(|r| r.decimals_source == galeed_store::global::DECIMALS_PENDING) && now.saturating_sub(s.tokens_filled_at) >= 60 {
@@ -176,12 +197,12 @@ fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
         crate::window::desk::sheet(ui.ctx(), id, crate::window::desk::dims::SHEET_WIDTHS[0], |ui| {
             crate::window::desk::sheet_title(ui, t(Key::SettingsTokensAdd));
             crate::window::desk::common::field(ui, t(Key::StudioItemContract), None, |ui| field(ui, &mut s.token_address, "0x…"));
-            crate::window::desk::common::field(ui, t(Key::SettingsAddressLabel), None, |ui| field(ui, &mut s.token_label, ""));
+            crate::window::desk::common::field(ui, t(Key::ReadNetName), None, |ui| field(ui, &mut s.token_label, ""));
             if typed_decimals(s) {
                 crate::window::desk::common::field(ui, t(Key::SettingsTokensDecimals), None, |ui| field(ui, &mut s.token_decimals, "18"));
                 galeed_ui::paint::text(ui, t(Key::SettingsTokensDecimalsTypedHint), galeed_ui::tokens::Type::Small, c(C::Ink2));
             }
-            hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::LedgerAnnotateGo), !s.token_address.trim().is_empty() && !s.worker.busy())]);
+            hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::ReadNetAdd), !s.token_address.trim().is_empty() && !s.worker.busy())]);
         });
         if crate::window::desk::sheets::sheet_esc(ui.ctx(), id) {
             hit = Some(0);
@@ -242,7 +263,7 @@ fn typed_decimals(s: &Shell) -> bool {
 }
 
 fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
-    let Some(row) = s.tokens().into_iter().find(|t| t.address.eq_ignore_ascii_case(addr)) else {
+    let Some(row) = s.tokens_on(s.tokens_page_chain()).into_iter().find(|t| t.address.eq_ignore_ascii_case(addr)) else {
         go(s, crate::nav::Section::Tokens);
         return;
     };
@@ -267,7 +288,7 @@ fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
     let mut got = None;
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            let _ = fm.info(ui, t(Key::SettingsAddressLabel), galeed_ui::card::Show::Text(&row.label));
+            let _ = fm.info(ui, t(Key::ReadNetName), galeed_ui::card::Show::Text(&row.label));
             let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
             let _ = fm.info(ui, t(Key::SettingsTokensUsed), galeed_ui::card::Show::Text(&where_used));
             if typed {
@@ -293,7 +314,7 @@ fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
     crate::window::common::details_card(ui, "settings.token.details", &[(t(Key::StudioItemContract), galeed_ui::kv::Val::mono(&row.address))]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::form(ui, |ui, fm| {
-        if fm.danger(ui, t(Key::RosterBenchDrop)).clicked() {
+        if fm.danger(ui, t(Key::KitRemove)).clicked() {
             s.refusal = None;
             s.token_remove = true;
         }
@@ -311,7 +332,7 @@ fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
         raw: &raw,
         details: t(Key::ToastDetail),
         cancel: t(Key::CfBack),
-        go: t(Key::RosterBenchDrop),
+        go: t(Key::KitRemove),
         enabled: true,
         ..Default::default()
     };
@@ -679,6 +700,8 @@ pub const ROTATE_KEY: &str = "settings.rotate";
 pub const ADD_PATHS: [&str; 4] = ["settings.add.new", "settings.add.import", "settings.add.restore", "settings.add.derive"];
 
 pub const WHERE_ROWS: [&str; 1] = ["common.dir-path"];
+
+
 
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_settings.rs"]

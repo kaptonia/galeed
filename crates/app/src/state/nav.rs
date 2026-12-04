@@ -62,6 +62,20 @@ impl Shell {
         self.roster.disk_moved = follow_disk(&mut self.roster.draft, &mut self.roster_kept, disk);
     }
 
+    pub fn follow_draft_disk(&mut self) {
+        let Some(addr) = self.account() else { return };
+        let disk = crate::amanah::Draft::look(&self.data, &addr).ok();
+        self.draft_disk_moved = follow_disk(&mut self.draft, &mut self.draft_kept, disk);
+    }
+
+    pub fn reread_judge_draft(&mut self) {
+        let Some(addr) = self.account() else { return };
+        let disk = crate::amanah::Draft::look(&self.data, &addr).ok();
+        self.draft = disk.clone();
+        self.draft_kept = disk;
+        self.draft_disk_moved = false;
+    }
+
     pub fn reread_roster_draft(&mut self) {
         let Some(addr) = self.account() else { return };
         let disk = crate::roster::Draft::read(&self.data, &addr);
@@ -79,20 +93,23 @@ impl Shell {
                 self.roster.draft = in_hand;
                 return Err(crate::actions::Refusal::named(crate::roster::R_DRAFT_MOVED.to_string()));
             }
-            let Some(mut draft) = self.roster.draft.clone() else { return Ok(()) };
-            draft.write(&self.data, &addr).map_err(crate::actions::Refusal::named)?;
+            let Some(draft) = self.roster.draft.clone() else { return Ok(()) };
+            let draft = crate::desk_action::save_roster(self, addr.clone(), draft).map_err(crate::actions::Refusal::named)?;
             self.roster.draft = Some(draft.clone());
             self.roster_kept = Some(draft);
-            crate::desk_trace::mark(galeed::marks::Feature::G1);
         } else {
+            let in_hand = self.draft.clone();
+            self.follow_draft_disk();
+            if self.draft_disk_moved {
+                self.draft = in_hand;
+                return Err(crate::actions::Refusal::named(crate::desk_action::drafts::R_COVENANT_MOVED.to_string()));
+            }
             let Some(mut draft) = self.draft.clone() else { return Ok(()) };
-            let rows = self.tokens();
             let data = self.data.clone();
-            draft.settle_amounts(&mut |t| crate::money::action_decimals(&data, &addr, &rows, t)).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())))?;
-            draft.write(&self.data, &addr).map_err(crate::actions::Refusal::named)?;
+            draft.settle_amounts(&mut |c, t| crate::money::action_decimals(&data, &addr, &self.tokens_on(c), c, t)).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())))?;
+            crate::desk_action::save_judge_draft(self, addr.clone(), draft.clone()).map_err(crate::actions::Refusal::named)?;
             self.draft = Some(draft.clone());
             self.draft_kept = Some(draft);
-            crate::desk_trace::mark(galeed::marks::Feature::J2);
         }
         self.toast.say(crate::lang::t(crate::lang::Key::DoneDraftSaved));
         Ok(())
@@ -115,9 +132,18 @@ impl Shell {
         self.slot_hit = None;
         self.case_confirm = None;
         self.case_label = None;
+        self.page_entered(page);
         self.enter_reads(page);
         self.apply_frame();
         crate::desk_trace::mark(galeed::marks::Feature::H1);
+    }
+
+    pub fn page_entered(&mut self, page: Page) {
+        self.reader_chains = None;
+        self.quote_types.retain(|(_, r)| r.is_ok());
+        if page == Page::Wallet {
+            self.gas_read_async(None, false);
+        }
     }
 
     pub(super) fn enter_reads(&mut self, page: Page) {
@@ -131,10 +157,12 @@ impl Shell {
         if page == Page::Studio && self.seat == SEATS[1] {
             self.read_templates();
         }
-        match page {
-            Page::Wallet if !self.cases_read => self.wallet_refresh(None, false),
-            Page::Wallet if !self.wallet_landed || self.wallet_chain_at < self.chain_now => self.wallet_read_async(None, false),
-            _ => {}
+        if page == Page::Wallet {
+            if !self.cases_read {
+                crate::window::desk::cases::read_chain_then(self, None, false, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
+            } else if !self.wallet_landed || self.wallet_chain_at < self.chain_now {
+                self.wallet_read_async(None, false)
+            }
         }
     }
 

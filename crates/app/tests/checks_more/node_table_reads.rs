@@ -218,6 +218,29 @@ fn the_chain_is_read_again_when_the_node_table_changes() {
 }
 
 #[test]
+fn the_exit_gate_leaves_out_a_node_of_another_chain_however_late_it_says_so() {
+    if super::alone_in(module_path!(), "the_exit_gate_leaves_out_a_node_of_another_chain_however_late_it_says_so") {
+        return;
+    }
+    let live = node(|m, b| chain(m, b, PLENTY));
+    let late = node(|m, b| match m {
+        "eth_chainId" => {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            Reply::Result("\"0x1\"".into())
+        }
+        "eth_blockNumber" => Reply::Result("\"0x100000\"".into()),
+        _ => chain(m, b, PLENTY),
+    });
+    let mut shell = bench("t99-gate-serving-late", &[&live]);
+    app::chainx::forget_serving();
+    shell.endpoints.push(app::chainx::Endpoint::at(31337, late.url.clone()));
+    let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
+    let got = app::exitgate::read(&ask);
+    assert!(got.is_ok(), "the node of another chain, slower to say so, is still left out: {:?}", got.err().map(|f| f.raw()));
+    tidy();
+}
+
+#[test]
 fn the_exit_gate_reads_over_the_nodes_that_serve_the_chain() {
     if super::alone_in(module_path!(), "the_exit_gate_reads_over_the_nodes_that_serve_the_chain") {
         return;
@@ -228,11 +251,54 @@ fn the_exit_gate_reads_over_the_nodes_that_serve_the_chain() {
         "eth_blockNumber" => Reply::Result("\"0x100000\"".into()),
         _ => chain(m, b, PLENTY),
     });
-    let mut shell = bench("t95-gate-serving", &[&live]);
+    let mut shell = bench("t99-gate-serving", &[&live]);
     app::chainx::forget_serving();
     shell.endpoints.push(app::chainx::Endpoint::at(31337, far.url.clone()));
     let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
     let got = app::exitgate::read(&ask);
     assert!(got.is_ok(), "read over the node that serves the chain: {:?}", got.err().map(|f| f.raw()));
+    tidy();
+}
+
+#[test]
+fn an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_anchoring_goes_on() {
+    if super::alone_in(module_path!(), "an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_anchoring_goes_on") {
+        return;
+    }
+    const EARLIER: u64 = 560_048;
+    let live = node(|m, b| chain(m, b, PLENTY));
+    let at = |head: &'static str| {
+        node(move |m, b| match m {
+            "eth_chainId" => Reply::Result(format!("\"0x{EARLIER:x}\"")),
+            "eth_blockNumber" => Reply::Result(format!("\"{head}\"")),
+            _ => chain(m, b, PLENTY),
+        })
+    };
+    let (low, high) = (at("0x40"), at("0x100000"));
+    let mut shell = bench("t100-gate-earlier-disagree", &[&live]);
+    let laid = shell.commit_settings(|s| {
+        s.put_chain(galeed_seal::ground::Chain { nodes: vec![low.url.clone(), high.url.clone()], ..galeed_seal::ground::Chain::new(EARLIER, galeed_seal::ground::Standing::Earlier, [0x12; 20], 0) });
+    });
+    assert!(laid.is_ok(), "the earlier chain is laid: {laid:?}");
+    shell.endpoints.extend([app::chainx::Endpoint::at(EARLIER, low.url.clone()), app::chainx::Endpoint::at(EARLIER, high.url.clone())]);
+    let home = app::home::Home::bare(shell.home.as_ref().expect("a home").root().to_path_buf());
+    let id = shell.queue.items.first().map(|q| q.id.clone()).expect("an entry waits to be anchored");
+    let placed = app::queue::amend(&home, |q| {
+        q.anchored_out_on(std::slice::from_ref(&id), EARLIER);
+    });
+    assert!(placed.is_ok(), "the entry is placed as sent on the earlier chain: {:?}", placed.err().map(|f| f.raw()));
+    shell.queue = app::queue::Queue::read(&home).expect("the queue");
+    app::chainx::forget_serving();
+    let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
+    let held = app::exitgate::pass(&ask).err().expect("an export touching that entry is held");
+    assert_eq!(held.which(), Some(Known::Disagree), "the export is held because the earlier chain's nodes disagree, not as unreachable: {}", held.raw());
+    assert!(app::exitgate::pass_touching(&ask, &app::exitgate::Touches::None).is_ok(), "a send to the chain written to touches none of the entries on the earlier chain and goes on");
+    match apply_settled(&mut shell, Action::EstimateGas { count: 1 }) {
+        Applied::Gas { count: 1, .. } => {}
+        other => panic!("the batch is estimated again: {other:?}"),
+    }
+    let sent = super::send_gates::send(&mut shell);
+    assert!(sent.is_ok(), "the anchoring goes out on the chain written to: {:?}", sent.err().map(|f| f.raw()));
+    assert!(!live.raws().is_empty(), "something went to the chain written to");
     tidy();
 }

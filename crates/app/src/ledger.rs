@@ -244,6 +244,16 @@ pub fn seat_lineage(data: &Path, addr: &str, key: &str) -> Result<Vec<String>, S
 }
 
 
+pub fn landed(data: &Path, addr: &str) -> Option<std::collections::BTreeSet<String>> {
+    let read = read(data, addr);
+    let mut ids: std::collections::BTreeSet<String> = read.rows().ok()?.iter().filter(|r| r.proven || r.anchor_tx.is_some()).map(|r| r.entry_id.to_ascii_lowercase()).collect();
+    if let Some(q) = family_queue(data, addr) {
+        ids.extend(q.anchored.iter().map(|(id, _)| id.to_ascii_lowercase()));
+        ids.extend(q.blocks.iter().map(|b| b.id.to_ascii_lowercase()));
+    }
+    Some(ids)
+}
+
 fn family_queue(data: &Path, addr: &str) -> Option<crate::queue::Queue> {
     let dir = galeed_store::local::seat_dir(data, addr)??;
     crate::queue::Queue::read(&crate::home::Home::open(dir).ok()?).ok()

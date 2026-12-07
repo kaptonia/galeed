@@ -354,7 +354,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 456] = [
+const REFUSAL: [(&str, Key); 459] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -601,6 +601,9 @@ const REFUSAL: [(&str, Key); 456] = [
     ("report-dir-in-zikaron", Key::RefusalReportDirInZikaron),
     (galeed_cli::zikaron::ADDRESSED, Key::RefusalKitAddressed),
     ("report-gate-not-green", Key::RefusalReportGateNotGreen),
+    (crate::reports::R_RECIPIENT_FORM, Key::RefusalReportRecipientForm),
+    (crate::reports::R_RECIPIENT_MODULUS, Key::RefusalReportRecipientModulus),
+    (crate::reports::R_RECIPIENT_SMALL_ORDER, Key::RefusalReportRecipientSmallOrder),
     ("no-binding", Key::PickNoBinding),
     ("report-not-signed", Key::RefusalReportNotSigned),
     ("report.kit-gone", Key::RefusalReportKitGone),

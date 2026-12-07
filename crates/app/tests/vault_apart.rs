@@ -179,6 +179,45 @@ fn a_vault_apart_without_a_credential_is_refused() {
 }
 
 #[test]
+fn a_kernel_verb_on_a_vault_apart_names_each_credential_refusal_by_its_own_name() {
+    let b = Bench::new("credname");
+    let d = b.at("data");
+    let note = |v: &str, me: &str| b.signed(&["annotation", "--root", me, "--note-md", "note.md"], &d, v, me);
+    let credential = |v: &str| galeed_seal::credential::path(Path::new(v), app::places::ACCOUNT);
+
+    let v = b.at("missing");
+    let me = b.vault(&v, "judge");
+    sealed_machine::without_credential(Path::new(&v));
+    let got = note(&v, &me);
+    assert!(refused(&got, "E_CREDENTIAL_MISSING"), "{got:?}");
+
+    let v = b.at("expired");
+    let me = b.vault(&v, "judge");
+    let at = credential(&v);
+    let Value::Obj(mut m) = json::read_open(&std::fs::read(&at).unwrap()).unwrap() else { panic!("an object") };
+    for (k, val) in m.iter_mut() {
+        if k == galeed_seal::credential::member::ISSUED {
+            *val = Value::Int(1);
+        } else if k == galeed_seal::credential::member::EXPIRES {
+            *val = Value::Int(2);
+        }
+    }
+    std::fs::write(&at, json::canonical(&Value::Obj(m)).unwrap()).unwrap();
+    let got = note(&v, &me);
+    assert!(refused(&got, "E_CREDENTIAL_EXPIRED"), "{got:?}");
+    assert!(!at.exists(), "the expired credential is taken away");
+
+    let (v, other) = (b.at("master"), b.at("other"));
+    let me = b.vault(&v, "judge");
+    b.vault(&other, "judge");
+    std::fs::copy(credential(&other), credential(&v)).unwrap();
+    std::fs::copy(sealed_machine::pass_file(Path::new(&other)), sealed_machine::pass_file(Path::new(&v))).unwrap();
+    let got = note(&v, &me);
+    assert!(refused(&got, "E_CREDENTIAL_SHAPE"), "{got:?}");
+    assert!(files(Path::new(&d)).is_empty(), "nothing written in the data folder");
+}
+
+#[test]
 fn a_vault_alone_opens_its_folder() {
     let b = Bench::new("alone");
     let v = b.at("vault");

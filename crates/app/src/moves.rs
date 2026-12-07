@@ -541,10 +541,22 @@ pub fn settled_face(s: &Settled) -> Value {
     Value::Obj(o.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
 }
 
+pub fn settled_on(s: &Settled, chain: u64) -> Value {
+    match settled_face(s) {
+        Value::Obj(mut o) => {
+            o.push((n::RD_CHAIN_ID.to_string(), Value::Int(chain)));
+            Value::Obj(o)
+        }
+        v => v,
+    }
+}
+
 pub fn settled_said(doc: &[u8]) -> String {
     use crate::lang::{fill1, fill2, t, Key};
-    let eth = |wei: u128| galeed_cli::units::figure(&wei.to_string(), Some(18), galeed_cli::units::Form::Full, &crate::money::words());
-    match galeed::json::read_open(doc).as_ref().and_then(settled_of) {
+    let face = galeed::json::read_open(doc);
+    let chain = face.as_ref().and_then(|f| f.get(n::RD_CHAIN_ID)).and_then(Value::as_int);
+    let eth = |wei: u128| crate::own::gas_said(chain, &galeed_cli::units::figure(&wei.to_string(), Some(18), galeed_cli::units::Form::Full, &crate::money::words()));
+    match face.as_ref().and_then(settled_of) {
         Some(Settled::Sent { value, .. }) => fill1(Key::SweepSent, &eth(value)),
         Some(Settled::Short { held, cost }) => fill2(Key::SweepShort, &eth(held), &eth(cost)),
         Some(Settled::Left { .. }) => t(Key::SweepLeft).to_string(),
@@ -749,6 +761,7 @@ pub fn carried_of(face: &Value) -> Carried {
     }
 }
 
+
 pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &galeed::cryptox::Privkey, taker: &galeed_cli::v4::Taker<'_>) -> Vec<(u64, Carried)> {
     let set = crate::endpoints::home_chains(data, account).unwrap_or_default();
     let mut out = Vec::new();
@@ -850,6 +863,7 @@ pub fn carry_of(data: &Path, household: &str) -> Option<Carry> {
     let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_ascii_lowercase);
     Some(Carry { from: text("from")?, to: text("to")?, owed: owed_on_of(&v) })
 }
+
 
 pub fn carry_resume(data: &Path, who: &Signer, new: &NewKey) -> Option<Value> {
     let household = who.account().to_string();

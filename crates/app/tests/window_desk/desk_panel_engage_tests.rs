@@ -15,8 +15,8 @@ fn guild_walk(seed: u8) -> (std::sync::MutexGuard<'static, ()>, std::path::PathB
 
 #[test]
 fn the_engagements_tab_engages_and_keeps() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, mut w) = guild_walk(0x38);
+    crate::lang::set(crate::lang::Lang::Zh);
     let preset = &crate::amanah::kinds::presets()[0];
     let book = preset.panel_on(galeed_cli::chain::first().id).expect("预置的账簿").to_string();
     w.press_on_row(t(Key::PanelFormGo), preset.name());
@@ -56,8 +56,8 @@ fn the_engagements_tab_engages_and_keeps() {
 
 #[test]
 fn the_engagement_card_says_its_fee_as_the_roster_publication_does() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, _d, mut w) = guild_walk(0x3a);
+    crate::lang::set(crate::lang::Lang::Zh);
     let preset = &crate::amanah::kinds::presets()[0];
     let book = preset.panel_on(galeed_cli::chain::first().id).expect("预置的账簿").to_string();
     let open = |w: &mut Walk, fee: Option<Result<(u64, u128, bool), String>>| {
@@ -69,7 +69,7 @@ fn the_engagement_card_says_its_fee_as_the_roster_publication_does() {
         w.idle(3);
     };
     open(&mut w, Some(Ok((90_000, 94_500_000_000_000, false))));
-    let figure = fill1(Key::SetGasSay, "0.0000945");
+    let figure = "0.0000945 ETH".to_string();
     assert!(w.shows(t(Key::U3GasEstimate)) && w.shows(&figure), "读到的费用写成 ETH 上限:{:?}", w.painted());
     open(&mut w, Some(Ok((90_000, 94_500_000_000_000, true))));
     assert!(w.shows(t(Key::RosterFeeFallback)), "后备费率照实说");
@@ -96,8 +96,8 @@ fn the_engagement_card_says_its_fee_as_the_roster_publication_does() {
 
 #[test]
 fn the_engaged_page_says_when_it_landed_and_nothing_without_a_block() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, mut w) = guild_walk(0x3b);
+    crate::lang::set(crate::lang::Lang::Zh);
     let preset = &crate::amanah::kinds::presets()[0];
     let book = preset.panel_on(galeed_cli::chain::first().id).expect("预置的账簿").to_string();
     let me = w.p.shell().desk.account().expect("本席");

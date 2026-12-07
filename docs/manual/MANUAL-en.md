@@ -2,7 +2,7 @@
 
 Galeed is a desktop application for your own machine. It keeps the judge's desk of the GALEED family: a judge writes a covenant and rulings into an append-only ledger and anchors that ledger on Ethereum; a guild publishes the roster of its judges; a verifier carries out the tasks a judge dispatches and signs passes and reports. Anyone can check what they were handed, on any machine.
 
-This manual describes version 0.1.1. Words that appear in the interface are quoted exactly as the window shows them. What is this desk's own (its concepts, its one package and a ledger root chain per home, its three seats and their pages, its alerts and its own settings) is in [this desk's own part](DESK-en.md), under the same section numbers.
+This manual describes version 0.1.2. Words that appear in the interface are quoted exactly as the window shows them. What is this desk's own (its concepts, its one package and a ledger root chain per home, its three seats and their pages, its alerts and its own settings) is in [this desk's own part](DESK-en.md), under the same section numbers.
 
 ---
 
@@ -14,21 +14,21 @@ This desk's concepts (its three seats, its ledger and entries, venues and cases,
 
 ## 2 · Installation
 
-Version 0.1.1 comes as packages for macOS with Apple silicon and for x86_64 Linux, and as a zip for x86_64 Windows. Every package carries the third-party licences (on macOS in `Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under "About".
+Version 0.1.2 comes as packages for macOS with Apple silicon and for x86_64 Linux, and as a zip for x86_64 Windows. Every package carries the third-party licences (on macOS in `Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under "About".
 
 **One package, a ledger root chain per home.** This product ships one package; see section 2 of [this desk's own part](DESK-en.md#2--installation-one-package-a-ledger-root-chain-per-home). Each home is made on a chain chosen when it is made, its ledger root chain (Ethereum mainnet, Sepolia in test mode, or a custom network whose registry and succession book pass the check; see Appendix A), and stays on it; the chain id, the registry contract and the start block go with the chain and cannot be changed; what can change is which nodes the home connects to, and more networks can be added (11.4).
 
 **macOS**
 
-- `GALEED-0.1.1-macos-arm64.dmg`: open it and drag `Galeed.app` to Applications. The `galeed` command line is inside the app bundle at `Galeed.app/Contents/MacOS/galeed`; to type `galeed` in a terminal, turn on "Enable the galeed command" in Settings > Command line and AI control (see "Command line and AI control"): it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog. An app run straight from the dmg cannot do this and says "Move the app to the Applications folder first".
-- `GALEED-0.1.1-macos-arm64.pkg`: an installer that puts the app in `/Applications` and the command line at `/usr/local/bin/galeed`, so `galeed` works in a terminal right after installing and "Enable the galeed command" is not needed (with the pkg's command line already in that place, the switch shows "Taken by another install").
+- `GALEED-0.1.2-macos-arm64.dmg`: open it and drag `Galeed.app` to Applications. The `galeed` command line is inside the app bundle at `Galeed.app/Contents/MacOS/galeed`; to type `galeed` in a terminal, turn on "Enable the galeed command" in Settings > Command line and AI control (see "Command line and AI control"): it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog. An app run straight from the dmg cannot do this and says "Move the app to the Applications folder first".
+- `GALEED-0.1.2-macos-arm64.pkg`: an installer that puts the app in `/Applications` and the command line at `/usr/local/bin/galeed`, so `galeed` works in a terminal right after installing and "Enable the galeed command" is not needed (with the pkg's command line already in that place, the switch shows "Taken by another install").
 - macOS 11 or later is required.
 - The app is signed with a self-signed certificate (Kaptonia) and is not notarized by Apple. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
 
   - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Galeed.app` to Applications:
 
     ```
-    xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.1-macos-arm64.dmg
+    xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.2-macos-arm64.dmg
     ```
 
     If you have already dragged the app in, run this instead:
@@ -40,15 +40,15 @@ Version 0.1.1 comes as packages for macOS with Apple silicon and for x86_64 Linu
   - With the pkg: run the command below, then double-click the pkg to install:
 
     ```
-    xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.1-macos-arm64.pkg
+    xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.2-macos-arm64.pkg
     ```
 
   Change the paths to wherever you downloaded the files.
 
 **Linux**
 
-- `galeed-desk_0.1.1_amd64.deb`: for Debian, Ubuntu and their derivatives. Install it with `sudo apt install ./galeed-desk_0.1.1_amd64.deb`; the window program is `galeed-desk` (also in the applications menu) and the command line is `galeed`, both in `/usr/bin`, so `galeed` works in a terminal right after installing ("Enable the galeed command" in Settings > Command line and AI control shows "Provided by the installed package").
-- `GALEED-0.1.1-x86_64.AppImage`: no installation; make it executable with `chmod +x` and run it. Running it opens the window program; the `galeed` command line inside is not exposed, and "Enable the galeed command" is not available in an AppImage ("Not supported for this install"), so install the `.deb` for the command line. It uses FUSE; on a system without FUSE, run it with `--appimage-extract-and-run`.
+- `galeed-desk_0.1.2_amd64.deb`: for Debian, Ubuntu and their derivatives. Install it with `sudo apt install ./galeed-desk_0.1.2_amd64.deb`; the window program is `galeed-desk` (also in the applications menu) and the command line is `galeed`, both in `/usr/bin`, so `galeed` works in a terminal right after installing ("Enable the galeed command" in Settings > Command line and AI control shows "Provided by the installed package").
+- `GALEED-0.1.2-x86_64.AppImage`: no installation; make it executable with `chmod +x` and run it. Running it opens the window program; the `galeed` command line inside is not exposed, and "Enable the galeed command" is not available in an AppImage ("Not supported for this install"), so install the `.deb` for the command line. It uses FUSE; on a system without FUSE, run it with `--appimage-extract-and-run`.
 - Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later). The packages are not signed; check the SHA-256 with `sha256sum <file>` first.
 - In an app built from source, "Enable the galeed command" places a link named `galeed` in `~/.local/bin`, which must be on your `PATH`. On x86_64 Linux, `packaging/linux/build.sh` makes a `.deb` and an AppImage; on aarch64 it makes only the `.deb`, and the AppImage step stops with an error because no AppImage runtime is pinned for that architecture.
 - File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk`. Without a portal, clicking to choose a file says "The system file dialog can't open on this machine."; drag the file into the window instead.
@@ -57,13 +57,13 @@ Version 0.1.1 comes as packages for macOS with Apple silicon and for x86_64 Linu
 
 **Windows**
 
-- `GALEED-0.1.1-windows-x86_64.zip`: for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder. The programs carry their own runtime; nothing else is needed.
+- `GALEED-0.1.2-windows-x86_64.zip`: for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder. The programs carry their own runtime; nothing else is needed.
 - `galeed.exe` is a command line and runs in a terminal: in its folder, hold Shift, right-click an empty spot and choose "Open in Terminal" ("Open PowerShell window here" on Windows 10), then type `.\galeed.exe` with a verb and its flags. Double-clicked in Explorer, it opens a window, prints its usage and closes at once, which looks like a crash but is not one.
 - Check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`.
 - The programs are not signed. On first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright: there is no "Run anyway" and no way to allow this one program; to use it, first turn Smart App Control off in Windows Security › App & browser control › Smart App Control settings.
 - To upgrade, replace the folder with the new version's. Machine data is not in the unpacked folder but in `%LOCALAPPDATA%\galeed-desk\` (see Appendix B); deleting the unpacked folder does not delete it.
 - No Start menu entry or desktop shortcut is added. To type `galeed` in any terminal, turn on "Enable the galeed command" in Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed); terminals opened after that find `galeed`. If you move the unpacked folder elsewhere, the switch shows off; turn it on again to add the new place. Replacing the folder in place, as when upgrading, needs nothing.
-- On Windows, as on Linux, a drop zone that takes either a file or a folder opens a dialog that picks files only; to give a folder, drag the folder in.
+- On Windows, the file dialog picks one kind at a time, so a place that takes either a file or a folder first asks which to choose.
 
 The window program takes no arguments: started with any, it opens no window and only says why. To work with a file, open the window and drop the file on it; for the command line, use `galeed`. If the window cannot open (usually the graphics driver does not support the graphics interface it needs, Metal on macOS and OpenGL on Windows and Linux, or it runs in a virtual machine or remote desktop without 3D acceleration), it says why as well; on Windows, started by double-clicking in Explorer, it says so in a system dialog.
 
@@ -219,7 +219,7 @@ The sidebar is on the left and the page is on the right. Across the top of the p
 
 | Shows | Meaning |
 |---|---|
-| "In progress: …" | Background work you started is running; with several at once it reads "In progress: … and others (N)". Click it to return to the page where it started |
+| "In progress: …" | Background work you started is running, named by the action you pressed; with several at once it reads "In progress: … and others (N)". Click it to return to the page where it started |
 | "Syncing…" | A sync is running |
 | "Sync failed" | The last chain read failed; the full message is under "Details" on the Alerts page |
 | "Last synced HH:MM" | When the chain was last read successfully, in the time zone of the settings |
@@ -227,7 +227,7 @@ The sidebar is on the left and the page is on the right. Across the top of the p
 
 **Sync.** Click the sync icon at the right end of the status line to read the chain in the background for the current seat: the signing key's balance once, and the ledger check when the seat's ledger exists.
 
-When everything has come back, one summary toast appears. With no nodes set it says "No nodes configured: add them in Settings > Network"; when one of these reads is already running, it says "… is already running; request skipped".
+When everything has come back, one summary toast appears. With no nodes set it says "No nodes configured: add them in Settings > Network"; when one of these reads is already running, it says "… is already running; request skipped", naming the action that is running.
 
 **How the chain is read.**
 - Only anchors sent by this ledger's own addresses (the keys that wrote in it) are asked for, not anyone else's; every one that comes back is still checked on this machine item by item. A range with no such address is not asked about.
@@ -328,7 +328,7 @@ Results appear as a small card at the top centre of the page. Only one shows at 
 - A file this seat does not take shows "This file is not recognized", with "This seat takes: …" on the second line, and nothing is done.
 - Dropping several files at once shows "Drop one item at a time. Put multiple files in a folder first." and takes none.
 
-**Choosing a path.** Wherever a folder or file path is needed, a row shows the chosen path ("None selected" when none), with "Choose a file" or "Choose folder" beside it. Output locations are chosen the same way: backups default to the last place used (the first time, you choose); a key file has no default and must be chosen.
+**Choosing a path.** Wherever a folder or file path is needed, a row shows the chosen path ("None selected" when none), with "Choose a file", "Choose folder" or "Choose a file or folder" (by what that place takes) beside it. On macOS "Choose a file or folder" opens one dialog that takes either; on Windows and Linux it first shows an "A file or a folder" card, and "Choose a file" or "Choose folder" there opens the dialog. Output locations are chosen the same way: backups default to the last place used (the first time, you choose); a key file has no default and must be chosen.
 
 ---
 
@@ -414,7 +414,7 @@ The judge's, the guild's and the verifier's pages, a full walkthrough of each, a
 
 ## 11 · Settings
 
-"Settings" in the sidebar opens a list of sections, one row each with an icon before it; click one to open it. Every seat has the eight sections below; this desk's own sections ("Tokens", "Company mode", "ZIKARON") come after "Local data" for the seats that have them (see [this desk's own part](DESK-en.md)).
+"Settings" in the sidebar opens a list of sections, one row each with an icon before it; click one to open it. Every seat has the eight sections below; this desk's own sections ("Tokens", "ZIKARON") come after "Local data" for the seats that have them (see [this desk's own part](DESK-en.md)).
 
 | Section | Contains |
 |---|---|
@@ -451,8 +451,8 @@ A card at the top shows the current identity's name and its seat and kind. "Copy
 
 | Reading | Meaning |
 |---|---|
-| "Key address" | The current seat's signing address; when its key cannot be found, the reason: "No signing key yet" or "Key not in this machine's key store"; for an empty seat of a local-key identity, "Unoccupied", and a note at the top of the page reads "This key is already used by the other identity. This identity cannot sign and has no data folder." |
-| "Gas balance" | The balance of the current seat's signing address, or "Not read"; when the last read failed, "This read failed: …" with the reason |
+| "Identity address" | The current seat's signing address; when its key cannot be found, the reason: "No signing key yet" or "Key not in this machine's key store"; for an empty seat of a local-key identity, "Unoccupied", and a note at the top of the page reads "This key is already used by the other identity. This identity cannot sign and has no data folder." |
+| "Ledger root chain" | The name of the home's ledger root chain; with no network yet, "No network set yet" in amber. The signing key's gas balance on each chain is in Settings > Network, one group per chain |
 | "Backup status" | "Recovery phrase confirmed, key file exported", "Recovery phrase confirmed", "Key file exported" or "Not backed up"; when the exported key file is not on disk right now, "Marked as backed up, but the file is not there now" |
 
 **The "Passcode" group**
@@ -469,6 +469,7 @@ A card at the top shows the current identity's name and its seat and kind. "Copy
   3. Choose the folder under "Saved to" and press "Export key file".
   - The file can be read only by you. The app reads it back to check it; only then does it say "Key backed up to …" and update the backup status.
   - The row is unavailable while the current seat has no signing key.
+  - For an imported identity, the judge seat's evidence receiving secret is kept in this machine's key store: a key file does not carry it, only a whole-machine backup does; an identity with a recovery phrase computes it from the phrase.
 - **"Show recovery phrase"**: after you enter the passcode, the 12 words are shown. "Hide and close" clears them. A local-key identity has no recovery phrase: this row is unavailable, noting "No recovery phrase for this identity. Back it up with a key file."
 
 **The "Identity" group**
@@ -521,7 +522,7 @@ The network is the home's: the chain it was made on is its ledger root chain (se
 
 **Overview**: the first line says how many chains the home has and how many are online ("1 chain · online", "1 chain · not online", "N chains · all online", "N chains · M online"; "Not read" before any read, "No network set yet" with none), and on the right one key, "Read chain". When the last read failed it says "This read failed: …" with the reason; when some nodes give no answer, the reading ends with "N node(s) did not answer", and what each node said is under "What each said".
 
-**One group per chain**: the group's head is the chain's name, with a small tag ("Ledger root chain" on the root chain, "Test mode" in a test-mode home) and that chain's last reading ("N nodes agree", "Only 1 node responded; no cross-check", "Unreachable" and so on). Each node is a row, and the key at a row's end removes it; in the "Add node" cell below, write `https://…` and press "Add" or Return, and it is kept on that group's chain. An address with spaces in it ("A node address has no spaces"), one already listed ("This node is already listed") or one that does not read is not added, and the reason is under the cell. Below come the chain's registry contract and other addresses. Under the chain groups is one "Add network" row (see below).
+**One group per chain**: the group's head is the chain's name, with a small tag ("Ledger root chain" on the root chain, "Test mode" in a test-mode home) and that chain's last reading ("N nodes agree", "Only 1 node responded; no cross-check", "Unreachable" and so on). Each node is a row, and the key at a row's end removes it; in the "Add node" cell below, write `https://…` and press "Add" or Return, and it is kept on that group's chain. An address with spaces in it ("A node address has no spaces"), one already listed ("This node is already listed") or one that does not read is not added, and the reason is under the cell. Below come the chain's registry contract and other addresses, and under them a "Gas balance" row: the current seat's signing key's balance on this chain (in ETH on a preset chain, a bare number on a chain you added; amber when 0), "Not read" before any read, or "This read failed: …" with the reason. On the ledger root chain this row and the sync toast show the same reading; other chains are read on entering this page and on "Read chain". Under the chain groups is one "Add network" row (see below).
 
 **"Reading and anchoring"**: "Most questions per node", "REST API mode", "Auto put on chain" and "Proxy".
 
@@ -556,12 +557,12 @@ With a VPN: a VPN that tunnels all traffic needs nothing here; one that only set
 
 - Five checks first: the required contracts, the nodes (the chain needs two nodes that answer and agree; the row says how many answer), the anchor queue (no batch out waiting for its receipt), the ledger root chain (judge: self-audit and ledger sync pass the exit gate), gas on this chain (the row says the current key's balance there); a row that fails stops here with its reason. Below them are this chain's nodes, to add or remove; a change checks again.
 - Confirm card: a table by chain, three columns "On <chain>", "Sends", "Est. fee", a total at the end; a fee not read says so. Venues the new chain lacks are listed under "venue(s) not carried over"; quotes go over with their venues, each token swapped for the same token on the new chain, and a quote whose token has no match there is listed under "quote(s) not carried over", to be priced again in that chain's tokens on the covenant page once the chain is added. "Return" goes back to the checks, "Add and send" sends.
-- Steps: for a judge, successions and migrations (anchored one by one in ledger order), covenant versions (one more version with the new chain's venues, anchored on every chain), writing the chain into the home, the judge file (the same bytes on every chain, its basis listing every chain), open or closed; for a guild, card, roster, covenant and guild status, the router not carried; for a verifier, the service list. Each step lands before the next; cut off, steps done are not sent again and opening the sheet again (the "Add …" row on the network page) and pressing "Continue" goes on from the step not done; the chain's nodes can be changed below first. A chain half added is not drawn among the network page's chains, nor counted in its head. A home whose key was changed adds a chain without touching the old key; the new chain's book starts from the current key.
-- An added network cannot be removed. From then on open/closed, guild status, referral and dues declarations, card, roster, covenant, judge file and service list are sent on every chain.
+- Steps: for a judge, successions and migrations (anchored one by one in ledger order), covenant versions (one more version with the new chain's venues, anchored on every chain), writing the chain into the home, the judge file (the same bytes on every chain, its basis listing every chain), open or closed, live broker declarations and client notes (one per chain, carrying that chain's id, anchored there); for a guild, card, roster, covenant, guild status, live broker declarations and the current dues declaration, the router not carried; for a verifier, the service list. Each step lands before the next; cut off, steps done are not sent again and opening the sheet again (the "Add …" row on the network page) and pressing "Continue" goes on from the step not done; the chain's nodes can be changed below first. A chain half added is not drawn among the network page's chains, nor counted in its head. A home whose key was changed adds a chain without touching the old key; the new chain's book starts from the current key.
+- An added network cannot be removed. From then on open/closed, guild status, referral and dues declarations, card, roster, covenant, judge file and service list are sent on every chain; a broker declaration that replaces another (`--replaces`) goes only on the chain of the one it replaces, and the alignment check does not count it.
 
 **After adding chains.** Every chain is read at once: cases, reminders and notices merge all chains, unsorted by chain; a chain that did not read this time is named at the top of the cases page and the others go on. Each action opens on the case's own chain. A chain's name shows in two places only: a small tag after the case detail's title (not shown with one network) and one row per chain under "Gas balance" on the wallet page. Adding a venue adds it on every chain by default; a chain without that venue is named in a dialog that says on which chains it can be added; quotes are written for every chain. A guild engages on every chain by default, the confirm card naming a chain without the venue; draws go only on the case's chain. Another judge's ledger is read one window per chain his judge file declares; a chain that does not read is named on the page. On added chains a broker declaration and its client notes are declared again with that chain's id and anchored there.
 
-**Cross-chain alignment check.** With two or more chains the page has one more card comparing this seat's set chain by chain (judge: successions and migrations, covenant versions, judge file, open or closed; guild: card, roster, covenant, guild status, and whether each roster member resolves to their current key on every chain; verifier: the service list). Aligned, one row; otherwise one row per "network · item", a chain not read with its reason; "Send n missing" sends them, "Check again" reads every chain again. A member listed under an earlier address is named, for the guild to list again under the current one. When a judge's venue has no quote on some chain, one more row "network · venue" says "No quote on this chain, so no case can come here"; it opens the covenant's "Fees" tab to add one, and is not among what "Send n missing" sends.
+**Cross-chain alignment check.** With two or more chains the page has one more card comparing this seat's set chain by chain (judge: successions and migrations, covenant versions, judge file, open or closed, live broker declarations and client notes; guild: card, roster, covenant, guild status, live broker declarations and the current dues declaration, and whether each roster member resolves to their current key on every chain; verifier: the service list). Aligned, one row; otherwise one row per "network · item", a chain not read with its reason; "Send n missing" sends them, "Check again" reads every chain again. A member listed under an earlier address is named, for the guild to list again under the current one. When a judge's venue has no quote on some chain, one more row "network · venue" says "No quote on this chain, so no case can come here"; it opens the covenant's "Fees" tab to add one, and is not among what "Send n missing" sends.
 
 #### 11.5 Notifications
 
@@ -664,7 +665,7 @@ Settings > Command line and AI control: the `galeed` command in the terminal (an
 **"Terminal"**
 
 - **"Enable the galeed command"**: when on ("In the terminal"), typing `galeed` in any terminal runs the command line installed with the app: on macOS a link in `/usr/local/bin` (the folder is created if missing; the system asks for an administrator password in its own dialog), on Linux a link in `~/.local/bin`, on Windows the command line's folder added to this user's `PATH` (terminals opened afterwards see it). Turning it off removes only what the switch made. When the install already put the command line's folder on the command path (the `.deb` package on Linux; on Windows, the system-wide `Path`), it shows "Provided by the installed package"; anything else already in that place is never overwritten and shows "Taken by another install: …" (after a `.pkg` install `/usr/local/bin/galeed` is the installed command line, so this is what it shows and nothing needs turning on); an app opened straight from its disk image or AppImage cannot be put in the terminal and shows "Not supported for this install", with the reason under "Details".
-- **"Connect an AI app"**: "Copy config" copies the configuration that lets an AI app start this machine's command line, and says "Connection config copied". With "With a credential" on, pressing it adds a program key past the passcode, noted "Connect an AI app · <moment>", writes it into the configuration's `env` (`GALEED_DESK_CLI_PASS`) and copies the two together, saying "A program key was added and copied with the config"; each press adds one row, and one not used can be deleted under "Program keys"; with the passcode cancelled or wrong, or the key not added, nothing is copied. With it off the configuration carries no key. pasted into the AI app's MCP server settings, it lets the AI app read and write this machine's data through the command line (see "Connecting an AI app (`mcp`)" in section 12). The configuration names the command line program by its full path, so "Enable the galeed command" need not be on. For an app opened straight from its disk image or AppImage the key is grey and says "Not supported for this install" on hover. What an AI app may do follows "Automation level" and "Putting on chain from the command line" below; there is no switch of its own.
+- **"Connect an AI app"**: "Copy config" copies the configuration that lets an AI app start this machine's command line, and says "Connection config copied". With "With a credential" on, pressing it adds a program key past the passcode, noted "Connect an AI app · <moment>", writes it into the configuration's `env` (`GALEED_DESK_CLI_PASS`) and copies the two together, saying "A program key was added and copied with the config"; each press adds one row, and one not used can be deleted under "Program keys"; with the passcode cancelled or wrong, or the key not added, nothing is copied. With it off the configuration carries no key. With the window started with the environment variable `GALEED_DATA`, the configuration's `env` carries it too (see Appendix B). pasted into the AI app's MCP server settings, it lets the AI app read and write this machine's data through the command line (see "Connecting an AI app (`mcp`)" in section 12). The configuration names the command line program by its full path, so "Enable the galeed command" need not be on. For an app opened straight from its disk image or AppImage the key is grey and says "Not supported for this install" on hover. What an AI app may do follows "Automation level" and "Putting on chain from the command line" below; there is no switch of its own.
 
 **"Automation level"**: two switches decide how the command line may write the data this machine keeps sealed and send its pending queue. The higher outranks the lower, so there is one way at any time.
 
@@ -680,7 +681,7 @@ Settings > Command line and AI control: the `galeed` command in the terminal (an
 
 ### About
 
-- The first line reads `Galeed 0.1.1`, with the build type below it.
+- The first line reads `Galeed 0.1.2`, with the build type below it.
 - **"Setup check"**: one row per item. A done item has a check mark, with "Done" beside "Create the ledger" and "Whole-machine backup", and "Ready" beside "Gas", "Node setup" and "Ready". An item not done has the key that does it on its right, for example "Export backup" or "Edit nodes"; the others open their step of the wizard.
   - Judge seat: "Signing key", "Passcode", "Gas", "Create the ledger", "Whole-machine backup".
   - Guild and verifier seats: "Signing key", "Passcode", "Node setup", "Ready", "Whole-machine backup".
@@ -780,6 +781,7 @@ The first two nodes of Ethereum mainnet and of Sepolia were measured to hold the
 **The machine folder** holds the key store, the identity registry, the machine settings and so on. The machine settings are in two files: `machine.json` holds only what the passcode gate needs, the language and the appearance; the rest (auto-lock, proxy, network, the command line's two switches, the data folders used, the whole-machine backup record) is in the encrypted `sealed-machine-<…>`, read once unlocked.
 
 - Its location is given by the pointer file `~/.galeed-desk-pointer` (one line holding a path), which the app writes at every start. Without a pointer it is `~/.galeed-desk.d/`. A machine folder inside the folder the pointer file sits in is written as its path relative to that folder, so a copy of the whole user folder elsewhere (a synced drive, a new disk) reads and writes its own machine folder and leaves the original alone; one outside it (a place you chose) is written as an absolute path and read where it is. An absolute pointer an earlier version wrote is still read, and rewritten as a relative one at the first start. When the machine folder was copied from elsewhere, the window says once for each place it came from "Data moved here from …; it is read and written here now". On Windows both sit in `%LOCALAPPDATA%\galeed-desk\`. One set of names serves every chain a home is on.
+- With the environment variable `GALEED_DATA` set to a full folder path, the pointer file and the default machine folder are in that folder, made if it is not there, and the places above are neither read nor written. Give the window and the command line the same value; unset or empty, nothing changes. A value that is not a full path keeps the window from opening, and the command line answers `E_ARGS`.
 
 **The data folders**, one for each seat of each identity, hold the ledger, settings, pending queue and so on. By default they sit in the machine folder: one folder per identity, its name computed with this machine's key, holding one folder per seat.
 

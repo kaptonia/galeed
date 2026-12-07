@@ -1215,8 +1215,8 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
     let (mut export_input, mut again) = (false, false);
     let mut go: Option<usize> = None;
     let labels = party_labels(s).unwrap_or_default();
-    if crate::keybind::missing(s) {
-        if galeed_ui::own::statecard::statecard(ui, "dispatch.binding", galeed_ui::own::statecard::CardState::Pending, t(Key::BindTitle), "", t(Key::BindNone)) {
+    if let Some(say) = crate::keybind::point(s).wanting() {
+        if galeed_ui::own::statecard::statecard(ui, "dispatch.binding", galeed_ui::own::statecard::CardState::Pending, t(Key::BindTitle), "", t(say)) {
             s.page = crate::state::Page::Ledger;
             return;
         }

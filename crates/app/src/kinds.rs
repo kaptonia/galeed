@@ -23,6 +23,7 @@ pub enum Kind {
     Peek,
     ChainCheck,
     ChainReads,
+    ChainGas,
 }
 
 impl Kind {
@@ -44,7 +45,8 @@ impl Kind {
             | Kind::Regain
             | Kind::Peek
             | Kind::ChainCheck
-            | Kind::ChainReads => false,
+            | Kind::ChainReads
+            | Kind::ChainGas => false,
         }
     }
 
@@ -65,11 +67,12 @@ impl Kind {
             | Kind::Regain
             | Kind::Peek
             | Kind::ChainCheck
-            | Kind::ChainReads => false,
+            | Kind::ChainReads
+            | Kind::ChainGas => false,
         }
     }
 
-    pub const ALL: [Kind; 23] = [
+    pub const ALL: [Kind; 24] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -93,6 +96,7 @@ impl Kind {
         Kind::Peek,
         Kind::ChainCheck,
         Kind::ChainReads,
+        Kind::ChainGas,
     ];
 
     pub fn follows_source(self) -> bool {
@@ -107,7 +111,7 @@ impl Kind {
             | Kind::Migrate
             | Kind::Look => true,
             Kind::Regain | Kind::Keep => false,
-            Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek | Kind::ChainCheck | Kind::ChainReads => false,
+            Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek | Kind::ChainCheck | Kind::ChainReads | Kind::ChainGas => false,
         }
     }
 
@@ -136,6 +140,7 @@ impl Kind {
             Kind::Peek => "peek",
             Kind::ChainCheck => "chain-check",
             Kind::ChainReads => "chain-reads",
+            Kind::ChainGas => "chain-gas",
         }
     }
 
@@ -163,7 +168,8 @@ impl Kind {
             | Kind::Keep
             | Kind::Peek
             | Kind::ChainCheck
-            | Kind::ChainReads => true,
+            | Kind::ChainReads
+            | Kind::ChainGas => true,
         }
     }
 

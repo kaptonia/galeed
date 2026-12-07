@@ -257,6 +257,9 @@ pub fn said_trouble(url: &str, t: &rpc::Trouble) -> Trouble {
 }
 
 pub fn endpoint_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
+    if let Some(taped) = galeed_chain::nodes::on_call_tape(&endpoints::place_of(url), || opened_at(url).ok_or_else(|| galeed_chain::nodes::address_trouble(url))) {
+        return taped.ok();
+    }
     opened_at(url).map(|ep| endpoints::remembering(url, ep))
 }
 
@@ -805,7 +808,6 @@ struct Heads {
 
 fn lowest_head(eps: &[Endpoint], chain: u64, floor: Option<u64>) -> Result<Heads, Trouble> {
     let _read = OneRead::open();
-    let _all = endpoints::all_answers();
     use galeed_chain::judge::{self, NoReading};
     let eps: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
     if eps.is_empty() {

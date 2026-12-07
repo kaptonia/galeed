@@ -473,11 +473,11 @@ pub fn gate_said(o: &Opts, exit: Exit, root: &str, dir: &Path) -> Result<Result<
 
 fn reading(o: &Opts, root: &str, dir: &Path) -> Result<Result<(Gate, Option<Value>, &'static str), Value>, Misuse> {
     let unread = galeed_chain::consensus::SOURCING_SINGLE;
-    cmd::chain(o)?;
-    if o.many(n::O_RPC).is_empty() {
-        return Ok(Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(cmd::chain(o)?), who: Vec::new() }, None, unread)));
+    let chain = cmd::chain(o)?;
+    if o.many(n::O_RPC).is_empty() && !crate::net::rows_over(o, chain)?.iter().any(|r| r.chain == chain) {
+        return Ok(Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(chain), who: Vec::new() }, None, unread)));
     }
-    let net = Net::from(o)?;
+    let net = Net::wide(o, chain)?;
     let pile = match pile_or_empty(dir) {
         Ok(p) => p,
         Err(face) => return Ok(Err(crate::ledger::store_refused(face))),

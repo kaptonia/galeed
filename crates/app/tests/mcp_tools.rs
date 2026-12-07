@@ -136,7 +136,7 @@ fn mcp_given_a_flag_is_misuse() {
 fn session_in(extra: &[&str], home: &std::path::Path, lines: &[&str]) -> Vec<Value> {
     let mut cmd = Command::new(BIN);
     cmd.arg("mcp").args(extra).env(galeed_os::HOME_VAR, home).env("LANG", "en_US.UTF-8").current_dir(home).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-    if let Some(pass) = galeed_os::machine::of(home).ok().and_then(|(m, _)| sealed_machine::pass_of(&m)) {
+    if let Some(pass) = galeed_os::machine::of(&galeed_os::machine::pointer_dir(home)).ok().and_then(|(m, _)| sealed_machine::pass_of(&m)) {
         cmd.env(galeed_seal::credential::PASS_ENV, pass);
     }
     let mut child = cmd.spawn().expect("galeed starts");
@@ -172,7 +172,7 @@ fn the_key_road_goes_before_the_credential_and_the_desktop() {
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("h");
     std::fs::create_dir_all(&home).unwrap();
-    let (machine, _) = galeed_os::machine::of(&home).expect("the machine folder");
+    let (machine, _) = galeed_os::machine::of(&galeed_os::machine::pointer_dir(&home)).expect("the machine folder");
     let judge = sealed_machine::sealed_machine(&machine, sealed_machine::WORDS, &["judge"], 1_700_000_000).remove(0);
     let key_file = root.join("key.txt");
     std::fs::write(&key_file, "5a".repeat(32)).unwrap();

@@ -64,6 +64,7 @@ fn filled(shell: &Shell) -> Vec<(&'static str, String)> {
     out
 }
 
+
 fn estimates(ask: &Ask) -> bool {
     ask.args.iter().any(|(f, v)| f == n::O_ESTIMATE && v == galeed_cli::cmd::ON)
 }
@@ -100,7 +101,7 @@ fn endpoints_set(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         Ok(o) => o,
         Err(body) => return Applied::Desk(Reply::Answer { body }),
     };
-    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings)) {
+    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings), &crate::endpoints::kept_of(&shell.settings)) {
         Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
         Ok(None) => {}
         Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
@@ -305,7 +306,7 @@ fn family(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         Ok(o) => o,
         Err(body) => return Applied::Desk(Reply::Answer { body }),
     };
-    match crate::cli_app::network_fixed(verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings)) {
+    match crate::cli_app::network_fixed(verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings), &crate::endpoints::kept_of(&shell.settings)) {
         Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
         Ok(None) => {}
         Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
@@ -317,6 +318,18 @@ fn family(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
             (Err(m), _, _) | (_, Err(m), _) | (_, _, Err(m)) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
         };
         return Applied::Desk(Reply::Answer { body: crate::cli_family::basis_answer(verb, shell, &chain, &registry, &from) });
+    }
+    if let Some(to) = crate::cli_family::entered_first(verb, &o) {
+        let to = match to {
+            Ok(to) => to,
+            Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
+        };
+        if to != shell.settings.role {
+            return Applied::Desk(Reply::Answer { body: galeed_cli::cmd::refused(galeed_cli::codes::Reason::Seat, vec![(n::K_SEAT, Value::Str(shell.settings.role.as_str().to_string()))]) });
+        }
+        if let Some(u) = crate::cli_family::opened_unsigned(verb, &o, shell) {
+            return Applied::Desk(Reply::Answer { body: u.answer });
+        }
     }
     let action = match crate::cli_family::action_of(verb, &o) {
         Some(Ok(a)) => match crate::cli_family::fill(shell, a) {
@@ -365,7 +378,7 @@ fn press(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         Ok(o) => o,
         Err(body) => return Applied::Desk(Reply::Answer { body }),
     };
-    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings)) {
+    match crate::cli_app::network_fixed(&ask.verb, &o, shell.settings.chain_id(), &crate::placing::set_of(&shell.settings), &crate::endpoints::kept_of(&shell.settings)) {
         Ok(Some(body)) => return Applied::Desk(Reply::Answer { body }),
         Ok(None) => {}
         Err(m) => return Applied::Desk(Reply::Answer { body: misused(&m) }),
@@ -511,6 +524,24 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_seat_through_the_door_opens_the_seat_asked_or_refuses_by_name() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x6eu8; 16], "judge");
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        sh.door_sync();
+        assert_eq!(sh.settings.role, crate::roles::Role::Judge);
+        let before = sh.home.as_ref().map(|h| h.root().to_path_buf());
+        let body = match apply(&mut sh, Ask { verb: n::A_SEAT_OPEN.to_string(), args: vec![(n::O_SEAT.to_string(), "verifier".to_string())] }) {
+            crate::action::Applied::Desk(Reply::Answer { body }) => body,
+            other => panic!("answered at once: {other:?}"),
+        };
+        assert_eq!((body.get(n::K_OK), body.get(n::K_REASON).and_then(Value::as_str), body.get(n::K_SEAT).and_then(Value::as_str)), (Some(&Value::Bool(false)), Some(galeed_cli::codes::Reason::Seat.as_str()), Some("judge")), "{body:?}");
+        assert_eq!(sh.settings.role, crate::roles::Role::Judge, "the window's seat stays");
+        assert_eq!(sh.home.as_ref().map(|h| h.root().to_path_buf()), before, "nothing opened");
+        assert!(sh.desk.ledger.as_ref().and_then(|r| r.rows().ok().map(<[_]>::len)).unwrap_or(0) == 0, "no genesis written on the judge's seat");
+    }
+
+    #[test]
     fn nodes_set_for_an_added_chain_land_on_that_chain_and_the_first_chain_keeps_its_own() {
         let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x5du8; 16], "judge");
         let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
@@ -556,9 +587,9 @@ pub fn home_arg(mut argv: Vec<std::ffi::OsString>) -> Vec<std::ffi::OsString> {
 
 fn open_home_for(given: &std::path::Path) -> Option<std::path::PathBuf> {
     let (machine, _) = galeed_os::machine::here().ok()?;
-    let user = galeed_os::user_home()?;
+    let data = galeed_os::data_dir().ok()?;
     let same = |a: &std::path::Path, b: &std::path::Path| std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(x, y)| x == y);
-    if !(same(given, &machine) || same(given, &galeed_os::app_data_dir(&user)) || same(given, &user)) {
+    if !(same(given, &machine) || same(given, &data) || galeed_os::user_home().is_some_and(|u| same(given, &u))) {
         return None;
     }
     let dirs = |at: &std::path::Path| -> Vec<std::path::PathBuf> { std::fs::read_dir(at).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default() };

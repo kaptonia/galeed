@@ -131,6 +131,27 @@ pub fn home_chains(data: &Path, addr: &str) -> Option<Vec<u64>> {
     Some(s.ground().chains())
 }
 
+pub fn kept_of(s: &crate::settings::Settings) -> Vec<galeed_seal::ground::Chain> {
+    let g = galeed_cli::chain::ground(s.ground());
+    g.chains().into_iter().filter_map(|c| g.of(c).cloned()).collect()
+}
+
+pub fn kept(data: &Path, addr: &str) -> Vec<galeed_seal::ground::Chain> {
+    let Some(home) = family(data, &crate::account::root_of(data, addr)) else { return Vec::new() };
+    let Ok(mut s) = crate::settings::Settings::read(&home) else { return Vec::new() };
+    if s.bare() {
+        let owner = crate::register::read().ok().flatten().and_then(|reg| crate::identity::owner_of(&reg, home.root()));
+        if let Some(n) = owner.as_ref().and_then(|(row, _)| row.network_now()) {
+            let (chain, registry, from_block, nodes) = match n {
+                crate::deploy::Network::Known(d) => (d.chain_id, d.registry_address(), d.from_block, d.nodes.iter().map(|u| u.to_string()).collect()),
+                crate::deploy::Network::Custom(c) => (c.chain_id, c.registry, c.from_block, c.endpoints.clone()),
+            };
+            s.put_write(chain, registry, from_block, nodes);
+        }
+    }
+    kept_of(&s)
+}
+
 fn in_set(set: &[u64], chains: &[u64]) -> bool {
     !chains.is_empty() && chains.iter().all(|c| set.contains(c))
 }

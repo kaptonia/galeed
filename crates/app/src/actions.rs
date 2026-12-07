@@ -196,9 +196,9 @@ pub fn delete_gate(address: &str, now: u64) -> Result<(), Refusal> {
     let _ = now;
     let port = galeed_cli::vault_own::port();
     let judge = port.identities().ok().and_then(|ids| ids.into_iter().find(|i| i.address.eq_ignore_ascii_case(address))).is_some_and(|i| i.seat == galeed::literals::SEAT_JUDGE);
-    if let (true, Some(data), Ok(key)) = (judge, port.data(), port.own_key(address)) {
+    if let (true, Some(data), Ok(receiving)) = (judge, port.data(), port.receiving(address, false)) {
         let root = crate::account::root_of(&data, address);
-        if galeed_store::places::ledger_dir(&data, &root).is_some_and(|dir| galeed_cli::ledger::binds_now(&dir, &key.0)) {
+        if galeed_store::places::ledger_dir(&data, &root).is_some_and(|dir| galeed_cli::ledger::binds_now(&dir, &root, &receiving.recipient())) {
             return Err(Refusal::KeyBound);
         }
     }
@@ -343,7 +343,10 @@ pub fn vault_present(data: &Path) -> bool {
 }
 
 pub fn data_dir() -> PathBuf {
-    crate::home::machine_dir().unwrap_or_else(|_| crate::platform::desk::default_data_dir())
+    crate::home::machine_dir().unwrap_or_else(|_| match crate::platform::data_named() {
+        Some(folder) => crate::platform::desk::default_data_dir_in(&folder),
+        None => crate::platform::desk::default_data_dir(),
+    })
 }
 
 pub fn door_payload_kept(payload: &[u8]) {

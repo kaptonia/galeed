@@ -118,8 +118,8 @@ fn the_wallet_page_shows_its_gas_card_on_entry_on_each_branch() {
 
 #[test]
 fn entering_the_wallet_from_the_rail_draws_the_gas_card_at_once() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, mut s) = judge_shell(0x4b);
+    crate::lang::set(crate::lang::Lang::Zh);
     s.page = crate::state::Page::Home;
     let ctx = egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);

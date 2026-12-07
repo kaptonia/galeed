@@ -49,7 +49,7 @@ const READS: [(&str, &[&str]); 12] = [
     ("contract", &[]),
 ];
 
-const PATHS: [(&str, &str); 130] = [
+const PATHS: [(&str, &str); 132] = [
     ("", "dir"),
     ("", "doc-out"),
     ("", "home"),
@@ -111,6 +111,7 @@ const PATHS: [(&str, &str); 130] = [
     ("key-import", "keystore-passphrase-file"),
     ("key-import", "mnemonic-file"),
     ("key-new", "mnemonic-out"),
+    ("keybinding", "recipient-file"),
     ("kit-fetch", "kit-dir"),
     ("ledger-retrieve", "backup-password-file"),
     ("ledger-retrieve", "file"),
@@ -145,6 +146,7 @@ const PATHS: [(&str, &str); 130] = [
     ("papers-report-pack", "body"),
     ("papers-report-pack", "file"),
     ("papers-report-pack", "kit-dir"),
+    ("papers-report-pack", "recipient-file"),
     ("papers-report-pack", "text"),
     ("papers-report-sign", "note"),
     ("papers-report-sign", "text"),
@@ -252,6 +254,7 @@ fn told(tool: &str) -> &'static str {
         "invitation-receive" => ("收下一份邀请", "Receive an invitation"),
         "zikaron-dir" => ("设定 ZIKARON 证据目录", "Set the ZIKARON evidence folder"),
         "kits-keep" => ("补抓判决的证明包", "Take the proof kits still owed for judgments"),
+        "keybinding-current" => ("读现行的收件绑定", "Read the current receiving-key binding"),
         "guild-dues" => ("读行会成员的收入统计", "Read the guild members' earnings"),
         "silence-options" => ("设定失联预警的天数", "Set the days of the silence warning"),
         "audit-options" => ("设定行会的自动审计与证据包目录", "Set the guild's automatic audit and kits folder"),

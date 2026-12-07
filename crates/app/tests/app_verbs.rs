@@ -177,6 +177,8 @@ fn the_familys_presses_are_done_from_the_command_line() {
         let got = b.on(verb, &[]);
         assert!(ok(&got) && s(&got.1, "applied") == applied, "{verb}: {got:?}");
     }
+    let measured = b.on("home-measure", &[]);
+    assert!(measured.1.get("bytes").and_then(Value::as_int).is_some_and(|n| n > 0) && measured.1.get("count").and_then(Value::as_int).is_some(), "the measure answers what it measured: {measured:?}");
 }
 
 #[test]
@@ -218,6 +220,26 @@ fn seat_open_in_the_seat_the_home_is_in_opens_that_seat_when_it_was_never_opened
         let got = open(&["--seat", seat]);
         assert!(ok(&got) && s(&got.1, "applied") == "SeatKept" && s(&got.1, "seat") == seat, "{seat}:开过又在这一席,照旧答已在:{got:?}");
     }
+}
+
+#[test]
+fn a_seat_switch_answers_the_switch_and_the_seat_it_switched_to() {
+    let b = Bench::new("seatswitch");
+    b.made();
+    for seat in ["verifier", "guild", "judge"] {
+        let got = b.on("seat-switch", &["--seat", seat]);
+        assert!(ok(&got) && s(&got.1, "applied") == "Seated" && s(&got.1, "seat") == seat, "{seat}: the switch is said, with the seat it went to: {got:?}");
+        let got = b.on("seat-switch", &["--seat", seat]);
+        assert!(ok(&got) && s(&got.1, "applied") == "SeatKept", "{seat}: already there: {got:?}");
+    }
+}
+
+#[test]
+fn the_current_binding_that_does_not_read_is_refused_by_name() {
+    let b = Bench::new("bindcurrent");
+    let a = b.made();
+    let got = b.on("keybinding-current", &["--as", &a, "--rpc", "http://127.0.0.1:9/"]);
+    assert!(!ok(&got) && got.0 != 2 && !s(&got.1, "token").is_empty(), "a chain that does not read is named, never an empty answer: {got:?}");
 }
 
 #[test]

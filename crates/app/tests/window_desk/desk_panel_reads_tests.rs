@@ -14,8 +14,8 @@ fn words(s: &mut Shell, guild: &str, draft: &roster::Draft) -> Vec<String> {
 
 #[test]
 fn the_panel_page_lists_the_covenants_standards_from_its_own_reads() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, me) = crate::desk_port::bench::vault(&[3u8; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut s = Shell::new(d);
     s.seat = crate::state::SEATS[1];
     s.seat_key = Some(me);

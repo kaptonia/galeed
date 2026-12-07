@@ -56,7 +56,6 @@ fn the_key_change_sheet_opens_on_no_step_left_by_an_earlier_one() {
 
 #[test]
 fn the_three_seats_change_keys_on_one_sheet() {
-    crate::lang::set(crate::lang::Lang::Zh);
     for (seat, word, says) in [(crate::roles::Role::Judge, Key::IdSeatAuthor, Key::SettingsRotateSaysJudge), (crate::roles::Role::Guild, Key::IdSeatGrantee, Key::SettingsRotateSaysGuild), (crate::roles::Role::Verifier, Key::IdSeatVerifier, Key::SettingsRotateSaysVerifier)] {
         let name = match seat {
             crate::roles::Role::Judge => "judge",
@@ -64,6 +63,7 @@ fn the_three_seats_change_keys_on_one_sheet() {
             crate::roles::Role::Verifier => "verifier",
         };
         let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x39u8; 16], name);
+        crate::lang::set(crate::lang::Lang::Zh);
         let mut w = crate::window::desk_frames::walk::Walk::new(seat);
         crate::window::desk::settings::rotate_key(&mut w.p.shell().desk);
         w.idle(4);
@@ -163,4 +163,46 @@ fn an_old_keys_balance_belongs_to_one_opening_of_the_key_change_sheet() {
     ask(&mut s);
     land(&mut s);
     assert!(unread(&s), "the next opening reads for itself");
+}
+
+#[test]
+fn the_key_change_sheet_holds_its_english_rows_and_keys_inside_the_card() {
+    for seat in [0usize, 1, 2] {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x57 + seat as u8; 16], crate::state::SEATS[seat]);
+        let mut s = Shell::new(d);
+        s.seat = crate::state::SEATS[seat];
+        s.seat_key = Some(me);
+        s.modal = Some(Modal::RotateKey);
+        let ctx = egui::Context::default();
+        let _ = galeed_ui::skin::dress(&ctx);
+        crate::lang::set(crate::lang::Lang::En);
+        let mut out = frame(&ctx, &mut s);
+        for _ in 0..12 {
+            out = frame(&ctx, &mut s);
+        }
+        let whole: Vec<String> = [Key::SettingsRotateNeedKey, Key::SettingsRotateOtherMachine, Key::SettingsRotateAfter].iter().map(|k| crate::lang::t(*k).to_string()).collect();
+        let import = crate::lang::t(Key::MoveRequestImport).to_string();
+        crate::lang::set(crate::lang::Lang::Zh);
+        let card = galeed_ui::probe::sheets(&ctx).into_iter().last().map(|x| x.card).expect("the sheet is drawn");
+        let texts = crate::window::faces::texts_of(&out);
+        let over: Vec<(String, f32)> = texts.iter().filter(|x| x.rect.right() > card.right() + 0.5).map(|x| (x.text.clone(), x.rect.right())).collect();
+        assert!(over.is_empty(), "{}: nothing runs past the card's right edge {}: {over:?}", crate::state::SEATS[seat], card.right());
+        let said: Vec<String> = texts.iter().map(|x| x.text.replace('\n', " ")).collect();
+        for w in &whole {
+            assert!(said.contains(w), "{}: '{w}' is drawn whole: {said:?}", crate::state::SEATS[seat]);
+        }
+        assert!(!said.iter().any(|x| x.ends_with('…') && *x != import), "{}: no word on the sheet is cut short: {said:?}", crate::state::SEATS[seat]);
+        if seat == 0 {
+            let ctx = egui::Context::default();
+            let _ = galeed_ui::skin::dress(&ctx);
+            let mut out = frame(&ctx, &mut s);
+            for _ in 0..12 {
+                out = frame(&ctx, &mut s);
+            }
+            let zh_card = galeed_ui::probe::sheets(&ctx).into_iter().last().map(|x| x.card).expect("the sheet is drawn");
+            let said: Vec<String> = crate::window::faces::texts_of(&out).into_iter().map(|x| x.text).collect();
+            assert!(said.contains(&crate::lang::t(Key::SettingsRotateNeedKey).to_string()) && !said.iter().any(|x| x.ends_with('…') && *x != crate::lang::t(Key::MoveRequestImport)), "中文照旧整句:{said:?}");
+            assert!(zh_card.width() <= card.width() + 0.5, "中文不比英文宽:{} 对 {}", zh_card.width(), card.width());
+        }
+    }
 }

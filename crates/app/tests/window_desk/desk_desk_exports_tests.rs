@@ -5,7 +5,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("gl-t69-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t73-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("建得了临时目录");
         Scratch(dir)

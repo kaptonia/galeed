@@ -65,7 +65,7 @@ fn rest_keyed(shell: &Shell, base: &str) -> bool {
     galeed_chain::rest::service_key(base).is_some_and(|s| keys.of(&s).is_some_and(|k| !k.is_empty()) || galeed_chain::rest::file_gives(&s))
 }
 
-fn check_nodes(shell: &Shell, c: &Chain) -> Vec<String> {
+pub(super) fn check_nodes(shell: &Shell, c: &Chain) -> Vec<String> {
     let mut out = c.nodes.clone();
     if shell.settings.rest_on {
         out.extend(c.rest.iter().filter(|b| rest_keyed(shell, b)).map(|b| galeed_chain::rest::lane(b, c.chain_id)));

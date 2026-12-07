@@ -136,6 +136,11 @@ pub fn merged(fragments: &[Value]) -> Value {
             chains.extend(c.iter().cloned());
         }
     }
+    let at = |w: &Value, k: &str| match w.get(k) {
+        Some(Value::Int(n)) => *n,
+        _ => 0,
+    };
+    chains.sort_by_key(|w| (at(w, "chainId"), at(w, "fromBlock")));
     let mut basis = match fragments.first().and_then(|f| f.get("basis")) {
         Some(Value::Obj(m)) => m.clone(),
         _ => Vec::new(),
@@ -279,6 +284,46 @@ mod head_tests {
         assert_eq!(head_now(&[], 1).ok(), Some(9), "本轮落过块,链头即那一块,不问节点");
         let pushed = to_heads(&[], &basis).expect("推到本轮链头");
         assert_eq!(pushed.member("chains").and_then(|c| match c { Value::Arr(a) => a.first().cloned(), _ => None }).and_then(|w| w.member("toBlock").cloned()), Some(Value::Int(9)));
+    }
+}
+
+#[cfg(test)]
+mod merged_tests {
+    use super::*;
+
+    const ROOT: &str = "0x7fe75e5a18999ebc3e9a6fc22ed5e90f76d51592";
+    const REGISTRY: &str = "0x2279b7a0a67db372996a5fab50d91eaa73d2ebe6";
+
+    fn window(chain: u64, head: u64) -> Value {
+        match basis_of(chain, REGISTRY, 0, head, &[ROOT.to_string()]).get("chains") {
+            Some(Value::Arr(a)) => a[0].clone(),
+            _ => Value::Null,
+        }
+    }
+
+    fn fragment(windows: Vec<Value>) -> Value {
+        Value::Obj(vec![("anchors".into(), Value::Arr(Vec::new())), ("basis".into(), Value::Obj(vec![("chains".into(), Value::Arr(windows))]))])
+    }
+
+    fn windows(v: &Value) -> Vec<u64> {
+        match v.get("basis").and_then(|b| b.get("chains")) {
+            Some(Value::Arr(a)) => a.iter().filter_map(|w| w.get("chainId").and_then(Value::as_int)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_home_whose_root_chain_id_is_above_its_added_chain_reads_one_basis_the_core_takes() {
+        let (root_lane, added) = (fragment(vec![window(424_243, 11)]), fragment(vec![window(31_337, 10)]));
+        let as_read = fragment(vec![window(424_243, 11), window(31_337, 10)]);
+        assert!(galeed_chain::input::assemble(&as_read, ROOT).is_none(), "写入链在先、链号降序的窗口,冻结核不收");
+        for lanes in [vec![root_lane.clone(), added.clone()], vec![added, root_lane]] {
+            let one = merged(&lanes);
+            assert_eq!(windows(&one), vec![31_337, 424_243], "窗口按链号升序,与各链读回的先后无关");
+            assert!(galeed_chain::input::assemble(&one, ROOT).is_some(), "拼成的审计输入冻结核收");
+            let (on, missing) = behind(&[], &one, Some(ROOT), &[]).expect("两链的家读得成,不报 NO_LABEL");
+            assert_eq!((on.len(), missing.len()), (0, 0), "添的链上一条锚也没有");
+        }
     }
 }
 

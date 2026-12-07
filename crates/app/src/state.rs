@@ -604,6 +604,7 @@ pub struct Shell {
 
     pub audit: crate::audit::Clock,
     pub bind_pick: Option<Result<galeed_evidence::Pick, String>>,
+    pub bind_held: Option<Vec<String>>,
     pub bind_at: Option<(u64, u64, u64)>,
     pub declared: Option<(String, Result<Option<String>, String>)>,
     pub declaring: Option<(String, crate::desk_task::Joined<Result<Option<String>, String>>)>,
@@ -654,6 +655,7 @@ impl Shell {
         #[cfg(test)]
         crate::desk_port::bench::place();
         let home = data.clone();
+        let machine = crate::pen::this_machine(&data).unwrap_or_default();
         let gate = Gate::Open;
         let locked_out = galeed_cli::vault_own::port().head().is_ok_and(|h| h.locked);
         let notify_program = crate::platform::desk::notifier(&data);
@@ -718,7 +720,7 @@ impl Shell {
             noted_backup: None,
             table_unread: false,
             seated: None,
-            machine: crate::pen::this_machine(&crate::platform::desk::app_data_place()).unwrap_or_default(),
+            machine,
             restored: None,
             unfetched: false,
             home_rooted: false,
@@ -1000,6 +1002,7 @@ impl Shell {
             edits_owner: None,
             audit: crate::audit::Clock::default(),
             bind_pick: None,
+            bind_held: None,
             bind_at: None,
             declared: None,
             declaring: None,

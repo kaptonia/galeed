@@ -704,7 +704,7 @@ pub fn build_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
     }
     let Some(b) = s.roster.built.clone() else { return };
     let fee = match s.roster.estimate {
-        Some(Ok((_, total, _))) => crate::lang::fill1(Key::SetGasSay, &crate::window::common::eth_cap(total)),
+        Some(Ok((_, total, _))) => crate::window::own::gas_said(Some(s.wire.chain_id), &crate::window::common::eth_cap(total)),
         _ => fee_unsaid(s),
     };
     let mut raw = vec![(t(Key::RosterKeccak).to_string(), b.hash.clone())];
@@ -886,7 +886,7 @@ fn confirm_publish(ctx: &egui::Context, s: &mut Shell, guild: &str) {
         return;
     }
     let fee = match s.roster.estimate {
-        Some(Ok((_, total, _))) => with_detail(t(Key::StampGas), crate::lang::fill1(Key::SetGasSay, &crate::window::common::eth_cap(total))),
+        Some(Ok((_, total, _))) => with_detail(t(Key::StampGas), crate::window::own::gas_said(Some(s.wire.chain_id), &crate::window::common::eth_cap(total))),
         _ => with_detail(t(Key::StampGas), &fee_unsaid(s)),
     };
     let mut body = vec![fee];

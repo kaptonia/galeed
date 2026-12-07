@@ -39,8 +39,8 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         }
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
-    if crate::keybind::missing(s) {
-        if galeed_ui::own::statecard::statecard(ui, "home.binding", galeed_ui::own::statecard::CardState::Pending, t(Key::BindTitle), "", t(Key::BindNone)) {
+    if let Some(say) = crate::keybind::point(s).wanting() {
+        if galeed_ui::own::statecard::statecard(ui, "home.binding", galeed_ui::own::statecard::CardState::Pending, t(Key::BindTitle), "", t(say)) {
             s.page = Page::Ledger;
             return;
         }

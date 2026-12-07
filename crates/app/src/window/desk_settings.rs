@@ -8,11 +8,10 @@ use crate::ledger::Lamp;
 
 use super::field;
 
-pub const SECTIONS: [(&str, &[&str]); 7] = [
+pub const SECTIONS: [(&str, &[&str]); 6] = [
     (SECTION_KEYS, &SEATS),
     ("network", &SEATS),
     ("tokens", &[SEATS[0], SEATS[1]]),
-    ("guild", &[SEATS[1]]),
     ("company", COMPANY_SEATS),
     ("zikaron", &[SEATS[0], SEATS[2]]),
     (SECTION_DATA, &SEATS),
@@ -68,7 +67,7 @@ pub fn named(name: &str) -> Option<crate::nav::Section> {
     crate::nav::Section::ALL.into_iter().find(|x| x.as_str() == name)
 }
 
-const KEYED: [&str; 5] = ["company", SECTION_DATA, "network", "zikaron", "guild"];
+const KEYED: [&str; 4] = ["company", SECTION_DATA, "network", "zikaron"];
 
 fn section(ui: &mut egui::Ui, s: &mut Shell, name: &str) {
     if KEYED.contains(&name) && s.key().is_none() {
@@ -81,7 +80,6 @@ fn section(ui: &mut egui::Ui, s: &mut Shell, name: &str) {
         "tokens" => tokens_card(ui, s),
         "zikaron" => crate::window::desk::desk::zikaron_row(ui, s),
         "company" => super::company::settings_card(ui, s),
-        "guild" => guild_card(ui, s),
         _ => {}
     }
 }
@@ -356,6 +354,11 @@ fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
 fn data_rows(ui: &mut egui::Ui, s: &mut Shell) {
     use galeed_ui::card::{self, Value};
     use galeed_ui::mark::Mark;
+    if s.seat == SEATS[1] {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        guild_card(ui, s);
+        return;
+    }
     if !MACHINE_SEATS.contains(&s.seat) {
         return;
     }

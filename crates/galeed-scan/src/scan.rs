@@ -995,15 +995,15 @@ mod tests {
                 Ok(galeed_chain::wire::parse(self.0.as_bytes()).expect("json"))
             }
             fn name(&self) -> String {
-                "t42".into()
+                "t46".into()
             }
             fn place(&self) -> String {
-                "t42".into()
+                "t46".into()
             }
         }
         let asked = Arc::new(AtomicUsize::new(0));
         let (o, a2) = (object.clone(), asked.clone());
-        let n = Nodes::new(move |name| (format!("t42-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(move |name| (format!("t46-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
         (n, asked, hexform::encode(&hash))
     }
 

@@ -48,8 +48,10 @@ fn opened(tag: &str) -> Shell {
 fn settle(shell: &mut Shell) {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     shell.drain();
-    while !shell.tasks.flying().is_empty() && std::time::Instant::now() < until {
+    shell.desk.settle_reads();
+    while (!shell.tasks.flying().is_empty() || shell.desk.reader.busy()) && std::time::Instant::now() < until {
         shell.drain();
+        shell.desk.settle_reads();
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
@@ -121,7 +123,7 @@ fn the_status_line_says_this_desks_own_work_in_flight() {
     ctx.add_plugin(Capture(frames.clone()));
     let steps = (0..6).map(|_| (0.1, Vec::new())).collect();
     let (mut shell, _) = app::window::probe_shell_input(&ctx, shell, app::nav::Place::Home, steps, 1180.0, 760.0);
-    let said = app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(app::lang::Key::SetPen));
+    let said = app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(app::desk_task::Read::NotifySend.word()));
     let last = frames.lock().unwrap().last().cloned().unwrap_or_default();
     assert!(last.contains(&said), "the status line says the desk's own work: {last:?}");
     go.store(true, Ordering::SeqCst);
@@ -194,4 +196,217 @@ fn the_cap_on_questions_per_node_is_kept_with_the_nodes_and_read_alike_by_every_
     take_asks_cap(ASKS_DEFAULT);
     let _ = app::chainx::nodes_of(&kept);
     assert_eq!(asks_cap(), 7, "the family's reads take it with the node table");
+}
+
+#[test]
+fn a_current_binding_no_producer_can_seal_to_or_held_elsewhere_is_named_on_the_home_page() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut shell = opened("bind-point");
+    let corpus = |case: &str| {
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/galeed-conformance/evidence-corpus2/audits").join(case);
+        galeed::json::read_open(&std::fs::read(at).unwrap()).map(|v| galeed_evidence::pick(&v))
+    };
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let said = |k: app::lang::Key| app::lang::t(k).to_string();
+    shell.desk.seat = app::state::SEATS[0];
+    let old = corpus("a057_v1_recipient_at_top.json").unwrap();
+    assert!(matches!(&old, galeed_evidence::Pick::One(b) if !b.recipient_form()), "{old:?}");
+    shell.desk.bind_pick = Some(Ok(old));
+    shell.desk.bind_held = None;
+    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Unusable);
+    let (back, r) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    assert!(r.texts.contains(&said(app::lang::Key::BindUnusable)), "the form-outside current binding is named: {:?}", r.texts);
+    let mut shell = back;
+    let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/audit-j.json");
+    let formed = galeed_evidence::pick(&galeed::json::read_open(&std::fs::read(recorded).unwrap()).unwrap());
+    assert!(matches!(&formed, galeed_evidence::Pick::One(b) if galeed_evidence::usable(b.recipient()).is_ok()), "{formed:?}");
+    let galeed_evidence::Pick::One(b) = &formed else { unreachable!() };
+    let theirs = b.recipient().to_string();
+    shell.desk.bind_pick = Some(Ok(formed.clone()));
+    shell.desk.bind_held = Some(Vec::new());
+    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Elsewhere);
+    let (back, r) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    assert!(r.texts.contains(&said(app::lang::Key::BindElsewhere)), "a current binding whose key is not here is named: {:?}", r.texts);
+    let mut shell = back;
+    shell.desk.bind_held = Some(vec![theirs]);
+    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Held);
+    let (_, r) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    assert!(!r.texts.iter().any(|t| *t == said(app::lang::Key::BindElsewhere) || *t == said(app::lang::Key::BindUnusable)), "held here: nothing to say: {:?}", r.texts);
+}
+
+fn bound_and_audited(tag: &str, theirs: bool) -> Shell {
+    let mut shell = opened(tag);
+    let home = app::home::Home::bare(shell.home.as_ref().expect("a home").root().to_path_buf());
+    let root = app::ledgerx::root_of(&home).expect("a root");
+    let root: [u8; 32] = galeed::hexform::decode(&root).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()).expect("hex32");
+    let machine = app::home::machine_dir().expect("machine");
+    let mut pens = galeed_seal::pens::read(&machine).expect("the list");
+    pens.set(&galeed_seal::pens::key_of(&machine, &root).expect("key"), galeed_seal::handover::Pen::Holds { took: None });
+    galeed_seal::pens::write(&machine, &pens).expect("this machine holds the pen again");
+    shell.desk.seat = app::state::SEATS[0];
+    let me = shell.anchor.expect("a signing key").hex();
+    shell.desk.work_as(&me);
+    let data = shell.desk.data.clone();
+    let signer = shell.desk.signer().expect("the open seat signs");
+    let recipient = if theirs { galeed::cryptox::AgeIdentity::generate().recipient() } else { app::keybind::receiving(signer.account(), true).expect("this identity's own").recipient() };
+    app::desk_port::install();
+    app::keybox::unlock("27618394").expect("the vault opens");
+    let key = app::publish::signing_key(&data, &signer).expect("the seat's key");
+    let (root, dir) = app::publish::ledger_at(&data, signer.account()).expect("the seat's ledger");
+    let body = galeed_cli::v1::keybinding_body(&recipient, 1_790_000_000).expect("a §3.2 recipient");
+    let minted = galeed_cli::v1::mint(galeed_cli::v1::Mint { key, root, dir, entry_type: galeed::body::KEYBINDING, body });
+    assert!(minted.get("ok") == Some(&galeed::json::Value::Bool(true)), "the binding is written: {minted:?}");
+    let items = shell.home.as_ref().expect("a home").ledger().expect("the ledger").pile().expect("the pile").items;
+    let author = items.iter().filter_map(|b| galeed::entry::check(b).ok()).find(|e| e.seq == 0).expect("a genesis").author;
+    let record = |i: usize, b: &Vec<u8>| {
+        galeed::json::Value::Obj(vec![
+            ("blockNumber".into(), galeed::json::Value::Int(i as u64 + 1)),
+            ("blockTimestamp".into(), galeed::json::Value::Int(1_789_000_000 + i as u64)),
+            ("chainId".into(), galeed::json::Value::Int(11_155_111)),
+            ("entry".into(), galeed::json::Value::Str(galeed::hexform::encode(b))),
+            ("hash".into(), galeed::json::Value::Str(galeed::hexform::encode(&galeed::cryptox::sha256(b)))),
+            ("sender".into(), galeed::json::Value::Str(author.clone())),
+            ("tx".into(), galeed::json::Value::Str(format!("0x{}", format!("{:02x}", i + 1).repeat(32)))),
+            ("verdict".into(), galeed::json::Value::Str("counted".into())),
+        ])
+    };
+    let window = galeed::json::Value::Obj(vec![
+        ("chainId".into(), galeed::json::Value::Int(11_155_111)),
+        ("fromBlock".into(), galeed::json::Value::Int(0)),
+        ("registries".into(), galeed::json::Value::Arr(vec![galeed::json::Value::Str(format!("0x{}", "5d".repeat(20)))])),
+        ("senders".into(), galeed::json::Value::Arr(vec![galeed::json::Value::Str(author.clone())])),
+        ("toBlock".into(), galeed::json::Value::Int(items.len() as u64 + 1)),
+    ]);
+    let fragment = galeed::json::Value::Obj(vec![
+        ("anchors".into(), galeed::json::Value::Arr(items.iter().enumerate().map(|(i, b)| record(i, b)).collect())),
+        ("basis".into(), galeed::json::Value::Obj(vec![("chains".into(), galeed::json::Value::Arr(vec![window]))])),
+    ]);
+    shell.desk.read_ledger();
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let (mut shell, _) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    settle(&mut shell);
+    let pile = items.clone();
+    assert!(matches!(shell.tasks.spawn(app::task::Kind::Audit, move || app::audit::audited(&pile, &fragment, Vec::new(), 0, false)), app::task::Spawned::Started), "the self-audit starts");
+    shell.audit_asked = Some(shell.book_mark);
+    settle(&mut shell);
+    assert!(shell.audit.as_ref().is_some_and(|a| a.mark == shell.book_mark), "the self-audit landed");
+    shell
+}
+
+#[test]
+fn a_current_binding_held_elsewhere_is_named_on_the_home_page_and_the_checklist_once_the_self_audit_lands_with_no_ledger_page_drawn() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let said = |k: app::lang::Key| app::lang::t(k).to_string();
+    let shell = bound_and_audited("bind-elsewhere", true);
+    assert!(shell.desk.bind_pick.is_none(), "no page has been drawn: nothing settled yet");
+    let (shell, home) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    assert!(home.texts.contains(&said(app::lang::Key::BindElsewhere)), "the home page names it without the ledger page: {:?} · point {:?} · pick {:?} · audit {:?}", home.texts, app::keybind::point(&shell.desk), shell.desk.bind_pick, shell.audit.as_ref().map(|a| (a.label.clone(), a.mark, shell.book_mark)));
+    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Elsewhere);
+    let (_, about) = app::window::probe_face(&ctx, shell, app::nav::Place::Settings(app::nav::Section::About), 1180.0, 760.0);
+    assert!(about.texts.contains(&said(app::lang::Key::BindElsewhere)), "the checklist row is the red one that says why: {:?}", about.texts);
+    assert!(!about.texts.contains(&said(app::lang::Key::U4ChainUnread)), "not 'the chain is unread': {:?}", about.texts);
+    let shell = bound_and_audited("bind-held", false);
+    let (shell, home) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Held);
+    assert!(!home.texts.iter().any(|t| *t == said(app::lang::Key::BindElsewhere) || *t == said(app::lang::Key::BindUnusable)), "held here: nothing to say: {:?}", home.texts);
+}
+
+#[test]
+fn the_desks_own_work_names_the_key_that_started_it_at_the_bottom_left() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let shell = opened("words");
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let (mut shell, _) = app::window::probe_desk_rail(&ctx, shell, &["AcceptSeat"], 1180.0, 760.0);
+    settle(&mut shell);
+    let (_, said) = app::window::probe_desk_rail(&ctx, shell, &["AcceptSeat", "Withdraw", "RosterPublish"], 1180.0, 760.0);
+    let want = [app::lang::Key::OffersAccept, app::lang::Key::WalletWithdraw, app::lang::Key::RosterPublish];
+    for ((word, rail), key) in said.iter().zip(want) {
+        assert_eq!(*word, key, "the word is the key's own");
+        assert_eq!(*rail, app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(key)), "the bottom left says it");
+    }
+}
+
+#[test]
+fn the_network_page_reads_gas_on_each_chain_this_key_has_no_reading_on() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    use galeed_seal::ground::{Chain, Standing};
+    let mut shell = opened("gas-auto");
+    shell.settings.put_write(777_001, app::key::Address([0x11; 20]), 0, Vec::new());
+    shell.settings.put_chain(Chain::new(777_002, Standing::Earlier, [0x22; 20], 0));
+    let who = shell.anchor.expect("a signing key");
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let place = app::nav::Place::Settings(app::nav::Section::Network);
+    let enter = |s: Shell| -> Shell {
+        let (mut s, _) = app::window::probe_face(&ctx, s, place, 1180.0, 4000.0);
+        settle(&mut s);
+        s
+    };
+    let held = |s: &Shell, chain: u64, w: &app::key::Address| s.chain_gas.of(chain, w).cloned();
+    shell.chain_gas.landed(who, 777_002, app::chainpages::Gas::Held(5));
+    let mut shell = enter(shell);
+    assert_eq!(held(&shell, 777_002, &who), Some(app::chainpages::Gas::Held(5)), "every chain read for this key: no read");
+    shell.settings.put_chain(Chain::new(777_003, Standing::Earlier, [0x33; 20], 0));
+    let mut shell = enter(shell);
+    assert!(matches!(held(&shell, 777_003, &who), Some(app::chainpages::Gas::Failed(_))), "a chain added after the first reading is read on entering");
+    shell.chain_gas.landed(who, 777_002, app::chainpages::Gas::Held(9));
+    let mut shell = enter(shell);
+    assert_eq!(held(&shell, 777_002, &who), Some(app::chainpages::Gas::Held(9)), "a read that failed is a reading: no read again");
+    shell.settings.put_write(777_002, app::key::Address([0x22; 20]), 0, Vec::new());
+    shell.settings.put_chain(Chain::new(777_001, Standing::Earlier, [0x11; 20], 0));
+    assert_eq!(shell.settings.chain_id(), Some(777_002), "the writing chain moved");
+    let mut shell = enter(shell);
+    assert!(held(&shell, 777_001, &who).is_some(), "the old writing chain is read once it is no longer the writing chain");
+    let other = app::key::Address([0x44; 20]);
+    shell.anchor = Some(other);
+    let shell = enter(shell);
+    assert!(held(&shell, 777_001, &other).is_some() && held(&shell, 777_003, &other).is_some(), "another key's chains are read for that key");
+}
+
+#[test]
+fn the_ledger_fetch_names_its_own_key_at_the_bottom_left() {
+    assert_eq!(app::desk_task::Read::ExitRetrieve.word(), app::lang::Key::DoFetchLedger);
+}
+
+#[test]
+fn a_row_that_takes_a_file_or_a_folder_says_so_on_its_key() {
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 200.0));
+    for (kind, key) in [(app::platform::Pick::File, app::lang::Key::PickFile), (app::platform::Pick::Folder, app::lang::Key::PickFolder), (app::platform::Pick::FileOrFolder, app::lang::Key::PickEither)] {
+        let mut slot = String::new();
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let out = ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ui| {
+                let _ = app::window::desk::pick_inline(ui, &mut slot, kind, "-");
+            });
+            texts.clear();
+            out.shapes.iter().for_each(|c| texts_in(&c.shape, &mut texts));
+        }
+        assert!(texts.iter().any(|x| x == app::lang::t(key)), "{kind:?}: {texts:?}");
+    }
+}
+
+#[test]
+fn a_fee_or_a_balance_is_said_in_eth_only_on_a_chain_whose_coin_is_eth() {
+    use galeed_cli::names as n;
+    for (chain, eth) in [(777_777u64, false), (11_155_111, true)] {
+        let face = galeed_cli::cmd::refused(galeed_cli::codes::Reason::Funds, vec![(n::K_HAVE, galeed_cli::cmd::s("1000000000000000")), (n::K_NEED, galeed_cli::cmd::s("2000000000000000")), (n::K_CHAIN, galeed::json::Value::Int(chain))]);
+        let said = galeed_cli::codes::said_by(&face).expect("a refusal said");
+        let (_, detail) = app::window::desk::refusal_parts(&app::actions::Refusal::named(said));
+        let detail = detail.expect("the amounts are told");
+        assert!(detail.contains("0.002") && detail.contains("0.001"), "{detail}");
+        assert_eq!(detail.contains("ETH"), eth, "chain {chain}: {detail}");
+        for s in [app::moves::Settled::Short { held: 1_000_000_000_000_000, cost: 2_000_000_000_000_000 }, app::moves::Settled::Sent { value: 1_000_000_000_000_000, to: "0x01".into(), tx: "0x02".into() }] {
+            let toast = app::moves::settled_said(&galeed::json::canonical(&app::moves::settled_on(&s, chain)).unwrap());
+            assert!(!toast.is_empty() && toast.contains("0.001"), "{toast}");
+            assert_eq!(toast.contains("ETH"), eth, "chain {chain}: {toast}");
+        }
+        assert_eq!(app::own::gas_said(Some(chain), "1.5").contains("ETH"), eth);
+    }
 }

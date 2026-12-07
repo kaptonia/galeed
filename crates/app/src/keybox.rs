@@ -192,7 +192,8 @@ pub fn add_pass(note: &str, now: u64) -> Result<(crate::secret::Secret, galeed_s
 
 pub fn drop_pass(tag: &str) -> Result<(), Fault> {
     let v = may_write()?;
-    Ok(galeed_seal::credential::drop_row(v.dir(), crate::places::key_account(), tag)?)
+    galeed_seal::credential::drop_row(v.dir(), crate::places::key_account(), tag)?;
+    Ok(())
 }
 
 #[derive(Debug)]

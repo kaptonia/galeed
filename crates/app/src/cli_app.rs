@@ -19,6 +19,7 @@ pub struct Verbs;
 impl galeed_cli::app_own::Port for Verbs {
     fn run(&self, verb: &'static str, o: &Opts) -> Verb {
         let _ = galeed_cli::v4::reader_chains_take();
+        let _tape = galeed_cli::net::tape_call_of(o)?;
         let got = run(verb, o);
         with_reader_chains(got, galeed_cli::v4::reader_chains_take())
     }
@@ -230,10 +231,17 @@ fn resumes(verb: &str) -> bool {
 fn line_of(o: &Opts, d: &std::path::Path, account: &str) -> Result<crate::publish::Wire, Verb> {
     let named = named_of(o)?;
     let said = o.get(n::O_CHAIN).and_then(|v| v.to_str()).and_then(|c| c.trim().parse::<u64>().ok());
-    if let (Some(c), true) = (said, named.rpcs.is_empty()) {
+    if let Some(c) = said {
         let set = crate::endpoints::home_chains(d, account).unwrap_or_default();
         if set.first() != Some(&c) && set.contains(&c) {
-            return crate::endpoints::press_line(d, account, c, "").map_err(rule);
+            let w = crate::endpoints::press_line(d, account, c, "").map_err(rule)?;
+            if !named.rpcs.is_empty() {
+                return Ok(w.with_tape(named.rpcs.join(crate::endpoints::SEP), named.start, named.tape));
+            }
+            if w.endpoint.trim().is_empty() {
+                return Err(rule(crate::lang::with_detail(crate::endpoints::R_NO_NODES, c)));
+            }
+            return Ok(w);
         }
     }
     crate::endpoints::account_line(d, account, &named).map_err(rule)
@@ -469,6 +477,13 @@ fn job(j: crate::work::Job) -> Verb {
 }
 
 pub fn face(got: &crate::work::Done) -> Value {
+    match got {
+        crate::work::Done::Ok(crate::work::Outcome::Signed { followed, .. }) if !followed.is_empty() => crate::moves::carried_face(face_of(got), followed),
+        _ => face_of(got),
+    }
+}
+
+fn face_of(got: &crate::work::Done) -> Value {
     let said = |v: Verb| v.unwrap_or_else(|m| cmd::refused(m.reason, vec![]));
     said(match got {
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RuleSeat, step, hash, doc, .. }) if step.ok => {
@@ -497,19 +512,25 @@ pub fn face(got: &crate::work::Done) -> Value {
             Some(sent) => done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(&sent_hash(&sent.face))), (n::K_SENT, sent.face.clone()), (crate::roster::key::CALLS, sent.calls.as_deref().map_or(Value::Null, s)), (n::K_SAYS, s(&step.says))]),
             None => done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says))]),
         },
+        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::OpenSealed, step, doc, .. }) if !doc.is_empty() => rule(&step.says).map(|v| cmd::with(v, n::K_ROWS, galeed::json::read_open(doc).unwrap_or(Value::Null))),
         crate::work::Done::Ok(crate::work::Outcome::Signed { step, .. }) if !step.entry_id.is_empty() => rule(&step.says).map(|v| cmd::with(v, n::K_ENTRY_ID, s(&step.entry_id))),
         crate::work::Done::Ok(crate::work::Outcome::Signed { step, .. }) => rule(&step.says),
         crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) if dd.ok => {
             let files = Value::Arr(dd.files.iter().map(|f| s(&f.display().to_string())).collect());
             done(vec![(n::K_SAYS, s(&dd.says)), (n::K_GATE, dd.gate.clone().unwrap_or(Value::Null)), (n::K_FILES, files)])
         }
-        crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) if matches!(dd.what, crate::work::DeskWhat::Align | crate::work::DeskWhat::Carry) => rule(&dd.says).map(|v| cmd::with(v, n::K_GATE, dd.gate.clone().unwrap_or(Value::Null))),
+        crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) if dd.gate.is_some() || matches!(dd.what, crate::work::DeskWhat::Align | crate::work::DeskWhat::Carry) => rule(&dd.says).map(|v| cmd::with(v, n::K_GATE, dd.gate.clone().unwrap_or(Value::Null))),
         crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) => rule(&dd.says),
         crate::work::Done::Ok(crate::work::Outcome::Read(_)) => rule(R_NOT_A_STEP),
         crate::work::Done::Refused(r) => rule(r.name()),
         crate::work::Done::Broke(why) => rule(crate::lang::with_detail(R_BROKE, why)),
     })
 }
+
+fn check_only(o: &Opts) -> bool {
+    o.on(n::O_CHECK_ONLY)
+}
+
 
 pub const K_FEE_FALLBACK: &str = "feeFallback";
 
@@ -613,7 +634,7 @@ pub const R_NETWORK_FIXED: &str = galeed_cli::chain::R_NETWORK_FIXED;
 
 pub const CHAIN_VERBS: [&str; 5] = [n::A_CHAIN_LIST, n::A_CHAIN_TEST, n::A_CHAIN_ADD, n::A_CHAIN_REMOVE, n::A_CHAIN_ALIGN];
 
-pub fn network_fixed(verb: &str, o: &Opts, home: Option<u64>, set: &[u64]) -> Result<Option<Value>, Misuse> {
+pub fn network_fixed(verb: &str, o: &Opts, home: Option<u64>, set: &[u64], kept: &[galeed_seal::ground::Chain]) -> Result<Option<Value>, Misuse> {
     use galeed_cli::chain;
     if CHAIN_VERBS.contains(&verb) {
         return Ok(None);
@@ -626,16 +647,16 @@ pub fn network_fixed(verb: &str, o: &Opts, home: Option<u64>, set: &[u64]) -> Re
     if !chain::FIXED {
         return Ok(None);
     }
-    let row = home.or(named_chain).unwrap_or(chain::first().id);
+    let row = named_chain.filter(|c| set.contains(c)).or(home).or(named_chain).unwrap_or(chain::first().id);
     if home.is_none() && chain::row(row).is_none() && matches!(verb, n::A_REGISTRY_SAVE | n::A_ENDPOINTS_SET) {
         return root_checked(o, row);
     }
     let elsewhere = |c: u64| chain::row(c).is_none() || home.is_some_and(|h| h != c);
     let other = named_chain.is_some_and(|c| home.is_some_and(|h| h != c) && !set.contains(&c))
-        || chain::other_network(row, text(n::O_REGISTRY)?, text(n::O_START_BLOCK)?)?
+        || chain::other_network_kept(row, text(n::O_REGISTRY)?, text(n::O_START_BLOCK)?, kept)?
         || match verb {
             n::A_NETWORK_CHOOSE => text(n::O_NAME)?.is_some_and(|name| crate::deploy::named(name).map_or(true, |d| elsewhere(d.chain_id))),
-            n::A_AUDIT_BASIS => named_chain.is_some_and(elsewhere),
+            n::A_AUDIT_BASIS => named_chain.is_some_and(|c| !set.contains(&c) && elsewhere(c)),
             _ => false,
         };
     Ok(other.then(|| ruled(R_NETWORK_FIXED)))
@@ -758,7 +779,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
                     crate::reports::Draft { body, note_md, items: Vec::new(), recipient: None }
                 }
             };
-            let recipient = o.get(n::O_RECIPIENT).map(|a| cmd::text(a).map(|r| r.trim().to_string())).transpose().map_err(Err)?;
+            let recipient = galeed_cli::v1::recipient_given(o).map_err(Err)?;
             let draft = crate::reports::Draft { recipient: recipient.or(draft.recipient), ..draft };
             let kit = match (o.get(n::O_KIT), place_opt(o, n::O_KIT_DIR).map_err(Err)?) {
                 (Some(_), Some(_)) => return Err(Err(Misuse::flags(&[n::O_KIT, n::O_KIT_DIR], galeed_cli::out::Said::AtMostOne))),
@@ -768,18 +789,12 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             };
             let zikaron = crate::zikaron::settings_dir(&d, signer.account());
             let dir = place_opt(o, n::O_DIR).map_err(Err)?;
-            if o.on(n::O_CHECK_ONLY) {
-                {
-                let note = m(text(o, n::O_NOTE))?;
-                let wire = Some(note_line(&note)?);
+            let note = m(text(o, n::O_NOTE))?;
+            let wire = Some(note_line(&note)?);
+            if check_only(o) {
                 Press::Desk(DeskJob::ReportGate { note, draft, kit, zikaron, now: at()?, wire })
-            }
             } else {
-                {
-                let note = m(text(o, n::O_NOTE))?;
-                let wire = Some(note_line(&note)?);
                 Press::Desk(DeskJob::ReportSign { note, draft, kit, zikaron, now: at()?, dir, wire })
-            }
             }
         }
         n::A_AMANAH_STATUS => Press::Sign(Signing::SetStatus { wire: line()?, open: o.on(n::O_OPEN) }),
@@ -1021,7 +1036,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         if galeed_cli::chain::other_on_every_row(text(n::O_REGISTRY)?, text(n::O_START_BLOCK)?)? {
             return Ok(ruled(R_NETWORK_FIXED));
         }
-    } else if let Some(refused) = network_fixed(verb, o, home, &acting_in.as_ref().and_then(|(a, d)| crate::endpoints::home_chains(d, a)).unwrap_or_else(|| home.into_iter().collect()))? {
+    } else if let Some(refused) = network_fixed(verb, o, home, &acting_in.as_ref().and_then(|(a, d)| crate::endpoints::home_chains(d, a)).unwrap_or_else(|| home.into_iter().collect()), &acting_in.as_ref().map(|(a, d)| crate::endpoints::kept(d, a)).unwrap_or_default())? {
         return Ok(refused);
     }
     if verb == n::A_TAKE_WRITER && o.get(n::O_ROOT).is_some() {
@@ -1092,6 +1107,30 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             }
             Err(r) => r,
         },
+        n::A_KEYBINDING_CURRENT => {
+            let signer = signer_of(o, &d)?;
+            let mut sh = match desk_for(&d, &signer) {
+                Ok(s) => s,
+                Err(r) => return r,
+            };
+            sh.read_ledger();
+            let rows = match sh.ledger.as_ref().map(crate::ledger::Read::rows) {
+                Some(Ok(rows)) => rows.to_vec(),
+                _ => return rule(R_LEDGER_UNREAD),
+            };
+            let w = match line_of(o, &d, signer.account()) {
+                Ok(w) => w,
+                Err(refused) => return refused,
+            };
+            let fragment = match crate::audit::fragment(&d, signer.account(), &w) {
+                Ok(v) => v,
+                Err(says) => return rule(says),
+            };
+            match crate::keybind::current(&rows, &fragment) {
+                Ok(pick) => done(crate::keybind::current_face(&pick, crate::keybind::held_recipients(&d, &signer).as_deref())),
+                Err(why) => rule(why),
+            }
+        }
         n::A_KITS_KEEP => match desk_as(o, &d) {
             Ok(mut sh) => {
                 let Some(addr) = sh.account() else { return rule(galeed_cli::names::R_NO_KEY) };
@@ -1551,16 +1590,16 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Ok(w) => Some(w),
                 Err(answer) => return answer,
             };
-            let ran = sh.publish_all(&signer, &draft);
+            let (ran, carried) = sh.publish_all(&signer, &draft);
             let steps = Value::Arr(ran.iter().map(|(i, went, said)| cmd::obj(vec![(n::K_STEP, s(crate::amanah::STEPS[*i])), (n::K_OK, Value::Bool(*went)), (n::K_SAYS, s(said))])).collect());
             if let (Some(out), false) = (o.get(n::O_DOC_OUT), sh.doc_bytes.is_empty()) {
                 cmd::write(out, &sh.doc_bytes)?;
             }
             if !sh.pipeline.done() {
                 let why = ran.iter().find(|(_, went, _)| !went).map_or(R_NOT_A_STEP.to_string(), |(_, _, said)| said.clone());
-                return Ok(cmd::with(rule(&why)?, n::K_STEPS, steps));
+                return Ok(crate::moves::carried_face(cmd::with(rule(&why)?, n::K_STEPS, steps), &carried));
             }
-            done(vec![(n::K_STEPS, steps), (n::K_AMANAH_HASH, s(&sh.pipeline.entry_id)), (n::K_ENTRY_ID, s(&sh.pipeline.entry_id)), (n::K_WORD, s(&sh.pipeline.amanah_hash))])
+            done(vec![(n::K_STEPS, steps), (n::K_AMANAH_HASH, s(&sh.pipeline.entry_id)), (n::K_ENTRY_ID, s(&sh.pipeline.entry_id)), (n::K_WORD, s(&sh.pipeline.amanah_hash))]).map(|v| crate::moves::carried_face(v, &carried))
         }
         n::V_VENUE_PAYOUT | n::V_VENUE_WITHDRAW if o.on(n::O_ALL) => {
             let signer = signer_of(o, &d)?;
@@ -2075,16 +2114,16 @@ mod press_tests {
             Opts::parse(&args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), spec).expect("the flags read")
         };
         let flag = |r: Result<Option<Value>, Misuse>| r.err().map(|m| m.subject.spelled());
-        assert_eq!(flag(network_fixed(n::A_REGISTRY_SAVE, &opts(n::A_REGISTRY_SAVE, &["--registry", "0xa7"]), None, &[])), Some("--registry".to_string()));
-        assert_eq!(flag(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--start-block", "07"]), None, &[])), Some("--start-block".to_string()));
-        let other = network_fixed(n::A_REGISTRY_SAVE, &opts(n::A_REGISTRY_SAVE, &["--registry", "0x00000000000000000000000000000000000000a7"]), None, &[]).expect("well-formed").expect("refused");
+        assert_eq!(flag(network_fixed(n::A_REGISTRY_SAVE, &opts(n::A_REGISTRY_SAVE, &["--registry", "0xa7"]), None, &[], &[])), Some("--registry".to_string()));
+        assert_eq!(flag(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--start-block", "07"]), None, &[], &[])), Some("--start-block".to_string()));
+        let other = network_fixed(n::A_REGISTRY_SAVE, &opts(n::A_REGISTRY_SAVE, &["--registry", "0x00000000000000000000000000000000000000a7"]), None, &[], &[]).expect("well-formed").expect("refused");
         assert_eq!(other.get(n::K_TOKEN).and_then(Value::as_str), Some(R_NETWORK_FIXED));
         for p in &galeed_cli::chain::ROWS {
             let own = p.from_block.to_string();
-            assert_eq!(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--start-block", own.as_str()]), Some(p.id), &[p.id]).ok(), Some(None), "the home row's own start");
+            assert_eq!(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--start-block", own.as_str()]), Some(p.id), &[p.id], &[]).ok(), Some(None), "the home row's own start");
         }
         let sepolia = galeed_cli::chain::SEPOLIA_ROW.from_block.to_string();
-        assert!(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--start-block", sepolia.as_str()]), Some(galeed_cli::chain::MAINNET_ROW.id), &[galeed_cli::chain::MAINNET_ROW.id]).ok().flatten().is_some(), "Sepolia's start on a mainnet home");
+        assert!(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--start-block", sepolia.as_str()]), Some(galeed_cli::chain::MAINNET_ROW.id), &[galeed_cli::chain::MAINNET_ROW.id], &[]).ok().flatten().is_some(), "Sepolia's start on a mainnet home");
     }
 
     #[cfg(not(feature = "wire-fixture"))]
@@ -2097,12 +2136,12 @@ mod press_tests {
         let down = ["--chain", "424331", "--registry", "0x5fbdb2315678afecb367f032d93f642f64180aa3", "--rpc", "http://127.0.0.1:9/"];
         for verb in [n::A_REGISTRY_SAVE, n::A_ENDPOINTS_SET] {
             let args: Vec<&str> = down.iter().copied().filter(|a| verb == n::A_REGISTRY_SAVE || !a.starts_with("--registry") && !a.starts_with("0x5f")).collect();
-            let got = network_fixed(verb, &opts(verb, &args), None, &[]).expect("well-formed").expect("refused by the check");
+            let got = network_fixed(verb, &opts(verb, &args), None, &[], &[]).expect("well-formed").expect("refused by the check");
             assert_ne!(got.get(n::K_TOKEN).and_then(Value::as_str), Some(R_NETWORK_FIXED), "{verb}:不再是 network-fixed,是检测的拒:{got:?}");
             assert_eq!(got.get(n::K_TOKEN).and_then(Value::as_str), Some(crate::fault::Known::Unreachable.as_str()), "{verb}:节点不通,照添链那一路具名:{got:?}");
         }
-        assert_eq!(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--chain", "424331"]), None, &[]).ok(), Some(None), "没给节点:交给动词自己答 chain-unset");
-        let on_home = network_fixed(n::A_REGISTRY_SAVE, &opts(n::A_REGISTRY_SAVE, &down), Some(galeed_cli::chain::MAINNET_ROW.id), &[galeed_cli::chain::MAINNET_ROW.id]).expect("well-formed");
+        assert_eq!(network_fixed(n::A_ENDPOINTS_SET, &opts(n::A_ENDPOINTS_SET, &["--chain", "424331"]), None, &[], &[]).ok(), Some(None), "没给节点:交给动词自己答 chain-unset");
+        let on_home = network_fixed(n::A_REGISTRY_SAVE, &opts(n::A_REGISTRY_SAVE, &down), Some(galeed_cli::chain::MAINNET_ROW.id), &[galeed_cli::chain::MAINNET_ROW.id], &[]).expect("well-formed");
         assert!(on_home.is_some(), "已定链的家改到别的链照旧拒");
     }
 
@@ -2113,7 +2152,7 @@ mod press_tests {
             Opts::parse(&args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), spec).expect("the flags read")
         };
         let set = [galeed_cli::names::MAINNET, galeed_cli::names::OP_MAINNET];
-        let on = |c: &str| network_fixed(n::A_REST_ADD, &opts(n::A_REST_ADD, &["--chain", c, "--base", "https://rest.example"]), Some(set[0]), &set);
+        let on = |c: &str| network_fixed(n::A_REST_ADD, &opts(n::A_REST_ADD, &["--chain", c, "--base", "https://rest.example"]), Some(set[0]), &set, &[]);
         assert_eq!(on("10").ok(), Some(None), "a chain of the set");
         assert_eq!(on("1").ok(), Some(None), "the first chain");
         let refused = on("424242").expect("well-formed").expect("refused");
@@ -2121,7 +2160,7 @@ mod press_tests {
         for verb in CHAIN_VERBS {
             assert!(galeed_cli::rows_own::row(verb).is_some(), "{verb} is a verb of the command line");
         }
-        assert_eq!(network_fixed(n::A_CHAIN_ADD, &opts(n::A_CHAIN_ADD, &["--chain", "424242"]), Some(set[0]), &set).ok(), Some(None), "adding a chain names a chain outside the set");
+        assert_eq!(network_fixed(n::A_CHAIN_ADD, &opts(n::A_CHAIN_ADD, &["--chain", "424242"]), Some(set[0]), &set, &[]).ok(), Some(None), "adding a chain names a chain outside the set");
     }
 
     #[test]
@@ -2177,6 +2216,29 @@ mod press_tests {
     }
 
     #[test]
+    fn a_node_given_on_the_command_line_stands_in_for_its_own_chain_and_the_homes_other_chains_keep_theirs() {
+        const ADDED: u64 = 560_048;
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x61; 16], "judge");
+        let home = crate::endpoints::family_home(&d, &me).expect("the seat's home");
+        let mut s = crate::settings::Settings::read(&home).expect("its settings");
+        let root = s.chain_id().expect("a root chain");
+        s.chain_mut(root).expect("the root's row").nodes = vec!["http://127.0.0.1:7/".to_string()];
+        s.chains.push(galeed_seal::ground::Chain::new(ADDED, galeed_seal::ground::Standing::Earlier, [0xa7; 20], 0));
+        s.write(&home).expect("written");
+        let (spec, _) = galeed_cli::rows_own::row(n::V_VENUE_ACCEPT).expect("its row");
+        let parse = |extra: &[&str]| Opts::parse(&extra.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), spec).expect("its flags");
+        let added = ADDED.to_string();
+        let w = line_of(&parse(&["--rpc", "http://127.0.0.1:8/"]), &d, &me).ok().expect("the root's line");
+        assert_eq!((w.chain_id, w.endpoint.as_str()), (root, "http://127.0.0.1:8/"), "no --chain: the node stands in for the root chain");
+        let w = line_of(&parse(&[]), &d, &me).ok().expect("the root's line");
+        assert_eq!((w.chain_id, w.endpoint.as_str()), (root, "http://127.0.0.1:7/"), "no node: the home's own");
+        let w = line_of(&parse(&["--chain", &added, "--rpc", "http://127.0.0.1:8/"]), &d, &me).ok().expect("the added chain's line");
+        assert_eq!((w.chain_id, w.endpoint.as_str()), (ADDED, "http://127.0.0.1:8/"), "--chain the added one with its node: that chain, that node");
+        let refused = line_of(&parse(&["--chain", &added]), &d, &me).err().expect("refused").expect("a face");
+        assert_eq!((refused.get(n::K_TOKEN).and_then(Value::as_str), refused.get(n::K_DETAIL).and_then(Value::as_str)), (Some(crate::endpoints::R_NO_NODES), Some(added.as_str())), "an added chain the home keeps no node for is named: {refused:?}");
+    }
+
+    #[test]
     fn the_trace_of_sends_rides_the_accounts_own_line() {
         let d = std::env::temp_dir().join(format!("press-own-line-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -2199,11 +2261,32 @@ mod press_tests {
     }
 
     #[test]
+    fn a_press_on_the_first_chain_answers_what_went_out_on_each_added_chain_and_a_one_chain_home_answers_as_before() {
+        use crate::moves::Carried;
+        let press = |followed: Vec<(u64, Carried)>| {
+            let step = crate::publish::Step { ok: true, says: "0xab".into(), entry_id: String::new() };
+            super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::SetStatus, step, anchors: Vec::new(), doc: Vec::new(), hash: String::new(), reread: None, followed }))
+        };
+        let one = press(Vec::new());
+        assert_eq!(one.get(crate::moves::K_CHAINS), None, "one chain: no rows: {one:?}");
+        assert_eq!(one.get(crate::moves::K_OWED_ON), None);
+        let two = press(vec![(10, Carried::Landed), (20, Carried::Owed("endpoints-none".into()))]);
+        assert_eq!(two.get(n::K_OK), Some(&Value::Bool(true)), "{two:?}");
+        let rows = match two.get(crate::moves::K_CHAINS) {
+            Some(Value::Arr(a)) => a.iter().map(|r| (r.get("chain").and_then(Value::as_int).unwrap_or(0), r.get("state").and_then(Value::as_str).unwrap_or_default().to_string(), r.get("why").and_then(Value::as_str).map(str::to_string))).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        };
+        assert_eq!(rows, vec![(10, "landed".to_string(), None), (20, "owed".to_string(), Some("endpoints-none".to_string()))]);
+        assert_eq!(two.get(crate::moves::K_OWED_ON), Some(&Value::Arr(vec![Value::Int(20)])));
+        assert_eq!(press(vec![(10, Carried::Landed)]).get(crate::moves::K_OWED_ON), Some(&Value::Arr(Vec::new())), "all landed: owed on none");
+    }
+
+    #[test]
     fn a_guild_press_answers_its_route_face_as_members() {
         let done = |face: Value, calls: Option<&str>| {
             let hash = crate::roster::sent_line(&crate::roster::Sent { face, calls: calls.map(str::to_string) });
             let step = crate::publish::Step { ok: true, says: String::new(), entry_id: String::new() };
-            super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RosterPublish, step, anchors: Vec::new(), doc: Vec::new(), hash, reread: None }))
+            super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RosterPublish, step, anchors: Vec::new(), doc: Vec::new(), hash, reread: None, followed: Vec::new() }))
         };
         let sent = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROUTE, s(n::ROUTE_EOA)), (n::K_TX_HASH, s("0xab"))]);
         let got = done(sent.clone(), None);
@@ -2265,7 +2348,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t82-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t86-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2327,7 +2410,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t72-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t76-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");

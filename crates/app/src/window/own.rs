@@ -26,12 +26,21 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::Peek => Key::PeekReading,
         Kind::ChainCheck => Key::TaskChainCheck,
         Kind::ChainReads => Key::TaskChainReads,
+        Kind::ChainGas => Key::TaskChainGas,
     }
 }
 
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
     use crate::task::Kind;
     !matches!(k, Kind::Ledger | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep)
+}
+
+pub(super) fn gas_unit(chain: Option<u64>) -> Option<&'static str> {
+    crate::own::gas_unit(chain)
+}
+
+pub(super) fn gas_said(chain: Option<u64>, amount: &str) -> String {
+    crate::own::gas_said(chain, amount)
 }
 
 pub(super) const APP_ID: &str = "galeed-desk";
@@ -305,8 +314,21 @@ impl Win {
         picked.and_then(|i| rows.get(i).copied()).map(|d| crate::own::chain_pick(s, d))
     }
 
-    pub(super) fn own_gas_fact(&self) -> Option<(Mark, galeed_ui::layer::Amount)> {
-        None
+    pub(super) fn own_gas_payer(&self) -> Option<crate::key::Address> {
+        self.shell.anchor
+    }
+
+    pub(super) fn own_gas_unit(&self, chain: Option<u64>) -> Option<&'static str> {
+        gas_unit(chain)
+    }
+
+    pub(super) fn own_id_middle(&self) -> Option<(&'static str, Mark, String)> {
+        let s = &self.shell.settings;
+        let said = match s.chain_id() {
+            Some(id) => (Mark::Ok, chain_called(id, s.chain(id).and_then(|c| c.name.as_deref())).0),
+            None => (Mark::Warn, t(Key::SetNetworkNone).to_string()),
+        };
+        Some((t(Key::ChainTagFirst), said.0, said.1))
     }
 
     pub(super) fn own_primary_how(&self, primary: Option<&crate::identity::Row>) -> Option<(String, String)> {
@@ -348,6 +370,9 @@ impl Win {
             let _ = self.act(Action::ReadChains, now);
             self.shell.desk.aligned = None;
         }
+        if self.own_gas_payer().is_some() && self.shell.settings.chains.len() > 1 {
+            let _ = self.act(Action::ReadChainGas, now);
+        }
     }
 
     pub(super) fn own_net_rows(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -366,7 +391,16 @@ impl Win {
         if crate::placing::set_of(&self.shell.settings).len() > 1 && self.shell.chain_reads.is_empty() && !self.shell.tasks.in_flight(crate::task::Kind::ChainReads) && !self.shell.failed.contains_key(&crate::task::Kind::ChainReads) {
             self.auto(Action::ReadChains, now);
         }
+        if self.gas_unread() && !self.shell.tasks.in_flight(crate::task::Kind::ChainGas) && !self.shell.failed.contains_key(&crate::task::Kind::ChainGas) {
+            self.auto(Action::ReadChainGas, now);
+        }
         crate::window::desk_window::seat_rows(ui, &mut self.shell, crate::nav::Section::Network, now);
+    }
+
+    fn gas_unread(&self) -> bool {
+        let Some(payer) = self.own_gas_payer() else { return false };
+        let write = self.shell.settings.chain_id();
+        self.shell.settings.chains.len() > 1 && self.shell.settings.chains.iter().any(|c| Some(c.chain_id) != write && self.shell.chain_gas.of(c.chain_id, &payer).is_none())
     }
 
     pub(super) fn own_rail_extra(&self, ui: &mut egui::Ui) -> bool {
@@ -844,9 +878,9 @@ impl Win {
         self.carry_plan_read(ctx);
     }
 
-    fn pre_said(pre: crate::align::Pre, got: &Result<(), String>, p: &crate::align::Plan, name: &str) -> (Mark, String) {
+    fn pre_said(pre: crate::align::Pre, got: &Result<(), String>, p: &crate::align::Plan, name: &str, chain: u64) -> (Mark, String) {
         use crate::align::Pre;
-        let gas = p.gas.map(super::common::eth_held).unwrap_or_default();
+        let gas = p.gas.map(|w| gas_said(Some(chain), &super::common::eth_held(w))).unwrap_or_default();
         match (pre, got) {
             (Pre::Nodes, Ok(())) => (Mark::Ok, fill1(Key::CarryPreNodesOk, &p.nodes.to_string())),
             (Pre::Gas, Ok(())) => (Mark::Ok, fill2(Key::CarryPreGasOk, name, &gas)),
@@ -917,13 +951,16 @@ impl Win {
                                 seen.push(fee.chain);
                             }
                         }
-                        let fee_of = |wei: &Result<u128, String>| match wei {
-                            Ok(w) => fill1(Key::SetGasSay, &super::common::eth_held(*w)),
+                        let fee_of = |chain: u64, wei: &Result<u128, String>| match wei {
+                            Ok(w) => gas_said(Some(chain), &super::common::eth_held(*w)),
                             Err(_) => t(Key::CarryFeeUnread).to_string(),
                         };
-                        let tables: Vec<(u64, Vec<[String; 3]>)> = seen.iter().map(|chain| (*chain, p.fees.iter().filter(|f| f.chain == *chain).map(|f| [t(leg_label(f.leg)).to_string(), f.count.to_string(), fee_of(&f.wei)]).collect())).collect();
+                        let tables: Vec<(u64, Vec<[String; 3]>)> = seen.iter().map(|chain| (*chain, p.fees.iter().filter(|f| f.chain == *chain).map(|f| [t(leg_label(f.leg)).to_string(), f.count.to_string(), fee_of(f.chain, &f.wei)]).collect())).collect();
                         let (count, wei, unread) = p.total();
-                        let total = if unread > 0 { format!("{} \u{b7} {}", fill1(Key::SetGasSay, &super::common::eth_held(wei)), t(Key::CarryFeeUnread)) } else { fill1(Key::SetGasSay, &super::common::eth_held(wei)) };
+                        let units: Vec<Option<&str>> = seen.iter().map(|c| gas_unit(Some(*c))).collect();
+                        let unit = units.split_first().and_then(|(first, rest)| if rest.iter().all(|u| u == first) { *first } else { None });
+                        let sum = super::chainpages::with_unit(&super::common::eth_held(wei), unit);
+                        let total = if unread > 0 { format!("{} \u{b7} {}", sum, t(Key::CarryFeeUnread)) } else { sum };
                         let total_row = [t(Key::WalletTotals).to_string(), count.to_string(), total];
                         let every: Vec<[String; 3]> = tables.iter().flat_map(|(_, r)| r.iter().cloned()).chain(std::iter::once(total_row.clone())).collect();
                         let widths = Self::fee_widths(ui, &every);
@@ -951,7 +988,7 @@ impl Win {
                             let head = t(pre_rows(pre).0);
                             let got = cy.plan.as_ref().and_then(|p| p.pre.iter().find(|(k, _)| *k == pre).map(|(_, r)| (p, r.clone())));
                             let (mark, sub) = match &got {
-                                Some((p, r)) => Self::pre_said(pre, r, p, &name),
+                                Some((p, r)) => Self::pre_said(pre, r, p, &name, cy.record.chain_id),
                                 None => (Mark::Busy, String::new()),
                             };
                             f.row_with(ui, Some(mark), head, &sub, card::Value::None, |_| ());
@@ -1121,8 +1158,8 @@ mod fee_table_tests {
     #[test]
     fn the_count_and_fee_columns_are_as_wide_as_their_widest_cell_and_one_width_serves_every_table() {
         let ctx = egui::Context::default();
-        let widest_fee = format!("{} \u{b7} {}", crate::lang::fill1(crate::lang::Key::SetGasSay, "0.000309"), crate::lang::t(crate::lang::Key::CarryFeeUnread));
-        let rows = vec![[crate::lang::t(crate::lang::Key::CarryLegAmanah).to_string(), "1".to_string(), crate::lang::fill1(crate::lang::Key::SetGasSay, "0.000112")], [crate::lang::t(crate::lang::Key::WalletTotals).to_string(), "12".to_string(), widest_fee.clone()]];
+        let widest_fee = format!("{} \u{b7} {}", super::gas_said(None, "0.000309"), crate::lang::t(crate::lang::Key::CarryFeeUnread));
+        let rows = vec![[crate::lang::t(crate::lang::Key::CarryLegAmanah).to_string(), "1".to_string(), super::gas_said(None, "0.000112")], [crate::lang::t(crate::lang::Key::WalletTotals).to_string(), "12".to_string(), widest_fee.clone()]];
         let _ = ctx.run_ui(Default::default(), |ui| {
             {
                 let (count, fee) = super::Win::fee_widths(ui, &rows);
@@ -1134,4 +1171,91 @@ mod fee_table_tests {
             }
         });
     }
+}
+
+pub(super) fn action_word(a: &Action) -> Option<Key> {
+    Some(match a {
+        Action::SelfCheck => Key::DoSelfCheck,
+        Action::Measure => Key::DoMeasure,
+        Action::ConfirmIdentity { .. } => Key::WizKeyTitle,
+        Action::ImportIdentity { .. } => Key::IdDoImportGo,
+        Action::SwitchIdentity { .. } => Key::IdSwitchTitle,
+        Action::DeleteIdentity { .. } => Key::IdDoDeleteGo,
+        Action::SetPin { .. } => Key::WizPinTitle,
+        Action::Unlock { .. } => Key::ActUnlock,
+        Action::Reseal { .. } => Key::ActReseal,
+        Action::ChangePin { .. } => Key::ChangePinTitle,
+        Action::RecoverWords { .. } => Key::ActRecoverWords,
+        Action::RecoverKeystore { .. } => Key::PinByFile,
+        Action::RevealWords { .. } => Key::IdWordsTitle,
+        Action::BackupKey { .. } => Key::IdDoBackupGo,
+        Action::SetPrimary { .. } => Key::PrimaryTitle,
+        Action::ExportBackup { .. } => Key::BackupExportTitle,
+        Action::PeekBackup { .. } => Key::ActPeekBackup,
+        Action::RestoreBackup { .. } => Key::ActRestoreBackup,
+        Action::MigrateHome { .. } => Key::DoMigrate,
+        Action::Reconcile => Key::DoReconcile,
+        Action::ReadChain => Key::DoReadChain,
+        Action::ReadLedger => Key::TaskLedger,
+        Action::Audit => Key::TaskAudit,
+        Action::EstimateGas { .. } => Key::ActEstimateGas,
+        Action::SendBatch { .. } => Key::U3SendGo,
+        Action::BumpFee { .. } => Key::ActBumpFee,
+        Action::CheckTail { .. } => Key::TaskCheckTail,
+        Action::SetCliPath { on: true } => Key::SetCliPath,
+        Action::SetCliPath { on: false } => Key::ActCliPathOff,
+        Action::SetCliAlone { .. } => Key::ActCliAlone,
+        Action::AddChain { .. } => Key::ChainAddNetwork,
+        Action::ChooseChain { .. } => Key::ActChooseChain,
+        Action::CheckChain { .. } => Key::TaskChainCheck,
+        Action::ReadChains => Key::TaskChainReads,
+        Action::ReadChainGas => Key::TaskChainGas,
+        Action::FaceConsent { .. } => Key::ActFaceConsent,
+        Action::CliPassAdd { .. } => Key::CliPassAddGo,
+        Action::Show(_)
+        | Action::Quit
+        | Action::SwitchRole { .. }
+        | Action::ReadIdentities
+        | Action::NewIdentity
+        | Action::DropFresh
+        | Action::NameIdentity { .. }
+        | Action::ResetEmptyKeybox
+        | Action::SetMachineAside
+        | Action::Lock
+        | Action::HideWords
+        | Action::SetAutoLock { .. }
+        | Action::Peek { .. }
+        | Action::Resume
+        | Action::CatchUp
+        | Action::ChooseNetwork { .. }
+        | Action::OpenHome { .. }
+        | Action::ChangeHome { .. }
+        | Action::SetCap { .. }
+        | Action::SetEndpoints { .. }
+        | Action::SetLogAsks { .. }
+        | Action::Genesis { .. }
+        | Action::Adopt { .. }
+        | Action::OpenEntry { .. }
+        | Action::Annotate { .. }
+        | Action::SetAuditEvery { .. }
+        | Action::SetAutoAnchor { .. }
+        | Action::QueueEntry { .. }
+        | Action::SetLang { .. }
+        | Action::SetZone { .. }
+        | Action::SetAppearance { .. }
+        | Action::TakeWriter
+        | Action::ReadCliPath
+        | Action::SetCliAnchor { .. }
+        | Action::SetCliDesktop { .. }
+        | Action::CliAloneOff
+        | Action::SendAsked { .. }
+        | Action::SetProxy { .. }
+        | Action::Desk(_)
+        | Action::SetRestMode { .. }
+        | Action::AddRest { .. }
+        | Action::RemoveRest { .. }
+        | Action::RemoveChain { .. }
+        | Action::ListChains
+        | Action::CliPassDrop { .. } => return None,
+    })
 }

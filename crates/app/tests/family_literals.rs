@@ -14,7 +14,7 @@ fn name_of(signature: &str) -> String {
 }
 
 fn places() -> Vec<(&'static str, String)> {
-    use galeed::cryptox::vault::{USE_AGE, USE_RECOVERY};
+    use galeed::cryptox::vault::{USE_RECEIVE, USE_RECOVERY};
     use galeed::literals::derivation_purpose;
     use galeed_venue::quote::field;
     vec![
@@ -41,6 +41,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("galeed_roster::Kind::Verifier.prefix()", galeed_roster::Kind::Verifier.prefix().into()),
         ("galeed::kit::ANCHORED_CARRIED_SIGNATURE", galeed::kit::ANCHORED_CARRIED_SIGNATURE.into()),
         ("galeed_evidence::SPEC", galeed_evidence::SPEC.into()),
+        ("galeed_evidence::SPEC_V2", galeed_evidence::SPEC_V2.into()),
         ("galeed_roster::POINTER_PREFIX", galeed_roster::POINTER_PREFIX.into()),
         ("galeed_papers::literals::DISPATCH", galeed_papers::literals::DISPATCH.into()),
         ("galeed_papers::literals::PAYLOAD_PREFIX", galeed_papers::literals::PAYLOAD_PREFIX.into()),
@@ -64,7 +65,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("galeed::literals::succession_book(10)", format!("10:{}", galeed::literals::succession_book(10).unwrap_or_default())),
         ("galeed::audit::BASIS_CHAINS", galeed::audit::BASIS_CHAINS.into()),
         ("galeed::literals::derivation_purpose(galeed::cryptox::vault::USE_RECOVERY)", derivation_purpose(USE_RECOVERY).unwrap_or_default()),
-        ("galeed::literals::derivation_purpose(galeed::cryptox::vault::USE_AGE)", derivation_purpose(USE_AGE).unwrap_or_default()),
+        ("galeed::literals::derivation_purpose(galeed::cryptox::vault::USE_RECEIVE)", derivation_purpose(USE_RECEIVE).unwrap_or_default()),
         ("app::keybox::LOCAL_INFO", utf8(app::keybox::LOCAL_INFO)),
         ("app::local::OWNER_DOMAIN", app::local::OWNER_DOMAIN.into()),
         ("app::local::PLACE_DOMAIN", app::local::PLACE_DOMAIN.into()),
@@ -274,6 +275,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::keybox::MEMBER_INFO", utf8(app::keybox::MEMBER_INFO)),
         ("app::local::PLACE_KEY_INFO", app::local::PLACE_KEY_INFO.into()),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
+        ("galeed_os::DATA_VAR", galeed_os::DATA_VAR.into()),
     ]
 }
 

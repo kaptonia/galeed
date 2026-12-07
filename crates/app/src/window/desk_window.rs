@@ -690,19 +690,7 @@ pub fn home(ui: &mut egui::Ui, shell: &mut crate::shell::Shell, now: f64) {
 }
 
 pub fn ledger_part(ui: &mut egui::Ui, shell: &mut crate::shell::Shell, health: bool) {
-    let at = shell.audit.as_ref().filter(|a| a.mark == shell.book_mark).map(|a| (a.mark, a.at.to_bits(), shell.desk.ledger.as_ref().and_then(|l| l.rows().ok()).map_or(0, |r| r.len() as u64)));
-    if at != shell.desk.bind_at || at.is_none() {
-        shell.desk.bind_at = at;
-        shell.desk.bind_pick = bind_pick_of(shell);
-        shell.desk.bind_counted = shell.audit.as_ref().filter(|a| a.mark == shell.book_mark).map(|a| crate::onchain::anchored(&a.report));
-    }
     crate::window::desk_shell::part(ui, &mut shell.desk, crate::state::Page::Ledger, |ui, s| crate::window::desk::ledger::part(ui, s, health));
-}
-
-pub fn bind_pick_of(shell: &crate::shell::Shell) -> Option<Result<galeed_evidence::Pick, String>> {
-    let a = shell.audit.as_ref().filter(|a| a.mark == shell.book_mark)?;
-    let rows = shell.desk.ledger.as_ref()?.rows().ok()?;
-    Some(crate::keybind::current(&rows, &a.fragment))
 }
 
 pub fn continued_ledger(shell: &crate::shell::Shell) -> Option<String> {
@@ -798,15 +786,9 @@ pub fn acts(ui: &mut egui::Ui, shell: &mut crate::shell::Shell, page: crate::she
 }
 
 pub fn working_now(desk: &crate::state::Shell) -> Vec<crate::lang::Key> {
-    use crate::desk_task::Kind;
-    use crate::lang::Key;
-    let jobs = desk.worker.kinds().into_iter().filter_map(|k| match k {
-        Kind::Signed | Kind::Desk => Some(Key::StageSign),
-        Kind::LongRead => Some(Key::StageReadChain),
-        Kind::Read(_) | Kind::Audit | Kind::Path | Kind::Drain => None,
-    });
-    let reads = desk.reader.writing().into_iter().map(|_| Key::SetPen);
-    jobs.chain(reads).collect()
+    let mut said = desk.worker.told();
+    said.extend(desk.reader.told());
+    said
 }
 
 pub fn takes_whole_drops(shell: &crate::shell::Shell) -> bool {

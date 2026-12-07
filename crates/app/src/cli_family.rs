@@ -330,6 +330,32 @@ fn done_answer(verb: &str, shell: &crate::shell::Shell, name: &str) -> Value {
             };
             m.push((n::K_STATE, cmd::s(state)));
         }
+        n::A_ANCHOR_ESTIMATE if name == "Gas" => {
+            if let Some((count, gas)) = shell.gas {
+                m.push((n::K_COUNT, Value::Int(count as u64)));
+                m.push((n::K_GAS, Value::Int(gas)));
+            }
+            if let Some(f) = shell.fees {
+                m.push((n::K_CAP, cmd::s(&f.cap_wei().to_string())));
+            }
+            if let Some(c) = shell.gas_lane.as_ref().map(|(c, _)| *c).or(shell.settings.chain_id()) {
+                m.push((n::K_CHAIN, Value::Int(c)));
+            }
+        }
+        n::A_CHAIN_READ => {
+            if let Ok(Some(crate::task::Done::Chain { gas_wei: Some(w), .. })) = shell.chain_reading() {
+                m.push((n::K_HAVE, cmd::s(&w.to_string())));
+            }
+            if let Some(c) = shell.settings.chain_id() {
+                m.push((n::K_CHAIN, Value::Int(c)));
+            }
+        }
+        n::A_HOME_MEASURE => {
+            if let Some(a) = &shell.archive {
+                m.push((n::K_BYTES, Value::Int(a.bytes)));
+                m.push((n::K_COUNT, Value::Int(a.items as u64)));
+            }
+        }
         _ => {}
     }
     cmd::obj(m)
@@ -403,7 +429,8 @@ pub fn run(verb: &'static str, o: &Opts) -> Option<Verb> {
     if verb == n::A_SEAT_OPEN && refused(&answer) && shell.settings.role != before {
         let _ = apply_waiting(&mut shell, Action::SwitchRole { to: before }, None);
     }
-    Some(Ok(if verb == n::A_SEAT_OPEN { seated(answer, &shell) } else { answer }))
+    let switched = verb == n::A_SEAT_SWITCH && matches!(got, Taken::Said(Applied::Seated(_)));
+    Some(Ok(if verb == n::A_SEAT_OPEN || switched { seated(answer, &shell) } else { answer }))
 }
 
 fn seated(answer: Value, shell: &crate::shell::Shell) -> Value {
@@ -490,16 +517,20 @@ fn wait_out(shell: &mut crate::shell::Shell, kinds: &mut Vec<crate::task::Kind>)
     landed
 }
 
-fn failed(t: &Taken) -> bool {
-    matches!(t, Taken::Failed(_) | Taken::Said(Applied::Trouble(_) | Applied::Refused(_)))
-}
-
 fn answer_from(shell: &mut crate::shell::Shell, kinds: &[crate::task::Kind], landed: &[crate::task::Outcome], faults: usize) -> Taken {
-    let mut got: Vec<Taken> = kinds.iter().filter_map(|k| taken(shell, *k, landed)).collect();
-    if let Some(at) = got.iter().position(failed) {
-        return got.swap_remove(at);
-    }
-    match got.pop() {
+    let mut got: Vec<(crate::task::Kind, Taken)> = kinds.iter().filter_map(|k| taken(shell, *k, landed).map(|t| (*k, t))).collect();
+    let mut own = kinds.first().copied();
+    let mut followed: Vec<crate::task::Kind> = Vec::new();
+    let mine = loop {
+        let Some(k) = own.filter(|k| !followed.contains(k)) else { break None };
+        followed.push(k);
+        let Some(at) = got.iter().position(|(x, _)| *x == k) else { break None };
+        match &got[at].1 {
+            Taken::Said(Applied::Started(next)) if got.iter().any(|(x, _)| x == next) => own = Some(*next),
+            _ => break Some(got.swap_remove(at).1),
+        }
+    };
+    match mine {
         Some(t) => t,
         None => match shell.faults.get(faults..).and_then(|new| new.first()) {
             Some(f) => Taken::Failed(f.clone()),

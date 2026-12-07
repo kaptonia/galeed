@@ -342,8 +342,12 @@ impl Declared {
     }
 }
 
+pub fn carried_on(replaces: Option<&str>) -> bool {
+    replaces.map(str::trim).is_none_or(str::is_empty)
+}
+
 pub fn guild_wants(i: &galeed_cli::v4::referral::Issued, first: u64, now: u64) -> Vec<Declared> {
-    let mut out: Vec<Declared> = i.declarations.iter().filter(|p| p.item.chain_id == first && p.item.replaces.is_none() && p.item.until >= now).map(|p| Declared::Terms(p.id.clone(), p.item.clone())).collect();
+    let mut out: Vec<Declared> = i.declarations.iter().filter(|p| p.item.chain_id == first && carried_on(p.item.replaces.as_deref()) && p.item.until >= now).map(|p| Declared::Terms(p.id.clone(), p.item.clone())).collect();
     if let Ok(Some(galeed_cli::v4::referral::Placed { item: Ok(d), id, .. })) = galeed_cli::v4::payrule::dues_current(i, None) {
         if d.chain_id == first && d.until >= now && d.bps > 0 {
             out.push(Declared::Dues(id.clone(), d.clone()));
@@ -430,7 +434,7 @@ fn terms_of<'a>(notes: &'a [Noted], id: &str) -> Option<&'a galeed_cli::v4::refe
 }
 
 fn kept_on(notes: &[Noted], first: u64, now: u64) -> (Vec<&Noted>, Vec<&Noted>) {
-    let decls: Vec<&Noted> = notes.iter().filter(|n| matches!(&n.note, Note::Declaration(t, _) if t.chain_id == first && t.replaces.is_none() && t.until >= now)).collect();
+    let decls: Vec<&Noted> = notes.iter().filter(|n| matches!(&n.note, Note::Declaration(t, _) if t.chain_id == first && carried_on(t.replaces.as_deref()) && t.until >= now)).collect();
     let clients: Vec<&Noted> = notes.iter().filter(|n| matches!(&n.note, Note::Client(c) if c.until >= now && decls.iter().any(|d| d.id == c.declaration))).collect();
     (decls, clients)
 }
@@ -776,9 +780,10 @@ pub fn check_on(seat: &Seat, chains: &[u64], only: &[Thing]) -> Shown {
         Err(e) => {
             let local: Vec<Thing> = things.iter().copied().filter(|t| matches!(t, Thing::Moves | Thing::Amanah | Thing::Doc) || (*t == Thing::Referral && seat.role != Role::Guild)).collect();
             let mut s = unread_all(&e);
-            s.rows.retain(|r| !local.contains(&r.thing));
-            let rest = check_on(seat, chains, &local);
-            s.rows.extend(rest.rows);
+            if !local.is_empty() {
+                s.rows.retain(|r| !local.contains(&r.thing));
+                s.rows.extend(check_on(seat, chains, &local).rows);
+            }
             return s;
         }
     };
@@ -1022,24 +1027,30 @@ pub fn fix(seat: &Seat, signer: &crate::account::Signer, only: Option<u64>, thin
     after
 }
 
-pub fn follow(data: &Path, signer: &crate::account::Signer, role: Role, thing: Thing, now: u64) -> Vec<(u64, Step)> {
+
+pub fn follow(data: &Path, signer: &crate::account::Signer, role: Role, thing: Thing, now: u64) -> Vec<(u64, crate::moves::Carried)> {
+    use crate::moves::Carried;
     let seat = Seat::of(data, signer.key(), role);
     let set = seat.set();
     if set.len() < 2 {
         return Vec::new();
     }
-    fix(&seat, signer, None, &[thing], now).sent.into_iter().map(|(c, _, s)| (c, s)).collect()
-}
-
-pub fn followed_face(sent: &[(u64, Step)]) -> Option<Value> {
-    if sent.is_empty() {
-        return None;
-    }
-    let owed: Vec<u64> = sent.iter().filter(|(_, s)| !s.ok).map(|(c, _)| *c).collect();
-    Some(Value::Obj(vec![
-        ("chains".to_string(), Value::Arr(sent.iter().map(|(c, s)| Value::Obj(vec![("chain".to_string(), Value::Int(*c)), ("state".to_string(), Value::Str(if s.ok { "landed" } else { "owed" }.to_string()))])).collect())),
-        ("owedOn".to_string(), Value::Arr(owed.into_iter().map(Value::Int).collect())),
-    ]))
+    let shown = fix(&seat, signer, None, &[thing], now);
+    set.iter()
+        .skip(1)
+        .filter_map(|c| {
+            if let Some((_, _, s)) = shown.sent.iter().find(|(x, t, s)| x == c && *t == thing && !s.ok) {
+                return Some((*c, Carried::Owed(s.says.clone())));
+            }
+            shown.rows.iter().find(|r| r.chain == *c && r.thing == thing).map(|r| {
+                (*c, match &r.have {
+                    Have::In => Carried::Landed,
+                    Have::Unread(w) => Carried::Owed(w.clone()),
+                    Have::Absent | Have::Lack(_) => Carried::Owed(R_NOT_SENT.to_string()),
+                })
+            })
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2148,6 +2159,66 @@ mod carry_other_tests {
         assert!(!ok);
         assert_eq!(why, crate::lang::with_detail(super::R_CARRY_OTHER, 424_262), "the command line answers what the window answers");
         assert_eq!(crate::lang::Key::of_refusal(super::R_CARRY_OTHER), Some(crate::lang::Key::CarryOther));
+    }
+
+    fn two_dead_chains(seat: &'static str, entropy: u8) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String) {
+        let (turn, d, me) = crate::desk_port::bench::vault(&[entropy; 16], seat);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        let home = crate::endpoints::family_home(&d, &crate::account::root_of(&d, &me)).expect("the seat's home");
+        let added = galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8/".to_string()], ..galeed_seal::ground::Chain::new(424_264, galeed_seal::ground::Standing::Earlier, registry.0, 0) };
+        crate::settings::Settings::amend(&home, |s| {
+            s.put_write(galeed_cli::chain::ROWS[0].id, registry, 0, vec!["http://127.0.0.1:9/".to_string()]);
+            s.put_chain(added);
+        })
+        .expect("two chains");
+        (turn, d, me)
+    }
+
+    #[test]
+    fn a_verifier_and_a_guild_whose_first_chain_is_unread_answer_each_thing_unread_on_each_chain() {
+        for (seat, entropy) in [("verifier", 0x61u8), ("guild", 0x62u8)] {
+            let (_turn, d, me) = two_dead_chains(seat, entropy);
+            let s = super::Seat::here(&d, &me);
+            assert_eq!(s.role.as_str(), seat);
+            let chains = s.set();
+            assert_eq!(chains.len(), 2, "{seat}: {chains:?}");
+            let shown = super::check_on(&s, &chains, &[]);
+            let want: Vec<(u64, super::Thing)> = chains.iter().flat_map(|c| super::Thing::of(s.role).iter().map(move |t| (*c, *t))).collect();
+            let got: Vec<(u64, super::Thing)> = shown.rows.iter().map(|r| (r.chain, r.thing)).collect();
+            assert_eq!(got, want, "{seat}: one row per chain and thing");
+            assert!(shown.rows.iter().all(|r| matches!(r.have, super::Have::Unread(_))), "{seat}: every row unread: {:?}", shown.rows);
+        }
+    }
+
+    #[test]
+    fn a_follow_names_each_added_chain_it_could_not_send_on() {
+        let (_turn, d, me) = two_dead_chains("verifier", 0x64);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        let home = crate::endpoints::family_home(&d, &crate::account::root_of(&d, &me)).expect("the seat's home");
+        crate::settings::Settings::amend(&home, |s| s.put_chain(galeed_seal::ground::Chain::new(424_265, galeed_seal::ground::Standing::Earlier, registry.0, 0))).expect("a chain with no node");
+        let signer = crate::account::Signer::of(&d, &me);
+        let got = super::follow(&d, &signer, crate::roles::Role::Verifier, super::Thing::Service, 0);
+        let chains: Vec<u64> = got.iter().map(|(c, _)| *c).collect();
+        assert_eq!(chains, vec![424_264, 424_265], "each added chain, the first one left out: {got:?}");
+        assert!(got.iter().all(|(_, c)| matches!(c, crate::moves::Carried::Owed(_))), "a node that refuses and no node at all are both owed: {got:?}");
+        assert!(got.iter().all(|(_, c)| matches!(c, crate::moves::Carried::Owed(w) if !w.is_empty())), "each owed with its why: {got:?}");
+    }
+
+    #[test]
+    fn a_one_chain_home_follows_nowhere() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x65; 16], "verifier");
+        let signer = crate::account::Signer::of(&d, &me);
+        assert!(super::follow(&d, &signer, crate::roles::Role::Verifier, super::Thing::Service, 0).is_empty());
+    }
+
+    #[test]
+    fn a_judge_asking_one_thing_whose_first_chain_is_unread_is_answered_that_thing_alone() {
+        let (_turn, d, me) = two_dead_chains("judge", 0x63);
+        let s = super::Seat::here(&d, &me);
+        let chains = s.set();
+        let shown = super::check_on(&s, &chains, &[super::Thing::Status]);
+        assert!(!shown.rows.is_empty());
+        assert!(shown.rows.iter().all(|r| r.thing == super::Thing::Status && matches!(r.have, super::Have::Unread(_))), "{:?}", shown.rows);
     }
 }
 

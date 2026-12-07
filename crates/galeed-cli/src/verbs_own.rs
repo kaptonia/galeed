@@ -8,7 +8,7 @@ pub const PROGRAM: &str = n::BINARY;
 
 pub const WRITE: [&str; 1] = [n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 214] = [
+const NEEDS: [(&str, &[Need]); 215] = [
     (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
     (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
@@ -111,6 +111,7 @@ const NEEDS: [(&str, &[Need]); 214] = [
     (n::A_INVITATION_RECEIVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_VERIFIER), Need::Flag(n::O_FILE)]),
     (n::A_ZIKARON_DIR, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_DIR)]),
     (n::A_KITS_KEEP, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS])]),
+    (n::A_KEYBINDING_CURRENT, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS])]),
     (n::V_GUILD_DUES, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_GUILD), Need::Flag(n::O_REGISTRY)]),
     (n::R_DUES_VERB, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD), Need::Flag(n::O_REGISTRY), Need::Flag(n::O_LOGS)]),
     (n::A_SILENCE_OPTIONS, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD)]),
@@ -360,7 +361,7 @@ pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 178] = [
+pub(crate) const ALL_FLAGS: [&str; 179] = [
     n::O_PRESET,
     n::O_ENDPOINT,
     n::O_BOOK_ADDRESS,
@@ -430,6 +431,7 @@ pub(crate) const ALL_FLAGS: [&str; 178] = [
     n::O_KIND,
     n::O_EFFECTIVE,
     n::O_RECIPIENT,
+    n::O_RECIPIENT_FILE,
     n::O_BODY,
     n::O_CHAIN,
     n::O_RPC,
@@ -557,6 +559,7 @@ pub fn said_chain(chain: Option<&str>, issuer: Option<&str>) -> Result<Option<u6
 pub const ROOTING: [&str; 2] = [n::KEY_NEW, n::KEY_IMPORT];
 
 pub(crate) fn network_gate(a: &Args) -> Option<Answer> {
+    crate::keysource::forget_held();
     if a.homed() || ROOTING.contains(&a.verb()) {
         return None;
     }
@@ -564,6 +567,22 @@ pub(crate) fn network_gate(a: &Args) -> Option<Answer> {
     let flag = |f: &'static str| a.one(f).filter(|_| takes.contains(&f));
     let (registry, start) = (flag(n::O_REGISTRY), flag(n::O_START_BLOCK));
     let named = said_chain(a.one(n::O_CHAIN).as_deref(), flag(n::O_ISSUER).or_else(|| flag(n::O_GUILD)).as_deref()).ok().flatten();
+    let kept = match (a.one(n::O_DATA), a.one(n::O_AS).or_else(|| a.one(n::O_ROOT))) {
+        (Some(d), Some(who)) => {
+            if let Some(v) = a.one(n::O_VAULT).and_then(|v| crate::cmd::path(std::ffi::OsStr::new(&v)).ok()).filter(|v| !crate::keysource::opened(v)) {
+                crate::keysource::unlock_held(&v);
+            }
+            crate::cmd::path(std::ffi::OsStr::new(&d)).ok().map(|d| crate::net::home_kept_at(&d, &who.trim().to_ascii_lowercase())).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    };
+    if let Some(root) = kept.first().filter(|_| named.is_none_or(|c| kept.iter().any(|k| k.chain_id == c))) {
+        return match crate::chain::other_network_kept(named.unwrap_or(root.chain_id), registry.as_deref(), start.as_deref(), &kept) {
+            Ok(true) => Some(out::denied(Reason::DeskRule, vec![(Key::Token, s(crate::chain::R_NETWORK_FIXED))])),
+            Ok(false) => None,
+            Err(m) => out::misuse(m.reason, m.subject, m.said),
+        };
+    }
     let workdir = match (a.one(n::O_DATA), a.one(n::O_ROOT)) {
         (Some(d), Some(r)) => crate::cmd::path(std::ffi::OsStr::new(&d)).ok().filter(|d| galeed_store::identity::read_settings(d, &r.trim().to_ascii_lowercase()).is_ok()).map(|d| crate::chain::workdir_chain(&d, &r)),
         _ => None,

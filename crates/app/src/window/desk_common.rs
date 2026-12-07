@@ -17,7 +17,7 @@ pub fn field<R>(ui: &mut egui::Ui, label: &str, optional: Option<&str>, add: imp
             ui.spacing_mut().item_spacing.x = tk::S2;
             paint::text(ui, label, Type::Note, c(C::Ink2));
             if let Some(o) = optional {
-                paint::text(ui, o, Type::Note, c(C::Ink3));
+                paint::text(ui, o, Type::Small, c(C::Ink3));
             }
         });
         add(ui)
@@ -231,14 +231,15 @@ pub fn drop_zone(ui: &mut egui::Ui, id: &str, hint: &str, chosen: Option<(&str, 
 pub fn choice(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, title: &str, sub: &str, chosen: bool, open: bool) -> bool {
     let ink = if open { C::Ink } else { C::Ink3 };
     let (resp, _) = fm.choice(ui, open, chosen, |ui| {
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.add(egui::Label::new(egui::RichText::new(title).font(Type::Body.font()).color(c(ink))).selectable(false).truncate());
-                if !sub.is_empty() {
-                    ui.add(egui::Label::new(egui::RichText::new(sub).font(Type::Small.font()).color(c(C::Ink3))).selectable(false).truncate());
-                }
-            });
+        let head = egui::Label::new(egui::RichText::new(title).font(Type::Body.font()).color(c(ink))).selectable(false).truncate();
+        if sub.is_empty() {
+            ui.add(head);
+            return;
+        }
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(head);
+            ui.add(egui::Label::new(egui::RichText::new(sub).font(Type::Small.font()).color(c(C::Ink3))).selectable(false).truncate());
         });
     }, |_| ());
     open && resp.clicked()

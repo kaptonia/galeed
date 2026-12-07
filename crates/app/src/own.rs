@@ -195,6 +195,7 @@ pub fn write_keeps_chain(was: Option<u64>, chain_id: Option<u64>) -> Result<(), 
     }
 }
 
+
 pub fn home_keeps_chain(was: &[galeed_seal::ground::Chain], now: &[galeed_seal::ground::Chain]) -> Result<(), crate::fault::Fault> {
     let write = |l: &[galeed_seal::ground::Chain]| l.iter().find(|c| c.standing == galeed_seal::ground::Standing::Write).map(|c| c.chain_id);
     write_keeps_chain(write(was), write(now))?;
@@ -256,6 +257,7 @@ impl Contract {
 
 pub type Verdicts = Vec<(Contract, crate::chainx::Checked)>;
 
+
 pub fn check_contracts(c: &galeed_seal::ground::Chain, nodes: &[String]) -> Verdicts {
     crate::chainpages::each(&Contract::ALL, |k| match k.at(c) {
         Some(at) => crate::chainx::contract_check(c.chain_id, &at, nodes, &k.pin()),
@@ -290,6 +292,22 @@ pub fn verdict_kind(x: &crate::chainx::Checked) -> &'static str {
         Checked::Down(_) => "down",
     }
 }
+
+pub fn gas_unit(chain: Option<u64>) -> Option<&'static str> {
+    match chain {
+        Some(c) => chain_named(c).is_some().then_some(GAS_UNIT),
+        None => Some(GAS_UNIT),
+    }
+}
+
+pub fn gas_said(chain: Option<u64>, amount: &str) -> String {
+    match gas_unit(chain) {
+        Some(unit) => format!("{amount} {unit}"),
+        None => amount.to_string(),
+    }
+}
+
+const GAS_UNIT: &str = "ETH";
 
 pub fn chain_named(chain: u64) -> Option<String> {
     crate::lang::Key::of_chain_name(&chain.to_string())

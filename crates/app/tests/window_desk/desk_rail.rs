@@ -50,6 +50,7 @@ fn texts_painted(paint: impl Fn(&mut egui::Ui)) -> Vec<(String, egui::Rect)> {
 
 #[test]
 fn the_cards_note_title_stands_eight_above_its_text_and_the_lines_keep_their_spacing() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::En);
     let got = Some(Ok(crate::namecard::Reading::Card { at: "0x00000000000000000000000000000000000000a1".into(), name: Some("Seat J".into()), home: Some("https://example.org".into()), note_md: Some("first line of the note\nsecond line of the note".into()), word: "0x01".into(), block: 1 }));
     let texts = texts_painted(|ui| {

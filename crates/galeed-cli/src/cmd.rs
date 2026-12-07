@@ -408,7 +408,12 @@ pub fn read_json(a: &OsStr) -> Result<Value, Misuse> {
 }
 
 pub fn chain(o: &Opts) -> Result<u64, Misuse> {
-    chain_in(o, &crate::net::home_chains())
+    let kept: Vec<u64> = crate::net::home_kept(o).iter().map(|c| c.chain_id).collect();
+    let home = if kept.is_empty() { crate::net::home_chains() } else { kept };
+    match (o.get(names::O_CHAIN), home.first()) {
+        (None, Some(root)) => Ok(*root),
+        _ => chain_in(o, &home),
+    }
 }
 
 pub fn chain_in(o: &Opts, home: &[u64]) -> Result<u64, Misuse> {

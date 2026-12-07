@@ -186,10 +186,11 @@ fn stuck_card(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     };
     let base = resend.and_then(|r| r.get(galeed_cli::names::K_BASE_NOW)).and_then(|b| if let galeed::json::Value::Int(n) = b { Some(*n) } else { None }).unwrap_or(0);
+    let chain = s.stuck.iter().find(|(_, x)| *x == tx).map(|(c, _)| *c);
     let body = vec![
         Key::of_stuck_offer(&offer).map_or_else(|| offer.clone(), |k| t(k).to_string()),
-        crate::lang::with_detail(t(Key::StuckCap), crate::lang::fill1(Key::SetGasSay, &crate::window::common::eth_cap(u128::from(cap)))),
-        crate::lang::with_detail(t(Key::StuckBase), crate::lang::fill1(Key::SetGasSay, &crate::window::common::eth_cap(u128::from(base)))),
+        crate::lang::with_detail(t(Key::StuckCap), crate::window::own::gas_said(chain, &crate::window::common::eth_cap(u128::from(cap)))),
+        crate::lang::with_detail(t(Key::StuckBase), crate::window::own::gas_said(chain, &crate::window::common::eth_cap(u128::from(base)))),
     ];
     let raw = vec![(t(Key::StuckTx).to_string(), tx.clone())];
     let words = crate::window::desk::sheets::Confirm {
@@ -604,7 +605,8 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
                     },
                     _ => refusal_sentence(&Refusal::named(named.to_string())),
                 };
-                let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said(d)).collect() };
+                let chain = rest.iter().find_map(|d| d.split_once('=').filter(|(k, _)| k.trim() == galeed_cli::names::K_CHAIN).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
+                let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said_on(d, chain)).collect() };
                 return (first, (!words.is_empty()).then(|| words.join(t(Key::RefusalDetailJoin))));
             }
         }
@@ -657,6 +659,10 @@ pub(crate) fn detail_words(d: &str) -> String {
 const HOLDER_DETAIL: [&str; 1] = [crate::state::GREY_OTHER_WINDOW];
 
 pub(crate) fn detail_said(d: &str) -> Option<String> {
+    detail_said_on(d, None)
+}
+
+fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
     if let Some(who) = crate::lang::who_of_detail(d) {
         let n_said: Vec<String> = who.iter().map(|(n, said)| crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said])).collect();
         return Some(n_said.join(t(Key::RefusalDetailJoin)));
@@ -664,8 +670,8 @@ pub(crate) fn detail_said(d: &str) -> Option<String> {
     if let Some((k, v)) = d.split_once('=') {
         let wei = v.trim().parse::<u128>().ok()?;
         return match k.trim() {
-            k if k == galeed_cli::names::K_NEED => Some(crate::lang::fill1(Key::RefusalDetailNeed, &crate::window::common::eth_cap(wei))),
-            k if k == galeed_cli::names::K_HAVE => Some(crate::lang::fill1(Key::RefusalDetailHave, &crate::window::common::eth_held(wei))),
+            k if k == galeed_cli::names::K_NEED => Some(crate::lang::fill1(Key::RefusalDetailNeed, &crate::own::gas_said(chain, &crate::window::common::eth_cap(wei)))),
+            k if k == galeed_cli::names::K_HAVE => Some(crate::lang::fill1(Key::RefusalDetailHave, &crate::own::gas_said(chain, &crate::window::common::eth_held(wei)))),
             _ => None,
         };
     }
@@ -828,11 +834,7 @@ fn clear_key(ui: &mut egui::Ui, slot: &mut String) -> bool {
 }
 
 pub fn pick_inline(ui: &mut egui::Ui, slot: &mut String, kind: crate::platform::Pick, none: &str) -> bool {
-    let key = match kind {
-        crate::platform::Pick::Folder => t(Key::PickFolder),
-        _ => t(Key::PickFile),
-    };
-    let r = crate::window::desk::keys::key(ui, key, galeed_ui::button::Role::Secondary, true);
+    let r = crate::window::desk::keys::key(ui, crate::window::common::pick_label(kind), galeed_ui::button::Role::Secondary, true);
     if clear_key(ui, slot) {
         return true;
     }

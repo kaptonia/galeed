@@ -82,11 +82,13 @@ unsafe fn path_of(panel: *mut c_void) -> Option<String> {
     Some(unsafe { std::ffi::CStr::from_ptr(raw) }.to_string_lossy().to_string())
 }
 
+pub(super) const ONE_DIALOG_TAKES_BOTH: bool = true;
+
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     let (files, folders) = match kind {
         super::Pick::File => (true, false),
         super::Pick::Folder => (false, true),
-        super::Pick::FileOrFolder => (true, true),
+        super::Pick::FileOrFolder => (true, ONE_DIALOG_TAKES_BOTH),
     };
     let unavailable = || crate::fault::Fault::known(crate::fault::Known::DialogUnavailable, String::new());
     let rx = unsafe {
@@ -119,14 +121,6 @@ unsafe extern "C" {
 }
 
 const CS_DARWIN_USER_TEMP_DIR: i32 = 65537;
-
-pub(super) fn dialog_brings_folders() -> bool {
-    true
-}
-
-pub(super) fn asks_file_or_folder() -> bool {
-    false
-}
 
 pub(super) fn window_backend() -> super::Backend {
     super::Backend::Default

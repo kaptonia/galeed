@@ -210,6 +210,25 @@ fn a_deleted_keys_ledger_is_kept_and_found() {
 }
 
 #[test]
+fn a_key_a_binding_not_yet_on_chain_moves_off_is_still_bound() {
+    let b = Bench::new("bound-off");
+    let v = b.at("v");
+    b.vault(&v, "judge");
+    let made = b.run(&["key-new", "--data", &v, "--seat", "judge", "--mnemonic-out", &b.at("old.txt")]);
+    assert!(ok(&made), "{made:?}");
+    let old = s(&made.1, "address").to_string();
+    let init = b.run(&["init", "--statement", "s.md", "--data", &v, "--vault", &v, "--as", &old]);
+    assert!(ok(&init), "{init:?}");
+    let own = b.run(&["keybinding", "--data", &v, "--vault", &v, "--as", &old, "--effective", "1790000001"]);
+    assert!(ok(&own), "a binding to this key's own receiving key: {own:?}");
+    let elsewhere = galeed::cryptox::vault::receive_identity(&[9u8; galeed::cryptox::ENTROPY_LEN]).unwrap().recipient();
+    let moved = b.run(&["keybinding", "--data", &v, "--vault", &v, "--as", &old, "--recipient", &elsewhere, "--effective", "1790000002"]);
+    assert!(ok(&moved), "a later binding pointing elsewhere, not on chain: {moved:?}");
+    let gone = b.run(&["key-delete", "--data", &v, "--address", &old]);
+    assert!(refused(&gone, "E_KEY_BOUND"), "the binding on chain may still point at this key: {gone:?}");
+}
+
+#[test]
 fn a_judge_key_handed_on_to_itself_is_refused() {
     let b = Bench::new("cycle");
     let d = b.at("d");
@@ -500,7 +519,7 @@ fn a_home_another_machine_writes_is_written_after_take_writer() {
 #[test]
 fn a_home_waiting_to_be_received_is_not_handed_from_the_command_line() {
     let b = Bench::new("hand-pending");
-    let v = galeed_os::machine::of(&b.root).expect("the machine folder").0.display().to_string();
+    let v = galeed_os::machine::of(&galeed_os::machine::pointer_dir(&b.root)).expect("the machine folder").0.display().to_string();
     let me = b.vault(&v, "judge");
     assert!(ok(&b.run(&["init", "--statement", "s.md", "--data", &v, "--vault", &v, "--as", &me])));
     let ledger = dir_named(Path::new(&v), "ledger");
@@ -517,7 +536,7 @@ fn a_home_waiting_to_be_received_is_not_handed_from_the_command_line() {
 #[test]
 fn a_home_taken_over_from_the_command_line_is_received_here() {
     let b = Bench::new("take-pending");
-    let v = galeed_os::machine::of(&b.root).expect("the machine folder").0.display().to_string();
+    let v = galeed_os::machine::of(&galeed_os::machine::pointer_dir(&b.root)).expect("the machine folder").0.display().to_string();
     let me = b.vault(&v, "judge");
     assert!(ok(&b.run(&["init", "--statement", "s.md", "--data", &v, "--vault", &v, "--as", &me])));
     let ledger = dir_named(Path::new(&v), "ledger").display().to_string();
@@ -617,7 +636,7 @@ fn a_ledger_that_is_not_there_is_never_read_as_empty() {
     assert!(file.0 != 0 && file.1.get("ok") == Some(&Value::Bool(false)), "a file in its place: refused: {file:?}");
 }
 
-fn t61_note(verifier: &str) -> Vec<u8> {
+fn t65_note(verifier: &str) -> Vec<u8> {
     use galeed_cli::names as n;
     let mut b = [0u8; 32];
     b[31] = 9;
@@ -638,7 +657,7 @@ fn t61_note(verifier: &str) -> Vec<u8> {
 #[test]
 fn a_refusal_record_is_signed_only_on_a_pass_under_the_current_key() {
     let b = Bench::new("refusal-current");
-    std::fs::write(b.at("note.json"), t61_note(KEY_ADDRESS)).unwrap();
+    std::fs::write(b.at("note.json"), t65_note(KEY_ADDRESS)).unwrap();
     assert!(ok(&b.run(&["papers-pass-sign", "--key-file", &b.at("key.txt"), "--note", &b.at("note.json"), "--from", "1", "--to", "2", "--out", &b.at("pass.json")])));
     let sign = |current: Option<&str>, out: &str| {
         let mut a = vec!["papers-refusal-sign", "--key-file", &b.at("key.txt"), "--note", &b.at("note.json"), "--pass", &b.at("pass.json"), "--at", "5"].iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -660,7 +679,7 @@ fn a_refusal_record_is_signed_only_on_a_pass_under_the_current_key() {
 #[test]
 fn the_door_takes_the_judge_one_way_and_reads_it_off_the_chain() {
     let b = Bench::new("door-judge");
-    std::fs::write(b.at("note.json"), t61_note(KEY_ADDRESS)).unwrap();
+    std::fs::write(b.at("note.json"), t65_note(KEY_ADDRESS)).unwrap();
     std::fs::write(b.at("audit.json"), "{}").unwrap();
     let judge = "0x00000000000000000000000000000000000000d4";
     std::fs::write(b.at("one.txt"), format!("判官:{judge}。")).unwrap();
@@ -689,7 +708,7 @@ fn the_door_takes_the_judge_one_way_and_reads_it_off_the_chain() {
 fn an_arrival_reading_with_no_line_is_refused_by_name() {
     let b = Bench::new("arrival-line");
     let d = b.at("d");
-    std::fs::write(b.at("note.json"), t61_note(KEY_ADDRESS)).unwrap();
+    std::fs::write(b.at("note.json"), t65_note(KEY_ADDRESS)).unwrap();
     let before = files(Path::new(&b.root));
     let got = b.run(&["complaint-receive", "--data", &d, "--guild", KEY_ADDRESS, "--file", &b.at("note.json")]);
     assert!(refused(&got, "E_DESK_RULE") && s(&got.1, "token") == "endpoints-none", "{got:?}");

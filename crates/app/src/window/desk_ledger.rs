@@ -173,15 +173,22 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
     let read = s.bind_counted.is_some();
     let anchored = s.bind_counted.clone().unwrap_or_default();
     let all = crate::keybind::bindings(rows, &anchored);
-    let current: Option<u64> = match &s.bind_pick {
-        Some(Ok(galeed_evidence::Pick::One(b))) => Some(b.seq()),
-        _ => None,
+    let (current, lamp) = match &s.bind_pick {
+        Some(Ok(galeed_evidence::Pick::One(b))) => (Some(b.seq()), if crate::keybind::current_point(b, s.bind_held.as_deref()).wanting().is_some() { Mark::Bad } else { Mark::Ok }),
+        _ => (None, Mark::Ok),
     };
     let mut bind = false;
     crate::window::desk::common::section(ui, t(Key::BindTitle), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
             match &s.bind_pick {
-                Some(Ok(galeed_evidence::Pick::One(b))) => galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::mono(b.recipient()))]),
+                Some(Ok(galeed_evidence::Pick::One(b))) => match crate::keybind::current_point(b, s.bind_held.as_deref()).wanting() {
+                    Some(k) => galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::Mark(Mark::Bad, t(k).to_string()))]),
+                    None => {
+                        if let Some(all) = galeed_ui::kv::list(ui, "ledger.bind.current", &[(t(Key::BindCurrent), galeed_ui::kv::Val::mono(b.recipient()))], 0.0) {
+                            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("galeed-copied"), all));
+                        }
+                    }
+                },
                 Some(Ok(galeed_evidence::Pick::Candidates { reason, list, .. })) => {
                     let why = match reason {
                         galeed_evidence::Reason::Fork => t(Key::PickReasonFork),
@@ -201,10 +208,10 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
                     let b = &all[i];
                     let state = if !read {
                         Cell::Note(t(Key::HomeChainUnchecked).to_string())
-                    } else if Some(b.seq) == current { Cell::Lamp(Mark::Ok, t(Key::BindCurrent).to_string()) } else if b.counted { Cell::Note(t(Key::LampAnchored).to_string()) } else { Cell::Note(t(Key::U3AuUnanchored).to_string()) };
-                    vec![Cell::Mono(b.seq.to_string()), Cell::Mono(b.recipient.clone()), state]
+                    } else if Some(b.seq) == current { Cell::Lamp(lamp, t(Key::BindCurrent).to_string()) } else if b.counted { Cell::Note(t(Key::LampAnchored).to_string()) } else { Cell::Note(t(Key::U3AuUnanchored).to_string()) };
+                    vec![Cell::Mono(b.seq.to_string()), Cell::Mono(galeed_ui::card::short(&b.recipient)), state]
                 };
-                let generation = crate::window::desk::common::gen_of(s, (all.len(), read, current));
+                let generation = crate::window::desk::common::gen_of(s, (all.len(), read, current, lamp == Mark::Ok));
                 crate::window::desk::common::rows(ui, "ledger.bindings", &cols, true, false, "", generation, all.len(), row_of);
             }
             crate::window::desk::note_cell(ui, &[(t(Key::BindSays), C::Ink3)]);
@@ -315,7 +322,7 @@ fn precedent_card(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) 
         super::on_search_cols(
             ui,
             |ui| {
-                crate::window::desk::common::field(ui, &format!("{}（{}）", t(Key::PrecedentVenue), t(Key::CommonOptional)), None, |ui| {
+                crate::window::desk::common::field(ui, t(Key::PrecedentVenue), Some(t(Key::CommonOptional)), |ui| {
                     galeed_ui::input::line(ui, &mut venue, "");
                 });
             },

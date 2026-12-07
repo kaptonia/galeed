@@ -861,8 +861,7 @@ mod sealed_tests {
         let (dossier, inbox) = (d.join("dossier"), d.join("in"));
         std::fs::create_dir_all(&dossier).unwrap();
         std::fs::create_dir_all(&inbox).unwrap();
-        let key = |b: u8| galeed::cryptox::Privkey::from_bytes(&[b; 32]).unwrap();
-        let (me, old, other) = (crate::keybind::of_key(&key(1)).unwrap(), crate::keybind::of_key(&key(2)).unwrap(), crate::keybind::of_key(&key(3)).unwrap());
+        let (me, old, other) = (galeed::cryptox::AgeIdentity::generate(), galeed::cryptox::AgeIdentity::generate(), galeed::cryptox::AgeIdentity::generate());
         let a = galeed_evidence::FileItem::listed("photo-a.jpg", b"aaaa", "image/jpeg").unwrap();
         let b = galeed_evidence::FileItem::listed("photo-b.jpg", b"bbbb", "image/jpeg").unwrap();
         let seal = |id: &galeed::cryptox::AgeIdentity, name: &str, bytes: &[u8]| std::fs::write(inbox.join(format!("{name}{}", crate::reports::CIPHER_SUFFIX)), galeed::cryptox::age_encrypt(&id.recipient(), bytes).unwrap()).unwrap();

@@ -10,7 +10,7 @@ pub type Row = (&'static str, Verb, bool);
 use galeed_cli::names as n;
 use Verb::{ClientOnly, Cli, Itself};
 
-pub const CLIENT_ONLY: [&str; 47] = [
+pub const CLIENT_ONLY: [&str; 48] = [
     "Show",
     "Quit",
     "NewIdentity",
@@ -58,9 +58,10 @@ pub const CLIENT_ONLY: [&str; 47] = [
     "StartRun.Stamps",
     "StartRun.Wallet",
     "ChooseChain",
+    "ReadChainGas",
 ];
 
-pub const FAMILY: [Row; 80] = [
+pub const FAMILY: [Row; 81] = [
     ("Show", ClientOnly, false),
     ("SelfCheck", Cli(n::A_SELF_CHECK), false),
     ("Measure", Cli(n::A_HOME_MEASURE), false),
@@ -111,6 +112,7 @@ pub const FAMILY: [Row; 80] = [
     ("CheckChain", Cli(n::A_CHAIN_TEST), false),
     ("RemoveChain", Cli(n::A_CHAIN_REMOVE), false),
     ("ReadChains", Cli(n::A_CHAIN_LIST), false),
+    ("ReadChainGas", ClientOnly, false),
     ("ListChains", Cli(n::A_CHAIN_LIST), false),
     ("Genesis", Cli(n::V_INIT), false),
     ("Adopt", Cli(n::A_ADOPT), false),

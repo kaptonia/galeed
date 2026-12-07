@@ -119,6 +119,10 @@ pub trait Port: Send + Sync {
         let _ = (ledger, account);
         None
     }
+    fn landed(&self, ledger: &Path, account: &str) -> Option<std::collections::BTreeSet<String>> {
+        let _ = (ledger, account);
+        None
+    }
 
     fn head(&self) -> Result<Head, Value>;
     fn unlock(&self, passcode: &[u8]) -> Result<(), Value>;
@@ -134,6 +138,10 @@ pub trait Port: Send + Sync {
     fn key(&self, address: &str) -> Result<Secret32, Value>;
     fn own_key(&self, address: &str) -> Result<Secret32, Value> {
         self.key(address)
+    }
+    fn receiving(&self, address: &str, make: bool) -> Result<galeed::cryptox::AgeIdentity, Value> {
+        let _ = (address, make);
+        Err(refused(NO_DESK))
     }
     fn add_existing(&self, secret: &[u8; 32], seat: &'static str, label: &str, created: u64) -> Result<String, Value>;
     fn add_words(&self, entropy: &[u8], seat: &'static str, label: &str, created: u64) -> Result<String, Value>;

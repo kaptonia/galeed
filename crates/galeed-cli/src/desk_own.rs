@@ -129,7 +129,7 @@ fn place_of(verb: &str, flag: &str) -> Option<Place> {
     match flag {
         n::O_BUNDLE | n::O_KITS => Some(Folder),
         n::O_AUDIT | n::O_BACKUP_PASSWORD_FILE | n::O_BASIS | n::O_BENCH | n::O_BODY | n::O_BUILD | n::O_CHECK | n::O_DOC | n::O_DRAFT | n::O_EVIDENCE | n::O_EXTRA | n::O_HANDOFF | n::O_KEYSTORE
-        | n::O_KEYSTORE_PASSPHRASE_FILE | n::O_LOGS | n::O_MNEMONIC_FILE | n::O_NOTE_MD | n::O_PASS | n::O_PLACE | n::O_QUOTES | n::O_RECEIPT | n::O_REPLAY | n::O_REQUEST | n::O_RULES | n::O_SCOPE
+        | n::O_KEYSTORE_PASSPHRASE_FILE | n::O_LOGS | n::O_MNEMONIC_FILE | n::O_NOTE_MD | n::O_PASS | n::O_PLACE | n::O_QUOTES | n::O_RECEIPT | n::O_RECIPIENT_FILE | n::O_REPLAY | n::O_REQUEST | n::O_RULES | n::O_SCOPE
         | n::O_TEXT | n::O_TO_KEY_FILE | n::O_TRACK | n::O_VERDICT => Some(File),
         _ => None,
     }

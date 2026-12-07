@@ -55,11 +55,23 @@ pub fn retired_here(dir: &std::path::Path, key: &str) -> bool {
 }
 
 
-pub fn binds_now(dir: &std::path::Path, key: &[u8; 32]) -> bool {
-    let Some(id) = crate::v1::age_identity_of(key) else { return false };
+pub fn binds_now(dir: &std::path::Path, root: &str, recipient: &str) -> bool {
     let Ok(p) = pile(&dir.to_path_buf()) else { return true };
-    let last = p.entries.iter().filter_map(|b| galeed::entry::check(b).ok()).filter(|e| e.kind == galeed::tokens::EntryType::Keybinding).max_by_key(|e| e.seq);
-    last.and_then(|e| e.body.get(names::B_RECIPIENT).and_then(Value::as_str).map(str::to_string)).is_some_and(|r| r == id.recipient())
+    binds_among(&p.entries, &crate::vault_own::port().landed(dir, root).unwrap_or_default(), recipient)
+}
+
+pub fn binds_among(entries: &[Vec<u8>], landed: &std::collections::BTreeSet<String>, recipient: &str) -> bool {
+    let mut binds: Vec<(u64, String, String)> = entries
+        .iter()
+        .filter_map(|b| {
+            let e = galeed::entry::check(b).ok().filter(|e| e.kind == galeed::tokens::EntryType::Keybinding)?;
+            let to = e.body.get(names::B_RECIPIENT).and_then(Value::as_str).unwrap_or_default().to_string();
+            Some((e.seq, hexform::encode(&galeed::cryptox::sha256(b)), to))
+        })
+        .collect();
+    binds.sort_by_key(|(seq, _, _)| *seq);
+    let from = binds.iter().rposition(|(_, id, _)| landed.contains(&id.to_ascii_lowercase())).unwrap_or(0);
+    binds[from..].iter().any(|(_, _, to)| to == recipient)
 }
 
 pub fn lineage_keys(dir: &std::path::Path, root: &str) -> Vec<String> {
@@ -398,6 +410,39 @@ mod tests {
             assert_eq!(face.get("names"), Some(&Value::Arr(vec![Value::Str(dir.display().to_string())])), "{face:?}");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_key_stays_bound_while_any_binding_from_the_last_one_on_chain_points_at_it() {
+        let dir = std::env::temp_dir().join(format!("galeed-binds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let led = dir.join("ledger");
+        std::fs::create_dir_all(&led).unwrap();
+        let k = [3u8; 32];
+        let me = hexform::encode(&Privkey::from_bytes(&k).expect("一把钥").address());
+        let r = |b: u8| galeed::cryptox::vault::receive_identity(&[b; galeed::cryptox::ENTROPY_LEN]).expect("a receiving identity").recipient();
+        let (old, new) = (r(1), r(2));
+        let mint = |t: &'static str, body: Value| {
+            let got = crate::v1::mint(crate::v1::Mint { key: Privkey::from_bytes(&k).expect("一把钥"), root: me.clone(), dir: led.clone(), entry_type: t, body });
+            assert_eq!(got.get(names::K_OK), Some(&Value::Bool(true)), "{}", galeed::json::canonical_text(&got));
+        };
+        mint(galeed::body::GENESIS, Value::Obj(vec![("statement_md".into(), Value::Str("本席就任。".into()))]));
+        mint(galeed::body::KEYBINDING, crate::v1::keybinding_body(&old, 1_790_000_001).unwrap());
+        mint(galeed::body::KEYBINDING, crate::v1::keybinding_body(&new, 1_790_000_002).unwrap());
+        let all = pile(&led).expect("读得成").entries;
+        let id_of = |to: &str| all.iter().find(|b| galeed::entry::check(b).ok().and_then(|e| e.body.get(names::B_RECIPIENT).and_then(Value::as_str).map(|x| x == to)).unwrap_or(false)).map(|b| hexform::encode(&galeed::cryptox::sha256(b))).unwrap();
+        let landed = |ids: &[String]| ids.iter().cloned().collect::<std::collections::BTreeSet<String>>();
+        assert!(binds_among(&all, &landed(&[id_of(&old)]), &old), "the binding on chain points at the old key, the new one not yet on chain: the old key is still sealed to");
+        assert!(binds_among(&all, &landed(&[id_of(&old)]), &new), "the new binding may land: its key is held too");
+        assert!(!binds_among(&all, &landed(&[id_of(&old), id_of(&new)]), &old), "the new binding on chain and settled: the old key is free");
+        assert!(binds_among(&all, &landed(&[]), &old) && binds_among(&all, &landed(&[]), &new), "none known on chain: every binding counts");
+        assert!(!binds_among(&all, &landed(&[]), &r(3)), "a key no binding points at");
+        let locked = dir.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        let sealed = [galeed_glue::sealed::MAGIC_V2, b"sealed body".as_slice()].concat();
+        std::fs::write(locked.join(places::entry_file(&hexform::encode(&galeed::cryptox::sha256(&sealed))).unwrap()), &sealed).unwrap();
+        assert!(binds_now(&locked, &me, &r(3)), "a ledger that does not read: refused");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -783,13 +828,13 @@ pub mod checked {
     }
 
     #[cfg(test)]
-    mod t76_tests {
+    mod t80_tests {
         use super::*;
         use galeed_scan::kept::Record as _;
 
         #[test]
         fn two_readings_at_once_keep_both_and_a_failed_save_is_said() {
-            let dir = std::env::temp_dir().join(format!("gc-t38-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("gc-t42-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let at = dir.join(FILE);

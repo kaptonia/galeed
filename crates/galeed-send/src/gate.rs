@@ -111,6 +111,7 @@ pub struct Reading {
     pub verified: Vec<String>,
     pub missing: Vec<String>,
     pub unread: Vec<Why>,
+    pub unread_codes: Vec<Code>,
     pub on_unread: Vec<String>,
     pub single_source: bool,
 }
@@ -144,6 +145,7 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     let mut single_source = several && scanned.sourcing != galeed_scan::scan::SOURCING_AGREED;
     let mut fragments = vec![scanned.fragment];
     let (mut unread, mut unread_chains) = (Vec::new(), Vec::new());
+    let mut unread_codes: Vec<Code> = Vec::new();
     for (chain, got) in others {
         let got = match got {
             galeed_chain::endpoints::Got::Read(r) => Ok(r),
@@ -157,6 +159,7 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
             }
             Err(t) => {
                 unread_chains.push(chain);
+                unread_codes.push(t.code);
                 unread.push(Why::AtChain { chain, why: Box::new(Why::Each(vec![Why::Text(t.code.as_str().to_string()), t.why])) });
             }
         }
@@ -177,7 +180,7 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     let (anchored, missing) = crate::scanx::behind(&pile, &fragment, ask.own.as_deref(), &verified)?;
     let unanchored: Vec<String> = verified.iter().filter(|h| anchored.binary_search(h).is_err()).cloned().collect();
     let on_unread = on_unread_of(&unanchored, &unread_chains, &end.placed());
-    Ok(Reading { senders, anchored, on_chain, verified, missing, unread, on_unread, single_source })
+    Ok(Reading { senders, anchored, on_chain, verified, missing, unread, unread_codes, on_unread, single_source })
 }
 
 fn read_lane(lane: &Lane, senders: &[String]) -> Result<(galeed::json::Value, bool), Trouble> {
@@ -272,7 +275,8 @@ fn judged<E: End>(r: Reading, ask: &Ask, end: &E, touches: &Touches) -> Result<P
             Why::AtChain { chain, .. } => Some(*chain),
             _ => None,
         }).collect();
-        return Err(end.unread_on(&chains, Trouble::new(Code::Unreachable, Why::Each(r.unread.clone())).into()));
+        let code = r.unread_codes.first().copied().unwrap_or(Code::Unreachable);
+        return Err(end.unread_on(&chains, Trouble::new(code, Why::Each(r.unread.clone())).into()));
     }
     end.witnessed(r.single_source)?;
     Ok(Pass { reading: r, root: ask.root.clone() })

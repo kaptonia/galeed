@@ -76,6 +76,7 @@ impl Win {
     }
 
     pub(super) fn page_body(&mut self, ui: &mut egui::Ui, route: &Route, now: f64) {
+        crate::keybind::settle(&mut self.shell);
         match route {
             Route::Root(Place::Home) | Route::Root(Place::Page(_)) => crate::window::desk_window::home(ui, &mut self.shell, now),
             Route::Root(Place::View(View::Log, tab)) => tab_body(ui, "log", u64::from(*tab), |ui| match *tab {

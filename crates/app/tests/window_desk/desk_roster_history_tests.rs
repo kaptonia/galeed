@@ -21,8 +21,8 @@ fn five(g: &str) -> ro::Logs {
 
 #[test]
 fn the_roster_history_reads_lists_and_opens() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x36u8; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut w = Walk::new(crate::roles::Role::Guild);
     w.go(crate::state::Page::Guild);
     if w.p.shell().desk.roster.draft.is_none() {
@@ -81,9 +81,9 @@ fn the_roster_history_reads_lists_and_opens() {
 
 #[test]
 fn the_guild_page_saves_where_it_is_typed() {
+    let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x37u8; 16], "guild");
     crate::lang::set(crate::lang::Lang::Zh);
     assert_eq!(SECTIONS, [Key::GuildRoster, Key::RosterSectionHistory, Key::RosterSectionEngage, Key::RosterSectionStatus, Key::StudioPublishGo]);
-    let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x37u8; 16], "guild");
     let mut w = Walk::new(crate::roles::Role::Guild);
     w.go(crate::state::Page::Guild);
     if w.p.shell().desk.roster.draft.is_none() {

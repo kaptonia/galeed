@@ -28,6 +28,9 @@ pub mod key {
 pub const R_NO_BODY: &str = "report-body-unreadable";
 pub const R_GATE: &str = "report-gate-not-green";
 pub const R_NO_BINDING: &str = "no-binding";
+pub const R_RECIPIENT_FORM: &str = "report-recipient-form";
+pub const R_RECIPIENT_MODULUS: &str = "report-recipient-modulus";
+pub const R_RECIPIENT_SMALL_ORDER: &str = "report-recipient-small-order";
 pub const R_NOT_EVM_CASE: &str = "report-case-not-on-chain";
 pub const R_NOT_SIGNED: &str = "report-not-signed";
 pub const R_DIR_IN_ZIKARON: &str = "report-dir-in-zikaron";
@@ -124,6 +127,7 @@ pub struct Gate {
     pub pair: String,
     pub recipient: Option<String>,
     pub recipient_ok: bool,
+    pub recipient_refused: Option<&'static str>,
     pub candidates: Vec<String>,
     pub pick: Value,
     pub late: bool,
@@ -162,7 +166,24 @@ impl Built {
     }
 }
 
-fn recipient_of(note: &crate::inbox::Note, chosen: Option<&str>) -> (Option<galeed_evidence::Binding>, bool, Vec<String>, Value) {
+pub const fn recipient_refusal(r: galeed_evidence::Refused) -> &'static str {
+    match r {
+        galeed_evidence::Refused::RecipientForm => R_RECIPIENT_FORM,
+        galeed_evidence::Refused::Modulus => R_RECIPIENT_MODULUS,
+        galeed_evidence::Refused::SmallOrder => R_RECIPIENT_SMALL_ORDER,
+        galeed_evidence::Refused::AgeRecipient | galeed_evidence::Refused::AgeEncrypt => r.name(),
+    }
+}
+
+struct Picked {
+    binding: Option<galeed_evidence::Binding>,
+    ok: bool,
+    refused: Option<&'static str>,
+    candidates: Vec<String>,
+    face: Value,
+}
+
+fn recipient_of(note: &crate::inbox::Note, chosen: Option<&str>) -> Picked {
     let p = match note.audit.as_ref().and_then(galeed::audit::read_input) {
         Some(input) => galeed_evidence::pick_of(&input),
         None => galeed_evidence::Pick::Unread,
@@ -173,23 +194,24 @@ fn recipient_of(note: &crate::inbox::Note, chosen: Option<&str>) -> (Option<gale
             m.push((PICK_HOLES.to_string(), Value::Arr(holes.iter().map(|h| Value::Str(hole_words(h))).collect())));
         }
     }
-    let usable = |r: &str| galeed_evidence::usable(r).is_ok();
+    let refused = |r: &str| galeed_evidence::usable(r).err().map(recipient_refusal);
     match p {
         galeed_evidence::Pick::One(b) => {
-            let ok = usable(b.recipient()) && chosen.is_none_or(|c| c == b.recipient());
-            (Some(b), ok, Vec::new(), face)
+            let refused = refused(b.recipient());
+            let ok = refused.is_none() && chosen.is_none_or(|c| c == b.recipient());
+            Picked { binding: Some(b), ok, refused, candidates: Vec::new(), face }
         }
         galeed_evidence::Pick::Candidates { list, .. } => {
-            let cands: Vec<String> = list.iter().map(|b| b.recipient().to_string()).collect();
+            let candidates: Vec<String> = list.iter().map(|b| b.recipient().to_string()).collect();
             match chosen.and_then(|c| list.into_iter().find(|b| b.recipient() == c)) {
                 Some(b) => {
-                    let ok = usable(b.recipient());
-                    (Some(b), ok, cands, face)
+                    let refused = refused(b.recipient());
+                    Picked { binding: Some(b), ok: refused.is_none(), refused, candidates, face }
                 }
-                None => (None, false, cands, face),
+                None => Picked { binding: None, ok: false, refused: None, candidates, face },
             }
         }
-        galeed_evidence::Pick::None | galeed_evidence::Pick::Unread => (None, false, Vec::new(), face),
+        galeed_evidence::Pick::None | galeed_evidence::Pick::Unread => Picked { binding: None, ok: false, refused: None, candidates: Vec::new(), face },
     }
 }
 
@@ -208,7 +230,7 @@ pub fn build(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note_h
     let named = |r: &str| Value::Obj(vec![("ok".to_string(), Value::Bool(false)), ("refused".to_string(), Value::Str(r.to_string()))]);
     let note = crate::inbox::find(data, verifier, note_hash).map_err(|r| named(&r))?;
     let body = std::fs::read(&draft.body).map_err(|_| named(R_NO_BODY))?;
-    let (binding, recipient_ok, candidates, pick) = recipient_of(&note, draft.recipient.as_deref());
+    let Picked { binding, ok: recipient_ok, refused: recipient_refused, candidates, face: pick } = recipient_of(&note, draft.recipient.as_deref());
     let recipient = binding.as_ref().map(|b| b.recipient().to_string());
     let body_name = draft.body.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| key::BODY.to_string());
     let mut plain = vec![(body_name, PLAIN_TYPE.to_string(), body)];
@@ -250,7 +272,7 @@ pub fn build(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note_h
         known => known,
     };
     let pair = galeed_papers::pair::pair(&note.bytes, &report, &current).name().to_string();
-    let gate = Gate { items, pair, recipient, recipient_ok, candidates, pick, late: now > note.deadline };
+    let gate = Gate { items, pair, recipient, recipient_ok, recipient_refused, candidates, pick, late: now > note.deadline };
     let listed = |name: &str, bytes: &[u8], media: &str| galeed_evidence::FileItem::listed(name, bytes, media).map_err(|u| named(u.name()));
     let mut pack_files = vec![listed(REPORT_FILE, &report, JSON_TYPE)?, listed(EVIDENCE_FILE, &evidence, JSON_TYPE)?];
     pack_files.extend(files.iter().map(|(f, _)| f.clone()));
@@ -268,8 +290,16 @@ pub fn gate_refusal(gate: &Gate) -> Option<&'static str> {
     if all_green(gate) {
         return None;
     }
-    Some(if gate.pick.get("pick").and_then(Value::as_str) == Some(galeed_evidence::Pick::NONE) { R_NO_BINDING } else { R_GATE })
+    if gate.pick.get("pick").and_then(Value::as_str) == Some(galeed_evidence::Pick::NONE) {
+        return Some(R_NO_BINDING);
+    }
+    Some(named_refusal(gate))
 }
+
+fn named_refusal(gate: &Gate) -> &'static str {
+    gate.recipient_refused.unwrap_or(R_GATE)
+}
+
 
 #[allow(clippy::too_many_arguments)]
 pub fn sign_pack(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note_hash: &str, draft: &Draft, kit: &Kit, settings_dir: Option<&str>, now: u64, dir: Option<&Path>) -> Result<(PathBuf, Built), Value> {
@@ -382,9 +412,11 @@ pub fn write_pack(at: &Path, b: &Built) -> Result<(), landing::Trouble> {
     laid
 }
 
+pub const RECIPIENT_REFUSED: &str = "recipientRefused";
+
 pub fn gate_face(g: &Gate) -> Value {
     let item = |(it, to, ok): &(String, String, bool)| Value::Obj(vec![("item".to_string(), Value::Str(it.clone())), ("ok".to_string(), Value::Bool(*ok)), ("to".to_string(), Value::Str(to.clone()))]);
-    Value::Obj(vec![
+    let mut face = vec![
         ("candidates".to_string(), Value::Arr(g.candidates.iter().map(|c| Value::Str(c.clone())).collect())),
         ("items".to_string(), Value::Arr(g.items.iter().map(item).collect())),
         ("itemsOk".to_string(), Value::Bool(g.items_ok())),
@@ -393,7 +425,11 @@ pub fn gate_face(g: &Gate) -> Value {
         ("pick".to_string(), g.pick.clone()),
         ("recipient".to_string(), g.recipient.clone().map_or(Value::Null, Value::Str)),
         ("recipientOk".to_string(), Value::Bool(g.recipient_ok)),
-    ])
+    ];
+    if let Some(r) = g.recipient_refused {
+        face.push((RECIPIENT_REFUSED.to_string(), Value::Str(r.to_string())));
+    }
+    Value::Obj(face)
 }
 
 pub fn export_latest(data: &Path, verifier: &str, note_hash: &str, dir: &Path) -> Result<PathBuf, String> {
@@ -517,7 +553,7 @@ mod export_tests {
 
     #[test]
     fn the_report_written_out_is_the_latest_the_book_holds_for_the_note() {
-        let data = std::env::temp_dir().join(format!("gl-t65-report-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gl-t69-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let me = "0x3333333333333333333333333333333333333333";
         let note = "0x".to_string() + &"ab".repeat(32);
@@ -536,7 +572,7 @@ mod export_tests {
 
     #[test]
     fn a_report_written_out_is_named_by_its_note_whatever_key_sealed_it() {
-        let base = std::env::temp_dir().join(format!("gl-t66-report-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("gl-t70-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let note = "0x".to_string() + &"ef".repeat(32);
         let (one, two) = (base.join("one"), base.join("two"));
@@ -606,7 +642,7 @@ mod kit_name_tests {
         let base = std::env::temp_dir().join(format!("galeed-pack-clash-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
-        let gate = Gate { items: Vec::new(), pair: String::new(), recipient: None, recipient_ok: false, candidates: Vec::new(), pick: Value::Null, late: false };
+        let gate = Gate { items: Vec::new(), pair: String::new(), recipient: None, recipient_ok: false, recipient_refused: None, candidates: Vec::new(), pick: Value::Null, late: false };
         let item = |name: &str, bytes: &[u8]| (galeed_evidence::FileItem::listed(name, bytes, PLAIN_TYPE).expect("a listed file"), bytes.to_vec());
         let built = |files: Vec<(galeed_evidence::FileItem, Vec<u8>)>| Built { gate: gate.clone(), evidence: b"{}".to_vec(), files, extra: Vec::new(), report: b"report".to_vec(), pack: b"pack".to_vec() };
         let clash = base.join("clash");
@@ -622,4 +658,60 @@ mod kit_name_tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+}
+
+#[cfg(test)]
+mod recipient_tests {
+    use super::*;
+
+    fn note_of(case: &str) -> crate::inbox::Note {
+        let at = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../base/galeed-conformance/evidence-corpus2/audits").join(case);
+        let audit = json::read_open(&std::fs::read(&at).unwrap());
+        assert!(audit.is_some(), "{}", at.display());
+        crate::inbox::Note { hash: String::new(), bytes: Vec::new(), judge: String::new(), verifier: String::new(), protocol: String::new(), case: Value::Null, issued: 0, deadline: 0, scope_md: String::new(), audit, abandoned: false, current: None }
+    }
+
+    fn gate_of(p: Picked) -> Gate {
+        Gate { items: Vec::new(), pair: galeed_papers::pair::Verdict::Paired.name().to_string(), recipient: p.binding.map(|b| b.recipient().to_string()), recipient_ok: p.ok, recipient_refused: p.refused, candidates: p.candidates, pick: p.face, late: false }
+    }
+
+    #[test]
+    fn a_courtevidence_1_recipient_at_the_top_is_refused_by_its_own_name() {
+        let p = recipient_of(&note_of("a057_v1_recipient_at_top.json"), None);
+        assert!(p.binding.as_ref().is_some_and(|b| !b.recipient_form()), "the top binding is picked, form-outside, never skipped");
+        assert_eq!((p.ok, p.refused), (false, Some(R_RECIPIENT_FORM)));
+        let gate = gate_of(p);
+        assert!(!all_green(&gate));
+        assert_eq!(gate_refusal(&gate), Some(R_RECIPIENT_FORM), "named, not the bare gate refusal");
+        assert_eq!(gate_face(&gate).get(RECIPIENT_REFUSED).and_then(Value::as_str), Some(R_RECIPIENT_FORM));
+        assert!(crate::actions::refusal_key(R_RECIPIENT_FORM).is_some(), "the name has its sentence");
+    }
+
+    #[test]
+    fn a_person_choosing_a_form_outside_candidate_is_refused_by_name() {
+        let note = note_of("a059_fork_formed_and_v1_recipient.json");
+        let unchosen = recipient_of(&note, None);
+        assert!(unchosen.binding.is_none() && unchosen.refused.is_none(), "nobody chose: no binding, the bare gate");
+        let outside = unchosen.candidates.iter().find(|c| !galeed_evidence::recipient_form(c)).cloned().expect("the fork lists the courtevidence/1 binding");
+        let formed = unchosen.candidates.iter().find(|c| galeed_evidence::recipient_form(c)).cloned().expect("and the formed one");
+        let p = recipient_of(&note, Some(&outside));
+        assert_eq!((p.ok, p.refused), (false, Some(R_RECIPIENT_FORM)));
+        assert_eq!(gate_refusal(&gate_of(p)), Some(R_RECIPIENT_FORM));
+        let p = recipient_of(&note, Some(&formed));
+        assert_eq!(p.refused, galeed_evidence::usable(&formed).err().map(recipient_refusal), "the formed one answers what the predicate answers");
+        assert_eq!(p.ok, p.refused.is_none());
+    }
+
+    #[test]
+    fn each_unusable_recipient_has_its_own_name_and_sentence() {
+        use galeed_evidence::Refused;
+        let names: Vec<&str> = [Refused::RecipientForm, Refused::Modulus, Refused::SmallOrder].into_iter().map(recipient_refusal).collect();
+        assert_eq!(names, vec![R_RECIPIENT_FORM, R_RECIPIENT_MODULUS, R_RECIPIENT_SMALL_ORDER]);
+        for n in names {
+            assert!(crate::actions::refusal_key(n).is_some(), "{n}");
+        }
+        let none = Gate { items: Vec::new(), pair: galeed_papers::pair::Verdict::Paired.name().to_string(), recipient: None, recipient_ok: false, recipient_refused: None, candidates: Vec::new(), pick: Value::Null, late: false };
+        assert_eq!(gate_refusal(&none), Some(R_GATE));
+        assert!(gate_face(&none).get(RECIPIENT_REFUSED).is_none(), "the face grows the member only when refused");
+    }
 }

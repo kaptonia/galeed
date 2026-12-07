@@ -202,6 +202,18 @@ pub fn refuse_arguments() -> i32 {
     2
 }
 
+pub fn data_line(given: &str) -> String {
+    format!("E_ARGS {} is not a full path: {given}", galeed_os::DATA_VAR)
+}
+
+pub fn refuse_data() -> Option<i32> {
+    let Err(galeed_os::NoData::NotAbsolute(p)) = crate::platform::data_dir() else { return None };
+    speak_this_machines_language();
+    let given = p.display().to_string();
+    without_window(&data_line(&given), fill2(Key::SaidNoWindowData, galeed_os::DATA_VAR, &given));
+    Some(2)
+}
+
 pub(super) fn without_window(line: &str, sentence: String) {
     crate::platform::say_without_window(line, &sentence);
 }

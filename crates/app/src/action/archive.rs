@@ -108,7 +108,7 @@ fn other_nodes(shell: &mut Shell, chain: u64, typed: &[crate::chainx::Endpoint])
 }
 
 pub(super) fn watched_changed(shell: &mut Shell, chains: &[u64]) {
-    let _ = (shell, chains);
+    shell.chain_gas.forget(chains);
 }
 
 pub(super) fn endpoints_changed(shell: &mut Shell, eps: Vec<crate::chainx::Endpoint>) {

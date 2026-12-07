@@ -21,7 +21,12 @@ impl Shell {
         self.landings += 1;
         crate::kept::forget();
         match o {
-            Outcome::Signed { .. } => {}
+            Outcome::Signed { followed, .. } => {
+                let owed: Vec<u64> = followed.iter().filter(|(_, c)| matches!(c, crate::moves::Carried::Owed(_))).map(|(c, _)| *c).collect();
+                if !owed.is_empty() {
+                    self.toast.say(crate::lang::fill1(crate::lang::Key::CarryLegStopped, &crate::moves::chain_names(&owed)));
+                }
+            }
             Outcome::Read(r) => self.took(r),
             Outcome::Desk(d) => {
                 if d.what == crate::work::DeskWhat::Migrate && d.ok {
@@ -31,6 +36,11 @@ impl Shell {
                         self.fail(crate::actions::Refusal::named(why.to_string()));
                     } else if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !o.is_empty()) {
                         self.toast.say(crate::lang::fill1(crate::lang::Key::RotateOwedOn, &crate::moves::chain_names(&owed)));
+                    }
+                }
+                if d.what == crate::work::DeskWhat::Service {
+                    if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !o.is_empty()) {
+                        self.toast.say(crate::lang::fill1(crate::lang::Key::CarryLegStopped, &crate::moves::chain_names(&owed)));
                     }
                 }
                 if d.what == crate::work::DeskWhat::Align {
@@ -593,18 +603,20 @@ impl Shell {
         }
     }
 
-    pub fn publish_all(&mut self, signer: &crate::account::Signer, draft: &crate::amanah::Draft) -> Vec<(usize, bool, String)> {
+    pub fn publish_all(&mut self, signer: &crate::account::Signer, draft: &crate::amanah::Draft) -> (Vec<(usize, bool, String)>, Vec<(u64, crate::moves::Carried)>) {
         use crate::work::{Done, Job, Outcome};
         let _press = crate::exit::press();
         let mut out = Vec::new();
+        let mut carried: Vec<(u64, crate::moves::Carried)> = Vec::new();
         while let Some(i) = self.pipeline.next() {
             let what = self.publish_step(i, draft);
             self.pipeline.state[i] = crate::amanah::StepState::Running;
             match crate::work::run(Job::Signed { data: self.data.clone(), signer: signer.clone(), what }) {
                 Done::Ok(o) => {
                     self.after(&o);
-                    let Outcome::Signed { what, step, anchors, doc, hash, .. } = o else { break };
+                    let Outcome::Signed { what, step, anchors, doc, hash, followed, .. } = o else { break };
                     let (went, says) = (step.ok, step.says.clone());
+                    carried.extend(followed);
                     self.signed(what, step, anchors, doc, hash);
                     out.push((i, went, says));
                     if !went {
@@ -623,7 +635,7 @@ impl Shell {
                 }
             }
         }
-        out
+        (out, carried)
     }
 }
 

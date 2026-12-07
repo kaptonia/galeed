@@ -108,7 +108,7 @@ fn a_block_one_node_has_beside_a_null_is_waited_for_and_settles_as_the_family_ju
     said.push_str(&format!("past: {} blocks {blocks} heads {heads}\n", kind(&r)));
     assert!(matches!(r, Reading::SingleSource { .. }), "{said}{r:?}");
     assert_eq!(blocks, 2, "{said}");
-    if let Ok(d) = std::env::var("T91_WALK") {
+    if let Ok(d) = std::env::var("T95_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(std::path::Path::new(&d).join("settled-read.txt"), &said);
     }

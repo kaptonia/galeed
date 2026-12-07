@@ -21,6 +21,7 @@ pub fn where_of(kind: EntryType, entry_type: &str) -> Where {
     }
 }
 
+
 pub fn chains(placed: Where, case: Option<u64>, set: &[u64]) -> Vec<u64> {
     let Some(first) = set.first().copied() else { return Vec::new() };
     let case = case.filter(|c| *c != first && set.contains(c));

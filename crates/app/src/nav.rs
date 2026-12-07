@@ -107,7 +107,6 @@ pub enum Section {
     Notify,
     Data,
     Tokens,
-    Guild,
     Company,
     Zikaron,
     Cli,
@@ -117,7 +116,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 11] = [
         Section::Language,
         Section::Appearance,
         Section::Keys,
@@ -125,7 +124,6 @@ impl Section {
         Section::Notify,
         Section::Data,
         Section::Tokens,
-        Section::Guild,
         Section::Company,
         Section::Zikaron,
         Section::Cli,
@@ -149,7 +147,6 @@ impl Section {
             Section::Notify => Key::SetCadence,
             Section::Data => Key::SetData,
             Section::Tokens | Section::Token => Key::SettingsHomeTokens,
-            Section::Guild => Key::IdSeatGrantee,
             Section::Company => Key::SettingsHomeCompany,
             Section::Zikaron => Key::SettingsHomeZikaron,
             Section::Cli => Key::SetCliGroup,
@@ -170,7 +167,6 @@ impl Section {
             Section::Cli => Glyph::Terminal,
             Section::About => Glyph::Info,
             Section::Tokens | Section::Token => Glyph::Vault,
-            Section::Guild => Glyph::Verify,
             Section::Company => Glyph::Others,
             Section::Zikaron => Glyph::Shield,
             Section::OldData => Glyph::Data,
@@ -187,9 +183,11 @@ impl Section {
                 Role::Judge => Key::SetNoteNotifyAuthor,
                 Role::Guild | Role::Verifier => Key::SetNoteNotifyGrantee,
             },
-            Section::Data | Section::OldData => Key::SetNoteData,
+            Section::Data | Section::OldData => match role {
+                Role::Guild => Key::SettingsNoteGuild,
+                Role::Judge | Role::Verifier => Key::SetNoteData,
+            },
             Section::Tokens | Section::Token => Key::SettingsNoteTokens,
-            Section::Guild => Key::SettingsNoteGuild,
             Section::Company => Key::SettingsNoteCompany,
             Section::Zikaron => Key::SettingsNoteZikaron,
             Section::Cli => Key::SetNoteCli,
@@ -206,7 +204,6 @@ impl Section {
             Section::Notify => "notify",
             Section::Data => "data",
             Section::Tokens => "tokens",
-            Section::Guild => "guild",
             Section::Company => "company",
             Section::Zikaron => "zikaron",
             Section::Cli => "cli",
@@ -456,12 +453,13 @@ pub const HOME_NAME: &str = "Home";
 pub const SETTINGS_NAME: &str = "Settings";
 pub const WIZARD_NAME: &str = "Wizard";
 
-const OLD_SECTIONS: [(&str, Section); 5] = [
+const OLD_SECTIONS: [(&str, Section); 6] = [
     ("chain", Section::Network),
     ("cadence", Section::Notify),
     ("mirror", Section::Data),
     ("backup", Section::Data),
     ("seat", Section::Data),
+    ("guild", Section::Data),
 ];
 
 pub fn place_named(name: &str) -> Option<(Place, bool)> {

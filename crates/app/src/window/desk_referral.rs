@@ -1365,11 +1365,11 @@ pub fn open_card(s: &mut Shell, d: Draft) {
     read_figures(s, d);
 }
 
-fn fee_words(f: &Option<Result<Figures, String>>) -> String {
+fn fee_words(f: &Option<Result<Figures, String>>, chain: u64) -> String {
     match f {
         None => t(Key::PeekReading).to_string(),
         Some(Ok(x)) => {
-            let fee = fill1(Key::RefFeeAbout, &crate::window::common::eth_cap(x.wei));
+            let fee = fill1(Key::RefFeeAbout, &crate::own::gas_said(Some(chain), &crate::window::common::eth_cap(x.wei)));
             if x.earlier > 0 { format!("{fee} · {}", fill1(Key::RefEarlier, &x.earlier.to_string())) } else { fee }
         }
         Some(Err(why)) => crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(why.clone())),
@@ -1438,7 +1438,7 @@ pub fn card(ctx: &egui::Context, s: &mut Shell) {
             (t(Key::DuesCardPublish), says, t(Key::RefPublish))
         }
     };
-    rows.push((t(Key::RefFeeEst).to_string(), fee_words(&figures)));
+    rows.push((t(Key::RefFeeEst).to_string(), fee_words(&figures, s.line_first().chain_id)));
     let c = crate::window::desk::sheets::Confirm { id: "referral.card", title, rows: &rows, note: Some((&note, false)), ack: Some(t(Key::RefAck)), cancel: t(Key::CfBack), go, enabled: !s.worker.busy() && matches!(figures, Some(Ok(_))), aligned: true, ..Default::default() };
     match crate::window::desk::sheets::confirm(ctx, &c) {
         Some(true) => {

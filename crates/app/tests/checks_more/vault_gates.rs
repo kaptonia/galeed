@@ -156,6 +156,7 @@ fn every(ids: &Ids) -> Vec<Action> {
         Action::CheckChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), registry: s(), revocations: s(), book: s() },
         Action::RemoveChain { chain: s() },
         Action::ReadChains,
+        Action::ReadChainGas,
         Action::ListChains,
         Action::Genesis { statement: "t1 again".into() },
         Action::Adopt { dir: s() },

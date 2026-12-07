@@ -141,7 +141,7 @@ pub fn probe_network_reading(ctx: &egui::Context, shell: Shell, width: f32, heig
         let _ = wait.recv();
         Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
     });
-    win.ux.asked.push(crate::task::Kind::Chain);
+    win.ux.asked.push(super::Asked { kind: crate::task::Kind::Chain, word: super::own::task_key(crate::task::Kind::Chain), rail: true });
     let out = settle(&mut win);
     let during = under(&out);
     let said = fill1(Key::NavDoing, t(Key::TaskChain));
@@ -510,3 +510,107 @@ pub fn probe_primary_held(ctx: &egui::Context, shell: Shell, id: &str, pin: &str
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {}
+
+pub fn probe_task_words(ctx: &egui::Context, shell: Shell, acts: &[(Action, crate::task::Kind)], width: f32, height: f32) -> (Shell, Vec<(Option<Key>, String, String)>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut said = Vec::new();
+    for (a, k) in acts {
+        let word = super::own::action_word(a);
+        let (hold, wait) = std::sync::mpsc::channel::<()>();
+        let _ = win.shell.tasks.spawn_turnless(*k, move || {
+            let _ = wait.recv();
+            Err(crate::fault::Fault::known(crate::fault::Known::Denied, "held by the probe"))
+        });
+        win.ux.acting = word;
+        let _ = win.told(Applied::Started(*k), None, 0.0);
+        win.ux.acting = None;
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+            out = ctx.run_ui(input, |ui| win.draw(ui));
+        }
+        let shown = fill1(Key::NavDoing, t(word.unwrap_or_else(|| super::own::task_key(*k))));
+        let rail = texts_of(&out).into_iter().map(|d| d.text).find(|x| *x == shown).unwrap_or_default();
+        let refused = fill1(Key::SaidInFlight, t(win.word_of(*k)));
+        drop(hold);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while win.shell.tasks.in_flight(*k) && std::time::Instant::now() < until {
+            win.shell.drain();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        win.ux.asked.clear();
+        said.push((word, rail, refused));
+    }
+    (win.shell, said)
+}
+
+pub fn probe_desk_rail(ctx: &egui::Context, shell: Shell, signings: &[&str], width: f32, height: f32) -> (Shell, Vec<(Key, String)>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Home, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut said = Vec::new();
+    for name in signings {
+        let word = crate::work::Signing::word_named(name).unwrap_or(Key::StageSign);
+        win.shell.desk.worker = crate::work::Worker::default();
+        win.shell.desk.worker.hold_said_for_test(crate::desk_task::Kind::Signed, word);
+        let mut out = egui::FullOutput::default();
+        for _ in 0..4 {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+            out = ctx.run_ui(input, |ui| win.draw(ui));
+        }
+        let shown = fill1(Key::NavDoing, t(word));
+        let rail = texts_of(&out).into_iter().map(|d| d.text).find(|x| *x == shown).unwrap_or_default();
+        said.push((word, rail));
+    }
+    win.shell.desk.worker = crate::work::Worker::default();
+    (win.shell, said)
+}
+
+pub fn probe_task_long(k: crate::task::Kind) -> bool {
+    super::own::task_long(k)
+}
+
+pub fn probe_fault_toast(ctx: &egui::Context, shell: Shell, fault: crate::fault::Fault, width: f32, height: f32) -> (Shell, Vec<String>) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    win.faults_told = win.shell.faults.len();
+    win.shell.faults.push(fault);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut out = egui::FullOutput::default();
+    for i in 0..3 {
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(0.1 * (i + 1) as f64), ..Default::default() };
+        out = ctx.run_ui(input, |ui| win.draw(ui));
+    }
+    (win.shell, texts_of(&out).into_iter().map(|d| d.text).collect())
+}
+
+pub fn probe_send_sheet(ctx: &egui::Context, shell: Shell, width: f32, height: f32) -> (Shell, Vec<String>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::View(crate::nav::View::Log, 0), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    win.shell.gas = Some((1, 21_000));
+    win.ux.u3.confirm = Some(U3Confirm::Send { count: 1 });
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut out = egui::FullOutput::default();
+    for i in 0..4 {
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(0.1 * (i + 1) as f64), ..Default::default() };
+        out = ctx.run_ui(input, |ui| win.draw(ui));
+    }
+    (win.shell, texts_of(&out).into_iter().map(|d| d.text).collect())
+}

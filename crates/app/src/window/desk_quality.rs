@@ -235,7 +235,10 @@ pub fn members_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let (label, enabled) = audit_face(s);
     let mut candidate = s.quality.candidate.clone();
     crate::window::desk::common::section(ui, t(Key::ReviewTabMembers), "", |ui| galeed_ui::card::card(ui, |ui| {
-        if galeed_ui::width::then(ui, |ui| audit_key(ui, label, enabled), |ui, _| super::studio::row_field(ui, t(Key::QualityCandidate), &mut candidate)).1 {
+        if galeed_ui::width::then(ui, |ui| audit_key(ui, label, enabled), |ui, _| {
+            crate::window::desk::common::field(ui, t(Key::QualityCandidate), Some(t(Key::CommonOptional)), |ui| galeed_ui::input::line(ui, &mut candidate, ""));
+            ui.add_space(galeed_ui::tokens::S3);
+        }).1 {
             read = true;
         }
     }));

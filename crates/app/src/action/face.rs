@@ -11,6 +11,7 @@ pub(super) fn face_consent(shell: &mut Shell, identity: &str, role: &str) -> Res
     Ok(text)
 }
 
+
 pub fn root_of(identity: &str) -> Result<crate::key::Address, Fault> {
     crate::own::consent_root(identity).ok_or_else(|| Fault::known(Known::NoIdentity, crate::own::consent_hex(identity).to_string()))
 }

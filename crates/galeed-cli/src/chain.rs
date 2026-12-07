@@ -156,6 +156,7 @@ pub fn ground_of(v: &galeed::json::Value) -> galeed_seal::ground::Ground {
     ground(galeed_seal::ground::of_settings(&listed_registry(v)))
 }
 
+
 fn listed_registry(v: &galeed::json::Value) -> galeed::json::Value {
     use galeed::json::Value;
     use galeed_seal::ground::{CHAIN_ID, REGISTRY as REGISTRY_KEY};
@@ -221,6 +222,24 @@ pub fn other_network(chain: u64, registry: Option<&str>, start_block: Option<&st
     };
     let start = match start_block.map(str::trim) {
         Some(b) => crate::cmd::int(std::ffi::OsStr::new(b)).map_err(|_| Misuse::flag(n::O_START_BLOCK, Said::NotInt))? != row(chain).unwrap_or(first()).from_block,
+        None => false,
+    };
+    Ok(reg || start)
+}
+
+pub fn other_network_kept(chain: u64, registry: Option<&str>, start_block: Option<&str>, kept: &[galeed_seal::ground::Chain]) -> Result<bool, crate::cmd::Misuse> {
+    use crate::{cmd::Misuse, names as n, out::Said};
+    let Some(own) = kept.iter().find(|c| c.chain_id == chain) else { return other_network(chain, registry, start_block) };
+    if !FIXED {
+        return Ok(false);
+    }
+    let reg = match registry.map(str::trim) {
+        Some(r) if !galeed::hexform::is_hex20(&r.to_ascii_lowercase()) => return Err(Misuse::flag(n::O_REGISTRY, Said::NotHex20)),
+        Some(r) => !r.eq_ignore_ascii_case(&galeed::hexform::encode(&own.registry)),
+        None => false,
+    };
+    let start = match start_block.map(str::trim) {
+        Some(b) => crate::cmd::int(std::ffi::OsStr::new(b)).map_err(|_| Misuse::flag(n::O_START_BLOCK, Said::NotInt))? != own.from_block,
         None => false,
     };
     Ok(reg || start)
@@ -401,5 +420,24 @@ mod workdir_tests {
         let d = std::env::temp_dir().join(format!("gd-workdir-chain-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         assert_eq!(workdir_chain(&d, "0x00000000000000000000000000000000000000aa"), None, "没有工作目录也不落头一行");
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    #[test]
+    fn a_chain_the_home_keeps_is_judged_by_its_own_record() {
+        let own = galeed_seal::ground::Chain::new(31_337, galeed_seal::ground::Standing::Write, [0xa1; 20], 7);
+        let kept = [own];
+        let mine = galeed::hexform::encode(&[0xa1; 20]);
+        assert_eq!(other_network_kept(31_337, Some(&mine), Some("7"), &kept).ok(), Some(false), "its own registry and start");
+        assert_eq!(other_network_kept(31_337, None, None, &kept).ok(), Some(false));
+        let another = galeed::hexform::encode(&[0xa2; 20]);
+        assert_eq!(other_network_kept(31_337, Some(&another), None, &kept).ok(), Some(FIXED), "another registry on the kept chain");
+        assert_eq!(other_network_kept(31_337, None, Some("8"), &kept).ok(), Some(FIXED), "another start on the kept chain");
+        assert!(!FIXED || other_network_kept(31_337, Some("0xa1"), None, &kept).is_err(), "a registry not in form is misuse");
+        assert_eq!(other_network_kept(first().id, Some(&mine), None, &kept).ok(), other_network(first().id, Some(&mine), None).ok(), "a chain the home does not keep: the table's judgment");
     }
 }

@@ -38,8 +38,8 @@ fn one_card_each(name: &str, (grounds, texts): &(Vec<egui::Rect>, Vec<(String, e
 
 #[test]
 fn the_procedure_editor_lays_each_block_on_one_card() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, me) = crate::desk_port::bench::vault(&[0x54; 16], "verifier");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut s = Shell::new(d.clone());
     s.seat = crate::state::SEATS[2];
     s.seat_key = Some(me.clone());

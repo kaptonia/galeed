@@ -152,14 +152,15 @@ mod tests {
     }
 }
 
-pub struct AgeIdentity(age::x25519::Identity);
+#[derive(Clone)]
+pub struct AgeIdentity(age::pq::Identity);
 
 impl AgeIdentity {
     pub fn generate() -> AgeIdentity {
-        AgeIdentity(age::x25519::Identity::generate())
+        AgeIdentity(age::pq::Identity::generate())
     }
     pub fn parse(s: &str) -> Option<AgeIdentity> {
-        age::x25519::Identity::from_str(s.trim()).ok().map(AgeIdentity)
+        age::pq::Identity::from_str(s.trim()).ok().map(AgeIdentity)
     }
     pub fn recipient(&self) -> String {
         self.0.to_public().to_string()
@@ -170,14 +171,16 @@ impl AgeIdentity {
     }
 }
 
-pub fn age_recipient_ok(s: &str) -> bool {
-    age::x25519::Recipient::from_str(s).is_ok()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgeRefusal {
+    Recipient,
+    Encrypt,
 }
 
-pub fn age_encrypt(recipient: &str, plaintext: &[u8]) -> Option<Vec<u8>> {
+pub fn age_encrypt(recipient: &str, plaintext: &[u8]) -> Result<Vec<u8>, AgeRefusal> {
     crate::marks::mark(crate::marks::Feature::K1);
-    let r = age::x25519::Recipient::from_str(recipient).ok()?;
-    age::encrypt(&r, plaintext).ok()
+    let r = age::pq::Recipient::from_str(recipient).map_err(|_| AgeRefusal::Recipient)?;
+    age::encrypt(&r, plaintext).map_err(|_| AgeRefusal::Encrypt)
 }
 
 pub fn age_decrypt(identity: &AgeIdentity, ciphertext: &[u8]) -> Option<Vec<u8>> {
@@ -899,7 +902,7 @@ mod key_tests {
     }
 }
 
-const AGE_SECRET_HRP: &str = "age-secret-key-";
+const AGE_SECRET_HRP: &str = "age-secret-key-pq-";
 
 const BECH32_CHARSET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
 const BECH32_GENERATOR: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
@@ -1112,7 +1115,7 @@ pub mod vault {
     }
 
     pub const USE_RECOVERY: &str = "master-recovery";
-    pub const USE_AGE: &str = "age-identity";
+    pub const USE_RECEIVE: &str = "receive-identity";
     pub const USE_LOCAL: &str = "local-data";
 
     fn hkdf32(salt: Option<&[u8]>, ikm: &[u8], info: &str) -> Zeroizing<[u8; KEY_LEN]> {
@@ -1130,15 +1133,12 @@ pub mod vault {
         Some(hkdf32(Some(salt), seed, &purpose(USE_RECOVERY)?))
     }
 
-    pub fn age_secret_bytes(ikm: &[u8]) -> Option<Zeroizing<[u8; KEY_LEN]>> {
-        if ikm.is_empty() {
-            return None;
-        }
-        Some(hkdf32(None, ikm, &purpose(USE_AGE)?))
+    pub fn receive_secret(entropy: &[u8; super::ENTROPY_LEN]) -> Option<Zeroizing<[u8; KEY_LEN]>> {
+        Some(hkdf32(None, entropy, &purpose(USE_RECEIVE)?))
     }
 
-    pub fn age_identity(ikm: &[u8]) -> Option<AgeIdentity> {
-        let secret = age_secret_bytes(ikm)?;
+    pub fn receive_identity(entropy: &[u8; super::ENTROPY_LEN]) -> Option<AgeIdentity> {
+        let secret = receive_secret(entropy)?;
         let mut text = super::bech32(AGE_SECRET_HRP, secret.as_ref()).to_uppercase();
         let id = AgeIdentity::parse(&text);
         scrub(&mut text);
@@ -1157,11 +1157,11 @@ mod vault_tests {
     fn bech32_matches_age_own_spelling() {
         for tag in [0u8, 1, 0xff] {
             let raw = [tag; 32];
-            let mine = bech32("age-secret-key-", &raw).to_uppercase();
+            let mine = bech32(super::AGE_SECRET_HRP, &raw).to_uppercase();
             let id = AgeIdentity::parse(&mine).expect("age 解得开自写的 bech32");
             assert_eq!(id.secret(), mine, "age 自己写出来的与我编的逐字同");
         }
-        assert!(bech32("age-secret-key-", &[0u8; 32]).starts_with("age-secret-key-1"));
+        assert!(bech32(super::AGE_SECRET_HRP, &[0u8; 32]).starts_with("age-secret-key-pq-1"));
     }
 
     #[test]
@@ -1205,19 +1205,39 @@ mod vault_tests {
     }
 
     #[test]
-    fn the_two_derivations_are_distinct_and_the_age_identity_is_reproducible() {
-        let ikm = [5u8; 32];
-        let r = recovery_key(&ikm, &SALT).expect("登记簿里有 recovery");
-        let a = age_secret_bytes(&ikm).expect("登记簿里有 galeed-age/1");
+    fn the_two_derivations_are_distinct_and_the_receiving_identity_is_reproducible() {
+        let entropy = [5u8; super::ENTROPY_LEN];
+        let r = recovery_key(&entropy, &SALT).expect("登记簿里有 recovery");
+        let a = receive_secret(&entropy).expect("登记簿里有 galeed-receive/1");
         assert_ne!(&r[..], &a[..], "两路用途串不同,派出的钥不同");
-        let one = age_identity(&ikm).expect("算得出");
-        let two = age_identity(&ikm).expect("算得出");
-        assert_eq!(one.recipient(), two.recipient());
-        assert_ne!(age_identity(&[6u8; 32]).unwrap().recipient(), one.recipient(), "另一份 ikm 是另一枚身份");
+        let one = receive_identity(&entropy).expect("算得出");
+        let two = receive_identity(&entropy).expect("算得出");
+        assert_eq!(one.recipient(), two.recipient(), "同一份词,两台机上同一枚收件身份");
+        assert!(one.recipient().starts_with("age1pq1") && one.recipient().len() == 1959, "后量子混合一形");
+        assert_ne!(receive_identity(&[6u8; super::ENTROPY_LEN]).unwrap().recipient(), one.recipient(), "另一份熵是另一枚身份");
         let cipher = super::age_encrypt(&one.recipient(), b"evidence").expect("加密");
         assert_eq!(super::age_decrypt(&one, &cipher), Some(b"evidence".to_vec()));
-        assert!(recovery_key(&[], &SALT).is_none() && recovery_key(&ikm, &[]).is_none() && age_secret_bytes(&[]).is_none());
-        assert_ne!(&recovery_key(&ikm, &[8u8; SALT_LEN]).unwrap()[..], &r[..]);
+        assert!(recovery_key(&[], &SALT).is_none() && recovery_key(&entropy, &[]).is_none());
+        assert_ne!(&recovery_key(&entropy, &[8u8; SALT_LEN]).unwrap()[..], &r[..]);
+    }
+
+    #[test]
+    fn what_the_signing_key_of_the_same_words_yields_opens_nothing_sealed_to_the_receiving_identity() {
+        let entropy = [0x11u8; super::ENTROPY_LEN];
+        let words = super::mnemonic_from_entropy(&entropy).expect("十二词");
+        let seed = super::mnemonic_seed(&words, "").expect("种子");
+        let path = crate::literals::derivation_path("galeed", crate::literals::SEAT_JUDGE).expect("判官路径");
+        let signing = super::derive_path(&seed, &path).and_then(|n| n.privkey()).expect("判官签名钥");
+        let receiving = receive_identity(&entropy).expect("收件身份");
+        let cipher = super::age_encrypt(&receiving.recipient(), b"evidence").expect("加密");
+        let mut old_route = Zeroizing::new([0u8; KEY_LEN]);
+        hkdf::Hkdf::<sha2::Sha256>::new(None, signing.bytes()).expand(crate::literals::derivation_purpose(USE_RECEIVE).expect("用途串").as_bytes(), old_route.as_mut()).expect("32 字节");
+        let mut text = bech32(super::AGE_SECRET_HRP, old_route.as_ref()).to_uppercase();
+        let from_signing = AgeIdentity::parse(&text).expect("签名私钥照旧路派出的身份");
+        scrub(&mut text);
+        assert_ne!(from_signing.recipient(), receiving.recipient(), "收件身份不由签名私钥得到");
+        assert_eq!(super::age_decrypt(&from_signing, &cipher), None, "签名私钥照旧路派出的那一把解不开新密文");
+        assert_eq!(super::age_decrypt(&receiving, &cipher), Some(b"evidence".to_vec()));
     }
 
     #[test]

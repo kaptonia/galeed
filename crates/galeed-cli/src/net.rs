@@ -113,6 +113,86 @@ pub fn home_chains() -> Vec<u64> {
     }
 }
 
+static HOME_KEPT: OnceLock<fn(&std::path::Path, &str) -> Vec<galeed_seal::ground::Chain>> = OnceLock::new();
+
+pub fn home_kept_by(f: fn(&std::path::Path, &str) -> Vec<galeed_seal::ground::Chain>) {
+    let _ = HOME_KEPT.set(f);
+}
+
+pub fn home_kept_at(data: &std::path::Path, account: &str) -> Vec<galeed_seal::ground::Chain> {
+    HOME_KEPT.get().map(|f| f(data, account)).unwrap_or_default()
+}
+
+pub fn home_kept(o: &Opts) -> Vec<galeed_seal::ground::Chain> {
+    let at = acting_now().or_else(|| Some((cmd::path(o.get(names::O_DATA)?).ok()?, crate::keysource::acting(o)?)));
+    at.map(|(d, a)| home_kept_at(&d, &a)).unwrap_or_default()
+}
+
+fn taped(o: &Opts) -> bool {
+    o.get(names::O_REPLAY).is_some() || o.get(names::O_RECORD).is_some()
+}
+
+pub struct TapeCall {
+    _armed: Option<galeed_chain::nodes::Armed>,
+    write: Option<(std::ffi::OsString, Tape)>,
+}
+
+impl Drop for TapeCall {
+    fn drop(&mut self) {
+        let Some((out, tape)) = &self.write else { return };
+        let Some(recording) = tape.settled() else { return };
+        if let Err(m) = cmd::write(out, galeed_chain::wire::write(&recording).as_bytes()) {
+            let (first, second) = m.lines();
+            crate::out::tell(&format!("{first}\n{second}"));
+        }
+    }
+}
+
+pub fn tape_call(replay: Option<&std::ffi::OsStr>, record: Option<&std::ffi::OsStr>) -> TapeCall {
+    tape_checked(replay, record).unwrap_or(TapeCall { _armed: None, write: None })
+}
+
+pub fn tape_checked(replay: Option<&std::ffi::OsStr>, record: Option<&std::ffi::OsStr>) -> Result<TapeCall, Misuse> {
+    let idle = TapeCall { _armed: None, write: None };
+    if galeed_chain::nodes::call_taped() {
+        return Ok(idle);
+    }
+    match (replay, record) {
+        (Some(_), Some(_)) => Err(Misuse::flags(&[names::O_RECORD, names::O_REPLAY], crate::out::Said::RecordRealOnly)),
+        (Some(p), None) => {
+            let w = galeed_chain::wire::parse(&cmd::read(p)?).ok_or_else(|| Misuse::of_value(crate::codes::Reason::Unreadable, p, crate::out::Said::NotJson))?;
+            galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+            Ok(TapeCall { _armed: Some(galeed_chain::nodes::replay_call(&p.to_string_lossy(), w)), write: None })
+        }
+        (None, Some(p)) => {
+            let tape = tapes().lock().unwrap_or_else(|e| e.into_inner()).entry(p.to_os_string()).or_default().clone();
+            Ok(TapeCall { _armed: Some(galeed_chain::nodes::record_call(tape.clone())), write: Some((p.to_os_string(), tape)) })
+        }
+        (None, None) => Ok(idle),
+    }
+}
+
+pub fn tape_call_of(o: &Opts) -> Result<TapeCall, Misuse> {
+    tape_checked(o.get(names::O_REPLAY).map(std::ffi::OsString::as_os_str), o.get(names::O_RECORD).map(std::ffi::OsString::as_os_str))
+}
+
+pub fn rows_over(o: &Opts, chain: u64) -> Result<Vec<Row>, Misuse> {
+    let rpcs: Vec<String> = o.many(names::O_RPC).iter().map(|a| cmd::text(a).map(str::to_string)).collect::<Result<_, _>>()?;
+    let start = o.get(names::O_START_BLOCK).map(|v| cmd::int(v)).transpose()?;
+    let mut rows: Vec<Row> = home_kept(o).into_iter().map(|c| Row { chain: c.chain_id, nodes: c.nodes, start: Some(c.from_block).filter(|n| *n > 0) }).collect();
+    if !rpcs.is_empty() {
+        match rows.iter_mut().find(|r| r.chain == chain) {
+            Some(r) => {
+                r.nodes = rpcs;
+                r.start = start.or(r.start);
+            }
+            None => rows.insert(0, Row { chain, nodes: rpcs, start }),
+        }
+    }
+    rows.retain(|r| !r.nodes.is_empty());
+    Ok(rows)
+}
+
 pub fn reader_rows() -> Vec<Row> {
     let held = READER.with(|r| r.borrow().clone());
     if !held.is_empty() {
@@ -340,6 +420,8 @@ pub struct Net {
     kits_used: std::cell::Cell<usize>,
     picked: RefCell<Option<std::rc::Rc<dyn Fn(&str, Option<&[u8]>) -> bool>>>,
     untested: RefCell<Vec<galeed_scan::scan::Candidate>>,
+    held: BTreeMap<u64, Vec<String>>,
+    on_call: bool,
 }
 
 #[derive(Default)]
@@ -370,6 +452,10 @@ impl galeed_chain::settled::Keep for Passing {
 impl Net {
     pub fn from(o: &Opts) -> Result<Net, Misuse> {
         let rpcs: Vec<String> = o.many(names::O_RPC).iter().map(|a| cmd::text(a).map(str::to_string)).collect::<Result<_, _>>()?;
+        Net::from_rpcs(o, rpcs)
+    }
+
+    fn from_rpcs(o: &Opts, rpcs: Vec<String>) -> Result<Net, Misuse> {
         if rpcs.is_empty() {
             return Err(Misuse::flag(names::O_RPC, crate::out::Said::Missing));
         }
@@ -392,10 +478,15 @@ impl Net {
                 if let Some(r) = rpcs.iter().find(|r| galeed_chain::body::url_of(r).is_err()) {
                     return Err(Misuse::new(crate::codes::Reason::Args, crate::out::unechoed_endpoint(crate::cmd::place_of(r), r), crate::out::address_said(r)));
                 }
-                galeed_chain::patience::set_waits(None);
-                let (real, named) = (rpcs.clone(), aliases.clone());
+                galeed_chain::patience::set_waits(galeed_chain::nodes::call_replayed().then_some(std::time::Duration::ZERO));
+                let (real, named, inherit) = (rpcs.clone(), aliases.clone(), !taped(o));
                 let open = move |alias: &str| match named.iter().position(|a| a == alias) {
-                    Some(i) => (endpoints::place_of(&real[i]), galeed_chain::body::open(&real[i]).map(|inner| Box::new(Said { alias: alias.to_string(), inner }) as Box<dyn Endpoint + Send>)),
+                    Some(i) => {
+                        let place = endpoints::place_of(&real[i]);
+                        let live = || galeed_chain::body::open(&real[i]).map(|inner| Box::new(Said { alias: alias.to_string(), inner }) as Box<dyn Endpoint + Send>);
+                        let got = if inherit { galeed_chain::nodes::on_call_tape(&place, live).unwrap_or_else(live) } else { live() };
+                        (place, got)
+                    }
                     None => (alias.to_string(), Err(endpoints::address_trouble(alias))),
                 };
                 match o.get(names::O_RECORD) {
@@ -417,7 +508,7 @@ impl Net {
         };
         let bare = if o.get(names::O_REPLAY).is_some() || o.get(names::O_RECORD).is_some() { None } else { BARE.with(|b| b.borrow().clone()) };
         let kits = o.get(names::O_KITS).map(|a| kits_folder(a)).transpose()?;
-        Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, starts: BTreeMap::new(), _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()) })
+        Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, starts: BTreeMap::new(), _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: !taped(o) && galeed_chain::nodes::call_taped() })
     }
 
     pub fn kits_for(&self, root: &str) -> Vec<std::path::PathBuf> {
@@ -434,7 +525,7 @@ impl Net {
     }
 
     fn taped_or_replayed(&self) -> bool {
-        self.record_to.is_some() || self._replayed.is_some()
+        self.record_to.is_some() || self._replayed.is_some() || self.on_call
     }
 
     pub fn hand_kits(&mut self, dir: std::path::PathBuf) {
@@ -515,7 +606,56 @@ impl Net {
             }
         }
         let args: Vec<std::ffi::OsString> = urls.iter().flat_map(|u| [std::ffi::OsString::from(format!("--{}", names::O_RPC)), std::ffi::OsString::from(u)]).collect();
-        Ok(Net::from(&Opts::parse(&args, &SPEC)?)?.started(rows))
+        let mut net = Net::from(&Opts::parse(&args, &SPEC)?)?.started(rows);
+        net.held = rows.iter().map(|r| (r.chain, r.nodes.iter().filter_map(|n| urls.iter().position(|u| u == n)).map(|i| names::endpoint_alias(i + 1)).collect())).collect();
+        Ok(net)
+    }
+
+    pub fn over(o: &Opts, chain: u64) -> Result<Net, Misuse> {
+        if !o.many(names::O_RPC).is_empty() {
+            return Net::from(o);
+        }
+        match rows_over(o, chain)?.into_iter().find(|r| r.chain == chain) {
+            Some(row) if taped(o) => Net::taped_rows(o, &[row]),
+            Some(row) => Ok(Net::of_rows(&[row])?.carried(o)?),
+            None => Net::from(o),
+        }
+    }
+
+    pub fn wide(o: &Opts, chain: u64) -> Result<Net, Misuse> {
+        let rows = rows_over(o, chain)?;
+        match rows.len() {
+            n if n > 1 && taped(o) => Net::taped_rows(o, &rows),
+            n if n > 1 => Net::of_rows(&rows)?.carried(o),
+            _ => Net::over(o, chain),
+        }
+    }
+
+    fn taped_rows(o: &Opts, rows: &[Row]) -> Result<Net, Misuse> {
+        if !galeed_chain::nodes::call_taped() {
+            drop(tape_call_of(o)?);
+        }
+        let mut urls: Vec<String> = Vec::new();
+        for n in rows.iter().flat_map(|r| r.nodes.iter()) {
+            if !urls.contains(n) {
+                urls.push(n.clone());
+            }
+        }
+        let mut net = Net::from_rpcs(o, urls.clone())?.started(rows);
+        net.held = rows.iter().map(|r| (r.chain, r.nodes.iter().filter_map(|n| urls.iter().position(|u| u == n)).map(|i| names::endpoint_alias(i + 1)).collect())).collect();
+        Ok(net)
+    }
+
+    fn carried(mut self, o: &Opts) -> Result<Net, Misuse> {
+        let (data, reader) = match acting_now() {
+            Some((d, seat)) => (Some(d), Some(seat)),
+            None => (o.get(names::O_DATA).map(|a| cmd::path(a)).transpose()?, crate::keysource::acting(o)),
+        };
+        self.data = data;
+        self.reader = reader;
+        self.sends_to = o.get(names::O_SENDS_OUT).cloned();
+        self.kits = o.get(names::O_KITS).map(|a| kits_folder(a)).transpose()?;
+        Ok(self)
     }
 
     pub fn started(mut self, rows: &[Row]) -> Net {
@@ -532,10 +672,14 @@ impl Net {
         chains.iter().copied().filter(|c| serving.iter().any(|(_, said)| said.is_some_and(|s| other_chain(*c, s).is_none()))).collect()
     }
 
+    fn pool(&self, chain: u64) -> Vec<String> {
+        self.held.get(&chain).cloned().unwrap_or_else(|| self.rpcs.clone())
+    }
+
     pub fn endpoints(&self, chains: &[u64]) -> Result<Endpoints, Misuse> {
         let serving: Vec<(String, Option<u64>)> = if chains.len() > 1 { consensus::chain_ids(&self.wire, &self.rpcs) } else { Vec::new() };
         if let [chain] = chains {
-            for (alias, served) in consensus::chain_ids_for(&self.wire, &self.rpcs, Some(*chain)) {
+            for (alias, served) in consensus::chain_ids_for(&self.wire, &self.pool(*chain), Some(*chain)) {
                 match served {
                     consensus::Served::Said(s) => {
                         if let Some((want, said)) = other_chain(*chain, s) {
@@ -555,9 +699,9 @@ impl Net {
             .iter()
             .map(|c| {
                 let nodes: Vec<Value> = if serving.is_empty() {
-                    self.rpcs.iter().map(|r| cmd::s(r)).collect()
+                    self.pool(*c).iter().map(|r| cmd::s(r)).collect()
                 } else {
-                    serving.iter().filter(|(_, said)| said.is_some_and(|s| other_chain(*c, s).is_none())).map(|(r, _)| cmd::s(r)).collect()
+                    serving.iter().filter(|(r, said)| said.is_some_and(|s| other_chain(*c, s).is_none()) && self.held.get(c).is_none_or(|h| h.contains(r))).map(|(r, _)| cmd::s(r)).collect()
                 };
                 let mut row = vec![(endpoints::KEY_CHAIN_ID.to_string(), Value::Int(*c)), (endpoints::KEY_ENDPOINTS.to_string(), Value::Arr(nodes))];
                 if let Some(n) = self.starts.get(c).copied().or(self.start) {
@@ -665,7 +809,7 @@ impl Net {
     pub fn funds(&self, eps: &Endpoints, chain: u64, sender: &str, need: u128) -> Result<(), Value> {
         match settle::balance_first(&self.wire, eps, chain, sender) {
             Ok(have) if have >= need => Ok(()),
-            Ok(have) => Err(cmd::refused(crate::codes::Reason::Funds, vec![(names::K_HAVE, cmd::s(&have.to_string())), (names::K_NEED, cmd::s(&need.to_string()))])),
+            Ok(have) => Err(cmd::refused(crate::codes::Reason::Funds, vec![(names::K_HAVE, cmd::s(&have.to_string())), (names::K_NEED, cmd::s(&need.to_string())), (names::K_CHAIN, Value::Int(chain))])),
             Err(errors) => Err(balance_unread(errors)),
         }
     }
@@ -760,6 +904,9 @@ impl Net {
     }
 
     pub fn settle(&self, eps: &Endpoints, chain: u64, key: &Privkey, plan: &tx::Plan, call: &tx::Call, first_raw: &str) -> Result<(String, Value), Value> {
+        if let Some(refused) = in_flight_unplaced() {
+            return Err(refused);
+        }
         let sender = hexform::encode(&key.address());
         let fees = fees_of(plan);
         self.funds(eps, chain, &sender, fees.cap_wei())?;
@@ -1061,6 +1208,14 @@ pub fn in_flight_path() -> Option<std::path::PathBuf> {
     Some(galeed_store::places::machine_room(&machine).join(held))
 }
 
+fn in_flight_unplaced() -> Option<Value> {
+    let named = galeed_os::data_named().ok().flatten()?;
+    if in_flight_path().is_some() {
+        return None;
+    }
+    Some(cmd::refused_by(crate::codes::Reason::Unreadable, &crate::sealed::word(galeed_seal::Code::MachineShape), vec![(names::K_DETAIL, cmd::s(&named.display().to_string()))]))
+}
+
 fn in_flight_rows() -> Vec<Value> {
     match in_flight_path() {
         Some(path) => rows_at(&path),
@@ -1331,7 +1486,7 @@ mod tests {
             let one: Box<dyn Endpoint + Send> = Box::new(One(name.to_string(), rule.clone(), seen.clone()));
             (format!("net#{name}"), Ok(if remember { galeed_chain::endpoints::remembering(name, one) } else { one }))
         });
-        (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, starts: BTreeMap::new(), _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()) }, asked)
+        (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, starts: BTreeMap::new(), _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: false }, asked)
     }
 
     fn eps() -> Endpoints {
@@ -1470,6 +1625,7 @@ mod tests {
         assert!(n.funds(&eps(), 5, "0xab", 100).is_ok(), "恰好够");
         let short = n.funds(&eps(), 5, "0xab", 101).unwrap_err();
         assert_eq!((reason(&short), short.get(names::K_NEED).and_then(Value::as_str), short.get(names::K_HAVE).and_then(Value::as_str)), (Some(names::R_FUNDS), Some("101"), Some("100")));
+        assert_eq!(short.get(names::K_CHAIN), Some(&Value::Int(5)), "the refusal names the chain the fee is paid on");
         let (n, _) = net(|_, _, _, _| Err(late()), &["a", "b"]);
         assert_eq!(reason(&n.funds(&eps(), 5, "0xab", 1).unwrap_err()), Some(names::R_READ), "读不出不猜");
     }
@@ -1842,5 +1998,68 @@ mod acting_tests {
         }
         assert!(net(&[]).record_for(other).is_none(), "入口一退,随之退");
         let _ = std::fs::remove_dir_all(&machine);
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_AS, names::O_CHAIN, names::O_START_BLOCK], multi: &[names::O_RPC], dirs: &[] };
+    #[cfg(unix)]
+    const HOME: &str = "/kept-home";
+    const ADDED: u64 = 560_048;
+
+    #[cfg(unix)]
+    fn kept(data: &std::path::Path, _: &str) -> Vec<galeed_seal::ground::Chain> {
+        if data != std::path::Path::new(HOME) {
+            return Vec::new();
+        }
+        let mut root = galeed_seal::ground::Chain::new(31_337, galeed_seal::ground::Standing::Write, [0xa1; 20], 0);
+        root.nodes = vec!["http://127.0.0.1:7/".into()];
+        let mut added = galeed_seal::ground::Chain::new(ADDED, galeed_seal::ground::Standing::Earlier, [0xa2; 20], 5);
+        added.nodes = vec!["http://127.0.0.1:8/".into()];
+        let bare = galeed_seal::ground::Chain::new(424_281, galeed_seal::ground::Standing::Earlier, [0xa3; 20], 0);
+        vec![root, added, bare]
+    }
+
+    #[cfg(unix)]
+    fn opts(args: &[&str]) -> Opts {
+        home_kept_by(kept);
+        let mut all: Vec<std::ffi::OsString> = vec!["--data".into(), HOME.into(), "--as".into(), "0x00000000000000000000000000000000000000b1".into()];
+        all.extend(args.iter().map(std::ffi::OsString::from));
+        Opts::parse(&all, &SPEC).unwrap()
+    }
+
+    #[cfg(unix)]
+    fn rows(args: &[&str], chain: u64) -> Vec<(u64, Vec<String>, Option<u64>)> {
+        rows_over(&opts(args), chain).unwrap().into_iter().map(|r| (r.chain, r.nodes, r.start)).collect()
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_node_on_the_command_line_stands_in_for_the_chain_it_names_and_the_others_keep_the_homes() {
+        let (seven, eight, nine) = (vec!["http://127.0.0.1:7/".to_string()], vec!["http://127.0.0.1:8/".to_string()], vec!["http://127.0.0.1:9/".to_string()]);
+        assert_eq!(rows(&[], 31_337), vec![(31_337, seven.clone(), None), (ADDED, eight.clone(), Some(5))], "no node given: the home's; a chain it keeps no node for drops out");
+        assert_eq!(rows(&["--rpc", "http://127.0.0.1:9/"], 31_337), vec![(31_337, nine.clone(), None), (ADDED, eight.clone(), Some(5))], "the root's node given");
+        assert_eq!(rows(&["--rpc", "http://127.0.0.1:9/", "--start-block", "3"], ADDED), vec![(31_337, seven, None), (ADDED, nine.clone(), Some(3))], "the added chain's node given");
+        assert_eq!(rows(&["--rpc", "http://127.0.0.1:9/"], 424_281), vec![(31_337, vec!["http://127.0.0.1:7/".to_string()], None), (ADDED, eight, Some(5)), (424_281, nine, None)], "a kept chain with no node takes the one given");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn with_no_chain_named_the_homes_root_is_taken_and_a_chain_it_does_not_keep_is_refused() {
+        assert_eq!(cmd::chain(&opts(&[])).ok(), Some(31_337), "the root, not the table's first row");
+        assert_eq!(cmd::chain(&opts(&["--chain", &ADDED.to_string()])).ok(), Some(ADDED));
+        assert!(cmd::chain(&opts(&["--chain", "424999"])).is_err(), "a chain the home does not keep and the table does not list");
+    }
+
+    #[test]
+    fn a_net_of_rows_answers_each_chain_by_its_own_nodes() {
+        let net = Net::of_rows(&[Row { chain: 31_337, nodes: vec!["http://127.0.0.1:7/".into()], start: None }, Row { chain: ADDED, nodes: vec!["http://127.0.0.1:8/".into(), "http://127.0.0.1:7/".into()], start: None }]).unwrap();
+        assert_eq!(net.held.get(&31_337), Some(&vec![names::endpoint_alias(1)]));
+        assert_eq!(net.held.get(&ADDED), Some(&vec![names::endpoint_alias(2), names::endpoint_alias(1)]));
+        assert_eq!(net.pool(424_999), net.rpcs, "a chain outside the rows takes every node");
     }
 }

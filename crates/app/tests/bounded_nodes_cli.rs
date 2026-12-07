@@ -30,7 +30,7 @@ pub(super) fn run(root: &Path, args: &[&str]) -> (i32, Value, String) {
 }
 
 pub(super) fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T87_WALK").or_else(|_| std::env::var("T88_WALK")) {
+    if let Ok(d) = std::env::var("T91_WALK").or_else(|_| std::env::var("T92_WALK")) {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -271,7 +271,7 @@ fn anchor_on_bounded_nodes_cuts_the_duplicate_check_and_sends() {
     let (c, v, out) = run(&root, &["anchor", "--key-file", &kf, "--data", &d, "--root", &me, "--chain", "11155111", "--registry", &reg, "--code-hash", &ch, "--entry", &id, "--rpc", &limited, "--rpc", &r30, "--rpc", &r50]);
     raw.push_str(&out);
     raw.push_str(&format!("---- asked ----\n{}", heard.text()));
-    walk("t40-anchor-bounded-nodes", &raw);
+    walk("t44-anchor-bounded-nodes", &raw);
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
     assert_ne!(s("token"), "chain-read", "{out}");
     let bytes = genesis_bytes(&d, &id);
@@ -328,7 +328,7 @@ fn anchor_with_a_node_answering_whole_cuts_nothing() {
     raw.push_str(&out);
     let counts: Vec<String> = ["whole", "r30k", "r50k"].iter().map(|n| format!("{n}: {:?}", heard.log_spans(n))).collect();
     raw.push_str(&format!("---- log questions (spans) ----\n{}\n---- asked ----\n{}", counts.join("\n"), heard.text()));
-    walk("t40-anchor-one-node-whole", &raw);
+    walk("t44-anchor-one-node-whole", &raw);
     assert_eq!((c, v.get("ok")), (0, Some(&Value::Bool(true))), "{out}");
     for (n, bound) in [("r30k", 30_000), ("r50k", 50_000)] {
         let spans = heard.log_spans(n);
@@ -365,7 +365,7 @@ fn amanah_publish_anchors_on_bounded_nodes() {
     let (c, v, out) = run(&root, &args);
     raw.push_str(&out);
     raw.push_str(&format!("---- asked ----\n{}", heard.text()));
-    walk("t40-amanah-publish-bounded-nodes", &raw);
+    walk("t44-amanah-publish-bounded-nodes", &raw);
     let one = anchor_step(&first);
     assert!(one.0 || one.1 == galeed_cli::exit::R_ONE_WITNESS, "the first press went or was told one node's reading: {out1}");
     assert!(one.0 || anchor_step(&v).0, "the anchor step went within two presses (exit {c}): {out}");

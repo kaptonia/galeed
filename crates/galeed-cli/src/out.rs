@@ -198,6 +198,7 @@ pub fn address_said(url: &str) -> Said {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
     Program,
+    Variable(&'static str),
     Flags(Vec<&'static str>),
     Placed { at: usize, bytes: usize },
     Endpoint { at: usize, chain: u64, bytes: usize },
@@ -212,6 +213,7 @@ impl Subject {
     pub fn spelled(&self) -> String {
         match self {
             Subject::Program => crate::names::BINARY.to_string(),
+            Subject::Variable(name) => (*name).to_string(),
             Subject::Flags(names) => names.iter().map(|n| format!("--{n}")).collect::<Vec<_>>().join(" "),
             Subject::Placed { at, bytes } => format!("#{at} ({bytes} bytes)"),
             Subject::Endpoint { at, chain, bytes } => format!("#{at} ({chain}= + {bytes} bytes)"),
@@ -287,6 +289,7 @@ pub enum Said {
     DoorNotYou,
     DoorBroken,
     NoMachine,
+    DataNotAbsolute,
     OnDesktop,
     Queued,
     AtMostOne,
@@ -361,7 +364,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 101] = [
+    pub const ALL: [Said; 102] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -392,6 +395,7 @@ impl Said {
         Said::DoorNotYou,
         Said::DoorBroken,
         Said::NoMachine,
+        Said::DataNotAbsolute,
         Said::OnDesktop,
         Said::Queued,
         Said::AtMostOne,
@@ -497,6 +501,7 @@ impl Said {
             Said::DoorNotYou => ("桌面那一端不是本机这位用户", "The desktop at the other end is another user's"),
             Said::DoorBroken => ("桌面答到一半断了,或答的形这一版读不出", "The desktop broke off, or answered in a form this version cannot read"),
             Said::NoMachine => ("找不到本机数据所在的文件夹", "This machine's data folder cannot be found"),
+            Said::DataNotAbsolute => ("这个环境变量要写成完整的文件夹路径,这一次什么也没做", "this environment variable must be a full folder path; nothing was done"),
             Said::OnDesktop => ("此动作须在桌面上做", "This action must be done on the desktop"),
             Said::Queued => ("已在队列,待用户在桌面上发", "Queued; waiting for the user to send it from the desktop"),
             Said::AtMostOne => ("这几旗至多给一面", "at most one of these flags is taken"),

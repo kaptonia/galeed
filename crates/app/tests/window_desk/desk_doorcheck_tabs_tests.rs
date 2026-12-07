@@ -65,6 +65,7 @@ fn the_pointer_over_a_key_at_rest_is_the_hand() {
 
 #[test]
 fn one_witness_at_the_gate_says_check_once_more() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let c = Checked { payload_fail: None, answer: Value::Null, case: Value::Null, scope_md: String::new(), offline: false, record_at: None, record_fail: None, one_witness: true };
     let ctx = egui::Context::default();

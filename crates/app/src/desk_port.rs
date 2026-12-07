@@ -21,6 +21,7 @@ pub fn install() {
     galeed_cli::chain::declare();
     galeed_cli::net::guild_chains_by(crate::panel::guild_chains);
     galeed_cli::net::home_chains_by(crate::endpoints::home_chains);
+    galeed_cli::net::home_kept_by(crate::endpoints::kept);
 }
 
 struct Desk;
@@ -979,6 +980,10 @@ impl vault_own::Port for Desk {
         Some(rows.into_iter().filter(|r| r.proven).map(|r| r.entry_id.to_ascii_lowercase()).collect())
     }
 
+    fn landed(&self, ledger: &Path, account: &str) -> Option<std::collections::BTreeSet<String>> {
+        crate::ledger::landed(&account_data(ledger, account)?, account)
+    }
+
     fn head(&self) -> Result<Head, Value> {
         let s = crate::keybox::state().map_err(refusal)?;
         Ok(Head {
@@ -1122,6 +1127,10 @@ impl vault_own::Port for Desk {
         let a = crate::key::Address::parse(address).ok_or_else(|| no_key(address))?;
         let k = crate::key::load(Some(&crate::places::key_slot(&a))).map_err(refusal)?.ok_or_else(|| no_key(address))?;
         Ok(Secret32(k.lend_to_desk(|b| *b)))
+    }
+
+    fn receiving(&self, address: &str, make: bool) -> Result<galeed::cryptox::AgeIdentity, Value> {
+        crate::keybind::receiving(address, make).map_err(refusal)
     }
 
     fn add_existing(&self, secret: &[u8; 32], seat: &'static str, label: &str, created: u64) -> Result<String, Value> {

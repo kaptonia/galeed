@@ -299,13 +299,24 @@ fn gap_say(g: crate::watchx::Gap) -> String {
 }
 
 impl Win {
-    fn task_word(&self, k: crate::task::Kind) -> Key {
+    fn kind_word(&self, k: crate::task::Kind) -> Key {
         if k == crate::task::Kind::Fetch && self.shell.fetch_checks_tail {
             Key::TaskCheckTail
         } else {
             task_key(k)
         }
     }
+
+    pub(super) fn word_of(&self, k: crate::task::Kind) -> Key {
+        self.ux.asked.iter().rev().find(|a| a.kind == k).map(|a| a.word).unwrap_or_else(|| self.kind_word(k))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Asked {
+    pub(super) kind: crate::task::Kind,
+    pub(super) word: Key,
+    pub(super) rail: bool,
 }
 
 impl Win {
@@ -357,6 +368,11 @@ impl Win {
 
 impl Win {
     fn act(&mut self, a: Action, now: f64) -> Applied {
+        let word = own::action_word(&a);
+        self.act_said(a, word, now)
+    }
+
+    pub(super) fn act_said(&mut self, a: Action, word: Option<Key>, now: f64) -> Applied {
         if matches!(a, Action::OpenEntry { .. }) {
             self.opened = None;
         }
@@ -370,11 +386,25 @@ impl Win {
             self.ux.origin.push((k, self.ux.nav.stack, h));
         }
         self.tell_faults(now);
+        self.ux.acting = word;
         let applied = apply(&mut self.shell, a);
         if applied == Applied::Started(crate::task::Kind::Gate) {
             self.ux.gate_site = None;
         }
-        self.told(applied, want, now)
+        let r = self.told(applied, want, now);
+        self.ux.acting = None;
+        r
+    }
+
+    pub(super) fn note(&mut self, a: Action) -> Applied {
+        let word = own::action_word(&a);
+        let r = apply(&mut self.shell, a);
+        if let Applied::Started(k) = r {
+            let word = word.unwrap_or_else(|| self.kind_word(k));
+            self.ux.asked.retain(|x| x.kind != k);
+            self.ux.asked.push(Asked { kind: k, word, rail: false });
+        }
+        r
     }
 
     fn entry_say(&self, id: &str) -> String {
@@ -397,10 +427,16 @@ impl Win {
             Applied::CliPassAdded { .. } => (String::new(), Tone::Note),
             Applied::CliPassDropped { .. } => (t(Key::SaidCliPassDropped).to_string(), Tone::Note),
             Applied::Started(k) => {
-                self.ux.asked.push(k);
+                let word = self.ux.acting.take().unwrap_or_else(|| self.kind_word(k));
+                if matches!(k, crate::task::Kind::Vault | crate::task::Kind::Gate) {
+                    self.ux.gated.retain(|(x, _)| *x != k);
+                    self.ux.gated.push((k, word));
+                }
+                self.ux.asked.retain(|x| x.kind != k);
+                self.ux.asked.push(Asked { kind: k, word, rail: true });
                 (String::new(), Tone::Note)
             }
-            Applied::Refused(k) => (fill1(Key::SaidInFlight, t(self.task_word(k))), Tone::Bad),
+            Applied::Refused(k) => (fill1(Key::SaidInFlight, t(self.word_of(k))), Tone::Bad),
             Applied::Stopped(r) => (fill1(Key::SaidReaped, &r.joined.to_string()), Tone::Note),
             Applied::Seated(r) => (fill1(Key::SaidSeated, t(id_seat_key(r))), Tone::Note),
             Applied::Identities(_) | Applied::FreshWords | Applied::WordsShown | Applied::WordsHidden => (String::new(), Tone::Note),
@@ -719,7 +755,7 @@ impl Win {
             let named = crate::action::funds_key(f.tail());
             let short = named.or(self.shell.anchor);
             match crate::action::funds_of(f.tail()) {
-                Some((need, have)) => next = fill2(Key::FundsNeedHave, &eth_cap(need), &eth_held(have)),
+                Some((need, have)) => next = fill2(Key::FundsNeedHave, &self.basis_fee_words(need), &self.basis_gas_words(&eth_held(have))),
                 None if named.is_some() && named != self.shell.anchor => next.clear(),
                 None => {}
             }
@@ -877,7 +913,9 @@ struct Ux {
     wiz_empty: Vec<usize>,
     proxy_manual: bool,
     proxy_seeded: bool,
-    asked: Vec<crate::task::Kind>,
+    asked: Vec<Asked>,
+    acting: Option<Key>,
+    gated: Vec<(crate::task::Kind, Key)>,
     landed: std::collections::BTreeMap<crate::task::Kind, (bool, f64)>,
     origin: Vec<(crate::task::Kind, Stack, History)>,
     syncing: Vec<crate::task::Kind>,
@@ -1038,14 +1076,10 @@ impl Ux {
         self.pin_shake = None;
     }
 
-    fn claim(&mut self, k: crate::task::Kind) -> bool {
-        match self.asked.iter().position(|x| *x == k) {
-            Some(i) => {
-                self.asked.remove(i);
-                true
-            }
-            None => false,
-        }
+    fn claim(&mut self, k: crate::task::Kind) -> Option<Asked> {
+        let had = self.asked.iter().rev().find(|x| x.kind == k && x.rail).copied();
+        self.asked.retain(|x| x.kind != k);
+        had
     }
 }
 

@@ -13,6 +13,8 @@ use galeed::token::Token;
 use std::collections::BTreeSet;
 
 pub const SPEC: &str = "courtevidence/1";
+pub const SPEC_V2: &str = "courtevidence/2";
+pub const SPECS_READ: [&str; 2] = [SPEC_V2, SPEC];
 
 pub mod key {
     pub const SPEC: &str = "spec";
@@ -277,7 +279,7 @@ fn manifest_root(b: &[u8]) -> Result<(Value, Vec<Value>), Fault> {
     if m.len() != REQUIRED.len() + usize::from(v.get(key::NOTE).is_some()) {
         return Err(Fault::Closed);
     }
-    if v.get(key::SPEC).and_then(Value::as_str) != Some(SPEC) {
+    if !spec_read(v.get(key::SPEC).and_then(Value::as_str)) {
         return Err(Fault::Spec);
     }
     if !v.get(key::SUBJECT).is_some_and(body::subject_ref) {
@@ -290,6 +292,11 @@ fn manifest_root(b: &[u8]) -> Result<(Value, Vec<Value>), Fault> {
     let items = items.clone();
     Ok((v, items))
 }
+
+fn spec_read(spec: Option<&str>) -> bool {
+    spec.is_some_and(|s| SPECS_READ.contains(&s))
+}
+
 
 fn manifest_rest(v: &Value, files: Vec<FileItem>) -> Result<Manifest, Fault> {
     let note_md = match v.get(key::NOTE) {
@@ -311,9 +318,15 @@ pub fn file_view(b: &[u8]) -> (u64, [u8; 32]) {
     (b.len() as u64, cryptox::sha256(b))
 }
 
-const HRP: &str = "age";
+const HRP: &str = "age1pq";
+const PREFIX: &str = "age1pq1";
 const BECH32_ALPHABET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
-pub const RECIPIENT_LEN: usize = 62;
+pub const RECIPIENT_CHARS: usize = 1959;
+pub const KEY_BYTES: usize = 1216;
+const KEY_GROUPS: usize = 1946;
+const ENCAPSULATION_BYTES: usize = 1184;
+const MODULUS_BYTES: usize = 1152;
+const MODULUS: u16 = 3329;
 
 fn polymod(values: impl Iterator<Item = u8>) -> u32 {
     const GEN: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
@@ -330,25 +343,32 @@ fn polymod(values: impl Iterator<Item = u8>) -> u32 {
     chk
 }
 
-pub fn recipient_key(r: &str) -> Option<[u8; 32]> {
+fn hrp_expanded() -> impl Iterator<Item = u8> {
+    HRP.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(HRP.bytes().map(|c| c & 31))
+}
+
+fn data_groups(r: &str) -> Option<Vec<u8>> {
     let b = r.as_bytes();
-    if b.len() != RECIPIENT_LEN || !b.iter().all(|c| *c <= 0x7e) || !r.starts_with("age1") {
+    if b.len() != RECIPIENT_CHARS || !b.iter().all(|c| *c <= 0x7e) || !r.starts_with(PREFIX) {
         return None;
     }
-    let groups: Vec<u8> = b[HRP.len() + 1..].iter().map(|c| BECH32_ALPHABET.iter().position(|a| a == c).map(|p| p as u8)).collect::<Option<_>>()?;
-    let expand = HRP.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(HRP.bytes().map(|c| c & 31));
-    if polymod(expand.chain(groups.iter().copied())) != 1 {
+    b[PREFIX.len()..].iter().map(|c| BECH32_ALPHABET.iter().position(|a| a == c).map(|p| p as u8)).collect()
+}
+
+pub fn recipient_key(r: &str) -> Option<[u8; KEY_BYTES]> {
+    let groups = data_groups(r)?;
+    if polymod(hrp_expanded().chain(groups.iter().copied())) != 1 {
         return None;
     }
     key_bytes(&groups)
 }
 
 
-fn key_bytes(groups: &[u8]) -> Option<[u8; 32]> {
+fn key_bytes(groups: &[u8]) -> Option<[u8; KEY_BYTES]> {
     let mut acc: u32 = 0;
     let mut bits = 0;
-    let mut out = Vec::with_capacity(32);
-    for g in &groups[..52] {
+    let mut out = Vec::with_capacity(KEY_BYTES);
+    for g in &groups[..KEY_GROUPS] {
         acc = (acc << 5) | u32::from(*g);
         bits += 5;
         if bits >= 8 {
@@ -357,7 +377,7 @@ fn key_bytes(groups: &[u8]) -> Option<[u8; 32]> {
             acc &= (1 << bits) - 1;
         }
     }
-    (bits == 4 && acc == 0).then(|| out.try_into().ok()).flatten()
+    (bits == 2 && acc == 0).then(|| out.try_into().ok()).flatten()
 }
 
 pub fn recipient_form(r: &str) -> bool {
@@ -525,14 +545,20 @@ pub fn pick_of(input: &Input) -> Pick {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
     RecipientForm,
+    Modulus,
     SmallOrder,
+    AgeRecipient,
+    AgeEncrypt,
 }
 
 impl Refused {
     pub const fn name(self) -> &'static str {
         match self {
             Refused::RecipientForm => "recipient-form",
+            Refused::Modulus => "modulus",
             Refused::SmallOrder => "small-order",
+            Refused::AgeRecipient => "age-recipient-refused",
+            Refused::AgeEncrypt => "age-encrypt-failed",
         }
     }
 }
@@ -553,9 +579,25 @@ fn small_order(key: &[u8; 32]) -> bool {
     SMALL_ORDER.contains(&k)
 }
 
-pub fn usable(recipient: &str) -> Result<[u8; 32], Refused> {
+fn below_modulus(encapsulation: &[u8]) -> bool {
+    encapsulation[..MODULUS_BYTES].chunks_exact(3).all(|c| {
+        let (b0, b1, b2) = (u16::from(c[0]), u16::from(c[1]), u16::from(c[2]));
+        (b0 | ((b1 & 0x0f) << 8)) < MODULUS && ((b1 >> 4) | (b2 << 4)) < MODULUS
+    })
+}
+
+fn x25519_half(key: &[u8; KEY_BYTES]) -> [u8; 32] {
+    let mut x = [0u8; 32];
+    x.copy_from_slice(&key[ENCAPSULATION_BYTES..]);
+    x
+}
+
+pub fn usable(recipient: &str) -> Result<[u8; KEY_BYTES], Refused> {
     let key = recipient_key(recipient).ok_or(Refused::RecipientForm)?;
-    if small_order(&key) {
+    if !below_modulus(&key[..ENCAPSULATION_BYTES]) {
+        return Err(Refused::Modulus);
+    }
+    if small_order(&x25519_half(&key)) {
         return Err(Refused::SmallOrder);
     }
     Ok(key)
@@ -564,7 +606,10 @@ pub fn usable(recipient: &str) -> Result<[u8; 32], Refused> {
 
 pub(crate) fn encrypt_to(recipient: &str, plaintext: &[u8]) -> Result<Vec<u8>, Refused> {
     usable(recipient)?;
-    cryptox::age_encrypt(recipient, plaintext).ok_or(Refused::RecipientForm)
+    cryptox::age_encrypt(recipient, plaintext).map_err(|r| match r {
+        cryptox::AgeRefusal::Recipient => Refused::AgeRecipient,
+        cryptox::AgeRefusal::Encrypt => Refused::AgeEncrypt,
+    })
 }
 
 
@@ -625,6 +670,13 @@ mod tests {
         let extra = String::from_utf8(b).unwrap().replacen(r#""entry":"0x","#, r#""entry":"0x","note_md":"x","#, 1);
         let f = check(extra.as_bytes()).unwrap_err();
         assert_eq!((f.name(), f.index()), ("E_FILE_ZIKARON", Some(1)), "_md 键在封闭表里照该表拒,不报字符集");
+        let as_text = String::from_utf8(build(&m).unwrap()).unwrap();
+        assert!(as_text.contains(r#""spec":"courtevidence/1""#), "写仍写 courtevidence/1");
+        let v2 = as_text.replacen(r#""spec":"courtevidence/1""#, r#""spec":"courtevidence/2""#, 1);
+        assert_eq!(check(v2.as_bytes()), Ok(m.clone()), "两种字面同一套文法");
+        assert_ne!(digest(v2.as_bytes()).unwrap(), digest(as_text.as_bytes()).unwrap(), "只换字面,两串字节两枚摘要");
+        let v3 = as_text.replacen(r#""spec":"courtevidence/1""#, r#""spec":"courtevidence/3""#, 1);
+        assert_eq!(check(v3.as_bytes()).unwrap_err().name(), "E_MANIFEST_SPEC");
         assert_eq!(check(b"{\"spec\":\"courtevidence/1\"}").unwrap_err().name(), "E_MANIFEST_MISSING");
         assert_eq!(check(b" {}").unwrap_err().name(), "E_NOT_CANONICAL");
     }
@@ -647,20 +699,45 @@ mod tests {
     fn recipient_form_and_age() {
         let id = cryptox::AgeIdentity::generate();
         let r = id.recipient();
+        assert_eq!(r.len(), RECIPIENT_CHARS);
         assert!(recipient_form(&r));
         assert!(!recipient_form(&r.to_ascii_uppercase()), "大写不收");
         let mut flipped = r.clone().into_bytes();
         flipped[10] = if flipped[10] == b'q' { b'p' } else { b'q' };
         assert!(!recipient_form(std::str::from_utf8(&flipped).unwrap()), "校验和");
         let ct = encrypt_to(&r, b"findings").unwrap();
+        assert!(ct.starts_with(b"age-encryption.org/v1\n-> mlkem768x25519 "), "二进制形,裹文件钥的段是混合一型");
         assert_eq!(decrypt(&id, &ct), Some(b"findings".to_vec()));
         assert_eq!(decrypt(&cryptox::AgeIdentity::generate(), &ct), None);
         assert_eq!(encrypt_to("not-a-recipient", b"x"), Err(Refused::RecipientForm));
-        let data = "q".repeat(52);
-        let zero = format!("age1{data}{}", checksum_for(&data));
-        assert!(recipient_form(&zero), "全零钥成形");
-        assert_eq!(usable(&zero), Err(Refused::SmallOrder), "小阶点响亮地拒,不中止");
-        assert_eq!(encrypt_to(&zero, b"x"), Err(Refused::SmallOrder));
+        let v1 = "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p";
+        assert!(!recipient_form(v1), "courtevidence/1 的六十二字符收件钥在形外");
+        assert_eq!(encrypt_to(v1, b"x"), Err(Refused::RecipientForm));
+        let key = recipient_key(&r).unwrap();
+        assert_eq!(encode_for(&key), r, "1,216 字节编回原串");
+        let mut zero_x = key;
+        zero_x[ENCAPSULATION_BYTES..].fill(0);
+        let small = encode_for(&zero_x);
+        assert!(recipient_form(&small), "小阶点那一把形内");
+        assert_eq!(usable(&small), Err(Refused::SmallOrder), "小阶点响亮地拒,不中止");
+        assert_eq!(encrypt_to(&small, b"x"), Err(Refused::SmallOrder));
+        let mut over = key;
+        over[0] = 0xff;
+        over[1] |= 0x0f;
+        let wide = encode_for(&over);
+        assert!(recipient_form(&wide), "模数不过的那一把形内");
+        assert_eq!(usable(&wide), Err(Refused::Modulus), "首个十二位整数 4095,不小于 3,329");
+        assert_eq!(encrypt_to(&wide, b"x"), Err(Refused::Modulus));
+        let mut edge = key;
+        edge[0] = 0x00;
+        edge[1] = (edge[1] & 0xf0) | 0x0d;
+        assert!(usable(&encode_for(&edge)).is_ok(), "首个整数恰 3,328,在界内");
+        edge[0] = 0x01;
+        assert_eq!(usable(&encode_for(&edge)), Err(Refused::Modulus), "首个整数恰 3,329,出界");
+        let mut last = key;
+        last[MODULUS_BYTES - 1] = 0xd0;
+        last[MODULUS_BYTES - 2] = (last[MODULUS_BYTES - 2] & 0x0f) | 0x10;
+        assert_eq!(usable(&encode_for(&last)), Err(Refused::Modulus), "第 768 个整数恰 3,329,照样量到");
     }
 
     mod fixtures {
@@ -747,8 +824,9 @@ mod tests {
         assert_eq!(sealed.item.sha256(), hexform::encode(&cryptox::sha256(b"plain findings")), "清单登明文摘要");
         assert_eq!(decrypt(&id_age, &sealed.ciphertext), Some(b"plain findings".to_vec()));
         assert_eq!(seal(&to, "报告.txt", "text/plain", b"x"), Err(Unsealed::Listing(Unlisted::NameCharset)));
-        let data = "q".repeat(52);
-        let zero = format!("age1{data}{}", checksum_for(&data));
+        let mut key = recipient_key(&id_age.recipient()).unwrap();
+        key[ENCAPSULATION_BYTES..].fill(0);
+        let zero = encode_for(&key);
         let bz = entry(&k, 2, Some(&id(&b1)), "keybinding", &format!(r#"{{"effective":2,"recipient":"{zero}"}}"#));
         let recs = vec![record(1, &j, "counted", &id(&g), Some(&g)), record(2, &j, "counted", &id(&b1), Some(&b1)), record(3, &j, "counted", &id(&bz), Some(&bz))];
         let Pick::One(to) = pick(&input(&j, &recs, &[j.clone()])) else { panic!("应挑出顶上那一枚") };
@@ -756,10 +834,20 @@ mod tests {
         assert_eq!(seal(&to, "report.txt", "text/plain", b"x"), Err(Unsealed::Recipient(Refused::SmallOrder)));
     }
 
-    fn checksum_for(data: &str) -> String {
-        let groups: Vec<u8> = data.bytes().map(|c| BECH32_ALPHABET.iter().position(|a| *a == c).unwrap() as u8).collect();
-        let expand: Vec<u8> = HRP.bytes().map(|c| c >> 5).chain(std::iter::once(0)).chain(HRP.bytes().map(|c| c & 31)).collect();
-        let pm = polymod(expand.into_iter().chain(groups).chain([0u8; 6])) ^ 1;
-        (0..6).map(|i| char::from(BECH32_ALPHABET[((pm >> (5 * (5 - i))) & 31) as usize])).collect()
+    fn encode_for(key: &[u8; KEY_BYTES]) -> String {
+        let mut groups = Vec::new();
+        let (mut acc, mut bits) = (0u32, 0u32);
+        for b in key {
+            acc = (acc << 8) | u32::from(*b);
+            bits += 8;
+            while bits >= 5 {
+                bits -= 5;
+                groups.push(((acc >> bits) & 31) as u8);
+            }
+        }
+        groups.push(((acc << (5 - bits)) & 31) as u8);
+        let pm = polymod(hrp_expanded().chain(groups.iter().copied()).chain([0u8; 6])) ^ 1;
+        groups.extend((0..6).map(|i| ((pm >> (5 * (5 - i))) & 31) as u8));
+        format!("{PREFIX}{}", groups.iter().map(|g| char::from(BECH32_ALPHABET[*g as usize])).collect::<String>())
     }
 }

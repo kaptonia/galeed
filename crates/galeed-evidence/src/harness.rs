@@ -35,7 +35,7 @@ fn audit_file(a: &OsString) -> Result<Value, Misuse> {
 
 
 fn identity_file(a: &OsString) -> Result<AgeIdentity, Misuse> {
-    std::str::from_utf8(&read_bytes(a)?).ok().and_then(AgeIdentity::parse).ok_or_else(|| Misuse("身份档不是一行 AGE-SECRET-KEY-1…".into()))
+    std::str::from_utf8(&read_bytes(a)?).ok().and_then(AgeIdentity::parse).ok_or_else(|| Misuse("身份档不是一行 AGE-SECRET-KEY-PQ-1…".into()))
 }
 
 pub fn run(args: &[OsString]) -> Result<Value, Misuse> {
@@ -66,6 +66,6 @@ pub fn run(args: &[OsString]) -> Result<Value, Misuse> {
             }
             Ok(answer::encrypted(&got))
         }
-        _ => misuse("用法:gev check|digest|recipient-check|pick-recipient …(参数照 HARNESS-EVIDENCE.md);age-roundtrip|age-decrypt|age-encrypt …"),
+        _ => misuse("用法:gev2 check|digest|recipient-check|pick-recipient …(参数照 HARNESS-EVIDENCE2.md);age-roundtrip|age-decrypt|age-encrypt …"),
     }
 }

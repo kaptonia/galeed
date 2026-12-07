@@ -3,8 +3,8 @@ use crate::window::desk_frames::walk::Walk;
 
 #[test]
 fn an_inner_page_is_the_whole_page_and_back_returns_to_its_tab() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x3c; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut w = Walk::new(crate::roles::Role::Guild);
     w.go(crate::state::Page::Guild);
     let judge = format!("0x{}", "7a".repeat(20));
@@ -51,8 +51,8 @@ fn an_inner_page_is_the_whole_page_and_back_returns_to_its_tab() {
 
 #[test]
 fn the_guild_cards_editor_is_on_a_card_with_its_count_inside() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x3d; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut w = Walk::new(crate::roles::Role::Guild);
     w.go(crate::state::Page::Guild);
     w.p.shell().desk.roster.draft = Some(roster::Draft::default());

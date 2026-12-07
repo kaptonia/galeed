@@ -20,7 +20,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, Value, String) {
 }
 
 fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T86_WALK") {
+    if let Ok(d) = std::env::var("T90_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -81,7 +81,7 @@ fn guild_dues_on_mainnet_relays_the_undeployed_registry_by_its_name() {
         return;
     };
     let chain = bare.id.to_string();
-    let root = scratch("t52");
+    let root = scratch("t56");
     let d = root.join("d").to_str().unwrap().to_string();
     let node = mainnet_node();
     let (c, v, mut raw) = run(&root, &["endpoints-set", "--data", &d, "--root", ME, "--chain", &chain, "--rpc", &node]);
@@ -90,7 +90,7 @@ fn guild_dues_on_mainnet_relays_the_undeployed_registry_by_its_name() {
     let guild = format!("galeed:guild:{chain}:{GUILD}");
     let (c, v, out) = run(&root, &["guild-dues", "--data", &d, "--root", ME, "--guild", &guild, "--registry", &reg, "--rpc", &node]);
     raw.push_str(&out);
-    walk("t52-guild-dues-mainnet", &raw);
+    walk("t56-guild-dues-mainnet", &raw);
     let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
     assert_eq!((c, s("reason"), s("token"), s("detail")), (1, Some("E_DESK_RULE".into()), Some(galeed_chain::logs::UNDEPLOYED.into()), Some(chain.clone())), "{out}");
     let _ = std::fs::remove_dir_all(&root);

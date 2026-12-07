@@ -467,7 +467,7 @@ mod tests {
         use galeed::json::Value;
         use galeed_send::behind::{Audits, Job, Key, State};
         let a: Audits<Value, String> = Audits::new(None);
-        let (k1, k2) = (Key::of(b"t83-panics", b"", b""), Key::of(b"t83-next", b"", b""));
+        let (k1, k2) = (Key::of(b"t87-panics", b"", b""), Key::of(b"t87-next", b"", b""));
         assert!(a.ask(k1, Job { keeper: None, work: super::guarded_with(|| panic!("审计的活崩了")) }));
         assert!(a.ask(k2, Job { keeper: None, work: super::guarded_with(|| Ok(Value::Str("done".into()))) }));
         assert_eq!(a.run(), 2, "两回都跑了");

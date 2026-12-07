@@ -338,7 +338,15 @@ fn router_card(ui: &mut egui::Ui, s: &mut Shell) {
         galeed_ui::card::form(ui, |ui, fm| {
             typed = crate::window::desk::common::setting(ui, fm, t(Key::PanelRouterAddr), &mut s.router_edit, &stored, address_typed);
             let shown = if s.panel.router_rules.trim().is_empty() { t(Key::RouterRulesAny).to_string() } else { galeed_ui::width::file_name(&s.panel.router_rules) };
-            pick = fm.act_path(ui, t(Key::RouterRules), &shown, galeed_ui::button::Key::new(t(Key::SettingsWhereChange), galeed_ui::button::Role::Secondary)).clicked();
+            pick = fm.field(ui, t(Key::RouterRules), Some(t(Key::CommonOptional)), None, |ui, _| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let r = crate::window::desk::keys::key(ui, t(Key::SettingsWhereChange), galeed_ui::button::Role::Secondary, true).clicked();
+                    let room = ui.available_width();
+                    let _ = galeed_ui::paint::line(ui, &shown, galeed_ui::tokens::Type::Body, galeed_ui::palette::c(galeed_ui::palette::C::Ink), room);
+                    r
+                })
+                .inner
+            });
         });
     });
     if let Some(r) = typed {
@@ -568,7 +576,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
         });
     }
     let fee = match &s.panel.fee {
-        Some(Ok((_, total, _))) => fill1(Key::SetGasSay, &crate::window::common::eth_cap(*total)),
+        Some(Ok((_, total, _))) => crate::window::own::gas_said(Some(s.wire.chain_id), &crate::window::common::eth_cap(*total)),
         got => super::roster::fee_not_figured(got.as_ref().and_then(|r| r.as_ref().err()).map(String::as_str), s.reading_now(READ_ENGAGE_ESTIMATE)),
     };
     let fallback = matches!(s.panel.fee, Some(Ok((_, _, true))));

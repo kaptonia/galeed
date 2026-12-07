@@ -11,7 +11,7 @@ impl Win {
     }
 
     pub(super) fn land(&mut self, ctx: &egui::Context, now: f64) {
-        let landed = self.shell.drain_at(now);
+        let landed: Vec<crate::task::Outcome> = self.shell.drain_at(now).into_iter().filter(|o| !o.part).collect();
         if self.shell.followed && self.shell.rows_current() && std::mem::take(&mut self.shell.followed) && self.shell.settings.auto_anchor && self.shell.sendable_now() > 0 && self.ux.u3.confirm.is_none() {
             let n = crate::onchain::batch_count(&self.shell);
             self.u3_open_confirm(U3Confirm::Send { count: n });
@@ -29,8 +29,8 @@ impl Win {
                 }
             }
         }
-        let claimed: Vec<_> = landed.into_iter().filter(|o| !landing::goes_back(o.kind, Back::Said)).filter(|o| self.ux.claim(o.kind)).collect();
-        for o in claimed {
+        let claimed: Vec<_> = landed.into_iter().filter_map(|o| self.ux.claim(o.kind).filter(|_| !landing::goes_back(o.kind, Back::Said)).map(|a| (o, a))).collect();
+        for (o, asked) in claimed {
             let kind = o.kind;
             if o.renoded {
                 continue;
@@ -52,7 +52,7 @@ impl Win {
                 Ok(Done::Check(r)) => (fill2(Key::SaidSelfCheck, &r.found().to_string(), &r.marks.to_string()), Tone::Note),
                 Ok(Done::Archive { bytes, items, .. }) => (fill2(Key::SaidMeasured, &size_say(bytes), &items.to_string()), Tone::Note),
                 Ok(Done::Chain { gas_wei, .. }) => match gas_wei {
-                    Some(w) => (fill1(Key::SaidChain, &eth_held(w)), Tone::Note),
+                    Some(w) => (fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w))), Tone::Note),
                     None => (t(Key::SaidChainNone).to_string(), Tone::Bad),
                 },
                 Ok(Done::Reconciled { complete, entries, .. }) => (fill2(Key::SaidReconciled, &entries.to_string(), t(if complete { Key::DraftWalkClean } else { Key::DraftWalkFindings })), if complete { Tone::Note } else { Tone::Bad }),
@@ -71,7 +71,7 @@ impl Win {
                 Ok(Done::CliPath(_)) => continue,
                 Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => continue,
                 Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) => continue,
-                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) => continue,
+                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::ChainsGas { .. }) => continue,
                 Ok(Done::GatePassed { .. }) => continue,
                 Ok(Done::FetchConflict { .. }) => continue,
                 Ok(Done::TailChecked { .. }) => continue,
@@ -80,7 +80,7 @@ impl Win {
                     crate::restorex::Tail::NewerElsewhere { missing, .. } => (fill2(Key::SaidFetchedNewer, &entries.to_string(), &missing.to_string()), Tone::Bad),
                 },
                 Ok(Done::Submitted { .. }) => {
-                    self.ux.asked.push(crate::task::Kind::Anchor);
+                    self.ux.asked.push(super::Asked { kind: crate::task::Kind::Anchor, word: asked.word, rail: true });
                     continue;
                 }
                 Ok(Done::Anchored { tx, state, .. }) if crate::action::receipt_failed(&state) => {
@@ -118,7 +118,9 @@ impl Win {
         }
         if let Some(a) = self.shell.vault_said.take() {
             let site = self.ux.vault_site.take();
+            self.ux.acting = self.ux.gated.iter().find(|(k, _)| *k == crate::task::Kind::Vault).map(|(_, w)| *w);
             let a = self.told(a, None, now);
+            self.ux.acting = None;
             if let Some(site) = site {
                 self.vault_back(site, a, now);
             }
@@ -127,7 +129,9 @@ impl Win {
             if !matches!(a, Applied::Started(_)) {
                 self.ux.landed.insert(crate::task::Kind::Gate, (!matches!(a, Applied::Trouble(_) | Applied::Refused(_)), now));
             }
+            self.ux.acting = self.ux.gated.iter().find(|(k, _)| *k == crate::task::Kind::Gate).map(|(_, w)| *w);
             let a = self.told(a, None, now);
+            self.ux.acting = None;
             if !matches!(a, Applied::Started(_)) {
                 if let Some(site) = self.ux.gate_site.take() {
                     self.vault_back(site, a, now);

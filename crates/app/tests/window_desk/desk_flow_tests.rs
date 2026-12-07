@@ -39,6 +39,7 @@ fn a_network_refusal_is_said_where_it_was_started() {
 
 #[test]
 fn a_rows_reason_is_said_on_its_second_line() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let row = |item, detail: &str| crate::duty::Row { item, subject: "0x01".into(), due: None, count: 0, source: "chain", detail: detail.into(), amount: None, key: String::new(), case: None, chain: None };
     let r = row(crate::duty::Item::Disagreement, crate::publish::R_POOL_NO_REGISTRY);
@@ -302,6 +303,7 @@ fn a_reading_and_a_press_go_over_one_line() {
 
 #[test]
 fn a_complaint_file_is_previewed_before_it_is_received() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let f = crate::complaints::file::Filed {
         chain_id: 1,

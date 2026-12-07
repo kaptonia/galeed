@@ -34,3 +34,7 @@ mod ten_block_node_cli;
 mod width_back_cli;
 #[path = "../publish_asks_cli.rs"]
 mod publish_asks_cli;
+#[path = "../data_folder.rs"]
+mod data_folder;
+#[path = "../data_var_cli.rs"]
+mod data_var_cli;

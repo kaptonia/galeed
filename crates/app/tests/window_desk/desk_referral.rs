@@ -24,6 +24,7 @@ fn days_typed_read_whole_and_bounded() {
 
 #[test]
 fn an_address_is_said_by_the_one_reading() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
     assert_eq!(address_says(good), Ok(good.to_ascii_lowercase()));
@@ -65,8 +66,8 @@ fn painted(s: &mut Shell) -> Vec<String> {
 
 #[test]
 fn a_tab_says_not_read_until_its_reading_lands() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(41);
+    crate::lang::set(crate::lang::Lang::Zh);
     let first = painted(&mut s);
     assert!(first.iter().any(|x| x == t(Key::SetNotRead)), "读落地之前写未读取:{first:?}");
     assert!(!first.iter().any(|x| x == t(Key::RefNoDecls)), "读落地之前不写暂无");
@@ -138,8 +139,8 @@ fn framed(s: &mut Shell, w: f32) -> (Vec<String>, Vec<egui::Color32>, bool) {
 
 #[test]
 fn every_form_row_says_its_title_at_any_width() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(44);
+    crate::lang::set(crate::lang::Lang::Zh);
     for w in [1200.0, galeed_ui::tokens::MAIN_MIN_W] {
         let (texts, _, _) = framed(&mut s, w);
         for k in [Key::RefBroker, Key::RefShare, Key::RefPayout, Key::RefTerm, Key::RefClientDays, Key::RefIssuer, Key::RefCaseAddr] {
@@ -150,8 +151,8 @@ fn every_form_row_says_its_title_at_any_width() {
 
 #[test]
 fn the_dues_form_rows_say_their_titles() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, d, me) = crate::desk_port::bench::vault(&[45; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut s = Shell::new(d);
     s.seat = crate::state::SEATS[1];
     s.seat_key = Some(me);
@@ -168,8 +169,8 @@ fn the_dues_form_rows_say_their_titles() {
 
 #[test]
 fn a_reading_the_tab_started_that_failed_is_not_a_toast() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(46);
+    crate::lang::set(crate::lang::Lang::Zh);
     let got: Result<(), String> = Err(crate::publish::CHAIN_UNREAD.to_string());
     s.landing_auto = true;
     said_if_failed(&mut s, &got);
@@ -187,12 +188,12 @@ fn a_reading_the_tab_started_that_failed_is_not_a_toast() {
 
 #[test]
 fn an_empty_table_says_its_reading_in_three_states() {
+    let (_t, mut s, _) = judge(47);
     crate::lang::set(crate::lang::Lang::Zh);
     let failed = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(crate::publish::CHAIN_UNREAD.to_string()));
     assert_eq!(empty_words::<()>(None, Key::RefNoDecls), t(Key::SetNotRead));
     assert_eq!(empty_words::<()>(Some(&Err(crate::publish::CHAIN_UNREAD.to_string())), Key::RefNoDecls), failed);
     assert_eq!(empty_words(Some(&Ok(())), Key::RefNoDecls), t(Key::RefNoDecls));
-    let (_t, mut s, _) = judge(47);
     let _ = framed(&mut s, 1200.0);
     s.desk.referral.mine = Some(Err(crate::publish::CHAIN_UNREAD.to_string()));
     s.desk.referral.guilds = Some(Err(crate::publish::CHAIN_UNREAD.to_string()));
@@ -208,8 +209,8 @@ fn an_empty_table_says_its_reading_in_three_states() {
 
 #[test]
 fn the_verification_card_says_the_seat_its_verdict_is() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, s, _) = judge(48);
+    crate::lang::set(crate::lang::Lang::Zh);
     let (good, bad) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2");
     let seat = |verdict: &str, registered: &str| galeed::json::read_open(format!("{{\"case\":\"0x01\",\"seat\":0,\"verdict\":\"{verdict}\",\"payout\":\"{good}\",\"registered\":\"{registered}\",\"declaration\":\"0x{}\",\"client\":\"0x00000000000000000000000000000000000000c1\"}}", "dd".repeat(32)).as_bytes()).unwrap();
     let v = galeed::json::Value::Obj(vec![("seats".to_string(), galeed::json::Value::Arr(vec![seat("registered-as-declared", good), seat("broken", bad)])), ("verdict".to_string(), galeed::json::Value::Str("broken".into()))]);
@@ -222,14 +223,15 @@ fn the_verification_card_says_the_seat_its_verdict_is() {
 
 #[test]
 fn the_forms_publish_keys_are_guide_keys_never_the_solid_commit() {
+    let (_t, mut s, _) = judge(49);
     crate::lang::set(crate::lang::Lang::Zh);
     let solid = galeed_ui::button::face(galeed_ui::button::Role::Commit).fill;
-    let (_t, mut s, _) = judge(49);
     let (texts, fills, _) = framed(&mut s, 1200.0);
     assert!(texts.iter().any(|x| x == t(Key::RefPublish)), "「发布声明」在帧里");
     assert!(!fills.contains(&solid), "中间人页签(卡未开)没有实心朱砂键");
     drop(_t);
     let (_t, d, me) = crate::desk_port::bench::vault(&[51; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut g = Shell::new(d);
     g.seat = crate::state::SEATS[1];
     g.seat_key = Some(me);
@@ -256,8 +258,8 @@ fn the_forms_publish_keys_are_guide_keys_never_the_solid_commit() {
 
 #[test]
 fn the_payout_tab_is_one_card_of_three_rows() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(50);
+    crate::lang::set(crate::lang::Lang::Zh);
     s.wallet_tab = 1;
     let ctx = egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
@@ -299,6 +301,7 @@ fn frame_of(s: &mut Shell, w: f32, dues: bool) -> (Vec<(String, egui::Rect, usiz
 
 #[test]
 fn the_forms_rows_line_up_as_the_preview_draws_them() {
+    let (_t, mut s, _) = judge(52);
     crate::lang::set(crate::lang::Lang::Zh);
     let tone = c(C::Tone);
     let face = c(C::KeyFace);
@@ -322,13 +325,13 @@ fn the_forms_rows_line_up_as_the_preview_draws_them() {
             assert!(!texts.iter().any(|(x, _, _)| x == gone), "{what}:「{gone}」不在帧里");
         }
     };
-    let (_t, mut s, _) = judge(52);
     for w in [1200.0, galeed_ui::tokens::MAIN_MIN_W] {
         let (texts, fills) = frame_of(&mut s, w, false);
         check(&texts, &fills, &format!("判官中间人 {w}"));
     }
     drop(_t);
     let (_t, d, me) = crate::desk_port::bench::vault(&[53; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut g = Shell::new(d);
     g.seat = crate::state::SEATS[1];
     g.seat_key = Some(me);
@@ -340,8 +343,8 @@ fn the_forms_rows_line_up_as_the_preview_draws_them() {
 
 #[test]
 fn a_cards_address_stands_on_one_line() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(54);
+    crate::lang::set(crate::lang::Lang::Zh);
     let (broker, payout) = ("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359");
     let _ = frame_of(&mut s, 1200.0, false);
     s.desk.referral.ask = Some(Draft::Declaration(DeclarationAsk { broker: broker.into(), share_bps: Some(1250), payout: payout.into(), from: Some(1_790_000_000), until: Some(1_800_000_000), client_days: Some(90), strict: true, ..DeclarationAsk::default() }));
@@ -424,9 +427,9 @@ fn reason_by(m: &Marks, r: egui::Rect) -> Option<&(String, egui::Rect, usize, bo
 
 #[test]
 fn a_form_row_stands_alike_and_says_why_beside_the_box() {
+    let (_t, mut s, _) = judge(55);
     crate::lang::set(crate::lang::Lang::Zh);
     let small = galeed_ui::tokens::Type::Small.font().size;
-    let (_t, mut s, _) = judge(55);
     let rows_of = |m: &Marks, what: &str| {
         let boxes = boxes_in(m);
         let mut even = 0;
@@ -496,9 +499,9 @@ fn a_form_row_stands_alike_and_says_why_beside_the_box() {
 
 #[test]
 fn a_reason_too_long_is_elided_whole_on_hover_and_a_pressed_one_is_no_toast() {
+    let (_t, mut s, _) = judge(58);
     crate::lang::set(crate::lang::Lang::Zh);
     let small = galeed_ui::tokens::Type::Small.font().size;
-    let (_t, mut s, _) = judge(58);
     let _ = marks_of(&mut s, 1280.0, false, None);
     let payout = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
     s.desk.referral.form.payout = payout.into();
@@ -540,8 +543,8 @@ fn a_reason_too_long_is_elided_whole_on_hover_and_a_pressed_one_is_no_toast() {
 
 #[test]
 fn a_cards_titles_weigh_alike() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_t, mut s, _) = judge(56);
+    crate::lang::set(crate::lang::Lang::Zh);
     let _ = marks_of(&mut s, 1280.0, false, None);
     let v = galeed::json::read_open(b"{\"seats\":[{\"case\":\"0x01\",\"seat\":0,\"verdict\":\"registered-as-declared\",\"payout\":\"0x00000000000000000000000000000000000000a1\",\"registered\":\"0x00000000000000000000000000000000000000a1\"}],\"verdict\":\"registered-as-declared\"}").unwrap();
     s.desk.referral.verified = Some(Ok(v));
@@ -581,10 +584,10 @@ fn a_cards_titles_weigh_alike() {
 
 #[test]
 fn a_table_keeps_inside_its_card_and_fills_it() {
+    let (_t, mut s, _) = judge(57);
     crate::lang::set(crate::lang::Lang::Zh);
     let surface = c(C::Surface);
     let pad = galeed_ui::tokens::LIST_PAD_X;
-    let (_t, mut s, _) = judge(57);
     let _ = marks_of(&mut s, 1280.0, false, None);
     let decl = |id: &str, clients: Vec<ClientRow>| Decl { id: id.into(), broker: "0x8888888888888888888888888888888888888888".into(), bps: 1500, payout: "0x8080808080808080808080808080808080808080".into(), from: 1_790_000_000, until: 1_820_000_000, days: 90, status: "live".into(), live: 1, block: 9, line: vec![id.into()], clients, ..Decl::default() };
     let card_of = |m: &Marks, head: Key| -> (egui::Rect, f32, f32, f32, f32) {
@@ -626,7 +629,6 @@ fn a_status_day_is_written_in_the_zone_the_page_is_given() {
 
 #[test]
 fn a_registry_not_deployed_is_said_in_each_table_with_no_node_asked() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let undeployed = galeed_chain::logs::UNDEPLOYED.to_string();
     let said = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(undeployed.clone()));
     let node = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -636,6 +638,7 @@ fn a_registry_not_deployed_is_said_in_each_table_with_no_node_asked() {
     galeed_chain::nodes::build_lacks(chain, registry);
     for seat in [crate::state::SEATS[0], crate::state::SEATS[1]] {
         let (_t, mut s, _) = judge(59);
+        crate::lang::set(crate::lang::Lang::Zh);
         s.seat = seat;
         s.line_over = Some(crate::endpoints::Wire::of_nodes(chain, &[&format!("http://127.0.0.1:{port}/")]).with_registry(registry));
         enter_reads(&mut s);

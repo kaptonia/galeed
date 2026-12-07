@@ -21,6 +21,8 @@ impl log::Log for Watch {
     fn flush(&self) {}
 }
 
+pub(super) const ONE_DIALOG_TAKES_BOTH: bool = false;
+
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     Ok(Box::new(move || {
         if log::set_logger(&WATCH).is_ok() {
@@ -44,14 +46,6 @@ pub(super) fn user_temp_dir() -> Option<std::path::PathBuf> {
         Some(v) => Some(std::path::PathBuf::from(v)),
         None => Some(std::path::PathBuf::from("/tmp")),
     }
-}
-
-pub(super) fn dialog_brings_folders() -> bool {
-    true
-}
-
-pub(super) fn asks_file_or_folder() -> bool {
-    true
 }
 
 pub(super) fn window_backend() -> super::Backend {

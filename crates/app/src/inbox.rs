@@ -94,7 +94,7 @@ impl Note {
     pub fn moment(&self) -> Option<u64> {
         tally();
         let input = galeed::audit::read_input(self.audit.as_ref()?)?;
-        let ids: Vec<String> = galeed::audit::carried(&input)
+        let ids: Vec<String> = galeed::audit::kept_carried(&input)
             .into_iter()
             .filter(|bytes| {
                 galeed::json::read_open(bytes).is_some_and(|e| {
@@ -266,7 +266,7 @@ pub fn seat_keys(note: &Note) -> Vec<String> {
     tally();
     let mut out = vec![note.judge.clone()];
     if let Some(i) = note.audit.as_ref().and_then(galeed::audit::read_input) {
-        for b in galeed::audit::carried(&i) {
+        for b in galeed::audit::kept_carried(&i) {
             if let Some(j) = galeed::envelope::accept(b).ok().and_then(|e| e.value.get(galeed::envelope::KEY_JUDGE).and_then(Value::as_str).map(str::to_ascii_lowercase)) {
                 if !out.contains(&j) {
                     out.push(j);
@@ -351,7 +351,7 @@ pub fn piles(data: &Path, verifier: &str) -> Result<Vec<(String, Vec<Vec<u8>>)>,
 }
 
 pub fn piles_of(notes: &[Note]) -> Vec<(String, Vec<Vec<u8>>)> {
-    notes.iter().filter_map(|n| n.audit.as_ref().and_then(galeed::audit::read_input).map(|i| (n.judge.clone(), galeed::audit::carried(&i).into_iter().map(<[u8]>::to_vec).collect()))).collect()
+    notes.iter().filter_map(|n| n.audit.as_ref().and_then(galeed::audit::read_input).map(|i| (n.judge.clone(), galeed::audit::kept_carried(&i).into_iter().map(<[u8]>::to_vec).collect()))).collect()
 }
 
 pub fn import(data: &Path, verifier: &str, bytes: &[u8], audit: Option<Value>, now: u64) -> Result<InRow, String> {
@@ -767,5 +767,95 @@ mod tests {
         assert_eq!(with(include_bytes!("../testdata/door/d021_audit_dispatch_carried.json")), Some(1500));
         assert_eq!(with(include_bytes!("../testdata/door/d024_audit_not_dispatched_complete.json")), None, "没派即无时刻");
         assert_eq!(Note::of(&note[..], None).unwrap().moment(), None, "无审计输入即无时刻");
+    }
+
+    struct Retiring {
+        ma: String,
+        mc: String,
+        genesis: Vec<u8>,
+        sent: Vec<u8>,
+        hand: Vec<u8>,
+        late: Vec<u8>,
+        stranger: Vec<u8>,
+    }
+
+    const SENT_NOTE: &str = "0x00000000000000000000000000000000000000000000000000000000000000a1";
+    const LATE_NOTE: &str = "0x00000000000000000000000000000000000000000000000000000000000000a2";
+
+    fn retiring() -> Retiring {
+        use galeed::cryptox::{self, Privkey};
+        let key = |n: u8| Privkey::from_bytes(&[n; 32]).unwrap();
+        let (m, c) = (key(9), key(11));
+        let (ma, mb, mc) = (hexform::encode(&m.address()), hexform::encode(&key(10).address()), hexform::encode(&c.address()));
+        let signed = |k: &Privkey, who: &str, ty: &str, seq: u64, prev: Option<&[u8]>, body: Value| {
+            let pid = prev.map(|p| hexform::encode(&cryptox::sha256(p)));
+            galeed::envelope::assemble(who, ty, seq, pid.as_deref(), body, |b: &[u8]| galeed::sign::sign_as(k, b, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| hexform::encode(&s.sig))).unwrap().unwrap()
+        };
+        let read = |t: String| json::read_open(t.as_bytes()).unwrap();
+        let genesis = signed(&m, &ma, galeed::body::GENESIS, 0, None, read(r#"{"statement_md":"seat"}"#.into()));
+        let sent = signed(&m, &ma, galeed_papers::literals::DISPATCH, 1, Some(&genesis), read(format!(r#"{{"{}":"{SENT_NOTE}"}}"#, key::NOTE_HASH)));
+        let hand = signed(&m, &ma, galeed::body::SUCCESSION, 2, Some(&sent), read(format!(r#"{{"to":"{mb}","kind":"keyrotation","effective":0,"statement_md":""}}"#)));
+        let late = signed(&m, &ma, galeed_papers::literals::DISPATCH, 3, Some(&hand), read(format!(r#"{{"{}":"{LATE_NOTE}"}}"#, key::NOTE_HASH)));
+        let stranger = signed(&c, &mc, galeed::body::GENESIS, 0, None, read(r#"{"statement_md":"another"}"#.into()));
+        Retiring { ma, mc, genesis, sent, hand, late, stranger }
+    }
+
+    fn audit_of(r: &Retiring, rows: &[(&[u8], u64)]) -> Value {
+        let anchors: Vec<String> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, (entry, at))| format!(r#"{{"chainId":1,"blockNumber":{},"blockTimestamp":{at},"tx":"0x{:064x}","sender":"{}","hash":"{}","verdict":"counted","entry":"{}"}}"#, i + 1, i + 1, r.ma, hexform::encode(&galeed::cryptox::sha256(entry)), hexform::encode(entry)))
+            .collect();
+        json::read_open(format!(r#"{{"root":"{}","anchors":[{}],"basis":{{"chains":[{{"chainId":1,"fromBlock":0,"toBlock":1000,"registries":["0x1111111111111111111111111111111111111111"],"senders":["{}"]}}]}}}}"#, r.ma, anchors.join(","), r.ma).as_bytes()).unwrap()
+    }
+
+    fn note_on(hash: &str, judge: &str, audit: Option<Value>) -> Note {
+        Note { hash: hash.into(), ..note_of(judge, audit) }
+    }
+
+    fn pile(r: &Retiring, audit: &Value) -> Vec<Vec<u8>> {
+        piles_of(&[note_on(SENT_NOTE, &r.ma, Some(audit.clone()))]).remove(0).1
+    }
+
+    #[test]
+    fn a_dispatch_the_retired_key_signs_and_carries_after_retiring_is_neither_cited_nor_timed_nor_a_seat_key() {
+        let r = retiring();
+        let before = audit_of(&r, &[(&r.genesis, 10), (&r.sent, 20), (&r.stranger, 25), (&r.hand, 30), (&r.late, 31)]);
+        let mut want = vec![r.genesis.clone(), r.sent.clone(), r.stranger.clone(), r.hand.clone()];
+        want.sort();
+        assert_eq!(pile(&r, &before), want, "signed and carried before the hand-off: counted; carried after it: not");
+        assert_eq!(note_on(SENT_NOTE, &r.ma, Some(before.clone())).moment(), Some(20), "a dispatch carried before retiring keeps its block time");
+        assert_eq!(note_on(LATE_NOTE, &r.ma, Some(before.clone())).moment(), None, "a dispatch the retired key carried after retiring has no block time");
+        assert!(seat_keys(&note_on(SENT_NOTE, &r.ma, Some(before))).contains(&r.mc), "a key carried before retiring is a seat key");
+        let after = audit_of(&r, &[(&r.genesis, 10), (&r.sent, 20), (&r.hand, 30), (&r.stranger, 31)]);
+        assert!(!seat_keys(&note_on(SENT_NOTE, &r.ma, Some(after.clone()))).contains(&r.mc), "a key the retired key carried after retiring is no seat key");
+        assert!(!pile(&r, &after).contains(&r.stranger));
+    }
+
+    #[test]
+    fn the_hand_offs_own_second_is_judged_where_the_audit_judges_it() {
+        let r = retiring();
+        for (form, rows) in [
+            ("signed past the retiring seq in the hand-off's second", vec![(&r.genesis[..], 10), (&r.sent[..], 20), (&r.hand[..], 30), (&r.late[..], 30)]),
+            ("signed below the retiring seq in the hand-off's second", vec![(&r.genesis[..], 10), (&r.sent[..], 30), (&r.hand[..], 30), (&r.late[..], 31)]),
+        ] {
+            let audit = audit_of(&r, &rows);
+            let input = galeed::audit::read_input(&audit).unwrap();
+            let kept: Vec<Vec<u8>> = galeed::audit::kept_carried(&input).into_iter().map(<[u8]>::to_vec).collect();
+            assert_eq!(pile(&r, &audit), kept, "{form}: the cited pile is the audit's");
+            let sent_at = rows.iter().find(|(e, _)| *e == &r.sent[..]).map(|(_, at)| *at);
+            assert_eq!(note_on(SENT_NOTE, &r.ma, Some(audit.clone())).moment(), sent_at.filter(|_| kept.contains(&r.sent)), "{form}");
+            assert_eq!(note_on(LATE_NOTE, &r.ma, Some(audit)).moment(), None, "{form}: past the retiring seq is not counted");
+        }
+    }
+
+    #[test]
+    fn an_audit_input_that_does_not_read_leaves_the_three_readers_as_they_were() {
+        let r = retiring();
+        let bad = json::read_open(br#"{"root":"not-an-address","anchors":[],"basis":{}}"#).unwrap();
+        let n = note_on(SENT_NOTE, &r.ma, Some(bad));
+        assert_eq!(n.moment(), None);
+        assert_eq!(seat_keys(&n), vec![r.ma.clone()]);
+        assert!(piles_of(&[n]).is_empty());
     }
 }

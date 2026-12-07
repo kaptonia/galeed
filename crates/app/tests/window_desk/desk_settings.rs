@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn the_seat_table_is_the_decided_table() {
     let names: Vec<&str> = SECTIONS.iter().map(|(n, _)| *n).collect();
-    assert_eq!(names, ["keys", "network", "tokens", "guild", "company", "zikaron", "data"]);
+    assert_eq!(names, ["keys", "network", "tokens", "company", "zikaron", "data"]);
     for (name, _) in SECTIONS {
         let at = named(name).unwrap_or_else(|| panic!("{name} is a section of the settings list"));
         for k in [at.key(), at.note(crate::roles::Role::Judge)] {
@@ -11,7 +11,7 @@ fn the_seat_table_is_the_decided_table() {
             assert!(!zh.is_empty() && !en.is_empty(), "{name}: {k:?}");
         }
     }
-    for gone in ["address", "account", "backup", "machine", "payout", "chain", "seat", "archive"] {
+    for gone in ["address", "account", "backup", "machine", "payout", "chain", "seat", "archive", "guild"] {
         assert!(!names.contains(&gone), "{gone} merged or withdrawn");
         assert!(named(gone).is_none(), "{gone} is no section");
     }
@@ -23,7 +23,7 @@ fn each_seat_has_its_sections() {
     use crate::roles::Role;
     let mine = |role: Role| crate::nav::sections(role).into_iter().filter(|x| SECTIONS.iter().any(|(n, _)| *n == x.as_str())).map(S::as_str).collect::<Vec<_>>();
     assert_eq!(mine(Role::Judge), ["keys", "network", "data", "tokens", "zikaron"]);
-    assert_eq!(mine(Role::Guild), ["keys", "network", "data", "tokens", "guild"], "company mode hidden while CHELEK is not live; the guild's own section");
+    assert_eq!(mine(Role::Guild), ["keys", "network", "data", "tokens"], "company mode hidden while CHELEK is not live; the guild's audit rows live under local data");
     assert_eq!(mine(Role::Verifier), ["keys", "network", "data", "zikaron"]);
     for role in Role::ALL {
         let all = crate::nav::sections(role);

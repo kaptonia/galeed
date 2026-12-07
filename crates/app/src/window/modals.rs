@@ -183,7 +183,7 @@ impl Win {
                 if self.shell.audit_in_step() {
                     self.shell.catch_up_from_report();
                     self.ux.u3.follow_audit = Some(2);
-                } else if matches!(apply(&mut self.shell, Action::Audit), Applied::Started(_) | Applied::Refused(_)) {
+                } else if matches!(self.note(Action::Audit), Applied::Started(_) | Applied::Refused(_)) {
                     self.ux.u3.follow_audit = Some(0);
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
@@ -199,7 +199,7 @@ impl Win {
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
                 }
-                if stage == 0 && !self.shell.failed.contains_key(&crate::task::Kind::Audit) && !self.shell.audit_in_step() && matches!(apply(&mut self.shell, Action::Audit), Applied::Started(_)) {
+                if stage == 0 && !self.shell.failed.contains_key(&crate::task::Kind::Audit) && !self.shell.audit_in_step() && matches!(self.note(Action::Audit), Applied::Started(_)) {
                     self.ux.u3.follow_audit = Some(1);
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                     return;
@@ -223,7 +223,7 @@ impl Win {
         };
         self.ux.u3.send_after_estimate = None;
         let before = self.shell.faults.len();
-        match apply(&mut self.shell, Action::EstimateGas { count }) {
+        match self.note(Action::EstimateGas { count }) {
             Applied::Started(_) | Applied::Refused(_) => self.ux.u3.estimating = Some(count),
             Applied::Trouble(f) => {
                 if self.faults_told >= before {
@@ -284,7 +284,7 @@ impl Win {
         }
         let asking = self.ux.u3.send_after_estimate == Some(count);
         let gas = self.shell.gas.filter(|(n, _)| *n == count && !asking).map(|(_, g)| g);
-        let cap = eth_cap(self.shell.fees.unwrap_or_else(galeed_chain::send::Fees::fallback).cap_wei());
+        let cap_say = self.fee_words(self.shell.gas_lane.as_ref().map(|(c, _)| *c).or(self.shell.settings.chain_id()), self.shell.fees.unwrap_or_else(galeed_chain::send::Fees::fallback).cap_wei());
         let fees_now = self.shell.fees;
         let fees_left = self.shell.fees_left.clone();
         let phase = if sending {
@@ -309,7 +309,6 @@ impl Win {
             |ui, _me| match &failed {
                 None => {
                     sheet::title(ui, &title, "");
-                    let cap_say = fill1(Key::SetGasSay, &cap);
                     let gas_say = gas.map(|g| g.to_string()).unwrap_or_default();
                     card::form(ui, |ui, f| {
                         let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&first));
@@ -394,16 +393,16 @@ impl Win {
             ctx,
             sheet::Spec::new("bump", tk::SHEET_W),
             self,
-            |ui, _me| {
+            |ui, me| {
                 sheet::title(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpTitle }), "");
-                let at_gas = |per_gas: u64| fill1(Key::SetGasSay, &eth_cap(u128::from(per_gas) * u128::from(stuck.sent.gas_limit)));
+                let at_gas = |per_gas: u64| me.fee_words(Some(stuck.chain), u128::from(per_gas) * u128::from(stuck.sent.gas_limit));
                 card::form(ui, |ui, f| {
                     let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&entries.to_string()));
                     if !unheld {
                         let _ = f.info(ui, t(Key::U3BumpOldCap), card::Show::Mono(&at_gas(stuck.sent.max_fee)));
                     }
                     let _ = f.info(ui, t(Key::U3BumpPriceNow), card::Show::Mono(&at_gas(base_now)));
-                    let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&fill1(Key::SetGasSay, &eth_cap(fees.cap_wei()))));
+                    let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&me.fee_words(Some(stuck.chain), fees.cap_wei())));
                     details_row(ui, f, "bump-details", &[(t(Key::U3GasEstimate), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
                 });
                 if !stuck.left.is_empty() {

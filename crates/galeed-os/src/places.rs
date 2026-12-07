@@ -51,7 +51,7 @@ mod tests {
     #[test]
     fn the_familys_default_is_this_desks_machine_directory() {
         let home = crate::scratch_dir("places");
-        assert_eq!(crate::machine::of(&home).expect("default").0, crate::app_data_dir(&home).join(DIR));
+        assert_eq!(crate::machine::of(&crate::machine::pointer_dir(&home)).expect("default").0, crate::app_data_dir(&home).join(DIR));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -60,13 +60,13 @@ mod tests {
         let home = crate::scratch_dir("pointer");
         let at = crate::app_data_dir(&home).join(POINTER);
         std::fs::create_dir_all(&at).expect("a directory under the pointer's name");
-        assert!(matches!(crate::machine::of(&home), Err(crate::machine::Unread::Pointer(..))), "a directory is not a pointer");
+        assert!(matches!(crate::machine::of(&crate::machine::pointer_dir(&home)), Err(crate::machine::Unread::Pointer(..))), "a directory is not a pointer");
         std::fs::remove_dir(&at).expect("gone");
         std::fs::write(&at, b"").expect("empty");
-        assert!(matches!(crate::machine::of(&home), Err(crate::machine::Unread::PointerShape(..))), "an empty pointer");
+        assert!(matches!(crate::machine::of(&crate::machine::pointer_dir(&home)), Err(crate::machine::Unread::PointerShape(..))), "an empty pointer");
         let there = home.join("elsewhere");
         std::fs::write(&at, format!("{}\n", there.display())).expect("pointer");
-        assert_eq!(crate::machine::of(&home).expect("pointer").0, there);
+        assert_eq!(crate::machine::of(&crate::machine::pointer_dir(&home)).expect("pointer").0, there);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

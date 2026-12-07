@@ -175,3 +175,45 @@ fn the_ui_kit_files_name_no_page_of_this_product() {
         }
     }
 }
+
+#[test]
+fn each_action_that_starts_work_names_itself_at_the_bottom_left() {
+    if super::alone_in(module_path!(), "each_action_that_starts_work_names_itself_at_the_bottom_left") {
+        return;
+    }
+    use app::task::Kind;
+    let ctx = galeed_ui::egui::Context::default();
+    super::vault_open();
+    let shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+    let s = String::new;
+    let pin = || app::secret::Secret::of("");
+    let acts = vec![
+        (Action::SelfCheck, Kind::SelfCheck, app::lang::Key::DoSelfCheck),
+        (Action::Measure, Kind::Archive, app::lang::Key::DoMeasure),
+        (Action::SwitchIdentity { id: s() }, Kind::Seat, app::lang::Key::IdSwitchTitle),
+        (Action::Unlock { pin: pin() }, Kind::Vault, app::lang::Key::ActUnlock),
+        (Action::ExportBackup { pin: pin(), password: pin(), again: pin(), dir: s() }, Kind::Backup, app::lang::Key::BackupExportTitle),
+        (Action::MigrateHome { to: s() }, Kind::Migrate, app::lang::Key::DoMigrate),
+        (Action::Reconcile, Kind::Reconcile, app::lang::Key::DoReconcile),
+        (Action::ReadChain, Kind::Chain, app::lang::Key::DoReadChain),
+        (Action::Audit, Kind::Audit, app::lang::Key::TaskAudit),
+        (Action::EstimateGas { count: 1 }, Kind::Gas, app::lang::Key::ActEstimateGas),
+        (Action::SendBatch { count: 1 }, Kind::Anchor, app::lang::Key::U3SendGo),
+        (Action::BumpFee { tx: s(), cap: 0 }, Kind::Anchor, app::lang::Key::ActBumpFee),
+        (Action::SetCliPath { on: true }, Kind::CliPath, app::lang::Key::SetCliPath),
+        (Action::SetCliPath { on: false }, Kind::CliPath, app::lang::Key::ActCliPathOff),
+        (Action::AddChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ChainAddNetwork),
+        (Action::ChooseChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ActChooseChain),
+        (Action::CheckTail { every: false }, Kind::Fetch, app::lang::Key::TaskCheckTail),
+        (Action::ReadChains, Kind::ChainReads, app::lang::Key::TaskChainReads),
+    ];
+    let probe: Vec<(Action, Kind)> = acts.iter().map(|(a, k, _)| (a.clone(), *k)).collect();
+    let (_, said) = app::window::probe_task_words(&ctx, shell, &probe, 1180.0, 760.0);
+    for ((a, k, want), (word, rail, refused)) in acts.iter().zip(said) {
+        assert_eq!(word, Some(*want), "{a:?}: its own word");
+        assert_eq!(refused, app::lang::fill1(app::lang::Key::SaidInFlight, app::lang::t(*want)), "{a:?}: the running action is named when another is turned away");
+        if app::window::probe_task_long(*k) {
+            assert_eq!(rail, app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(*want)), "{a:?}: the bottom left names the action");
+        }
+    }
+}

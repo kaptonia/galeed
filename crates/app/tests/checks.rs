@@ -881,8 +881,45 @@ fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_st
     assert!(shell.vault.gate_up() && !shell.unlocked(), "库坏了:门在、钥不可得");
 }
 
+fn shipped_crate_files() -> Vec<(PathBuf, String)> {
+    fn walk(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().and_then(|x| x.to_str()) == Some("rs") {
+                out.push((p.clone(), std::fs::read_to_string(&p).expect("a source file reads")));
+            }
+        }
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&crates).expect("crates/ reads").flatten() {
+        walk(&e.path().join("src"), &mut out);
+    }
+    out
+}
+
 #[test]
-fn the_shipped_binary_cannot_move_where_the_anchor_key_lives() {
+fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable() {
+    let (mut named, mut read) = (Vec::new(), Vec::new());
+    for (path, text) in shipped_crate_files() {
+        let code = code_only(&text);
+        for line in code.lines() {
+            if line.contains(galeed_os::DATA_VAR) {
+                named.push((path.clone(), line.trim().to_string()));
+            }
+            if line.contains("env::var") && line.contains("DATA_VAR") {
+                read.push((path.clone(), line.trim().to_string()));
+            }
+        }
+    }
+    let os_lib = Path::new("galeed-os").join("src").join("lib.rs");
+    assert_eq!(named.len(), 1, "the data variable's name is spelled once, where it is declared: {named:?}");
+    assert!(named[0].0.ends_with(&os_lib) && named[0].1.starts_with("pub const DATA_VAR"), "{named:?}");
+    assert_eq!(read.len(), 1, "the data variable is read from the environment in one place: {read:?}");
+    assert!(read[0].0.ends_with(&os_lib), "{read:?}");
     for (name, text) in shipped() {
         let code = code_only(&text);
         let allowed = if name == "desk_port.rs" { 1 } else { 0 };
@@ -1811,7 +1848,7 @@ fn one_key_sits_on_one_seat_and_the_old_shape_cannot_be_built() {
     assert_eq!(one.address(Role::Guild), Some(a));
     assert_eq!(one.home(Role::Judge), None);
     assert_eq!(one.account(Role::Judge), None);
-    assert_eq!(one.accounts().len(), 1, "只占一席即只占一槽");
+    assert_eq!(one.accounts().len(), 1 + app::keybind::own_slots(&one).into_iter().count(), "只占一席即只占一槽");
     assert_eq!(one.seats(), vec![Role::Guild]);
     assert_eq!(one.first_seat(), Role::Guild, "落在它占着的那一席上");
     let all = Row { keys: Keys::Both { judge: a, guild: g, verifier: v }, judge_home: "/x/a".into(), verifier_home: "/x/v".into(), ..one.clone() };

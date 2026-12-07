@@ -89,24 +89,83 @@ enum FootNote {
     Stages(Vec<Stage>),
 }
 
+fn fit_width(ctx: &egui::Context, key: egui::Id, width: f32) -> f32 {
+    width.max(ctx.data(|d| d.get_temp::<f32>(key.with("content-w"))).unwrap_or(0.0))
+}
+
+fn fit_after(ui: &egui::Ui, key: egui::Id, width: f32, room: f32) {
+    let wide_id = key.with("content-w");
+    let wide = ui.ctx().data(|d| d.get_temp::<f32>(wide_id)).unwrap_or(0.0);
+    let over = ui.min_rect().width() - room;
+    let cap = (ui.ctx().content_rect().width() - 32.0).max(width);
+    let wants = if over > 0.5 { (width.max(wide) + over).min(cap) } else { wide };
+    if (wants - wide).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(wide_id, wants));
+        ui.ctx().request_discard("sheet content wider than the sheet");
+    }
+}
+
+fn cuts_on(ctx: &egui::Context, layer: egui::LayerId) -> usize {
+    galeed_ui::probe::cuts_short(ctx).iter().filter(|(l, _)| *l == layer).count()
+}
+
+fn fit_whole(ctx: &egui::Context, key: egui::Id, width: f32, used: f32, cut: bool) {
+    let (wide_id, seek_id) = (key.with("content-w"), key.with("whole-seek"));
+    if ctx.data(|d| d.get_temp::<f32>(wide_id)).unwrap_or(0.0).max(width) != used {
+        return;
+    }
+    let cap = (ctx.content_rect().width() - 32.0).max(width);
+    let seek: Option<(f32, f32)> = ctx.data(|d| d.get_temp(seek_id));
+    let bounds = match (cut, seek) {
+        (true, s) if used < cap - 0.5 => Some((used, s.map_or(cap, |(_, hi)| hi.max(used)))),
+        (false, Some((lo, _))) => Some((lo, used)),
+        _ => None,
+    };
+    let Some((lo, hi)) = bounds else {
+        ctx.data_mut(|d| d.remove::<(f32, f32)>(seek_id));
+        return;
+    };
+    let next = if hi - lo <= 2.0 { hi } else { ((lo + hi) / 2.0).ceil() };
+    ctx.data_mut(|d| {
+        if hi - lo <= 2.0 {
+            d.remove::<(f32, f32)>(seek_id);
+        } else {
+            d.insert_temp(seek_id, (lo, hi));
+        }
+        d.insert_temp(wide_id, next);
+    });
+    if (next - used).abs() > 0.5 {
+        ctx.request_discard("sheet words cut short");
+        ctx.request_repaint();
+    }
+}
+
 pub fn sheet_area<R>(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let key = key_of(id);
     drawn(ctx, key);
+    let used = fit_width(ctx, key, width);
+    let mut layer = None;
     let out = sheet::show(
         ctx,
-        sheet::Spec::new(id, width),
+        sheet::Spec::new(id, used),
         &mut (),
         |ui, _| {
+            layer = Some((ui.layer_id(), cuts_on(ui.ctx(), ui.layer_id())));
             ui.ctx().data_mut(|d| d.insert_temp(open_id(), key));
             if busy_here(ui.ctx(), key).is_some() {
                 ui.disable();
             }
+            let room = ui.max_rect().width();
             let r = add(ui);
+            fit_after(ui, key, width, room);
             ui.ctx().data_mut(|d| d.remove::<egui::Id>(open_id()));
             r
         },
         |ui, _| foot(ui, key),
     );
+    if let Some((at, before)) = layer {
+        fit_whole(ctx, key, width, used, cuts_on(ctx, at) > before);
+    }
     out.body
 }
 
@@ -130,7 +189,10 @@ fn foot(ui: &mut egui::Ui, key: egui::Id) {
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| match n {
             FootNote::Words(w) => {
                 let room = ui.available_width();
-                paint::line(ui, &w, Type::Small, c(C::Ink2), room);
+                if galeed_ui::width::width_in(ui, &w, Type::Small.font()) > room {
+                    galeed_ui::probe::cut_short(ui.ctx(), ui.layer_id(), &w);
+                }
+                ui.add(egui::Label::new(egui::RichText::new(w).font(Type::Small.font()).color(c(C::Ink2))).wrap());
             }
             FootNote::Stages(st) => stage_line(ui, &st),
         });
@@ -296,9 +358,10 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
     drawn(ctx, key);
     let out = sheet::show(
         ctx,
-        sheet::Spec::new(cf.id, if cf.aligned { STANDARD } else { NARROW }),
+        sheet::Spec::new(cf.id, fit_width(ctx, key, if cf.aligned { STANDARD } else { NARROW })),
         &mut acked,
         |ui, acked| {
+            let room = ui.max_rect().width();
             sheet::title(ui, cf.title, "");
             for line in cf.body {
                 paint::text(ui, line, Type::Note, c(C::Ink2));
@@ -339,6 +402,7 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
                     kv::kv(ui, &rows);
                 });
             }
+            fit_after(ui, key, if cf.aligned { STANDARD } else { NARROW }, room);
         },
         |ui, acked| {
             let idle = busy_here(ui.ctx(), key).is_none();

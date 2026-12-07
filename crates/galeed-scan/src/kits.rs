@@ -147,7 +147,7 @@ mod tests {
     }
 
     fn build(coded: bool) -> Chain {
-        build_with(coded, b"entry t59")
+        build_with(coded, b"entry t63")
     }
 
     fn build_with(coded: bool, entry: &[u8]) -> Chain {
@@ -345,7 +345,7 @@ mod tests {
     fn scan(c: &Arc<Chain>, basis: &Value, kits: Option<&Held>) -> (Vec<u8>, usize, Vec<String>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (cc, aa) = (c.clone(), asked.clone());
-        let nodes = Nodes::new(move |name| (format!("t59#{name}"), Ok(Box::new(Node(format!("t59#{name}"), cc.clone(), aa.clone())) as Box<dyn Endpoint + Send>)));
+        let nodes = Nodes::new(move |name| (format!("t63#{name}"), Ok(Box::new(Node(format!("t63#{name}"), cc.clone(), aa.clone())) as Box<dyn Endpoint + Send>)));
         let eps = Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":{CHAIN},"endpoints":["alpha","beta"]}}]}}"#).as_bytes()).unwrap();
         let got = crate::scan::scan_from(&nodes, &eps, basis, None, kits.map(|k| k as &dyn Kits)).expect("扫得成");
         let after: Vec<String> = asked.lock().unwrap().iter().filter(|m| !["eth_chainId", "eth_blockNumber", "eth_getLogs"].contains(&m.as_str())).cloned().collect();

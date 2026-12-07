@@ -466,7 +466,11 @@ impl Nodes {
     }
 
     pub fn live() -> Nodes {
-        Nodes::new(|name| (crate::endpoints::place_of(name), crate::body::open(name)))
+        Nodes::new(|name| {
+            let place = crate::endpoints::place_of(name);
+            let got = on_call_tape(&place, || crate::body::open(name)).unwrap_or_else(|| crate::body::open(name));
+            (place, got)
+        })
     }
 
     pub fn node(&self, name: &str) -> Node {
@@ -843,6 +847,68 @@ pub fn forget_replay_order() {
     replay_order().lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
+#[derive(Clone)]
+enum CallTape {
+    Replay { tag: String, recording: Arc<W> },
+    Record { tape: Tape },
+}
+
+static CALL_TAPE: Mutex<Option<CallTape>> = Mutex::new(None);
+
+fn call_tape() -> Option<CallTape> {
+    CALL_TAPE.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+pub struct Armed {
+    before: Option<Option<CallTape>>,
+}
+
+impl Drop for Armed {
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            *CALL_TAPE.lock().unwrap_or_else(|e| e.into_inner()) = before;
+        }
+    }
+}
+
+fn arm(t: CallTape) -> Armed {
+    let mut held = CALL_TAPE.lock().unwrap_or_else(|e| e.into_inner());
+    if held.is_some() {
+        return Armed { before: None };
+    }
+    Armed { before: Some(held.replace(t)) }
+}
+
+pub fn replay_call(tag: &str, recording: W) -> Armed {
+    arm(CallTape::Replay { tag: tag.to_string(), recording: Arc::new(recording) })
+}
+
+pub fn record_call(tape: Tape) -> Armed {
+    arm(CallTape::Record { tape })
+}
+
+pub fn call_taped() -> bool {
+    call_tape().is_some()
+}
+
+pub fn call_replayed() -> bool {
+    matches!(call_tape(), Some(CallTape::Replay { .. }))
+}
+
+fn section(recording: &W, name: &str) -> Vec<W> {
+    recording.member(RECORDING_RPC).and_then(|r| r.member(name)).and_then(|s| s.as_arr()).map(<[W]>::to_vec).unwrap_or_default()
+}
+
+pub fn on_call_tape(place: &str, open: impl FnOnce() -> Result<Box<dyn Endpoint + Send>, Trouble>) -> Option<Result<Box<dyn Endpoint + Send>, Trouble>> {
+    match call_tape()? {
+        CallTape::Replay { tag, recording } => {
+            let rounds = rounds_of(&section(&recording, place)).iter().map(|r| crate::rpc::Replay::new(place.to_string(), r)).collect::<Result<Vec<_>, _>>();
+            Some(rounds.map(|rounds| Box::new(Ordered { rounds, asked: asked_of(&tag, place) }) as Box<dyn Endpoint + Send>))
+        }
+        CallTape::Record { tape } => Some(open().map(|c| Box::new(Taped { name: place.to_string(), recorder: crate::rpc::Recorder::new(c), tape, copied: 0 }) as Box<dyn Endpoint + Send>)),
+    }
+}
+
 struct Ordered {
     rounds: Vec<crate::rpc::Replay>,
     asked: Asked,
@@ -1071,19 +1137,19 @@ mod tests {
     #[test]
     fn a_question_a_rest_row_does_not_serve_leaves_it_asked_for_the_rest_of_the_round() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let n = Nodes::new(|name| (format!("t63-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(|name| (format!("t67-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
         let eps = crate::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
         let p = Value::Arr(vec![]);
         let _round = crate::phase::open();
         let first = crate::consensus::load_bearing(&n, &eps, 1, "eth_getCode", &p);
         assert!(matches!(&first, crate::consensus::Reading::SingleSource { .. }), "{first:?}");
-        assert!(crate::phase::passed_over("t63-b").is_none(), "不答这一问不算节点有病");
+        assert!(crate::phase::passed_over("t67-b").is_none(), "不答这一问不算节点有病");
         let later = crate::consensus::load_bearing(&n, &eps, 1, "eth_call", &p);
         assert!(later.green(), "它答得了的下一问照问照比:{later:?}");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::NoKey { node: "b".into() })));
-        assert!(crate::phase::passed_over("t63-b").is_none(), "这里没钥的 REST 行不跳过");
+        assert!(crate::phase::passed_over("t67-b").is_none(), "这里没钥的 REST 行不跳过");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() })));
-        assert!(crate::phase::passed_over("t63-b").is_some(), "断了的路照跳过");
+        assert!(crate::phase::passed_over("t67-b").is_some(), "断了的路照跳过");
     }
 
     struct Held3 {

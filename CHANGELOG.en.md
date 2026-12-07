@@ -2,6 +2,71 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.2
+
+Evidence is now sealed to a post-quantum hybrid receiving key (`courtevidence/2`); after upgrading, a judge publishes a receiving binding once more. Also: the place of this machine's data can be named by the environment variable `GALEED_DATA`, the network page lists the gas balance chain by chain, a command line verb reads the current receiving binding, and a set of multi-chain and command line fixes.
+
+### Upgrading from 0.1.1
+
+- Install over the old version; this machine's data is used as it is. With `GALEED_DATA` unset the data stays where it was.
+- Receiving keys are now of the post-quantum hybrid kind (starting `age1pq`, 1,959 characters). A receiving binding published by 0.1.1 cannot be used in this version: the binding page, the judge's home page, the dispatch page and the checklist say so, and a verifier writing a report to it is refused by name. After upgrading, a judge presses "Publish receiving binding" once more (one transaction on chain).
+- Ciphertexts sealed to a 0.1.1 receiving key cannot be opened in this version. Before upgrading, open the sealed evidence still waiting with 0.1.1; files already opened into the case dossier stay there.
+- Judges and verifiers upgrade together: 0.1.1 cannot seal to the new kind of receiving key, and 0.1.2 cannot seal to the old kind.
+- For an identity imported from a private key or a key file, the receiving secret is generated at random the first time a receiving binding is published on this machine and kept in this machine's key store; a whole-machine backup carries it, a key file does not. An identity with a recovery phrase computes it from the phrase.
+- After upgrading, do not open the same data with 0.1.1 again: it does not know the new bindings, and publishing a binding there sends one of the old kind over the new one.
+- Evidence manifests are still written as `courtevidence/1`; manifests written by 0.1.1 are read as before, their digests unchanged.
+
+### Evidence and receiving keys
+
+- The evidence law is now `courtevidence/2`: receiving keys are of the post-quantum hybrid kind; a manifest's `spec` is read under either literal, and new manifests are still written as `courtevidence/1`.
+- The receiving secret no longer comes from the signing key: an identity with a recovery phrase derives it from the phrase on a path of its own; an imported identity gets one generated at random, kept in this machine's key store, carried by whole-machine backup and restore, and deleted with the identity.
+- Before a report is written the judge's receiving key is checked: not of the form, failing the modulus check, or holding a small-order point, each is refused by its own name (`report-recipient-form`, `report-recipient-modulus`, `report-recipient-small-order`), and nothing is encrypted or signed.
+- When the current receiving binding cannot be used or is not on this machine, the binding page, the judge's home page, the dispatch page and the checklist say why and ask the judge to publish again; with no receiving identity for this seat on this machine, opening sealed evidence is refused by name (`age-identity-unavailable`).
+- The receiving binding cell shows the receiving key cut short, with one key to copy it whole.
+
+### Local data and networks
+
+- A new environment variable `GALEED_DATA`: set to a full folder path, it holds this machine's data for the window, the command line and MCP alike; unset or empty, nothing changes. The config copied for an AI app carries the variable.
+- A `GALEED_DATA` that is not a full path keeps the window from opening and the command line answers `E_ARGS`; nothing is written.
+- Each chain's group under Settings > Network has a "Gas balance" row, read on opening the page for any chain not read yet; fees, caps and transfers are said in their chain's unit (a bare number on a chain you added). The identity card's middle cell names the ledger root chain.
+
+### Command line and AI apps
+
+- A new verb `keybinding-current` reads the current receiving binding, answering `current`, `point` and `recipientShort`.
+- `keybinding` and `papers-report-pack` also take `--recipient-file` (the key read from a file), through `--home` and MCP alike.
+- The command line takes its nodes from the home's set of chains and registry: `--rpc` stands in only for the chain it points to, no `--chain` means the ledger root chain, and a chain the home does not hold is refused by name.
+- A verb that starts a task answers only the task it started; `seat-switch` answers the seat it switched to (`seat`).
+- A report refused at the gate answers with the gate's readings (`gate`); opening sealed evidence that only partly opens answers file by file (`rows`); `amanah-publish` answers with what was sent on each chain.
+
+### Several chains
+
+- An action pressed on the ledger root chain that is sent on every chain answers with each chain's result (`chains`, `owedOn`), and the window says when a chain was not reached.
+- A broker declaration that replaces another (`--replaces`) goes only on the chain of the one it replaces; it is not sent on to every chain.
+- When the exit gate cannot read a chain, it answers with that chain's own reason code instead of calling every failure unreachable.
+
+### Interface
+
+- The status line at the bottom left names the action you pressed ("In progress: Accept", "In progress: Withdraw").
+- The "Guild" section of the settings is gone: "Automatic audit" and "Proof kits folder" moved to "Local data", and "Automatic audit"'s subtitle starts with "Current state:".
+- A row that takes a file or a folder says "Choose a file or folder" on its key.
+- In English the key change sheet widens to its content, every row, the note at the bottom and every key inside the card and whole; on the verifier's "Write report" page a few cards line up and "optional" is written one way.
+
+### Fixes
+
+- When the ledger root chain's id was larger than an added network's, no entry could be sent once the chain was added (`CHAIN_SHAPE`); fixed.
+- For a verifier or guild seat with two or more chains, opening the alignment check, adding a network or pressing a key sent on every chain crashed the command line and the window while the ledger root chain's nodes could not be read; fixed.
+- What was sent on each chain used to be dropped, and a chain not reached went unsaid; fixed (see "Several chains").
+- Before a key is deleted, the binding check takes the current receiving binding that holds on chain, not the latest local one not yet anchored.
+- The "Receiving binding" item on the home page, the dispatch page and the checklist shows the right state without visiting the ledger page first.
+- Pressing "Fetch ledger" puts "Fetch ledger" on the status line.
+- When a ledger is checked, entries signed and anchored by a retired key after it retired are left out everywhere.
+
+### Known limits
+
+- An added network cannot be removed; a home in test mode cannot add a network.
+- A guild's router is not carried when a chain is added.
+- Ciphertexts sealed to a 0.1.1 receiving key cannot be opened in this version.
+
 ## 0.1.1
 
 From this release a home can work on several chains: besides its ledger root chain it can add networks, the covenant, judge document, rosters and cards it already has are carried over step by step, and from then on every chain is read and published together. The command line also catches up with what the desktop can do, addresses can be signed into a Zikaron identity, and a set of interface fixes.

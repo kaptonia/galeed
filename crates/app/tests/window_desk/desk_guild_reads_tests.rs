@@ -10,6 +10,7 @@ fn face(reason: Reason, more: Vec<(&str, Value)>) -> Value {
 
 #[test]
 fn each_refusal_of_a_guild_read_has_its_own_words_and_only_the_pointer_ones_say_check_the_pointer() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let p = ("pointer", Value::Str("galeed:guild:1:0x01".into()));
     let s = |x: &str| Value::Str(x.into());
@@ -143,6 +144,7 @@ fn a_quote_whose_type_was_not_read_keeps_its_byte_count_and_says_so() {
 
 #[test]
 fn a_note_line_stands_in_the_middle_of_its_cell_at_the_row_title_size() {
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::En);
     let ctx = egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);

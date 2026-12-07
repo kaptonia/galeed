@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(r.of_role(ROLE_SIGNING_DOMAIN).len(), 5);
         assert_eq!(r.domains_by_seat().len(), 5, "五个域各配恰一席");
         assert_eq!(r.purpose(crate::cryptox::vault::USE_RECOVERY).as_deref(), Some("recovery"));
-        assert_eq!(r.purpose(crate::cryptox::vault::USE_AGE).as_deref(), Some("galeed-age/1"));
+        assert_eq!(r.purpose(crate::cryptox::vault::USE_RECEIVE).as_deref(), Some("galeed-receive/1"));
         assert_eq!(r.purpose("nobody"), None);
         assert!(r.pairs.iter().any(|p| p == "galeed"), "命令行名与备份档扩展名成对(对数不钉)");
         assert!(embedded_signing_domains().contains(&crate::LAW.to_string()));

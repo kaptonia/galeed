@@ -50,7 +50,7 @@ const TOAST: OnOk = OnOk::Toast;
 const QUIET: OnOk = OnOk::Quiet;
 const SAID: OnErr = OnErr::Said;
 
-pub const TABLE: [Landing; 23] = [
+pub const TABLE: [Landing; 24] = [
     row(Kind::SelfCheck, TOAST, SAID),
     row(Kind::Archive, TOAST, SAID),
     Landing { kept: Kept::Failed, ..row(Kind::Chain, TOAST, SAID) },
@@ -74,6 +74,7 @@ pub const TABLE: [Landing; 23] = [
     row(Kind::Peek, QUIET, SAID),
     row(Kind::ChainCheck, TOAST, SAID),
     row(Kind::ChainReads, QUIET, SAID),
+    row(Kind::ChainGas, QUIET, SAID),
 ];
 
 pub fn of(k: Kind) -> &'static Landing {

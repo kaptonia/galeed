@@ -239,7 +239,8 @@ impl Shell {
     fn door_wanted(&self) -> Option<PathBuf> {
         let writer = self.lock.as_ref().map(|l| l.mode() == crate::lock::Mode::Writer).unwrap_or(false);
         let through = self.machine.cli_path() == crate::machine::CliPath::Desktop;
-        if self.door_off || !self.unlocked() || !writer || !through {
+        let unlocked = self.unlocked();
+        if self.door_off || !unlocked || !writer || !through {
             return None;
         }
         self.home.as_ref().map(|h| h.root().to_path_buf())

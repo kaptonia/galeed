@@ -296,6 +296,10 @@ pub fn once(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, 
     once_on(data, addr, &home_net(data, addr, w)?)
 }
 
+pub fn fragment(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
+    assemble(data, addr, &home_net(data, addr, w)?).map(|a| a.value)
+}
+
 pub fn home_net(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<galeed_cli::net::Net, String> {
     let rows = w.clone().with_home_nodes(data, addr).reader_rows();
     if rows.is_empty() {

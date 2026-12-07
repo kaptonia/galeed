@@ -35,7 +35,7 @@ pub(crate) const RESIGNATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRIT
 pub(crate) const ANNOTATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_SUBJECT, n::O_NOTE_MD, n::O_HOME], multi: &[], dirs: &[] };
 pub(crate) const SUCCESSION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_TO, n::O_KIND, n::O_EFFECTIVE, n::O_NOW, n::O_STATEMENT, n::O_REGISTRY, n::O_CHAIN, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
 pub(crate) const CLEAR_DELEGATION: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const KEYBINDING: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_RECIPIENT, n::O_EFFECTIVE, n::O_NOW], multi: &[], dirs: &[] };
+pub(crate) const KEYBINDING: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_RECIPIENT, n::O_RECIPIENT_FILE, n::O_EFFECTIVE, n::O_NOW], multi: &[], dirs: &[] };
 pub(crate) const DISPATCH: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_BODY], multi: &[], dirs: &[] };
 pub(crate) const ANCHOR: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_REGISTRY, n::O_CODE_HASH, n::O_KIT_DIR, n::O_REPLAY, n::O_RECORD, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_HOME, n::O_PROXY], multi: &[n::O_RPC, n::O_ENTRY, n::O_DOC], dirs: &[n::O_KIT_DIR] };
 pub(crate) const AUDIT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_AMANAH, n::O_INPUT_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT, n::O_PROXY, n::O_KITS], multi: &[n::O_RPC, n::O_DOC], dirs: &[] };
@@ -526,14 +526,19 @@ pub fn keybinding_body(recipient: &str, effective: u64) -> Result<Value, &'stati
     Ok(Value::Obj(vec![(n::B_EFFECTIVE.to_string(), Value::Int(effective)), (n::B_RECIPIENT.to_string(), cmd::s(recipient))]))
 }
 
-pub fn age_identity_of(secret: &[u8]) -> Option<cryptox::AgeIdentity> {
-    cryptox::vault::age_identity(secret)
-}
-
 pub const R_NO_IDENTITY: &str = "age-identity-unavailable";
 
+pub fn recipient_given(o: &Opts) -> Result<Option<String>, Misuse> {
+    match (o.get(n::O_RECIPIENT), o.get(n::O_RECIPIENT_FILE)) {
+        (Some(_), Some(_)) => Err(Misuse::flags(&[n::O_RECIPIENT, n::O_RECIPIENT_FILE], crate::out::Said::AtMostOne)),
+        (Some(r), None) => Ok(Some(cmd::text(r)?.trim().to_string())),
+        (None, Some(f)) => Ok(Some(cmd::read_text(f)?.trim().to_string())),
+        (None, None) => Ok(None),
+    }
+}
+
 pub(crate) fn keybinding(o: &Opts) -> Verb {
-    let given = o.get(n::O_RECIPIENT).map(|r| cmd::text(r).map(str::to_string)).transpose()?;
+    let given = recipient_given(o)?;
     let at = effective(o)?;
     let (held, root, dir) = match writer(o)? {
         Ok(w) => w,
@@ -541,9 +546,9 @@ pub(crate) fn keybinding(o: &Opts) -> Verb {
     };
     let recipient = match given {
         Some(r) => r,
-        None => match age_identity_of(held.key.bytes()) {
-            Some(id) => id.recipient(),
-            None => return Ok(cmd::refused_by(crate::codes::Reason::Entry, R_NO_IDENTITY, vec![])),
+        None => match vault_own::port().receiving(&held.address, true) {
+            Ok(id) => id.recipient(),
+            Err(_) => return Ok(cmd::refused_by(crate::codes::Reason::Entry, R_NO_IDENTITY, vec![])),
         },
     };
     let body = match keybinding_body(&recipient, at) {
@@ -595,7 +600,7 @@ pub(crate) fn anchor_verb(o: &Opts) -> Verb {
         Ok(e) => e,
         Err(refusal) => return Ok(refusal),
     };
-    let net = Net::from(o)?;
+    let net = Net::over(o, chain)?;
     let eps = net.endpoints(&[chain])?;
     anchor_send(&key, chain, &net, &eps, &registry, want, &entries, kit_dir_of(o, &dir)?.as_ref()).map(|answer| crate::exit::says_sourcing(answer, gate))
 }
@@ -1211,10 +1216,10 @@ fn bound_of(data: &std::path::Path, id: &vault_own::Ident) -> Option<Value> {
     if id.seat != galeed::literals::SEAT_JUDGE {
         return None;
     }
-    let key = vault_own::port().own_key(&id.address).ok()?;
+    let receiving = vault_own::port().receiving(&id.address, false).ok()?;
     let root = ledger::account_root(data, &id.address);
     let dir = places::ledger_dir(data, &root)?;
-    ledger::binds_now(&dir, &key.0).then(|| cmd::refused(crate::codes::Reason::KeyBound, vec![(n::K_ADDRESS, cmd::s(&id.address))]))
+    ledger::binds_now(&dir, &root, &receiving.recipient()).then(|| cmd::refused(crate::codes::Reason::KeyBound, vec![(n::K_ADDRESS, cmd::s(&id.address))]))
 }
 
 

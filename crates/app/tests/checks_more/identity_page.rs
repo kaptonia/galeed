@@ -41,3 +41,36 @@ fn a_setting_rows_typing_belongs_to_its_home() {
     assert!(stood, "on the same seat the typing and \"saved\" stand");
     assert!(gone, "on the other seat both are gone");
 }
+
+fn t101_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("gl-t101-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).expect("a scratch folder");
+    super::vault_open();
+    let ctx = galeed_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+    super::seated(&mut shell, &at.join("author"));
+    assert!(matches!(app::action::apply(&mut shell, app::action::Action::OpenHome { root: at.join("author").display().to_string() }), app::action::Applied::Homed { .. }));
+    let _ = app::action::apply_settled(&mut shell, app::action::Action::Genesis { statement: "an author's ledger".into() });
+    (shell, at)
+}
+
+#[test]
+fn the_identity_card_names_the_writing_chain_in_its_middle_cell() {
+    if super::alone_in(module_path!(), "the_identity_card_names_the_writing_chain_in_its_middle_cell") {
+        return;
+    }
+    let (mut s, _) = t101_author("idcard");
+    let ctx = galeed_ui::egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let place = app::nav::Place::Settings(app::nav::Section::Keys);
+    s.settings.drop_write();
+    let (mut s, g) = app::window::probe_face(&ctx, s, place, 1180.0, 760.0);
+    let has = |g: &app::window::FaceReading, w: &str| g.texts.iter().any(|x| x == w);
+    assert!(has(&g, app::lang::t(app::lang::Key::ChainTagFirst)) && has(&g, app::lang::t(app::lang::Key::SetNetworkNone)), "no writing chain yet: said so");
+    assert!(!has(&g, app::lang::t(app::lang::Key::IdGas)), "no gas cell on the identity card");
+    super::write_on(&mut s.settings, 11_155_111, None);
+    let (_, g) = app::window::probe_face(&ctx, s, place, 1180.0, 760.0);
+    let name = app::own::chain_name(None, 11_155_111).expect("a preset chain's name");
+    assert!(g.texts.iter().any(|x| x.starts_with(name.as_str())), "the writing chain by its name: {:?}", g.texts);
+}

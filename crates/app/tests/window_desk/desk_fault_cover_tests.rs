@@ -83,6 +83,7 @@ fn every_named_refusal_below_is_said_or_registered_as_not_reaching_the_window() 
 fn the_one_outlet_says_every_part_in_words() {
     use crate::actions::Refusal;
     use crate::window::desk::{refusal_parts, refusal_sentence, said};
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     assert_eq!(said(galeed_cli::names::R_READ), t(Key::RefusalChainRead), "名片一格读不到");
     assert_eq!(said("no-such-name-anywhere"), t(Key::RefusalOther));
@@ -102,6 +103,7 @@ fn the_one_outlet_says_every_part_in_words() {
 #[test]
 fn a_moved_roster_draft_is_stepped_to_read_again() {
     use crate::actions::Refusal;
+    let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let r = Refusal::named(crate::roster::R_DRAFT_MOVED.to_string());
     assert_eq!(crate::window::desk::refusal_parts(&r).0, t(Key::RefusalRosterDraftMoved));

@@ -3,8 +3,8 @@ use crate::window::desk_frames::walk::Walk;
 
 #[test]
 fn the_wallets_two_settings_are_saved_in_their_rows() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x34u8; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut w = Walk::new(crate::roles::Role::Judge);
     w.go(crate::state::Page::Wallet);
     w.press(t(Key::WalletPayoutCol), 0);
@@ -27,8 +27,8 @@ fn the_wallets_two_settings_are_saved_in_their_rows() {
 
 #[test]
 fn the_fee_lengths_keep_their_titles() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x35u8; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut w = Walk::new(crate::roles::Role::Judge);
     w.genesis();
     w.go(crate::state::Page::Studio);

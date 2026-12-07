@@ -70,6 +70,8 @@ unsafe extern "system" {
 
 const DIALOG_KIND: u32 = 0x0000_0010 | 0x0001_0000;
 
+pub(super) const ONE_DIALOG_TAKES_BOTH: bool = false;
+
 pub(super) fn ask_path(kind: super::Pick) -> Result<super::Wait, crate::fault::Fault> {
     Ok(Box::new(move || {
         let d = rfd::FileDialog::new();
@@ -89,14 +91,6 @@ pub(super) fn say_without_window(line: &str, sentence: &str) {
     let wide = |s: &str| -> Vec<u16> { std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect() };
     let (text, caption) = (wide(sentence), wide(crate::app_name::APP_NAME));
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), caption.as_ptr(), DIALOG_KIND) };
-}
-
-pub(super) fn dialog_brings_folders() -> bool {
-    false
-}
-
-pub(super) fn asks_file_or_folder() -> bool {
-    false
 }
 
 pub(super) fn window_backend() -> super::Backend {

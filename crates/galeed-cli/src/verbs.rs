@@ -94,8 +94,13 @@ fn known(name: &str) -> bool {
 
 pub fn run(a: &Args) -> Answer {
     crate::seam();
+    if let Err(galeed_os::NoData::NotAbsolute(_)) = galeed_os::data_named() {
+        out::misuse(Reason::Args, out::Subject::Variable(galeed_os::DATA_VAR), out::Said::DataNotAbsolute);
+    }
     let answer = {
         let _action = galeed_chain::action::open(None);
+        let (replay, record) = (a.one(n::O_REPLAY).map(std::ffi::OsString::from), a.one(n::O_RECORD).map(std::ffi::OsString::from));
+        let _tape = crate::net::tape_call(replay.as_deref(), record.as_deref());
         run_in(a)
     };
     with_unkept(answer)

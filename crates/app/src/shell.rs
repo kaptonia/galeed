@@ -311,6 +311,7 @@ pub struct Shell {
     pub chain_check: Option<crate::chainpages::Judged<(crate::own::Contract, crate::chainx::Checked)>>,
     pub chain_saved: Option<Result<(), crate::fault::Fault>>,
     pub chain_reads: Vec<(u64, crate::own::Verdicts)>,
+    pub chain_gas: crate::chainpages::GasReads,
     pub rooted: bool,
     pub attention: bool,
     pub notices: Vec<crate::watchx::Notice>,
@@ -456,6 +457,7 @@ impl Shell {
             chain_check: None,
             chain_saved: None,
             chain_reads: Vec::new(),
+            chain_gas: Default::default(),
             unfetched: None,
             handed_off: None,
             seen_pens: None,
@@ -1578,6 +1580,7 @@ impl Shell {
             chain_check: _,
             chain_saved: _,
             chain_reads,
+            chain_gas,
             unfetched,
             handed_off,
             seen_pens,
@@ -1688,6 +1691,7 @@ impl Shell {
         *landed = None;
         *followed = false;
         chain_reads.clear();
+        *chain_gas = Default::default();
         if !home {
             return;
         }
@@ -1954,6 +1958,12 @@ impl Shell {
                 Ok(Done::ChainsRead(reads)) => {
                     self.chain_reads = reads.clone();
                     self.chain_reads.sort_by_key(|(c, _)| *c);
+                }
+                Ok(Done::ChainGas { who, chain, gas }) => self.chain_gas.landed(*who, *chain, gas.clone()),
+                Ok(Done::ChainsGas { who, each }) => {
+                    for (chain, gas) in each {
+                        self.chain_gas.landed(*who, *chain, gas.clone());
+                    }
                 }
                 Ok(Done::Ledger { rows, strays, handed, places, r#gen }) => {
                     if *r#gen == self.rows_gen {

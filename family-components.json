@@ -1,15 +1,15 @@
 {
  "schema": 2,
  "product": "GALEED",
- "release": "0.1.1",
+ "release": "0.1.2",
  "components": [
   {
    "id": "transport",
    "nameZh": "传输件",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
-    "previous": 13
+    "previous": 15
    },
    "home": [
     {
@@ -670,7 +670,7 @@
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+     "name": "the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers"
     },
     {
      "path": "crates/app/tests/asking.rs",
@@ -1754,10 +1754,10 @@
   {
    "id": "tx-send",
    "nameZh": "发送、nonce、收据、费率与 gas",
-   "familyVersion": 29,
+   "familyVersion": 30,
    "origin": {
     "by": "ZIKARON",
-    "previous": 28
+    "previous": 29
    },
    "home": [
     {
@@ -1905,6 +1905,10 @@
      "name": "the_config_copied_carries_the_key_just_made"
     },
     {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
+    {
      "path": "crates/app/src/action/queue.rs",
      "name": "a_resend_is_taken_only_within_the_cap_given_and_every_other_form_is_refused_by_its_name"
     },
@@ -1926,7 +1930,7 @@
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+     "name": "the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers"
     },
     {
      "path": "crates/app/tests/asking.rs",
@@ -2038,7 +2042,15 @@
     },
     {
      "path": "crates/app/tests/checks_more/node_table_reads.rs",
+     "name": "the_exit_gate_leaves_out_a_node_of_another_chain_however_late_it_says_so"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_table_reads.rs",
      "name": "the_exit_gate_reads_over_the_nodes_that_serve_the_chain"
+    },
+    {
+     "path": "crates/app/tests/checks_more/node_table_reads.rs",
+     "name": "an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_anchoring_goes_on"
     },
     {
      "path": "crates/app/tests/checks_more/send_queue.rs",
@@ -2470,7 +2482,7 @@
     },
     {
      "path": "crates/galeed-chain/tests/asking.rs",
-     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds"
     },
     {
      "path": "crates/galeed-chain/tests/estimate.rs",
@@ -2617,10 +2629,10 @@
   {
    "id": "node-agreement",
    "nameZh": "多节点一致与链头",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 24
    },
    "home": [
     {
@@ -2704,7 +2716,7 @@
     },
     {
      "path": "crates/app/tests/asking.rs",
-     "name": "where_one_answer_is_enough_the_head_is_still_the_smallest_every_node_reached"
+     "name": "the_head_is_the_smallest_every_node_reached_however_late_the_one_behind_answers"
     },
     {
      "path": "crates/app/tests/asking.rs",
@@ -3172,7 +3184,7 @@
     },
     {
      "path": "crates/galeed-chain/tests/asking.rs",
-     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds_and_a_single_answer_read_takes_the_first"
+     "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds"
     },
     {
      "path": "crates/galeed-chain/tests/fee_lower_median.rs",
@@ -3339,10 +3351,10 @@
   {
    "id": "os-platform",
    "nameZh": "平台件",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
-    "previous": 9
+    "previous": 10
    },
    "home": [
     {
@@ -3520,6 +3532,10 @@
     },
     {
      "path": "crates/galeed-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/galeed-os/src/lib.rs",
      "name": "a_folder_is_the_same_however_it_is_spelled"
     },
     {
@@ -3679,10 +3695,10 @@
   {
    "id": "durable-write",
    "nameZh": "落盘与读不懂的档",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     {
@@ -4182,6 +4198,10 @@
     },
     {
      "path": "crates/galeed-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/galeed-os/src/lib.rs",
      "name": "a_folder_is_the_same_however_it_is_spelled"
     },
     {
@@ -4361,10 +4381,10 @@
   {
    "id": "single-writer",
    "nameZh": "单写者锁与跨机写者标",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
     "by": "ZIKARON",
-    "previous": 19
+    "previous": 20
    },
    "home": [
     {
@@ -4453,6 +4473,10 @@
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
     },
     {
      "path": "crates/app/src/platform/windows.rs",
@@ -4708,6 +4732,10 @@
     },
     {
      "path": "crates/galeed-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/galeed-os/src/lib.rs",
      "name": "a_folder_is_the_same_however_it_is_spelled"
     },
     {
@@ -4847,10 +4875,10 @@
   {
    "id": "local-seal",
    "nameZh": "本机封存档",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     {
@@ -5063,10 +5091,10 @@
   {
    "id": "passcode-gate",
    "nameZh": "口令门协议",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
-    "previous": 14
+    "previous": 15
    },
    "home": [
     {
@@ -5107,6 +5135,10 @@
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
     },
     {
      "path": "crates/app/src/window/gate.rs",
@@ -5313,10 +5345,10 @@
   {
    "id": "key-file",
    "nameZh": "密钥文件",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 9
    },
    "home": [
     {
@@ -5519,10 +5551,10 @@
   {
    "id": "machine-backup",
    "nameZh": "整机备份",
-   "familyVersion": 16,
+   "familyVersion": 17,
    "origin": {
     "by": "ZIKARON",
-    "previous": 15
+    "previous": 16
    },
    "home": [
     {
@@ -5573,6 +5605,10 @@
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
     },
     {
      "path": "crates/app/src/backup.rs",
@@ -5827,10 +5863,10 @@
   {
    "id": "ui-kit",
    "nameZh": "界面件库与窗壳",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 27
    },
    "home": [
     {
@@ -6188,6 +6224,10 @@
      "name": "the_config_copied_carries_the_key_just_made"
     },
     {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
+    },
+    {
      "path": "crates/app/src/landing.rs",
      "name": "every_kind_has_one_row"
     },
@@ -6444,6 +6484,10 @@
      "name": "the_ui_kit_files_name_no_page_of_this_product"
     },
     {
+     "path": "crates/app/tests/checks_more/window_habits.rs",
+     "name": "each_action_that_starts_work_names_itself_at_the_bottom_left"
+    },
+    {
      "path": "crates/app/tests/checks_more/wiring_points.rs",
      "name": "every_registration_point_is_called_by_its_component_and_answered_by_the_product"
     },
@@ -6638,6 +6682,10 @@
     {
      "path": "crates/galeed-ui/tests/controls.rs",
      "name": "the_parts_draw_and_read_egui_input"
+    },
+    {
+     "path": "crates/galeed-ui/tests/controls.rs",
+     "name": "a_drop_lands_on_the_zone_under_the_pointer_and_else_on_the_first"
     },
     {
      "path": "crates/galeed-ui/tests/controls.rs",
@@ -7204,10 +7252,10 @@
   {
    "id": "bilingual-table",
    "nameZh": "两语文案表与检查",
-   "familyVersion": 20,
+   "familyVersion": 21,
    "origin": {
     "by": "ZIKARON",
-    "previous": 18
+    "previous": 20
    },
    "home": [
     {
@@ -7294,16 +7342,20 @@
     {
      "path": "crates/app/tests/checks_more/window_habits.rs",
      "name": "the_ui_kit_files_name_no_page_of_this_product"
+    },
+    {
+     "path": "crates/app/tests/checks_more/window_habits.rs",
+     "name": "each_action_that_starts_work_names_itself_at_the_bottom_left"
     }
    ]
   },
   {
    "id": "app-skeleton",
    "nameZh": "应用骨架",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     {
@@ -7392,6 +7444,10 @@
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
     },
     {
      "path": "crates/app/src/fault.rs",
@@ -7774,10 +7830,10 @@
   {
    "id": "cli-skeleton",
    "nameZh": "命令行骨架与契约自答",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     {
@@ -8377,10 +8433,10 @@
   {
    "id": "family-literals",
    "nameZh": "家族字面登记",
-   "familyVersion": 8,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
-    "previous": 7
+    "previous": 8
    },
    "home": [
     {
@@ -8415,10 +8471,10 @@
   {
    "id": "structure-pins",
    "nameZh": "结构测试钉与秘密落盘检查",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 16
+    "previous": 18
    },
    "home": [
     {
@@ -8544,7 +8600,7 @@
     },
     {
      "path": "crates/app/tests/checks.rs",
-     "name": "the_shipped_binary_cannot_move_where_the_anchor_key_lives"
+     "name": "the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_variable"
     },
     {
      "path": "crates/app/tests/checks.rs",
@@ -8923,10 +8979,10 @@
   {
    "id": "cli-desktop",
    "nameZh": "命令行经桌面同源",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 27
    },
    "home": [
     {
@@ -9051,6 +9107,10 @@
     {
      "path": "crates/app/src/action/mod.rs",
      "name": "the_config_copied_carries_the_key_just_made"
+    },
+    {
+     "path": "crates/app/src/action/mod.rs",
+     "name": "the_config_copied_carries_the_data_folder_this_window_was_given"
     },
     {
      "path": "crates/app/src/door.rs",
@@ -9562,6 +9622,10 @@
     },
     {
      "path": "crates/galeed-os/src/lib.rs",
+     "name": "the_data_folder_named_by_the_variable_is_taken_only_whole"
+    },
+    {
+     "path": "crates/galeed-os/src/lib.rs",
      "name": "a_folder_is_the_same_however_it_is_spelled"
     },
     {
@@ -9759,10 +9823,10 @@
   {
    "id": "sealed-layer",
    "nameZh": "封存层(桌面与命令行同一实现)",
-   "familyVersion": 13,
+   "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
-    "previous": 11
+    "previous": 13
    },
    "home": [
     {
@@ -10456,10 +10520,10 @@
   {
    "id": "identity-page",
    "nameZh": "身份页",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -10489,16 +10553,20 @@
     {
      "path": "crates/app/tests/checks_more/identity_page.rs",
      "name": "a_setting_rows_typing_belongs_to_its_home"
+    },
+    {
+     "path": "crates/app/tests/checks_more/identity_page.rs",
+     "name": "the_identity_card_names_the_writing_chain_in_its_middle_cell"
     }
    ]
   },
   {
    "id": "first-run",
    "nameZh": "首启向导",
-   "familyVersion": 3,
+   "familyVersion": 4,
    "origin": {
     "by": "ZIKARON",
-    "previous": 2
+    "previous": 3
    },
    "home": [
     {
@@ -10653,10 +10721,10 @@
   {
    "id": "chain-pages",
    "nameZh": "网络页、添加网络与向导选网络",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -10688,6 +10756,26 @@
     {
      "path": "crates/app/tests/checks_more/chain_pages.rs",
      "name": "the_count_online_takes_only_chains_read_and_up"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_fee_is_said_in_eth_only_on_a_chain_whose_coin_is_eth"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_shortfall_names_a_coin_only_when_every_chain_it_could_be_on_has_that_coin"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_are_read_through"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_pages.rs",
+     "name": "a_fee_is_said_in_the_coin_of_the_chain_it_is_paid_on"
     }
    ]
   },

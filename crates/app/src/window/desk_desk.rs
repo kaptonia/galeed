@@ -138,10 +138,6 @@ pub fn short_id(a: &str) -> String {
     short(a)
 }
 
-fn optional(key: Key) -> String {
-    format!("{}（{}）", t(key), t(Key::CommonOptional))
-}
-
 fn file_name(path: &std::path::Path) -> String {
     galeed_ui::width::file_name(&path.display().to_string())
 }
@@ -366,8 +362,8 @@ pub fn tasks(ui: &mut egui::Ui, s: &mut Shell) {
             fm.row_with(ui, None, t(Key::DeskImportNote), "", galeed_ui::card::Value::None, |ui| {
                 super::pick_inline(ui, &mut s.desk.import_note, crate::platform::Pick::File, t(Key::PickNone));
             });
-            fm.row_with(ui, None, &optional(Key::DeskImportAudit), "", galeed_ui::card::Value::None, |ui| {
-                super::pick_inline(ui, &mut s.desk.import_audit, crate::platform::Pick::FileOrFolder, t(Key::PickNone));
+            fm.field(ui, t(Key::DeskImportAudit), Some(t(Key::CommonOptional)), None, |ui, _| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| super::pick_inline(ui, &mut s.desk.import_audit, crate::platform::Pick::FileOrFolder, t(Key::PickNone)));
             });
         });
     });
@@ -1010,8 +1006,8 @@ fn pass_new(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
                 let said = cell(&s.desk.pass_order2);
                 fm.field(ui, t(Key::DeskPassOrder2), Some(t(Key::CommonOptional)), said, |ui, _| super::field(ui, &mut s.desk.pass_order2, ""));
             }
-            fm.row_with(ui, None, &optional(Key::DeskPassDir), "", galeed_ui::card::Value::None, |ui| {
-                super::pick_inline(ui, &mut s.desk.pass_dir, crate::platform::Pick::Folder, t(Key::PickLastUsed));
+            fm.field(ui, t(Key::DeskPassDir), Some(t(Key::CommonOptional)), None, |ui, _| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| super::pick_inline(ui, &mut s.desk.pass_dir, crate::platform::Pick::Folder, t(Key::PickLastUsed)));
             });
         });
     });
@@ -1200,7 +1196,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
                 crate::window::desk::common::section(ui, t(Key::DeskReportItems), "", |ui| {
                     galeed_ui::card::form(ui, |ui, fm| {
                         for (k, v) in s.desk.items.iter_mut() {
-                            fm.field(ui, k.as_str(), None, None, |ui, _| galeed_ui::input::mono(ui, v, t(Key::DeskReportItemsTo)));
+                            fm.free(ui, |ui| crate::window::desk::common::field(ui, k.as_str(), None, |ui| galeed_ui::input::mono(ui, v, t(Key::DeskReportItemsTo))));
                         }
                     });
                 });
@@ -1213,11 +1209,11 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
                 ui.add_space(galeed_ui::tokens::S3);
                 galeed_ui::card::form(ui, |ui, fm| {
                     for c in &gate_candidates(gate.as_ref()) {
-                        if crate::window::desk::common::choice(ui, fm, c, t(Key::DeskGateRecipient), s.desk.recipient.trim() == c.as_str(), true) {
+                        if crate::window::desk::common::choice(ui, fm, &galeed_ui::card::short(c), t(Key::DeskGateRecipient), s.desk.recipient.trim() == c.as_str(), true) {
                             s.desk.recipient = c.clone();
                         }
                     }
-                    fm.field(ui, t(Key::DeskReportDir), Some(t(Key::CommonOptional)), None, |ui, _| super::pick_path_or(ui, &mut s.desk.report_dir, crate::platform::Pick::Folder, t(Key::PickLastUsed)));
+                    fm.free(ui, |ui| crate::window::desk::common::field(ui, t(Key::DeskReportDir), Some(t(Key::CommonOptional)), |ui| super::pick_path_or(ui, &mut s.desk.report_dir, crate::platform::Pick::Folder, t(Key::PickLastUsed))));
                     fm.keys(ui, |ui| {
                         if crate::window::desk::keys::key(ui, t(Key::LedgerHealthGo), galeed_ui::button::Role::Secondary, !s.desk.body.trim().is_empty() && !s.worker.busy()).clicked() {
                             check = true;
@@ -1281,7 +1277,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
         body: std::path::PathBuf::from(s.desk.body.trim()),
         note_md: s.desk.note_md.clone(),
         items: s.desk.items.clone(),
-        recipient: (!s.desk.recipient.trim().is_empty()).then(|| s.desk.recipient.trim().to_string()),
+        recipient: chosen_recipient(s, &note.hash),
     };
     if check {
         let what = DeskJob::ReportGate { note: note.hash.clone(), draft: draft.clone(), kit: kit_choice.clone(), zikaron: zk.clone(), now: super::now(), wire: Some(s.line_on(crate::reports::case_on_chain(&note).map_or(0, |(c, _, _)| c))) };
@@ -1305,7 +1301,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let rows = vec![
         (t(Key::ColCase).to_string(), case_name(&note.case)),
-        (t(Key::DeskGateRecipient).to_string(), last_for(s, Some(note.hash.as_str())).and_then(|d| d.gate.as_ref()).and_then(|g| g.get("recipient")).and_then(Value::as_str).map_or_else(|| "—".to_string(), str::to_string)),
+        (t(Key::DeskGateRecipient).to_string(), last_for(s, Some(note.hash.as_str())).and_then(|d| d.gate.as_ref()).and_then(|g| g.get("recipient")).and_then(Value::as_str).map_or_else(|| "—".to_string(), galeed_ui::card::short)),
         (t(Key::DeskReportBody).to_string(), file),
         (t(Key::VerdictKit).to_string(), with),
     ];
@@ -1346,6 +1342,11 @@ pub fn pick_words(pick: Option<&str>, reason: Option<&str>) -> String {
     }
 }
 
+pub fn chosen_recipient(s: &Shell, note: &str) -> Option<String> {
+    let chosen = s.desk.recipient.trim();
+    gate_candidates(last_for(s, Some(note)).and_then(|d| d.gate.as_ref())).into_iter().find(|c| !chosen.is_empty() && c == chosen)
+}
+
 pub fn gate_candidates(g: Option<&Value>) -> Vec<String> {
     match g.and_then(|g| g.get("candidates")) {
         Some(Value::Arr(c)) => c.iter().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -1374,11 +1375,14 @@ fn gate_rows(g: Option<&Value>) -> Vec<(String, String, galeed_ui::mark::Mark)> 
             said = format!("{said} · {}", holes.join(" · "));
         }
     }
+    if let Some(key) = g.get(crate::reports::RECIPIENT_REFUSED).and_then(Value::as_str).and_then(crate::actions::refusal_key) {
+        said = t(key).to_string();
+    }
     let late = b("late");
     vec![
         (t(Key::DeskGateItems).to_string(), items.join(" · "), if b("itemsOk") { galeed_ui::mark::Mark::Ok } else { galeed_ui::mark::Mark::Warn }),
         (t(Key::DeskGatePair).to_string(), String::new(), mark(pair == "PAIRED")),
-        (t(Key::DeskGateRecipient).to_string(), if recipient.is_empty() { said } else { format!("{said} · {recipient}") }, mark(b("recipientOk"))),
+        (t(Key::DeskGateRecipient).to_string(), if recipient.is_empty() { said } else { format!("{said} · {}", galeed_ui::card::short(recipient)) }, mark(b("recipientOk"))),
         (t(if late { Key::DeskGateLate } else { Key::DeskGateOnTime }).to_string(), String::new(), if late { galeed_ui::mark::Mark::Warn } else { galeed_ui::mark::Mark::Ok }),
     ]
 }

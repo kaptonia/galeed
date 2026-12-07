@@ -38,9 +38,9 @@ answer differ, the answer holds.
 
 ## 4 · Refusal reasons
 
-Each line: reason, exit, when. The 135 first are the command line's own; the 165 after are the desktop's codes by their own name.
+Each line: reason, exit, when. The 135 first are the command line's own; the 187 after are the desktop's codes by their own name.
 
-- `E_ARGS` 2: malformed arguments; stderr only.
+- `E_ARGS` 2: malformed arguments; stderr only; also `GALEED_DATA` set to a path that is not a full path (stderr `E_ARGS GALEED_DATA`), before any verb.
 - `E_UNREADABLE` 2: a path does not read; stderr only; 1 when the sealed layer refuses a home.
 - `E_KEY` 2: a key that is not a scalar in [1, n-1], or a key file others can read; stderr only.
 - `E_OTHER_CHAIN` 2: `--chain` names a chain neither in this build's table nor added to the home the verb acts for; stderr only.
@@ -375,6 +375,7 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `succession`: write a succession entry handing the ledger to the key `--to`; `--home` answers `E_ON_DESKTOP`; needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--to`, `--kind`, `--statement`, any of `--effective`/`--now`.
 - `clear-delegation`: send the one transaction that clears the key's delegation designator; needs one of `--key-file`/`--vault`, `--rpc`.
 - `keybinding`: write a keybinding entry; needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, any of `--effective`/`--now`.
+- `keybinding-current`: read this seat's current receiving binding through the desk; needs `--data`, one of `--key-file`/`--as`; `current`, `point?`, `recipientShort?`.
 - `dispatch`: write a dispatch entry (`--body`); needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--body`.
 - `anchor`: send an anchoring transaction for entries; `--ledger` naming a home sends that home's queue (section 12); needs one of `--data`/`--ledger`.
 - `anchor-pending`: anchor the entries waiting in the ledger's queue; needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--root`, `--rpc`.
@@ -620,6 +621,7 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `sha256`, `recognised`, `quoteType`, `extraType`, `account`, `discovered`, `coverage`, `sent`, `status`, `minted`, `anchored`, `pending`.
 - `decisions`, `decision`, `contract`, `covered`, `case`, `bytes`, `keccak`, `item`, `anchoredHash`, `queue`, `payout`, `claimable`.
 - `rows`, `entry`, `targetAddress`, `signature`, `docBytes`, `calldata`, `to`, `data`, `said`, `gasEstimate`, `gasLimitMax`, `route`.
+- `recipientShort`: `keybinding-current`: the current receiving key cut short for reading (`age1pq…` and its last four); the whole key is under `current`.
 - `built`, `current`, `diff`, `added`, `removed`, `changed`, `judges`, `members`, `excluded`, `why`, `value`, `normative`.
 - `lapses`, `seats`, `hashes`, `anchorAge`, `auditLabel`, `trail`, `guild`, `logs`, `guildTrack`, `state`, `engagements`, `amanahHashes`.
 - `rosterHash`, `termsHash`, `venue`, `book`, `sequence`, `kind`, `block`, `deployed`, `signals`, `name`, `absent`, `connected`.
@@ -699,7 +701,8 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--to`: the key or root handed to, or a window's end, by verb.
 - `--kind`: a kind.
 - `--effective`: effective moment, Unix seconds.
-- `--recipient`: recipient.
+- `--recipient`: `keybinding`, `papers-report-pack`: the receiving key, pasted whole.
+- `--recipient-file`: the same receiving key read from a file; not with `--recipient`.
 - `--body`: body file.
 - `--chain`: chain id of this build's table.
 - `--rpc`: node address `http(s)://host[:port][/path]`, repeatable; with `--replay` an alias `rpc-N`.
@@ -814,6 +817,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 
 ## 9 · Environment variables
 
+- `GALEED_DATA`: a full folder path holding this machine's data (pointer and machine folder); unset or empty, the platform's default; any other path `E_ARGS` 2.
 - `GALEED_DESK_TIMEOUT_SECS`: one node exchange's deadline, seconds (default 30; 0 none).
 - `GALEED_DESK_TIMEOUT_MS`: the same in milliseconds; overrides the seconds.
 - `GALEED_DESK_MAX_ANSWER_BYTES`: largest node answer (default 67108864; 0 none).
@@ -831,7 +835,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 ## 11 · `--home`: through the desktop
 
 - The running desktop does the verb in the home `--home` names, the one it has open; the command line holds no key and writes nothing.
-- Verbs: those with `homeFlags` in `contract` (202); each takes `--home` and its `homeFlags` only; another flag of the verb is misuse.
+- Verbs: those with `homeFlags` in `contract` (203); each takes `--home` and its `homeFlags` only; another flag of the verb is misuse.
 - `E_ON_DESKTOP`: `succession --home`; `--home` on `vault-backup`, `vault-status`, `vault-reseal`, `vault-reset`, `key-export`, `key-delete`, `key-words`, `key-primary`.
 - Before asking: the home must be a folder and each file flag a readable file (`E_UNREADABLE`, exit 2); paths are made absolute.
 - No answer: `E_DESKTOP` `detail` `NOT_OPEN` (not running, locked, another home), `ALONE` ("With a credential" on), `CLOSED` (closed meanwhile), `PATH_TOO_LONG`, `NOT_YOU`, `BROKEN`, `NO_MACHINE` (no machine folder).
@@ -862,4 +866,4 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `home` becomes: with `--key-file`, for a verb taking it, `--data <home>` (or `--ledger <home>`) and the key road's flags; else, with the credential on this machine, `--data <machine folder>` (and `--vault` the same) or `--ledger <home>/ledger`; else `--home <home>`.
 - A repeatable flag is an array of strings; a path parameter is an absolute path on this machine.
 - Cancelling drops a waiting call and stops a running read (no reply); a write runs to its end and is answered.
-- Configuration from "Connect an AI app": `{"mcpServers":{"galeed":{"args":["mcp"],"command":"<full path of galeed>"}}}`, with `env` `GALEED_DESK_CLI_PASS` while the credential is on.
+- Configuration from "Connect an AI app": `{"mcpServers":{"galeed":{"args":["mcp"],"command":"<full path of galeed>"}}}`, with `env` `GALEED_DESK_CLI_PASS` while the credential is on and `GALEED_DATA` when the window was started with it.

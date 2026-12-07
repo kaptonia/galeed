@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn the_roster_pages_card_editor_keeps_its_cells_by_the_page_save_key() {
-    crate::lang::set(crate::lang::Lang::Zh);
     let (_turn, d, _me) = crate::desk_port::bench::vault(&[5u8; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
     let mut w = crate::window::desk_frames::walk::Walk::new(crate::roles::Role::Guild);
     w.go(crate::state::Page::Guild);
     let guild = w.p.shell().desk.account().expect("the guild's account");
@@ -29,10 +29,10 @@ fn the_roster_pages_card_editor_keeps_its_cells_by_the_page_save_key() {
 
 #[test]
 fn neither_seats_tools_page_has_a_card_tab() {
-    crate::lang::set(crate::lang::Lang::Zh);
-    let card = t(Key::ToolsCard);
     for (role, seat) in [(crate::roles::Role::Judge, "judge"), (crate::roles::Role::Guild, "guild")] {
         let (_turn, _d, _me) = crate::desk_port::bench::vault(&[6u8; 16], seat);
+        crate::lang::set(crate::lang::Lang::Zh);
+        let card = t(Key::ToolsCard);
         let mut w = crate::window::desk_frames::walk::Walk::new(role);
         w.go(crate::state::Page::Tools);
         w.idle(3);

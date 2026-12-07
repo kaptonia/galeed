@@ -100,7 +100,34 @@ pub fn lock(data: &std::path::Path) {
     }
 }
 
+static HELD: std::sync::Mutex<Option<(PathBuf, Value)>> = std::sync::Mutex::new(None);
+
+fn same_place(a: &std::path::Path, b: &std::path::Path) -> bool {
+    a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(x, y)| x == y)
+}
+
+pub fn forget_held() {
+    *HELD.lock().unwrap_or_else(|p| p.into_inner()) = None;
+}
+
+pub fn unlock_held(data: &std::path::Path) {
+    if let Err(refusal) = unlock(data) {
+        *HELD.lock().unwrap_or_else(|p| p.into_inner()) = Some((data.to_path_buf(), refusal));
+    }
+}
+
+fn take_held(data: &std::path::Path) -> Option<Value> {
+    let mut held = HELD.lock().unwrap_or_else(|p| p.into_inner());
+    if held.as_ref().is_some_and(|(at, _)| same_place(at, data)) {
+        return held.take().map(|(_, refusal)| refusal);
+    }
+    None
+}
+
 pub fn unlock(data: &std::path::Path) -> Result<(), Value> {
+    if let Some(refusal) = take_held(data) {
+        return Err(refusal);
+    }
     let head = read_head(data)?;
     if let Some(refusal) = deny_locked(&head) {
         return Err(refusal);

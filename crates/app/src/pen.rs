@@ -29,7 +29,7 @@ pub fn this_machine(home: &Path) -> Result<String, Refusal> {
 }
 
 pub fn machine_unsaved() -> Option<String> {
-    this_machine(&crate::platform::desk::app_data_place()).err().map(|r| match r {
+    this_machine(&crate::actions::data_dir()).err().map(|r| match r {
         Refusal::Fault(f) => f.tail().to_string(),
         other => format!("{other:?}"),
     })

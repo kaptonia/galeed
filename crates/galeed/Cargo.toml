@@ -11,7 +11,7 @@ k256 = { version = "0.13", default-features = false, features = ["arithmetic", "
 sha2 = { version = "0.10", default-features = false }
 sha3 = { version = "0.10", default-features = false }
 hmac = { version = "0.12", default-features = false }
-age = { version = "0.12", default-features = false }
+age = { version = "0.13", default-features = false }
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 scrypt = { version = "0.11", default-features = false }
 aes = { version = "0.8", default-features = false }

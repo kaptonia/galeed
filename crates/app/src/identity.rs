@@ -160,6 +160,7 @@ impl Row {
         if self.kind() == Kind::Words {
             v.push(crate::places::seed_slot(&self.id));
         }
+        v.extend(crate::keybind::own_slots(self));
         v
     }
 

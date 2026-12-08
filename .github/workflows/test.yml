@@ -47,6 +47,9 @@ jobs:
             required: false
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
       - name: linux build dependencies
         if: matrix.name == 'linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev xdg-desktop-portal xdg-desktop-portal-gtk
@@ -69,6 +72,9 @@ jobs:
     runs-on: ${{ inputs.cell == 'macos' && 'macos-latest' || inputs.cell == 'linux' && 'ubuntu-24.04' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
       - name: linux build dependencies
         if: inputs.cell == 'linux'
         run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev xdg-desktop-portal xdg-desktop-portal-gtk

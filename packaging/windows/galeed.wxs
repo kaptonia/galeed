@@ -1,0 +1,149 @@
+<!--
+  WiX v4/v5 manifest for the Galeed Windows installer (.msi).
+  Built by `galeed-pack windows` via `wix build`:
+    -arch <x64|arm64> -ext WixToolset.UI.wixext
+    -d Version=<msi-version>
+    -d StageDir=<staged-folder>
+    -d IconPath=<generated-ico>
+    -d LicenseRtf=<generated-rtf>
+
+  Scope is `perUserOrMachine` with `WixUI_Advanced`, defaulting to per-machine
+  (`Program Files\Galeed`) and allowing per-user (`%LOCALAPPDATA%\Apps\Galeed`)
+  without administrator rights.
+
+  UpgradeCode MUST NOT change across releases.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package
+    Name="Galeed"
+    Manufacturer="Kaptonia"
+    Version="$(var.Version)"
+    UpgradeCode="A9C6E4D2-7B3F-4E8A-9C1D-5F2A8B4E6D31"
+    Scope="perUserOrMachine">
+
+    <SummaryInformation
+      Description="Galeed desktop workbench and command line"
+      Manufacturer="Kaptonia" />
+
+    <MajorUpgrade
+      DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+      AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="galeed.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="galeed.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/kaptonia/galeed" />
+
+    <!-- Dual-scope UI (WixUI_Advanced): default to per-machine, allow per-user. -->
+    <Property Id="ApplicationFolderName" Value="Galeed" />
+    <Property Id="WixAppFolder" Value="WixPerMachineFolder" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_Advanced" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="APPLICATIONFOLDER" Name="Galeed" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature
+      Id="GaleedDesk"
+      Title="Galeed"
+      Description="Galeed desktop workbench (galeed-desk.exe) and command line (galeed.exe)."
+      Level="1"
+      AllowAbsent="no">
+      <ComponentGroupRef Id="ApplicationFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <Feature
+        Id="CliPath"
+        Title="Add galeed to PATH"
+        Description="Add the installation folder to PATH so the galeed command works in any terminal."
+        Level="1">
+        <ComponentRef Id="SystemPathEnv" />
+        <ComponentRef Id="UserPathEnv" />
+      </Feature>
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="ApplicationFiles" Directory="APPLICATIONFOLDER">
+      <Component Id="GaleedDeskExe" Guid="*">
+        <File Id="GaleedDeskExeFile" Source="$(var.StageDir)\galeed-desk.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="GaleedCliExe" Guid="*">
+        <File Id="GaleedCliExeFile" Source="$(var.StageDir)\galeed.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="LicenseTxt" Guid="*">
+        <File Id="LicenseTxtFile" Source="$(var.StageDir)\LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="ThirdPartyLicensesTxt" Guid="*">
+        <File Id="ThirdPartyLicensesTxtFile" Source="$(var.StageDir)\THIRD-PARTY-LICENSES.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="4B7E2A91-6C3D-4F18-8E5A-9D2B1C7F4E03">
+      <Shortcut
+        Id="GaleedStartMenuShortcut"
+        Name="Galeed"
+        Description="The judge's desk of the Galeed family"
+        Target="[APPLICATIONFOLDER]galeed-desk.exe"
+        WorkingDirectory="APPLICATIONFOLDER"
+        Icon="galeed.ico" />
+      <RegistryValue
+        Root="HKMU"
+        Key="Software\Kaptonia\Galeed"
+        Name="StartMenuShortcut"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <!-- Per-machine PATH: runs when installed for all users. -->
+    <Component
+      Id="SystemPathEnv"
+      Directory="APPLICATIONFOLDER"
+      Guid="7C9A1D35-4E8B-42F0-A61C-8B5E2D9A7F14"
+      Condition="ALLUSERS=1 OR (ALLUSERS=2 AND NOT MSIINSTALLPERUSER)">
+      <Environment
+        Id="GaleedSystemPath"
+        Name="PATH"
+        Value="[APPLICATIONFOLDER]"
+        Permanent="no"
+        Part="last"
+        Action="set"
+        System="yes" />
+      <RegistryValue
+        Root="HKLM"
+        Key="Software\Kaptonia\Galeed"
+        Name="SystemPath"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+
+    <!-- Per-user PATH: runs when installed for the current user only. -->
+    <Component
+      Id="UserPathEnv"
+      Directory="APPLICATIONFOLDER"
+      Guid="3E8F6B24-9A1D-4C75-B2E8-6F4A9C1D5E27"
+      Condition="NOT ALLUSERS OR (ALLUSERS=2 AND MSIINSTALLPERUSER)">
+      <Environment
+        Id="GaleedUserPath"
+        Name="PATH"
+        Value="[APPLICATIONFOLDER]"
+        Permanent="no"
+        Part="last"
+        Action="set"
+        System="no" />
+      <RegistryValue
+        Root="HKCU"
+        Key="Software\Kaptonia\Galeed"
+        Name="UserPath"
+        Type="integer"
+        Value="1"
+        KeyPath="yes" />
+    </Component>
+  </Fragment>
+</Wix>

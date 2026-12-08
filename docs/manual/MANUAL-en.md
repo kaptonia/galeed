@@ -57,7 +57,8 @@ Version 0.1.2 comes as packages for macOS with Apple silicon and for x86_64 Linu
 
 **Windows**
 
-- `GALEED-0.1.2-windows-x86_64.zip`: for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder. The programs carry their own runtime; nothing else is needed.
+- `GALEED-<version>-windows-x86_64.msi`: installer for Windows 10 and 11 on x86_64. Defaults to a per-machine install in `Program Files\Galeed`, or choose per-user in `%LOCALAPPDATA%\Apps\Galeed` in the wizard (no administrator rights needed); adds a Start menu shortcut and adds the install folder to `PATH` so `galeed` works in new terminals right away. Upgrade by running the new `.msi`, and uninstall from Windows Installed Apps.
+- `GALEED-0.1.2-windows-x86_64.zip`: portable package for Windows 10 and 11 on x86_64. Nothing to install: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder. Both carry their own runtime; nothing else is needed.
 - `galeed.exe` is a command line and runs in a terminal: in its folder, hold Shift, right-click an empty spot and choose "Open in Terminal" ("Open PowerShell window here" on Windows 10), then type `.\galeed.exe` with a verb and its flags. Double-clicked in Explorer, it opens a window, prints its usage and closes at once, which looks like a crash but is not one.
 - Check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`.
 - The programs are not signed. On first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright: there is no "Run anyway" and no way to allow this one program; to use it, first turn Smart App Control off in Windows Security › App & browser control › Smart App Control settings.

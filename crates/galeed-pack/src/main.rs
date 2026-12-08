@@ -79,20 +79,23 @@ fn run(args: &[String]) -> Result<String, String> {
             Ok(format!("elf-comment: zeroed {}", said.join(", ")))
         }
         Some("windows") => {
-            let (mut target, mut out) = (galeed_pack::windows::TARGET.to_string(), None);
+            let (mut target, mut out, mut with_msi) = (galeed_pack::windows::TARGET.to_string(), None, true);
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
-                let v = it.next().ok_or_else(|| format!("{a} wants a value"))?;
                 match a.as_str() {
-                    "--target" => target = v.clone(),
-                    "--out" => out = Some(PathBuf::from(v)),
+                    "--no-msi" => with_msi = false,
+                    "--target" => target = it.next().ok_or_else(|| format!("{a} wants a value"))?.clone(),
+                    "--out" => out = Some(PathBuf::from(it.next().ok_or_else(|| format!("{a} wants a value"))?)),
                     other => return Err(format!("unknown argument {other}")),
                 }
             }
             let out = out.ok_or("--out is required")?;
             let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let at = galeed_pack::windows::package(&root, &target, &out)?;
-            Ok(format!("windows: laid out {}", at.display()))
+            let res = galeed_pack::windows::package(&root, &target, &out, with_msi)?;
+            match (res.msi, res.checksums) {
+                (Some(msi), Some(sums)) => Ok(format!("windows: laid out {}, built {}, checksums {}", res.dir.display(), msi.display(), sums.display())),
+                _ => Ok(format!("windows: laid out {}", res.dir.display())),
+            }
         }
         Some("appimage-runtime") => {
             let (f, arch) = match &args[1..] {

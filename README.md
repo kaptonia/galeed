@@ -25,7 +25,7 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 
 - Apple 芯片的 macOS（提供 `.dmg` 与 `.pkg` 安装包）
 - x86_64 的 Linux（提供 `.deb` 与 AppImage 安装包）
-- x86_64 的 Windows 10 与 11（提供 zip 包，解压即用）
+- x86_64 的 Windows 10 与 11（提供 `.msi` 安装包与 zip 便携包）
 
 每次推到 `main` 和每个合并请求，都在 macOS、Linux 与 Windows 上以 release 构建跑 `cargo build` 与 `cargo test --workspace`（`.github/workflows/test.yml`）；在 Windows 实机上走过之前，Windows 一格还不要求通过。
 
@@ -78,7 +78,7 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 
 **Linux。** x86_64 用 `.deb` 或 AppImage。`.deb` 用于 Debian、Ubuntu 及其衍生版，用 `sudo apt install ./galeed-desk_0.1.2_amd64.deb` 安装，把窗口程序 `galeed-desk`（应用菜单里也有）与命令行 `galeed` 装进 `/usr/bin`，装完即可在终端里敲 `galeed`。AppImage 不用安装：`chmod +x GALEED-0.1.2-x86_64.AppImage` 之后直接运行，打开的是窗口程序；包里的命令行不直接暴露，「启用 galeed 命令」与「接入 AI 应用」在 AppImage 里也不可用，要用命令行请装 `.deb`；系统没有 FUSE 时加 `--appimage-extract-and-run` 运行。两者都要求 glibc 2.31 或更新（Ubuntu 20.04、Debian 11 起），包没有签名，先用 `sha256sum <文件>` 核对。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`（`.deb` 把两者列为推荐依赖）；没有门户时，可以把文件直接拖进窗口。只有关掉 XWayland 的 GNOME 上，拖放到不了窗口，请用选档框。本机数据在 `~/.galeed-desk.d/`。
 
-**Windows。** x86_64 的 Windows 10 或 11 用 `GALEED-0.1.2-windows-x86_64.zip`：先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256，解压到任意文件夹，双击 `galeed-desk.exe` 即开，命令行是同一文件夹里的 `galeed.exe`（要在终端里运行，双击它会打印用法后立刻关掉）。不用安装，也不需另装运行库。程序没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。升级时用新版的文件夹替换旧的。本机数据在 `%LOCALAPPDATA%\galeed-desk\`，删掉解压的文件夹不会删掉它。开始菜单项和桌面快捷方式不会自动加上。要在任何终端里直接敲 `galeed`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」，它把命令行所在的文件夹加进本用户的 `PATH`（不需管理员权限）。
+**Windows。** x86_64 的 Windows 10 或 11 提供 `.msi` 安装包与 `.zip` 便携包：先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256。用 `.msi` 安装时，默认按「所有用户」装进 `Program Files\Galeed`（也可在向导里改为「仅当前用户」装进 `%LOCALAPPDATA%\Apps\Galeed`，不需管理员权限），自动创建开始菜单快捷方式并把安装目录加入 `PATH`（装完后新开终端即可直接敲 `galeed`），升级直接运行新版 `.msi` 即可，卸载通过 Windows「已安装的应用」。用 `GALEED-0.1.2-windows-x86_64.zip` 则不用安装：解压到任意文件夹，双击 `galeed-desk.exe` 即开，命令行是同一文件夹里的 `galeed.exe`（要在终端里运行，双击它会打印用法后立刻关掉）；zip 包不加开始菜单项和桌面快捷方式，升级时用新版的文件夹替换旧的，要在任何终端里直接敲 `galeed` 可在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」（把所在目录加入本用户 `PATH`，不需管理员权限）。两种包都自带运行库，不需另装。程序与安装包没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」；Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。本机数据在 `%LOCALAPPDATA%\galeed-desk\`，卸载或删掉解压的文件夹都不会删掉它。
 
 窗口程序不接受参数，带参数启动时不开窗，只说明原因；要处理文件，先打开窗口，再把文件拖进去。
 
@@ -132,9 +132,9 @@ CI 以 release 构建跑测试（`cargo test --workspace --locked --release`）�
 | `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `Galeed.app` 和一个 `.pkg`（macOS；不给 `--identity` 即临时签名） |
 | `packaging/linux/build.sh` | 在 Linux 上本机构建：x86_64 出 `.deb` 和 AppImage；aarch64 只出 `.deb`（AppImage 一步因为没有这个架构的钉定运行时而报错停下）。另需 `dpkg-deb` 与 `mksquashfs` |
 | `packaging/linux/cross-build.sh` | 在别的主机上用 zig 和 `cargo-zigbuild` 交叉打出同样的 Linux x86_64 包（glibc 2.31 起） |
-| `cargo run --release --locked -p galeed-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可（在 Windows 上用 MSVC 工具链构建，运行库静态链接；`.github/workflows/package-windows.yml` 即调这一条） |
+| `cargo run --release --locked -p galeed-pack -- windows --out dist [--no-msi]` | Windows x86_64 包的文件夹（窗口程序、命令行、许可）、`.msi` 安装包与 `SHA256SUMS-windows-x86_64.txt`（在 Windows 上用 MSVC 工具链构建，运行库静态链接；打 `.msi` 需安装 WiX Toolset v5 与 `WixToolset.UI.wixext`，加 `--no-msi` 可只排文件夹；`.github/workflows/package-windows.yml` 即调这一条） |
 
-macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构>.txt`；Windows 那一条命令只排出文件夹 `dist/GALEED-<版本>-windows-x86_64/`，不打 zip，也不出校验和文件（发布页上的 zip 由这个文件夹压成）。每个包都带第三方许可声明（`THIRD-PARTY-LICENSES.txt`，按目标平台从 `Cargo.lock` 现生），不带构建机的用户名、属主、主机或系统版本。
+macOS、Linux 与 Windows 的包都落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构>.txt`（Windows 另排出 `dist/GALEED-<版本>-windows-x86_64/` 文件夹供压成 zip，加 `--no-msi` 时只排文件夹不出 `.msi` 与校验和文件）。每个包都带第三方许可声明（`THIRD-PARTY-LICENSES.txt`，按目标平台从 `Cargo.lock` 现生），不带构建机的用户名、属主、主机或系统版本。
 
 ## 目录
 

@@ -588,8 +588,29 @@ pub(crate) fn chain_taken(found: Option<u64>) -> Option<u64> {
 
 
 
+fn account_now(d: &std::path::Path) -> Option<String> {
+    crate::register::view().ok().and_then(|v| crate::identity::now_row(&v)).and_then(|(row, seat)| row.current(seat)).map(|a| crate::account::root_of(d, &a.hex()))
+}
+
+pub fn given_of(o: &Opts) -> Result<crate::align::Given, Misuse> {
+    let split = |flag: &'static str| -> Result<Vec<(String, String)>, Misuse> {
+        o.many(flag)
+            .iter()
+            .map(|e| match cmd::text(e)?.split_once('=') {
+                Some((a, b)) if !a.trim().is_empty() && !b.trim().is_empty() => Ok((a.trim().to_ascii_lowercase(), b.trim().to_ascii_lowercase())),
+                _ => Err(Misuse::flag(flag, galeed_cli::out::Said::NotShape)),
+            })
+            .collect()
+    };
+    let from_blocks = split(n::O_STANDARD_FROM_BLOCK)?
+        .into_iter()
+        .map(|(code, block)| block.parse::<u64>().ok().and_then(crate::align::FromBlock::of).map(|b| (code, b)).ok_or_else(|| Misuse::flag(n::O_STANDARD_FROM_BLOCK, galeed_cli::out::Said::NotShape)))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(crate::align::Given { from_blocks, venues: split(n::O_VENUE_ADDRESS)?, tokens: split(n::O_TOKEN_ADDRESS)? })
+}
+
 fn token_chain(o: &Opts, d: &std::path::Path) -> Result<Result<u64, Value>, Misuse> {
-    let account = crate::register::view().ok().and_then(|v| crate::identity::now_row(&v)).and_then(|(row, seat)| row.current(seat)).map(|a| crate::account::root_of(d, &a.hex()));
+    let account = account_now(d);
     if o.get(n::O_CHAIN).is_some() {
         let home = account.as_deref().and_then(|a| crate::endpoints::home_chains(d, a)).unwrap_or_default();
         let said = cmd::chain_in(o, &home)?;
@@ -806,7 +827,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             let cells = crate::action::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: "", registry: &registry, revocations: "", book: &book };
             let record = crate::action::record_of(&cells).map_err(|f| Ok(crate::cli_family::fault_answer(&f)))?;
             let role = crate::align::Seat::here(&d, signer.key()).role;
-            Press::Desk(DeskJob::Carry { role, record, at: at()? })
+            Press::Desk(DeskJob::Carry { role, record, at: at()?, given: Some(given_of(o).map_err(Err)?).filter(|g| !g.is_empty()), legs: None })
         }
         n::A_CHAIN_ALIGN => {
             let seat = crate::align::Seat::here(&d, signer.key());
@@ -1350,6 +1371,36 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             Ok(c) => answer(crate::tokens::remove(&d, c, &address(o, n::O_TOKEN)?), none),
             Err(v) => Ok(v),
         },
+        n::A_TOKEN_LIST => {
+            let account = match o.get(n::O_ROOT) {
+                Some(_) => Some(root(o, &d)?),
+                None => account_now(&d),
+            };
+            let chains = match o.get(n::O_CHAIN) {
+                Some(c) => vec![cmd::int(c)?],
+                None => match account.as_deref().and_then(|a| crate::endpoints::home_chains(&d, a)).filter(|c| !c.is_empty()) {
+                    Some(set) => set,
+                    None => match crate::tokens::chain_of(&d, account.as_deref()) {
+                        Ok(c) => vec![c],
+                        Err(r) => return rule(r),
+                    },
+                },
+            };
+            done(vec![(n::K_TOKENS, crate::tokens::listed(&d, account.as_deref(), &chains))])
+        }
+        n::A_DRAFT_CARRY => {
+            let who = root(o, &d)?;
+            let to = int(o, n::O_CHAIN)?;
+            let (venue, given) = (text(o, n::O_VENUE)?, given_of(o)?);
+            let w = match line_of(o, &d, &who) {
+                Ok(w) => w,
+                Err(v) => return v,
+            };
+            if w.chain_id != to {
+                return rule(crate::lang::with_detail(crate::endpoints::R_NO_NODES, to));
+            }
+            answer(crate::align::carry_in_draft(&d, &who, &crate::align::OnWire(&w), &venue, to, &given), |m| crate::align::draft_moved_face(&m, to, &given))
+        }
         n::A_ACCOUNT_RECEIVE => {
             let machine = match crate::pen::this_machine(&d) {
                 Ok(m) => m,
@@ -2239,6 +2290,43 @@ mod press_tests {
     }
 
     #[test]
+    fn given_values_read_as_old_equals_new_and_a_first_block_is_one_to_the_json_ceiling_each_misform_named_by_its_flag() {
+        let (spec, _) = galeed_cli::rows_own::row(n::A_CHAIN_ADD).expect("chain-add's row");
+        let given = |args: &[&str]| given_of(&Opts::parse(&args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), spec).expect("its flags"));
+        let g = given(&[
+            "--standard-from-block",
+            " 0xAB = 5 ",
+            "--standard-from-block",
+            "0xcd=9007199254740991",
+            "--venue-address",
+            "0xA1=0xB1",
+            "--token-address",
+            "0xA2=0xB2",
+            "--token-address",
+            "0xA3=0xB3",
+        ])
+        .ok()
+        .expect("well-formed");
+        assert_eq!(g.from_blocks.iter().map(|(c, b)| (c.as_str(), b.get())).collect::<Vec<_>>(), vec![("0xab", 5), ("0xcd", 9_007_199_254_740_991)]);
+        assert_eq!(g.venues, vec![("0xa1".to_string(), "0xb1".to_string())]);
+        assert_eq!(g.tokens, vec![("0xa2".to_string(), "0xb2".to_string()), ("0xa3".to_string(), "0xb3".to_string())]);
+        assert!(given(&[]).ok().expect("none given").is_empty(), "no flag: no given values");
+        for (flag, value) in [
+            (n::O_STANDARD_FROM_BLOCK, "0xab=0"),
+            (n::O_STANDARD_FROM_BLOCK, "0xab=9007199254740992"),
+            (n::O_STANDARD_FROM_BLOCK, "0xab=-1"),
+            (n::O_STANDARD_FROM_BLOCK, "0xab"),
+            (n::O_VENUE_ADDRESS, "0xa1"),
+            (n::O_VENUE_ADDRESS, "0xa1= "),
+            (n::O_TOKEN_ADDRESS, "=0xb2"),
+        ] {
+            let flag_word = format!("--{flag}");
+            let refused = given(&[flag_word.as_str(), value]).err().unwrap_or_else(|| panic!("{flag} {value} is refused"));
+            assert_eq!(refused.subject.spelled(), flag_word, "{value}");
+        }
+    }
+
+    #[test]
     fn the_trace_of_sends_rides_the_accounts_own_line() {
         let d = std::env::temp_dir().join(format!("press-own-line-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
@@ -2348,7 +2436,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t86-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t90-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2410,7 +2498,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t76-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t80-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2450,6 +2538,7 @@ mod reader_chains_tests {
 
     #[test]
     fn a_verbs_answer_carries_the_chains_its_reads_of_other_ledgers_reached_and_missed() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         let rc = galeed_cli::v4::ReaderChains { read: [1].into_iter().collect(), unread: [(10, "sourcing.unavailable".to_string())].into_iter().collect() };
         let got = with_reader_chains(Ok(Value::Obj(vec![("ok".to_string(), Value::Bool(true))])), Some(rc.clone())).expect("answer");
         assert_eq!(got.get(n::K_READER_CHAINS), Some(&rc.face()));

@@ -79,10 +79,13 @@ pub enum Read {
     ChainAlign,
     CarryPlan,
     WalletGas,
+    CarryNeed,
+    DraftCarry,
+    TokenList,
 }
 
 impl Read {
-    pub const ALL: [Read; 76] = [
+    pub const ALL: [Read; 79] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
@@ -159,6 +162,9 @@ impl Read {
         Read::ChainAlign,
         Read::CarryPlan,
         Read::WalletGas,
+        Read::CarryNeed,
+        Read::DraftCarry,
+        Read::TokenList,
     ];
 
     pub fn starts_now(self, pressed: bool, guild: bool, auto: impl FnOnce() -> bool) -> bool {
@@ -243,6 +249,9 @@ impl Read {
             Read::ChainAlign => false,
             Read::CarryPlan => false,
             Read::WalletGas => false,
+            Read::CarryNeed => false,
+            Read::DraftCarry => false,
+            Read::TokenList => false,
         }
     }
 
@@ -324,6 +333,9 @@ impl Read {
             Read::ChainAlign => "chain-align",
             Read::CarryPlan => "carry-plan",
             Read::WalletGas => "wallet-gas",
+            Read::CarryNeed => "carry-need",
+            Read::DraftCarry => "draft-carry",
+            Read::TokenList => "token-list",
         }
     }
 
@@ -406,6 +418,9 @@ impl Read {
             Read::ChainAlign => Key::AlignRecheck,
             Read::CarryPlan => Key::SetChain,
             Read::WalletGas => Key::GuildRefresh,
+            Read::CarryNeed => Key::NeedCheck,
+            Read::DraftCarry => Key::NeedToDraft,
+            Read::TokenList => Key::SettingsHomeTokens,
         }
     }
 

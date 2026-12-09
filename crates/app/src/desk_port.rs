@@ -515,10 +515,33 @@ fn rel_under(path: &Path, root: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-fn homes() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = registered_homes();
-    out.extend(local::homes_on_record());
-    out
+fn homes() -> impl Iterator<Item = PathBuf> {
+    registered_homes().into_iter().chain(std::iter::once(()).flat_map(|()| on_record()))
+}
+
+fn on_record() -> Vec<PathBuf> {
+    type Seen = (Option<std::ffi::OsString>, Vec<Option<(u64, std::time::SystemTime)>>);
+    static KEPT: std::sync::Mutex<Option<(Vec<PathBuf>, Seen, Vec<PathBuf>)>> = std::sync::Mutex::new(None);
+    let seen = |watched: &[PathBuf]| -> Seen { (std::env::var_os(crate::home::HOME_ENV), watched.iter().map(|p| stamp(p)).collect()) };
+    if let Some((watched, was, homes)) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if seen(watched) == *was {
+            return homes.clone();
+        }
+    }
+    #[cfg(test)]
+    ON_RECORD.with(|n| n.set(n.get() + 1));
+    let first = local::homes_on_record();
+    let machine = crate::home::machine_dir().ok();
+    let mut watched: Vec<PathBuf> = [machine.clone(), machine.map(|m| m.join(crate::home::PICKED)), crate::machine::path().ok(), crate::machine::sealed_path().ok()].into_iter().flatten().collect();
+    watched.extend(first.iter().filter_map(|h| h.parent().map(Path::to_path_buf)));
+    watched.sort();
+    watched.dedup();
+    let was = seen(&watched);
+    let homes = local::homes_on_record();
+    if homes == first {
+        *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((watched, was, homes.clone()));
+    }
+    homes
 }
 
 pub(crate) fn stamp(p: &Path) -> Option<(u64, std::time::SystemTime)> {
@@ -550,6 +573,14 @@ fn home_of(row: &Row, seat: Role) -> Option<PathBuf> {
 #[cfg(test)]
 thread_local! {
     pub static PLACES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static REALS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static ON_RECORD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn real(p: &Path) -> Option<PathBuf> {
+    #[cfg(test)]
+    REALS.with(|n| n.set(n.get() + 1));
+    std::fs::canonicalize(p).ok()
 }
 
 fn place_of(path: &Path) -> Option<Place> {
@@ -641,8 +672,8 @@ fn vault_above(path: &Path) -> Option<PathBuf> {
     if let Some(dir) = path.ancestors().find(|a| !a.as_os_str().is_empty() && holds(a)) {
         return Some(dir.to_path_buf());
     }
-    let real = path.ancestors().find_map(|a| std::fs::canonicalize(a).ok())?;
-    real.ancestors().find(|a| holds(a)).map(Path::to_path_buf)
+    let at = path.ancestors().find_map(real)?;
+    at.ancestors().find(|a| holds(a)).map(Path::to_path_buf)
 }
 
 fn not_desk(path: &Path) -> io::Error {
@@ -685,10 +716,7 @@ fn ledger_home(dir: &Path) -> Option<PathBuf> {
 impl galeed_store::local::Sealed for Desk {
     fn root_of(&self, path: &Path) -> Option<PathBuf> {
         if let Some(m) = self.opened_root() {
-            if path.starts_with(&m) || std::fs::canonicalize(path).ok().zip(std::fs::canonicalize(&m).ok()).is_some_and(|(a, b)| a.starts_with(b)) {
-                return Some(m);
-            }
-            if homes().into_iter().any(|h| path.starts_with(&h)) {
+            if path.starts_with(&m) || homes().any(|h| path.starts_with(&h)) || real(path).zip(real(&m)).is_some_and(|(a, b)| a.starts_with(b)) {
                 return Some(m);
             }
         }
@@ -705,7 +733,7 @@ impl galeed_store::local::Sealed for Desk {
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         if let (Some(dir), Some(name)) = (path.parent(), path.file_name()) {
-            if ledger_home(dir).is_some_and(|h| homes().contains(&h)) {
+            if ledger_home(dir).is_some_and(|h| homes().any(|x| x == h)) {
                 let absent = || io::Error::new(io::ErrorKind::NotFound, path.display().to_string());
                 let l = match local::Ledger::open(dir) {
                     Ok(l) => l,
@@ -737,7 +765,7 @@ impl galeed_store::local::Sealed for Desk {
     }
 
     fn list(&self, dir: &Path) -> io::Result<Vec<Child>> {
-        if ledger_home(dir).is_some_and(|h| homes().contains(&h)) {
+        if ledger_home(dir).is_some_and(|h| homes().any(|x| x == h)) {
             let pile = galeed_store::local::Sealed::pile(self, dir).map_err(|t| io::Error::other(t.code.as_str()))?;
             return Ok(pile
                 .items
@@ -892,7 +920,7 @@ impl vault_own::Port for Desk {
             owner_only(data);
             return Ok(());
         }
-        let same = machine().is_ok_and(|m| m == data || std::fs::canonicalize(&m).ok() == std::fs::canonicalize(data).ok());
+        let same = machine().is_ok_and(|m| m == data || real(&m) == real(data));
         if same {
             Ok(())
         } else {
@@ -1749,6 +1777,191 @@ mod tests {
         assert_eq!(got, Some(galeed_seal::Code::CredentialPassUnknown), "a key no row opens is refused by its own name");
         assert_eq!(std::fs::read(credential_at(&data)).ok(), Some(before), "the credential stays, byte for byte");
         assert!(crate::keybox::open_with_credential(150, Some(pass.expose())).is_ok(), "the row's own key still opens it");
+    }
+
+    fn beside(machine: &Path, tag: &str) -> PathBuf {
+        let name = machine.file_name().and_then(|n| n.to_str()).unwrap_or("m");
+        let at = machine.with_file_name(format!("{name}-{tag}"));
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).expect("a folder beside the data directory");
+        at
+    }
+
+    fn seat_home_to(seat: Role, to: &Path) {
+        let (row, _) = crate::register::now_row_listed().expect("the register").expect("a seat");
+        crate::register::change_listed(|reg| Ok(crate::identity::seat_home_set(reg, &row.id, seat, &to.display().to_string()))).expect("the register follows");
+    }
+
+    fn reals_in(f: impl FnOnce()) -> (usize, usize) {
+        REALS.with(|n| n.set(0));
+        ON_RECORD.with(|n| n.set(0));
+        f();
+        (REALS.with(std::cell::Cell::get), ON_RECORD.with(std::cell::Cell::get))
+    }
+
+    fn in_room(home: &Path, name: &str) -> PathBuf {
+        home.join(Slot::Desk.as_str()).join(name)
+    }
+
+    #[test]
+    fn reading_more_files_of_a_home_beside_the_data_directory_resolves_no_more_paths() {
+        let (_turn, machine, _me) = bench::vault(&[31u8; 16], "judge");
+        let side = beside(&machine, "homes");
+        let home = side.join("judge");
+        std::fs::create_dir_all(&home).expect("the home's folder");
+        seat_home_to(Role::Judge, &home);
+        const N: usize = 200;
+        let file = |i: usize| in_room(&home, &format!("read-{i}"));
+        for i in 0..N {
+            galeed_store::local::write(&file(i), format!("{i}").as_bytes()).expect("written sealed");
+        }
+        assert_ne!(std::fs::read(file(0)).expect("on disk"), b"0".to_vec(), "the files lie sealed");
+        let one = reals_in(|| {
+            galeed_store::local::read(&file(0)).expect("reads");
+        });
+        let all = reals_in(|| {
+            for i in 0..N {
+                assert_eq!(galeed_store::local::read(&file(i)).expect("reads"), format!("{i}").into_bytes());
+            }
+        });
+        let _ = std::fs::remove_dir_all(&side);
+        assert_eq!(all, one, "{N} files: (paths resolved, homes on record gathered) {all:?}; one file {one:?}");
+    }
+
+    #[test]
+    fn a_home_moved_beside_the_data_directory_is_sealed_where_it_lies_now() {
+        let (_turn, machine, _me) = bench::vault(&[32u8; 16], "judge");
+        let side = beside(&machine, "moved");
+        let (was, now) = (side.join("a"), side.join("bb"));
+        std::fs::create_dir_all(&was).expect("the first folder");
+        seat_home_to(Role::Judge, &was);
+        galeed_store::local::write(&in_room(&was, "x"), b"kept").expect("written sealed");
+        assert_eq!(galeed_store::local::root_of(&in_room(&now, "x")), None, "nothing at the second place yet");
+        std::fs::rename(&was, &now).expect("moved");
+        seat_home_to(Role::Judge, &now);
+        assert_eq!(galeed_store::local::root_of(&in_room(&now, "x")), Some(machine.clone()), "sealed where it lies now");
+        assert_eq!(galeed_store::local::read(&in_room(&now, "x")).expect("reads where it lies now"), b"kept".to_vec());
+        assert_eq!(galeed_store::local::root_of(&in_room(&was, "x")), None, "the place it left counts no more");
+        let _ = std::fs::remove_dir_all(&side);
+    }
+
+    #[test]
+    fn a_home_the_register_names_anew_is_sealed_there_from_the_next_read() {
+        let (_turn, machine, _me) = bench::vault(&[33u8; 16], "judge");
+        let side = beside(&machine, "renamed");
+        let (first, second) = (side.join("a"), side.join("bb"));
+        std::fs::create_dir_all(&first).expect("the first folder");
+        std::fs::create_dir_all(&second).expect("the second folder");
+        seat_home_to(Role::Judge, &first);
+        assert_eq!(galeed_store::local::root_of(&in_room(&first, "x")), Some(machine.clone()));
+        assert_eq!(galeed_store::local::root_of(&in_room(&second, "x")), None);
+        seat_home_to(Role::Judge, &second);
+        assert_eq!(galeed_store::local::root_of(&in_room(&second, "x")), Some(machine.clone()), "the home the register names now");
+        assert_eq!(galeed_store::local::root_of(&in_room(&first, "x")), None, "the home it named before counts no more");
+        let _ = std::fs::remove_dir_all(&side);
+    }
+
+    #[test]
+    fn a_home_this_machine_records_counts_from_the_next_read_and_stops_once_dropped() {
+        let (_turn, machine, _me) = bench::vault(&[38u8; 16], "judge");
+        let side = beside(&machine, "record");
+        let kept = side.join("kept");
+        std::fs::create_dir_all(&kept).expect("the folder");
+        assert_eq!(galeed_store::local::root_of(&in_room(&kept, "x")), None, "not on record yet");
+        crate::machine::remember_home(&kept).expect("recorded");
+        assert_eq!(galeed_store::local::root_of(&in_room(&kept, "x")), Some(machine.clone()), "on record now");
+        crate::machine::update(|m| m.homes.retain(|h| Path::new(h) != kept)).expect("dropped");
+        assert_eq!(galeed_store::local::root_of(&in_room(&kept, "x")), None, "off the record again");
+        let _ = std::fs::remove_dir_all(&side);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_data_directory_counts_as_it_while_it_points_there() {
+        let (_turn, machine, _me) = bench::vault(&[34u8; 16], "judge");
+        let side = beside(&machine, "link");
+        let (link, elsewhere) = (side.join("data"), side.join("elsewhere"));
+        for d in [&machine, &elsewhere] {
+            std::fs::create_dir_all(d.join(Slot::Desk.as_str())).expect("a room");
+            std::fs::write(in_room(d, "x"), b"x").expect("a file");
+        }
+        std::os::unix::fs::symlink(&machine, &link).expect("a link to the data directory");
+        assert_eq!(galeed_store::local::root_of(&in_room(&link, "x")), Some(machine.clone()), "through the link");
+        let real_machine = std::fs::canonicalize(&machine).expect("its real path");
+        assert_eq!(galeed_store::local::root_of(&in_room(&real_machine, "x")), Some(machine.clone()), "by its real path");
+        std::fs::remove_file(&link).expect("the link taken away");
+        std::os::unix::fs::symlink(&elsewhere, &link).expect("the link pointed elsewhere");
+        assert_eq!(galeed_store::local::root_of(&in_room(&link, "x")), None, "the link points elsewhere now");
+        let _ = std::fs::remove_file(in_room(&machine, "x"));
+        let _ = std::fs::remove_dir_all(&side);
+    }
+
+    #[test]
+    fn a_home_label_is_read_anew_when_another_home_takes_its_folder() {
+        let (_turn, machine, _me) = bench::vault(&[35u8; 16], "judge");
+        let side = beside(&machine, "label");
+        let (here, other, aside) = (side.join("h"), side.join("o"), side.join("h-aside"));
+        for d in [&here, &other] {
+            std::fs::create_dir_all(d.join(galeed_store::places::LEDGER)).expect("a home's folder");
+        }
+        let (first, second) = (local::ensure_label(&here).expect("labelled").number, local::ensure_label(&other).expect("labelled").number);
+        assert_ne!(first, second);
+        let owner = |h: &Path| local::expect_entry(&h.join(galeed_store::places::LEDGER)).expect("its owner").owner;
+        assert_eq!(owner(&here), Some(Owner::Home(first)));
+        std::fs::rename(&here, &aside).expect("set aside");
+        std::fs::rename(&other, &here).expect("the other in its folder");
+        assert_eq!(owner(&here), Some(Owner::Home(second)), "the label of the home that lies there now");
+        let _ = std::fs::remove_dir_all(&side);
+    }
+
+    fn void_ticket() -> std::sync::Arc<std::sync::atomic::AtomicU64> {
+        let now = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        galeed_store::ticket::hold(Some((0, now.clone())));
+        now.store(1, std::sync::atomic::Ordering::SeqCst);
+        assert!(galeed_store::ticket::is_void(), "the source changed under this read");
+        now
+    }
+
+    fn carried_in_a_read(tx: [u8; 32], body: &[u8]) {
+        let _read = galeed_chain::action::open(Some(crate::sendx::record::settled_keeper()));
+        galeed_chain::settled::keep_carried(&[((31337, tx), Some(body.to_vec()))]);
+    }
+
+    fn said_of_notes() -> Vec<String> {
+        galeed_chain::settled::unkept().into_iter().filter(|w| w.starts_with(galeed_chain::settled::NOTES)).collect()
+    }
+
+    #[test]
+    fn a_read_that_lands_after_a_seat_switch_keeps_what_it_read_and_says_nothing() {
+        let (_turn, machine, _me) = bench::vault(&[36u8; 16], "judge");
+        let _ = said_of_notes();
+        let _now = void_ticket();
+        carried_in_a_read([0x51; 32], b"carried");
+        let (row, _) = crate::register::now_row_listed().expect("the register").expect("a seat");
+        let home = row.home(Role::Judge).expect("the seat's home");
+        let refused = galeed_store::local::write(&in_room(&home, "after-switch"), b"x");
+        galeed_store::ticket::hold(None);
+        assert_eq!(said_of_notes(), Vec::<String>::new(), "nothing said for a read the switch overtook");
+        let refused = refused.expect_err("a write into a home is still refused once the source changed").to_string();
+        assert!(refused.contains(Known::HomeUnreachable.as_str()), "{refused}");
+        assert!(machine.join(crate::sendx::record::DIR).join(crate::sendx::record::logs_file(galeed_chain::settled::NOTES)).is_file(), "kept in this machine's shared record");
+        let _read = galeed_chain::action::open(Some(crate::sendx::record::settled_keeper()));
+        assert_eq!(galeed_chain::settled::carried_kept(31337, &[0x51; 32]), Some(Some(b"carried".to_vec())), "the next read goes on from what was kept");
+    }
+
+    #[test]
+    fn a_shared_record_that_cannot_be_written_is_still_said_after_a_seat_switch() {
+        let (_turn, machine, _me) = bench::vault(&[37u8; 16], "judge");
+        let _ = said_of_notes();
+        let dir = machine.join(crate::sendx::record::DIR);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::write(&dir, b"not a folder").expect("a file where the folder goes");
+        let _now = void_ticket();
+        carried_in_a_read([0x52; 32], b"carried");
+        galeed_store::ticket::hold(None);
+        let said = said_of_notes();
+        std::fs::remove_file(&dir).expect("the file taken away");
+        assert_eq!(said.len(), 1, "a write that fails is said by name: {said:?}");
     }
 }
 

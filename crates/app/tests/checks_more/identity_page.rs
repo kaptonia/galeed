@@ -42,8 +42,8 @@ fn a_setting_rows_typing_belongs_to_its_home() {
     assert!(gone, "on the other seat both are gone");
 }
 
-fn t101_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
-    let at = std::env::temp_dir().join(format!("gl-t101-{}-{tag}", std::process::id()));
+fn t105_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("gl-t105-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     std::fs::create_dir_all(&at).expect("a scratch folder");
     super::vault_open();
@@ -60,7 +60,7 @@ fn the_identity_card_names_the_writing_chain_in_its_middle_cell() {
     if super::alone_in(module_path!(), "the_identity_card_names_the_writing_chain_in_its_middle_cell") {
         return;
     }
-    let (mut s, _) = t101_author("idcard");
+    let (mut s, _) = t105_author("idcard");
     let ctx = galeed_ui::egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
     let place = app::nav::Place::Settings(app::nav::Section::Keys);

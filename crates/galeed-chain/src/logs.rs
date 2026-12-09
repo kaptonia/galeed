@@ -789,7 +789,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t78_tests {
+mod t82_tests {
     use super::*;
     use crate::rpc::{Ask, Batched};
     use crate::wire;
@@ -904,7 +904,7 @@ mod t78_tests {
         let (pa, pb) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (fl, a2, b2) = (flip.clone(), pa.clone(), pb.clone());
         let n = Nodes::new(move |name| {
-            let place = format!("t62-{run}-{name}");
+            let place = format!("t66-{run}-{name}");
             let posts = if name == "a" { a2.clone() } else { b2.clone() };
             let node = Box::new(Node { name: name.to_string(), place: place.clone(), b, replaced: fl.clone(), posts }) as Box<dyn Endpoint + Send>;
             (place.clone(), Ok(crate::endpoints::remembering(&place, node)))

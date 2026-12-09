@@ -72,7 +72,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }
     if hit == Some(0) || venues_save {
-        quotes_across(&mut draft, &home_set(s, s.seat_chain().unwrap_or(0)));
+        quotes_across(&s.data, &mut draft, &home_set(s, s.seat_chain().unwrap_or(0)));
     }
     s.draft = Some(draft.clone());
     if hit == Some(0) || venues_save {
@@ -95,6 +95,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let words = crate::window::desk::sheets::ScrollWords { close: t(Key::ToastClose), smaller: t(Key::StudioScrollSmaller), larger: t(Key::StudioScrollLarger) };
         crate::window::desk::sheets::scroll_preview(ui.ctx(), "studio-scroll", &mut s.scroll, t(Key::StudioScrollTitle), &sections, &words);
     }
+    need_sheet(ui.ctx(), s);
 }
 
 fn tabs(ui: &mut egui::Ui, s: &mut Shell) {
@@ -320,15 +321,53 @@ pub fn presets_on(p: &amanah::kinds::Preset, chains: &[u64]) -> (Vec<u64>, Vec<(
     (on, lacking)
 }
 
-pub fn add_on(draft: &mut Draft, adding: &Adding, on: &[u64]) -> bool {
-    let mut added = false;
-    for chain in on {
-        added |= match adding {
-            Adding::Preset(p) => add_preset_to(draft, *chain, p),
-            Adding::Custom(item, qt) => add_custom_to(draft, *chain, item, qt.as_deref()),
+struct Known(Option<String>, Option<String>);
+
+impl crate::align::Reads for Known {
+    fn code_hash(&self, _: &str) -> Result<Option<String>, String> {
+        Ok(self.0.clone())
+    }
+
+    fn quote_type(&self, _: &str) -> Option<String> {
+        self.1.clone()
+    }
+
+    fn token(&self, _: &str) -> crate::tokens::Reading {
+        crate::tokens::Reading::Unreachable
+    }
+}
+
+pub fn add_on(data: &std::path::Path, draft: &mut Draft, adding: &Adding, on: &[u64]) -> bool {
+    let Some((first, rest)) = on.split_first() else { return false };
+    let mut added = match adding {
+        Adding::Preset(p) => add_preset_to(draft, *first, p),
+        Adding::Custom(item, qt) => add_custom_to(draft, *first, item, qt.as_deref()),
+    };
+    for chain in rest {
+        let (part, reads) = match adding {
+            Adding::Preset(p) => match (p.on(*first), p.on(*chain)) {
+                (Some((a, _)), Some((b, _))) if a.eq_ignore_ascii_case(b) => (a.to_ascii_lowercase(), Known(None, Some(p.quote_type.clone()))),
+                _ => {
+                    added |= add_preset_to(draft, *chain, p);
+                    continue;
+                }
+            },
+            Adding::Custom(item, qt) if !item.standard => (amanah::canon_addr(&item.contract), Known(Some(item.code_hash.trim().to_ascii_lowercase()), qt.clone())),
+            Adding::Custom(item, qt) => {
+                added |= add_custom_to(draft, *chain, item, qt.as_deref());
+                continue;
+            }
         };
+        if let Ok(m) = crate::align::carry_draft(data, &reads, draft, &amanah::quote_key(*first, &part, None), *chain, &crate::align::Given::default()) {
+            *draft = m.draft;
+            added = true;
+        }
     }
     added
+}
+
+fn on_every(draft: &Draft, item: &amanah::Item, chains: &[u64]) -> bool {
+    !chains.is_empty() && chains.iter().all(|c| draft.items.iter().any(|it| venue_key(it).eq_ignore_ascii_case(&venue_key(&amanah::Item { chain_id: *c, ..item.clone() }))))
 }
 
 pub fn add_custom_to(draft: &mut Draft, chain: u64, item: &amanah::Item, quote_type: Option<&str>) -> bool {
@@ -336,7 +375,7 @@ pub fn add_custom_to(draft: &mut Draft, chain: u64, item: &amanah::Item, quote_t
     item.chain_id = chain;
     item.views = Vec::new();
     item.submitters = Vec::new();
-    if draft.items.iter().any(|it| venue_key(it) == venue_key(&item)) {
+    if draft.items.iter().any(|it| venue_key(it).eq_ignore_ascii_case(&venue_key(&item))) {
         return false;
     }
     if let Some(qt) = quote_type {
@@ -352,7 +391,7 @@ pub struct Across {
     pub left: Vec<amanah::LeftQuote>,
 }
 
-pub fn quotes_across(draft: &mut Draft, set: &[u64]) -> Across {
+pub fn quotes_across(data: &std::path::Path, draft: &mut Draft, set: &[u64]) -> Across {
     let Some(first) = set.first().copied() else { return Across::default() };
     let mut wrote = 0;
     let mut left = Vec::new();
@@ -363,7 +402,7 @@ pub fn quotes_across(draft: &mut Draft, set: &[u64]) -> Across {
             if !draft.items.iter().any(|it| it.chain_id == to && it.key_part().eq_ignore_ascii_case(&id)) {
                 continue;
             }
-            let copy = match amanah::carry_quote(&q, to, &id) {
+            let copy = match amanah::carry_quote(&q, to, &id, &|from, t| crate::tokens::same_on(data, from, t, to)) {
                 Some(Ok(c)) => c,
                 Some(Err(l)) => {
                     left.push(l);
@@ -419,19 +458,21 @@ pub(crate) fn venues_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) ->
         return false;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let mut add_preset: Option<&'static amanah::kinds::Preset> = None;
+    let mut add_preset: Option<(&'static amanah::kinds::Preset, u64)> = None;
     let mut flip = false;
     let chain = s.seat_chain().unwrap_or(0);
+    let set = home_set(s, chain);
+    let rows = preset_rows(draft, &set);
+    let words: Vec<String> = rows.iter().map(|(p, c, _)| if set.len() > 1 { format!("{} \u{b7} {}", p.name(), chain_named(s, *c)) } else { p.name().to_string() }).collect();
     crate::window::desk::common::section(ui, t(Key::StudioVenueAdd), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            for p in amanah::kinds::presets() {
-                let Some((hash, _)) = p.on(chain) else { continue };
-                let added = preset_in(draft, chain, hash);
-                fm.with(ui, p.name(), "", |ui| {
-                    if added {
+            for ((p, c, added), label) in rows.iter().zip(words.iter()) {
+                fm.key(("studio.preset", p.name(), *c));
+                fm.with(ui, label, "", |ui| {
+                    if *added {
                         galeed_ui::states::okline(ui, Mark::Ok, t(Key::StudioPresetAdded));
-                    } else if crate::window::desk::keys::key(ui, t(Key::StudioVenueAdd), galeed_ui::button::Role::Secondary, true).clicked() {
-                        add_preset = Some(p);
+                    } else if crate::window::desk::keys::key(ui, t(Key::ReadNetAdd), galeed_ui::button::Role::Secondary, true).clicked() {
+                        add_preset = Some((p, *c));
                     }
                 });
             }
@@ -442,21 +483,23 @@ pub(crate) fn venues_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) ->
         s.venue_new.open = !s.venue_new.open;
     }
     let mut save = false;
-    if let Some(p) = add_preset {
-        let (on, lacking) = presets_on(p, &home_set(s, chain));
-        if lacking.is_empty() {
-            if add_on(draft, &Adding::Preset(p), &on) {
+    if let Some((p, on)) = add_preset {
+        if p.on(on).is_some() {
+            if add_preset_to(draft, on, p) {
                 s.toast.say(fill1(Key::SaidRestAdded, p.name()));
                 save = true;
             }
-        } else {
-            s.venue_on = Some(VenueOn { adding: Adding::Preset(p), on, lacking });
+        } else if let Some(from) = draft.items.iter().find(|it| it.standard && p.is_code(&it.code_hash)).cloned() {
+            need_open(ui.ctx(), s, draft, venue_key(&from), on, p.name().to_string());
         }
     }
     save |= venue_on_confirm(ui.ctx(), s, draft);
     if s.venue_new.open {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         let mut new = std::mem::take(&mut s.venue_new);
+        if !set.contains(&new.item.chain_id) {
+            new.item.chain_id = chain;
+        }
         let held = new_quote_count(&new.quote_type, None);
         venue_form(ui, s, &mut new.item, Holder::New, held, true);
         let ready = filled(&new.item);
@@ -468,32 +511,37 @@ pub(crate) fn venues_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) ->
             add = crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::StudioVenueAdd), ready).clicked();
         });
         if add {
-            let mut item = new.item.clone();
-            item.chain_id = chain;
-            let set = home_set(s, chain);
-            if draft.items.iter().any(|it| venue_key(it) == venue_key(&item)) {
+            let item = new.item.clone();
+            let chosen = item.chain_id;
+            if on_every(draft, &item, std::slice::from_ref(&chosen)) {
                 s.fail(crate::actions::Refusal::named(amanah::R_VENUE_EXISTS.to_string()));
-            } else if set.len() < 2 {
-                if add_custom_to(draft, chain, &item, new.quote_type.as_deref()) {
-                    s.toast.say(t(Key::StudioVenueAddedToast));
+            } else if set.len() < 2 || item.standard {
+                if add_custom_to(draft, chosen, &item, new.quote_type.as_deref()) {
+                    s.toast.say(if set.len() < 2 { t(Key::StudioVenueAddedToast).to_string() } else { fill1(Key::VenueAddedOn, &chain_named(s, chosen)) });
                     save = true;
                 }
                 new = VenueNew::default();
             } else {
+                let set = vec![chosen];
                 let acct = s.account().unwrap_or_default();
                 let (data, it, qt) = (s.data.clone(), item.clone(), new.quote_type.clone());
                 crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::VenueCode, move || {
                     let lines: Vec<(u64, Option<crate::publish::Wire>)> = set.iter().map(|c| (*c, crate::endpoints::chain_line(&data, &acct, *c))).collect();
-                    let (at, code) = (amanah::canon_addr(&it.contract), it.code_hash.clone());
+                    let at = amanah::canon_addr(&it.contract);
+                    let asked = at.clone();
                     let got = crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| {
                         let w = w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?;
-                        crate::publish::venue_code_at(&w, &at).map(|h| h.is_some_and(|h| h.eq_ignore_ascii_case(&code)))
+                        crate::publish::venue_code_at(&w, &asked)
                     });
-                    let on: Vec<u64> = got.iter().filter(|(_, g)| matches!(g, crate::endpoints::Got::Read(true))).map(|(c, _)| *c).collect();
-                    let lacking: Vec<(u64, String)> = got.iter().filter(|(c, _)| !on.contains(c)).map(|(c, g)| (*c, crate::endpoints::said_of(g).unwrap_or_else(|| crate::panel::R_NO_TARGET.to_string()))).collect();
-                    Box::new(move |s: &mut Shell| s.venue_on = Some(VenueOn { adding: Adding::Custom(it, qt), on, lacking }))
+                    let read: Vec<(u64, Result<Option<String>, String>)> = got
+                        .into_iter()
+                        .map(|(c, g)| match g {
+                            crate::endpoints::Got::Read(h) => (c, Ok(h)),
+                            other => (c, Err(crate::endpoints::said_of(&other).unwrap_or_default())),
+                        })
+                        .collect();
+                    Box::new(move |s: &mut Shell| custom_read(s, it, qt, at, read))
                 });
-                new = VenueNew::default();
             }
         }
         s.venue_new = new;
@@ -517,11 +565,13 @@ fn venue_on_confirm(ctx: &egui::Context, s: &mut Shell, draft: &mut Draft) -> bo
     let Some(v) = s.venue_on.clone() else { return false };
     if v.lacking.is_empty() {
         s.venue_on = None;
-        let added = add_on(draft, &v.adding, &v.on);
-        if added {
-            s.toast.say(t(Key::StudioVenueAddedToast));
-        }
-        return added;
+        return venue_added(s, draft, &v);
+    }
+    if v.on.is_empty() {
+        s.venue_on = None;
+        let why = v.lacking.first().map(|(_, w)| w.clone()).unwrap_or_else(|| crate::panel::R_NO_TARGET.to_string());
+        s.fail(crate::actions::Refusal::named(why));
+        return false;
     }
     let acct = s.account().unwrap_or_default();
     let names = |cs: &[u64]| cs.iter().map(|c| crate::own::chain_word(&s.data, &acct, *c)).collect::<Vec<_>>().join(", ");
@@ -530,11 +580,7 @@ fn venue_on_confirm(ctx: &egui::Context, s: &mut Shell, draft: &mut Draft) -> bo
     match crate::window::desk::sheets::confirm(ctx, &words) {
         Some(true) => {
             s.venue_on = None;
-            let added = add_on(draft, &v.adding, &v.on);
-            if added {
-                s.toast.say(t(Key::StudioVenueAddedToast));
-            }
-            added
+            venue_added(s, draft, &v)
         }
         Some(false) => {
             s.venue_on = None;
@@ -542,6 +588,92 @@ fn venue_on_confirm(ctx: &egui::Context, s: &mut Shell, draft: &mut Draft) -> bo
         }
         None => false,
     }
+}
+
+fn venue_line(s: &Shell, chain: u64) -> crate::publish::Wire {
+    if chain == 0 || Some(chain) == s.seat_chain() {
+        return s.line_first();
+    }
+    let acct = s.account().unwrap_or_default();
+    crate::endpoints::chain_line(&s.data, &acct, chain).unwrap_or_else(|| crate::endpoints::unset(chain))
+}
+
+pub fn chains_of(draft: &Draft, it: &amanah::Item, set: &[u64]) -> Vec<(u64, bool)> {
+    set.iter().map(|c| (*c, draft.items.iter().any(|x| x.chain_id == *c && x.standard == it.standard && x.code_hash.trim().eq_ignore_ascii_case(it.code_hash.trim())))).collect()
+}
+
+fn chains_section(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft, it: &amanah::Item) {
+    let set = home_set(s, s.seat_chain().unwrap_or(0));
+    if set.len() < 2 {
+        return;
+    }
+    let rows: Vec<(u64, bool, String)> = chains_of(draft, it, &set).into_iter().map(|(c, here)| (c, here, chain_named(s, c))).collect();
+    let mut press = None;
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::desk::common::section(ui, t(Key::VenueChains), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            for (c, here, word) in &rows {
+                fm.key(("studio.venue.chain-row", *c));
+                if *here {
+                    fm.row_with(ui, Some(Mark::Ok), word, t(Key::VenueDeclared), galeed_ui::card::Value::None, |_| ());
+                } else {
+                    fm.row_with(ui, Some(Mark::Todo), word, t(Key::VenueLacks), galeed_ui::card::Value::None, |ui| {
+                        if crate::window::desk::keys::key(ui, &fill1(Key::VenueAddTo, word), galeed_ui::button::Role::Secondary, true).clicked() {
+                            press = Some(*c);
+                        }
+                    });
+                }
+            }
+        });
+    });
+    if let Some(to) = press {
+        let name = crate::window::desk::cases::venue_word(s, it.chain_id, it.key_part());
+        need_open(ui.ctx(), s, draft, venue_key(it), to, name);
+    }
+}
+
+pub fn preset_rows(draft: &Draft, set: &[u64]) -> Vec<(&'static amanah::kinds::Preset, u64, bool)> {
+    let mut out = Vec::new();
+    for p in amanah::kinds::presets() {
+        let held = draft.items.iter().any(|it| it.standard && p.is_code(&it.code_hash));
+        for c in set {
+            if p.on(*c).is_none() && !held {
+                continue;
+            }
+            let added = draft.items.iter().any(|it| it.standard && it.chain_id == *c && p.is_code(&it.code_hash));
+            out.push((p, *c, added));
+        }
+    }
+    out
+}
+
+fn custom_read(s: &mut Shell, it: amanah::Item, qt: Option<String>, at: String, read: Vec<(u64, Result<Option<String>, String>)>) {
+    let code = it.code_hash.trim().to_string();
+    let on: Vec<u64> = read.iter().filter(|(_, r)| matches!(r, Ok(Some(h)) if h.eq_ignore_ascii_case(&code))).map(|(c, _)| *c).collect();
+    let lacking: Vec<(u64, String)> = read.iter().filter(|(c, _)| !on.contains(c)).map(|(c, r)| (*c, r.as_ref().err().cloned().unwrap_or_else(|| crate::panel::R_NO_TARGET.to_string()))).collect();
+    if let Some((_, r)) = read.into_iter().find(|(c, _)| *c == it.chain_id) {
+        s.venue_code = Some((at, r));
+    }
+    s.venue_on = Some(VenueOn { adding: Adding::Custom(it, qt), on, lacking });
+}
+
+fn venue_added(s: &mut Shell, draft: &mut Draft, v: &VenueOn) -> bool {
+    let added = add_on(&s.data, draft, &v.adding, &v.on);
+    if added && matches!(v.adding, Adding::Custom(..)) {
+        s.venue_new = VenueNew::default();
+    }
+    if added {
+        let multi = s.account().and_then(|a| crate::endpoints::home_chains(&s.data, &a)).is_some_and(|h| h.len() > 1);
+        match v.on.as_slice() {
+            [one] if multi => s.toast.say(fill1(Key::VenueAddedOn, &chain_named(s, *one))),
+            _ => s.toast.say(t(Key::StudioVenueAddedToast)),
+        }
+    } else if let Adding::Custom(item, _) = &v.adding {
+        if on_every(draft, item, &v.on) {
+            s.fail(crate::actions::Refusal::named(amanah::R_VENUE_EXISTS.to_string()));
+        }
+    }
+    added
 }
 
 fn preset_in(draft: &Draft, chain: u64, hash: &str) -> bool {
@@ -583,8 +715,20 @@ fn venue_form(ui: &mut egui::Ui, s: &mut Shell, it: &mut amanah::Item, holder: H
         let w = if width.is_finite() { width } else { ui.available_width() };
         galeed_ui::input::field(ui, value, "", w, galeed_ui::input::Look { mono: true, bad, ..Default::default() })
     };
+    let chains = if holder == Holder::New { home_set(s, s.seat_chain().unwrap_or(0)) } else { Vec::new() };
+    let chain_words: Vec<String> = chains.iter().map(|c| chain_named(s, *c)).collect();
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
+            if chains.len() > 1 {
+                let labels: Vec<&str> = chain_words.iter().map(String::as_str).collect();
+                let mut at = chains.iter().position(|c| *c == it.chain_id).unwrap_or(0);
+                fm.row_with(ui, None, t(Key::DutySrcChain), "", galeed_ui::card::Value::None, |ui| {
+                    if crate::window::desk::common::segmented(ui, "studio.venue.chain", &labels, &[], &[], &mut at).is_some() {
+                        it.chain_id = chains[at];
+                        s.venue_code = None;
+                    }
+                });
+            }
             if with_kind {
                 let labels = [t(Key::StudioItemAddress), t(Key::StudioItemStandard)];
                 let mut at = usize::from(it.standard);
@@ -640,7 +784,7 @@ fn venue_form(ui: &mut egui::Ui, s: &mut Shell, it: &mut amanah::Item, holder: H
         });
     });
     if read_code {
-        let (at, wire) = (amanah::canon_addr(&it.contract), s.line_first());
+        let (at, wire) = (amanah::canon_addr(&it.contract), venue_line(s, it.chain_id));
         crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::VenueCode, move || {
             let got = crate::publish::venue_code_at(&wire, &at);
             Box::new(move |s: &mut Shell| s.venue_code = Some((at, got)))
@@ -659,7 +803,7 @@ fn venue_form(ui: &mut egui::Ui, s: &mut Shell, it: &mut amanah::Item, holder: H
     });
     if read_type {
         let at = it.reads_at().to_string();
-        let wire = s.line_first();
+        let wire = venue_line(s, it.chain_id);
         crate::desk_action::read(s, Some(ui.ctx()), true, READ_TYPE, move || {
             let got = crate::publish::read_type_strings(&wire, &at);
             Box::new(move |s: &mut Shell| match got {
@@ -693,7 +837,7 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
     galeed_ui::card::hero(ui, &venue_name(s, &it), &format!("{kind} · {}", quotes_say(quotes.len())), false, &[]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let held = quotes.first().map(|q| &draft.quotes[*q]);
-    let preset = it.standard && amanah::kinds::preset_for(it.chain_id, &it.code_hash).is_some();
+    let preset = it.standard && amanah::kinds::by_code(&it.code_hash).is_some();
     let (mut drop, mut save) = (false, false);
     if preset {
         s.venue_edit = None;
@@ -711,6 +855,7 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
                 fm.row(ui, &line, "", galeed_ui::card::Value::None);
             });
         });
+        chains_section(ui, s, draft, &it);
         ui.add_space(galeed_ui::tokens::CARD_GAP * 2.0);
         if crate::window::desk::keys::key(ui, t(Key::StudioVenueDrop), galeed_ui::button::Role::Guide, true).clicked() {
             s.case_confirm = Some(VENUE_DROP);
@@ -722,6 +867,7 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
         let mut e = s.venue_edit.take().unwrap_or_default();
         let columns = new_quote_count(&e.quote_type, held);
         venue_form(ui, s, &mut e.item, Holder::Edit, columns, true);
+        chains_section(ui, s, draft, &it);
         let changed = core_of(&e.item) != core_of(&it) || e.quote_type.is_some();
         let ready = filled(&e.item) && changed;
         ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -1605,9 +1751,649 @@ pub(crate) fn card_section(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+const READ_NEED: crate::desk_task::Read = crate::desk_task::Read::CarryNeed;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Said {
+    Form,
+    NoCode,
+    OtherCode,
+    Decimals(u8),
+    Unread(String),
+    Read(crate::tokens::Reading),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fill {
+    Empty,
+    Typed,
+    Checking,
+    Ok,
+    Bad(Said),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedVenue {
+    pub chain: u64,
+    pub part: String,
+    pub code: String,
+    pub standard: bool,
+    pub name: String,
+    pub quotes: usize,
+    pub typed: String,
+    pub fill: Fill,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeedToken {
+    pub chain: u64,
+    pub address: String,
+    pub label: String,
+    pub decimals: u8,
+    pub typed: String,
+    pub fill: Fill,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NeedFor {
+    Carry,
+    Draft(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Src {
+    Body(galeed::json::Value),
+    Draft(Draft, String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Need {
+    pub to: u64,
+    pub to_name: String,
+    pub of: NeedFor,
+    pub title: String,
+    pub src: Src,
+    pub seeded: bool,
+    pub shown: bool,
+    pub venues: Vec<NeedVenue>,
+    pub tokens: Vec<NeedToken>,
+    pub carried: Vec<(String, usize)>,
+    pub refused: Option<String>,
+    pub evaluated: crate::align::Given,
+}
+
+impl Need {
+    pub fn new(to: u64, to_name: String, of: NeedFor, title: String, src: Src) -> Need {
+        Need { to, to_name, of, title, src, seeded: false, shown: false, venues: Vec::new(), tokens: Vec::new(), carried: Vec::new(), refused: None, evaluated: crate::align::Given::default() }
+    }
+
+    pub fn given(&self) -> crate::align::Given {
+        given_of(&self.venues, &self.tokens)
+    }
+
+    pub fn rows(&self) -> bool {
+        !self.venues.is_empty() || !self.tokens.is_empty()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.venues.iter().any(|v| v.fill == Fill::Checking) || self.tokens.iter().any(|t| t.fill == Fill::Checking)
+    }
+
+    pub fn bad(&self) -> bool {
+        let held = |typed: &str, fill: &Fill| !typed.trim().is_empty() && *fill != Fill::Ok;
+        self.refused.is_some() || self.venues.iter().any(|v| held(&v.typed, &v.fill)) || self.tokens.iter().any(|t| held(&t.typed, &t.fill))
+    }
+
+    pub fn can_go(&self, reading: bool) -> bool {
+        self.seeded && !reading && !self.busy() && !self.bad() && (self.of == NeedFor::Carry || self.venues.iter().all(|v| v.fill == Fill::Ok))
+    }
+
+    pub fn name_of(&self, part: &str) -> Option<&str> {
+        self.venues.iter().find(|v| v.part.eq_ignore_ascii_case(part)).map(|v| v.name.as_str())
+    }
+}
+
+pub fn from_block(typed: &str) -> Option<crate::align::FromBlock> {
+    let t = typed.trim();
+    if t.is_empty() || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    t.parse::<u64>().ok().and_then(crate::align::FromBlock::of)
+}
+
+pub fn from_fill(typed: &str) -> Fill {
+    if typed.trim().is_empty() {
+        Fill::Empty
+    } else if from_block(typed).is_some() {
+        Fill::Ok
+    } else {
+        Fill::Bad(Said::Form)
+    }
+}
+
+pub fn check_start(typed: &str) -> Fill {
+    let at = typed.trim().to_ascii_lowercase();
+    if at.is_empty() {
+        Fill::Empty
+    } else if galeed::hexform::is_hex20(&at) {
+        Fill::Checking
+    } else {
+        Fill::Bad(Said::Form)
+    }
+}
+
+pub fn given_of(venues: &[NeedVenue], tokens: &[NeedToken]) -> crate::align::Given {
+    let mut g = crate::align::Given::default();
+    for v in venues.iter().filter(|v| v.fill == Fill::Ok) {
+        if v.standard {
+            if let Some(b) = from_block(&v.typed) {
+                g.from_blocks.push((v.code.clone(), b));
+            }
+        } else {
+            g.venues.push((v.part.clone(), v.typed.trim().to_ascii_lowercase()));
+        }
+    }
+    for t in tokens.iter().filter(|t| t.fill == Fill::Ok) {
+        g.tokens.push((t.address.clone(), t.typed.trim().to_ascii_lowercase()));
+    }
+    g
+}
+
+pub fn venue_check(reads: &dyn crate::align::Reads, typed: &str, code: &str) -> Fill {
+    let at = typed.trim().to_ascii_lowercase();
+    if !galeed::hexform::is_hex20(&at) {
+        return Fill::Bad(Said::Form);
+    }
+    match reads.code_hash(&at) {
+        Ok(Some(h)) if h.eq_ignore_ascii_case(code) => Fill::Ok,
+        Ok(Some(_)) => Fill::Bad(Said::OtherCode),
+        Ok(None) => Fill::Bad(Said::NoCode),
+        Err(why) => Fill::Bad(Said::Unread(why)),
+    }
+}
+
+pub fn token_check(reads: &dyn crate::align::Reads, typed: &str, decimals: u8) -> Fill {
+    let at = typed.trim().to_ascii_lowercase();
+    if !galeed::hexform::is_hex20(&at) {
+        return Fill::Bad(Said::Form);
+    }
+    let read = reads.token(&at);
+    match crate::tokens::checked_as(read, decimals) {
+        Ok(_) => Fill::Ok,
+        Err(why) => match why.split_once(crate::lang::DETAIL_JOIN) {
+            Some((head, got)) if head == crate::tokens::R_DECIMALS_MISMATCH => got.parse().map_or(Fill::Bad(Said::Unread(why.clone())), |d| Fill::Bad(Said::Decimals(d))),
+            _ if why == crate::tokens::R_NO_CODE => Fill::Bad(Said::NoCode),
+            _ if matches!(read, crate::tokens::Reading::NoDecimals | crate::tokens::Reading::Unreachable) => Fill::Bad(Said::Read(read)),
+            _ => Fill::Bad(Said::Unread(why)),
+        },
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Eval {
+    pub seed: Option<Vec<NeedVenue>>,
+    pub venues: Vec<(String, String, Fill)>,
+    pub checked: Vec<(u64, String, String, Fill)>,
+    pub tokens: Vec<NeedToken>,
+    pub carried: Vec<(String, usize)>,
+    pub given: crate::align::Given,
+    pub refused: Option<String>,
+}
+
+type Solved = (Vec<String>, Vec<amanah::LeftQuote>);
+
+fn solve(data: &std::path::Path, reads: &dyn crate::align::Reads, src: &Src, to: u64, given: &crate::align::Given) -> Result<Solved, String> {
+    match src {
+        Src::Body(body) => crate::align::carry_venues(data, reads, body, to, given).map(|m| (m.left, m.quotes_left)),
+        Src::Draft(draft, venue) => match crate::align::carry_draft(data, reads, draft, venue, to, given) {
+            Ok(m) => Ok((m.moved.left, m.moved.quotes_left)),
+            Err(why) if why.split(crate::lang::DETAIL_JOIN).next() == Some(crate::panel::R_NO_TARGET) => Ok((venue.split(amanah::KEY_SEP).nth(1).map(str::to_ascii_lowercase).into_iter().collect(), Vec::new())),
+            Err(why) => Err(why),
+        },
+    }
+}
+
+fn src_items(src: &Src) -> Vec<(u64, String, String, bool)> {
+    let lower = |v: &galeed::json::Value, k: &str| v.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().trim().to_ascii_lowercase();
+    match src {
+        Src::Body(body) => {
+            let mut out = Vec::new();
+            for (list, standard) in [(amanah::member::VENUES, false), (amanah::member::STANDARDS, true)] {
+                let Some(galeed::json::Value::Arr(items)) = body.get(list) else { continue };
+                for i in items {
+                    let Some(galeed::json::Value::Int(chain)) = i.get(amanah::member::CHAIN_ID) else { continue };
+                    let code = lower(i, "codeHash");
+                    let part = if standard { code.clone() } else { lower(i, amanah::member::CONTRACT) };
+                    out.push((*chain, part, code, standard));
+                }
+            }
+            out
+        }
+        Src::Draft(draft, venue) => draft.items.iter().filter(|it| venue_key(it).eq_ignore_ascii_case(venue)).map(|it| (it.chain_id, it.key_part().trim().to_ascii_lowercase(), it.code_hash.trim().to_ascii_lowercase(), it.standard)).collect(),
+    }
+}
+
+fn src_quotes(src: &Src) -> Vec<String> {
+    match src {
+        Src::Body(body) => match body.get(amanah::member::QUOTES) {
+            Some(galeed::json::Value::Obj(q)) => q.iter().map(|(k, _)| k.clone()).collect(),
+            _ => Vec::new(),
+        },
+        Src::Draft(draft, _) => draft.quotes.iter().map(|q| q.key.clone()).collect(),
+    }
+}
+
+fn of_venue(key: &str, chain: u64, part: &str) -> bool {
+    let mut p = key.split(amanah::KEY_SEP);
+    p.next().and_then(|c| c.parse::<u64>().ok()) == Some(chain) && p.next().is_some_and(|v| v.eq_ignore_ascii_case(part))
+}
+
+fn seed_rows(src: &Src, to: u64, left: &[String]) -> Vec<NeedVenue> {
+    let items = src_items(src);
+    let quotes = src_quotes(src);
+    let mut out: Vec<NeedVenue> = Vec::new();
+    for id in left {
+        let Some((chain, part, code, standard)) = items.iter().find(|(c, p, ..)| *c != to && p.eq_ignore_ascii_case(id)) else { continue };
+        if out.iter().any(|v| v.part == *part) {
+            continue;
+        }
+        let n = quotes.iter().filter(|k| of_venue(k, *chain, part)).count();
+        out.push(NeedVenue { chain: *chain, part: part.clone(), code: code.clone(), standard: *standard, name: String::new(), quotes: n, typed: String::new(), fill: Fill::Empty });
+    }
+    out
+}
+
+fn wanted_tokens(data: &std::path::Path, left: &[amanah::LeftQuote]) -> Vec<NeedToken> {
+    let mut tables: Vec<(u64, Vec<galeed_store::global::TokenRow>)> = Vec::new();
+    let mut out: Vec<NeedToken> = Vec::new();
+    for q in left {
+        let Some(chain) = q.key.split(amanah::KEY_SEP).next().and_then(|c| c.parse::<u64>().ok()) else { continue };
+        let address = q.token.trim().to_ascii_lowercase();
+        if out.iter().any(|t| t.chain == chain && t.address == address) {
+            continue;
+        }
+        if !tables.iter().any(|(c, _)| *c == chain) {
+            tables.push((chain, crate::tokens::list(data, chain)));
+        }
+        let Some(row) = tables.iter().find(|(c, _)| *c == chain).and_then(|(_, rows)| rows.iter().find(|r| r.address.eq_ignore_ascii_case(&address))) else { continue };
+        let Some(decimals) = row.decimals else { continue };
+        out.push(NeedToken { chain, address, label: row.label.clone(), decimals, typed: String::new(), fill: Fill::Empty });
+    }
+    out
+}
+
+pub fn need_eval(data: &std::path::Path, reads: &dyn crate::align::Reads, src: &Src, to: u64, venues: &[NeedVenue], tokens: &[NeedToken], seed: bool) -> Eval {
+    let mut out = Eval::default();
+    let mut venues = venues.to_vec();
+    if seed {
+        match solve(data, reads, src, to, &crate::align::Given::default()) {
+            Ok((left, _)) => venues = seed_rows(src, to, &left),
+            Err(why) => {
+                out.seed = Some(Vec::new());
+                out.refused = Some(why);
+                return out;
+            }
+        }
+        out.seed = Some(venues.clone());
+    }
+    for v in venues.iter_mut().filter(|v| v.fill == Fill::Checking) {
+        v.fill = venue_check(reads, &v.typed, &v.code);
+        out.venues.push((v.part.clone(), v.typed.clone(), v.fill.clone()));
+    }
+    let mut tokens = tokens.to_vec();
+    for t in tokens.iter_mut().filter(|t| t.fill == Fill::Checking) {
+        t.fill = token_check(reads, &t.typed, t.decimals);
+        out.checked.push((t.chain, t.address.clone(), t.typed.clone(), t.fill.clone()));
+    }
+    let wanted = match solve(data, reads, src, to, &given_of(&venues, &[])) {
+        Ok((_, left)) => wanted_tokens(data, &left),
+        Err(why) => {
+            out.refused = Some(why);
+            out.given = given_of(&venues, &[]);
+            return out;
+        }
+    };
+    out.tokens = wanted.into_iter().map(|w| tokens.iter().find(|t| t.chain == w.chain && t.address == w.address).cloned().unwrap_or(w)).collect();
+    let given = given_of(&venues, &out.tokens);
+    match solve(data, reads, src, to, &given) {
+        Ok((left, quotes_left)) => {
+            out.carried = venues
+                .iter()
+                .filter(|v| !left.iter().any(|l| l.eq_ignore_ascii_case(&v.part)))
+                .map(|v| (v.part.clone(), v.quotes.saturating_sub(quotes_left.iter().filter(|q| of_venue(&q.key, v.chain, &v.part)).count())))
+                .collect();
+        }
+        Err(why) => out.refused = Some(why),
+    }
+    out.given = given;
+    out
+}
+
+pub fn need_seeded(data: &std::path::Path, reads: &dyn crate::align::Reads, src: &Src, to: u64, kept: &crate::align::Given) -> Eval {
+    let first = need_eval(data, reads, src, to, &[], &[], true);
+    let Some(mut rows) = first.seed.clone().filter(|_| !kept.is_empty() && first.refused.is_none()) else { return first };
+    for v in rows.iter_mut() {
+        let typed = if v.standard {
+            kept.from_blocks.iter().find(|(c, _)| c.eq_ignore_ascii_case(&v.code)).map(|(_, b)| b.get().to_string())
+        } else {
+            kept.venues.iter().find(|(p, _)| p.eq_ignore_ascii_case(&v.part)).map(|(_, a)| a.clone())
+        };
+        if let Some(typed) = typed {
+            v.fill = if v.standard { from_fill(&typed) } else { check_start(&typed) };
+            v.typed = typed;
+        }
+    }
+    let second = need_eval(data, reads, src, to, &rows, &[], false);
+    for (part, typed, fill) in &second.venues {
+        if let Some(v) = rows.iter_mut().find(|v| v.part == *part && v.typed == *typed) {
+            v.fill = fill.clone();
+        }
+    }
+    let mut tokens = second.tokens.clone();
+    for t in tokens.iter_mut() {
+        if let Some((_, new)) = kept.tokens.iter().find(|(old, _)| old.eq_ignore_ascii_case(&t.address)) {
+            t.fill = check_start(new);
+            t.typed = new.clone();
+        }
+    }
+    let third = need_eval(data, reads, src, to, &rows, &tokens, false);
+    Eval { seed: Some(rows), venues: Vec::new(), checked: Vec::new(), ..third }
+}
+
+pub fn need_landed(s: &mut Shell, to: u64, of: &NeedFor, out: Eval) {
+    let Some(mut need) = s.need.take() else { return };
+    if need.to != to || need.of != *of {
+        s.need = Some(need);
+        return;
+    }
+    let Eval { seed, venues, checked, tokens, carried, given, refused } = out;
+    if let Some(mut rows) = seed.filter(|_| !need.seeded) {
+        for v in rows.iter_mut() {
+            v.name = crate::window::desk::cases::venue_word(s, v.chain, &v.part);
+        }
+        need.venues = rows;
+        need.seeded = true;
+    }
+    for (part, typed, fill) in venues {
+        if let Some(v) = need.venues.iter_mut().find(|v| v.part == part && v.typed == typed && v.fill == Fill::Checking) {
+            v.fill = fill;
+        }
+    }
+    let now = std::mem::take(&mut need.tokens);
+    need.tokens = tokens
+        .into_iter()
+        .map(|w| match now.iter().find(|c| c.chain == w.chain && c.address == w.address) {
+            Some(c) => {
+                let mut c = c.clone();
+                if let Some((.., fill)) = checked.iter().find(|(ch, a, ty, _)| *ch == c.chain && *a == c.address && *ty == c.typed && c.fill == Fill::Checking) {
+                    c.fill = fill.clone();
+                }
+                c
+            }
+            None => w,
+        })
+        .collect();
+    need.carried = carried;
+    need.refused = refused;
+    need.evaluated = given;
+    s.need = Some(need);
+}
+
+fn need_wire(s: &Shell) -> Option<crate::publish::Wire> {
+    let need = s.need.as_ref()?;
+    match need.of {
+        NeedFor::Carry => s.carry.as_ref().and_then(|c| crate::endpoints::record_line(&c.record)),
+        NeedFor::Draft(_) => crate::endpoints::chain_line(&s.data, &s.account()?, need.to),
+    }
+}
+
+pub fn need_run(ctx: &egui::Context, s: &mut Shell) {
+    let wire = need_wire(s);
+    let data = s.data.clone();
+    let Some(need) = s.need.as_mut() else { return };
+    need.evaluated = need.given();
+    let Some(w) = wire else {
+        need.seeded = true;
+        need.refused = Some(crate::align::R_NO_NODE.to_string());
+        for v in need.venues.iter_mut().filter(|v| v.fill == Fill::Checking) {
+            v.fill = Fill::Bad(Said::Unread(crate::align::R_NO_NODE.to_string()));
+        }
+        for t in need.tokens.iter_mut().filter(|t| t.fill == Fill::Checking) {
+            t.fill = Fill::Bad(Said::Unread(crate::align::R_NO_NODE.to_string()));
+        }
+        return;
+    };
+    let (src, to, of, venues, tokens, seed) = (need.src.clone(), need.to, need.of.clone(), need.venues.clone(), need.tokens.clone(), !need.seeded);
+    crate::desk_action::read_again(s, Some(ctx), READ_NEED, move || {
+        let out = need_eval(&data, &crate::align::OnWire(&w), &src, to, &venues, &tokens, seed);
+        Box::new(move |s: &mut Shell| need_landed(s, to, &of, out))
+    });
+}
+
+pub fn need_tick(ctx: &egui::Context, s: &mut Shell, launch: bool) {
+    if launch || s.need.as_ref().is_some_and(|n| n.seeded && n.given() != n.evaluated) {
+        need_run(ctx, s);
+    }
+}
+
+fn venue_bad(w: &Said) -> String {
+    match w {
+        Said::Form => t(Key::RefusalTokenBadAddress).to_string(),
+        Said::NoCode => t(Key::CheckNoContract).to_string(),
+        Said::OtherCode | Said::Decimals(_) => t(Key::NeedOtherCode).to_string(),
+        Said::Unread(why) => crate::window::own::why_said(why),
+        Said::Read(read) => super::settings::reading_words(read),
+    }
+}
+
+fn address_field(ui: &mut egui::Ui, st: &mut galeed_ui::fields::Stack, label: &str, opt: &str, line: Option<(&str, bool)>, typed: &mut String, fill: &mut Fill, hint: &str) -> bool {
+    let can = !typed.trim().is_empty() && !matches!(fill, Fill::Checking | Fill::Ok);
+    let look = galeed_ui::fields::Look { mono: true, bad: matches!(fill, Fill::Bad(_)), ..Default::default() };
+    let (resp, hit) = st.field(ui, label, Some(opt), line, |ui, w| galeed_ui::fields::joined(ui, typed, hint, w, look, Some(|ui: &mut egui::Ui| galeed_ui::fields::off(ui, !can, |ui| galeed_ui::fields::inner_key(ui, t(Key::NeedCheck), None).clicked()))));
+    if resp.changed() {
+        *fill = if typed.trim().is_empty() { Fill::Empty } else { Fill::Typed };
+        return false;
+    }
+    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if can && (hit == Some(true) || enter) {
+        *fill = check_start(typed);
+        return *fill == Fill::Checking;
+    }
+    false
+}
+
+fn venue_field(ui: &mut egui::Ui, v: &mut NeedVenue, to: &str, carried: &[(String, usize)], reading: bool) -> bool {
+    let n = carried.iter().find(|(p, _)| p.eq_ignore_ascii_case(&v.part)).map(|(_, n)| *n);
+    let counted = |k: Key| n.map(|n| (crate::lang::fill2(k, &n.to_string(), &v.quotes.to_string()), false)).or_else(|| reading.then(|| (t(Key::NeedChecking).to_string(), false)));
+    let said: Option<(String, bool)> = match (&v.fill, v.standard) {
+        (Fill::Ok, true) => counted(Key::NeedCarried),
+        (Fill::Ok, false) => counted(Key::NeedSameCode),
+        (Fill::Bad(_), true) => Some((t(Key::NeedFromBad).to_string(), true)),
+        (Fill::Empty | Fill::Typed, false) => Some((fill1(Key::NeedNotSame, to), false)),
+        (Fill::Checking, _) => Some((t(Key::NeedChecking).to_string(), false)),
+        (Fill::Bad(w), false) => Some((venue_bad(w), true)),
+        _ => None,
+    };
+    let kind = t(if v.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
+    let opt = format!("{kind} \u{b7} {}", galeed_ui::card::short(&v.part));
+    let mut go = false;
+    galeed_ui::fields::stack(ui, |ui, st| {
+        let line = said.as_ref().map(|(w, b)| (w.as_str(), *b));
+        if v.standard {
+            let hint = fill1(Key::NeedFromHint, to);
+            let look = galeed_ui::fields::Look { mono: true, bad: matches!(v.fill, Fill::Bad(_)), ..Default::default() };
+            let resp = st.field(ui, &v.name, Some(&opt), line, |ui, w| galeed_ui::fields::line(ui, &mut v.typed, &hint, w, look));
+            if resp.changed() {
+                v.fill = from_fill(&v.typed);
+            }
+        } else {
+            go = address_field(ui, st, &v.name, &opt, line, &mut v.typed, &mut v.fill, &fill1(Key::NeedAddrHint, to));
+        }
+    });
+    go
+}
+
+fn token_field(ui: &mut egui::Ui, row: &mut NeedToken, to: &str, from: &str) -> bool {
+    let said: Option<(String, bool)> = match &row.fill {
+        Fill::Checking => Some((t(Key::NeedChecking).to_string(), false)),
+        Fill::Ok => Some((fill1(Key::NeedTokenOk, &row.decimals.to_string()), false)),
+        Fill::Bad(Said::NoCode) => Some((t(Key::NeedTokenNoCode).to_string(), true)),
+        Fill::Bad(Said::Decimals(got)) => Some((crate::lang::fill3(Key::NeedTokenDecimals, &got.to_string(), from, &row.decimals.to_string()), true)),
+        Fill::Bad(w) => Some((venue_bad(w), true)),
+        Fill::Empty | Fill::Typed => None,
+    };
+    let opt = format!("{from} {}", galeed_ui::card::short(&row.address));
+    let mut go = false;
+    galeed_ui::fields::stack(ui, |ui, st| {
+        let line = said.as_ref().map(|(w, b)| (w.as_str(), *b));
+        go = address_field(ui, st, &row.label, &opt, line, &mut row.typed, &mut row.fill, &fill1(Key::NeedAddrHint, to));
+    });
+    go
+}
+
+use crate::window::desk::cases::chain_named;
+
+pub fn need_cards(ui: &mut egui::Ui, s: &mut Shell) -> bool {
+    let reading = s.reading_now(READ_NEED);
+    let Some(mut need) = s.need.take() else { return false };
+    let froms: Vec<String> = need.tokens.iter().map(|r| chain_named(s, r.chain)).collect();
+    let to = need.to_name.clone();
+    let carried = need.carried.clone();
+    let mut launch = false;
+    if !need.seeded {
+        galeed_ui::card::form(ui, |ui, f| {
+            f.row_with(ui, Some(Mark::Busy), t(Key::NeedChecking), "", galeed_ui::card::Value::None, |_| ());
+        });
+    }
+    if let Some(why) = &need.refused {
+        galeed_ui::states::banner(ui, galeed_ui::states::Banner::Bad, &crate::window::own::why_said(why), |_| ());
+    } else if need.seeded && !need.rows() {
+        galeed_ui::paint::text(ui, t(Key::NeedNone), galeed_ui::tokens::Type::Note, c(C::Ink2));
+    }
+    if !need.venues.is_empty() {
+        need_section(ui, &fill1(Key::NeedVenues, &to), |ui| {
+            galeed_ui::card::form(ui, |ui, f| {
+                for v in need.venues.iter_mut() {
+                    f.key(("need-venue", v.chain, v.part.clone()));
+                    f.panel(ui, |ui| launch |= venue_field(ui, v, &to, &carried, reading));
+                }
+            });
+        });
+    }
+    if !need.tokens.is_empty() {
+        if !need.venues.is_empty() {
+            ui.add_space(galeed_ui::tokens::CARD_GAP);
+        }
+        need_section(ui, &fill1(Key::NeedTokens, &to), |ui| {
+            galeed_ui::card::form(ui, |ui, f| {
+                for (row, from) in need.tokens.iter_mut().zip(froms.iter()) {
+                    f.key(("need-token", row.chain, row.address.clone()));
+                    f.panel(ui, |ui| launch |= token_field(ui, row, &to, from));
+                }
+            });
+        });
+    }
+    s.need = Some(need);
+    launch
+}
+
+fn need_section<R>(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let spacing = ui.ctx().global_style().spacing.item_spacing;
+    ui.add_space(galeed_ui::tokens::S4);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let font = egui::FontId { family: galeed_ui::fonts::strong(), ..galeed_ui::tokens::Type::Small.font() };
+        let words = galeed_ui::paint::wrapped(ui, title, font, c(C::Ink2), galeed_ui::tokens::Type::Small.line(), ui.available_width());
+        ui.add(egui::Label::new(words));
+        ui.add_space(galeed_ui::tokens::S1 - galeed_ui::tokens::S4);
+        ui.spacing_mut().item_spacing = spacing;
+        add(ui)
+    })
+    .inner
+}
+
+pub fn need_open(ctx: &egui::Context, s: &mut Shell, draft: &Draft, venue: String, to: u64, title: String) {
+    let to_name = chain_named(s, to);
+    s.need = Some(Need::new(to, to_name, NeedFor::Draft(venue.clone()), title, Src::Draft(draft.clone(), venue)));
+    need_run(ctx, s);
+}
+
+pub fn need_sheet(ctx: &egui::Context, s: &mut Shell) {
+    let Some(need) = s.need.as_ref().filter(|n| matches!(n.of, NeedFor::Draft(_))) else { return };
+    let title = crate::lang::fill2(Key::NeedTitleOne, &need.title, &need.to_name);
+    let sub = fill1(Key::NeedSubOne, &need.to_name);
+    let can = need.can_go(s.reading_now(READ_NEED)) && !s.reading_now(crate::desk_task::Read::DraftCarry);
+    let (mut add, mut cancel) = (false, false);
+    let out = galeed_ui::sheet::show(
+        ctx,
+        galeed_ui::sheet::Spec::new("venue-carry", galeed_ui::tokens::SHEET_WIDE),
+        s,
+        |ui, s| {
+            galeed_ui::sheet::title(ui, &title, &sub);
+            need_cards(ui, s)
+        },
+        |ui, _| {
+            add = galeed_ui::button::show(ui, galeed_ui::button::Key::new(t(Key::NeedToDraft), galeed_ui::button::Role::Primary).enabled(can)).clicked();
+            cancel = galeed_ui::button::key(ui, t(Key::CfBack), galeed_ui::button::Role::Secondary, true).clicked();
+        },
+    );
+    if cancel || out.esc {
+        s.need = None;
+        return;
+    }
+    need_tick(ctx, s, out.body);
+    if add {
+        draft_carry(ctx, s);
+    }
+}
+
+fn draft_carry(ctx: &egui::Context, s: &mut Shell) {
+    let wire = need_wire(s);
+    let Some(need) = s.need.clone() else { return };
+    let (Src::Draft(draft, venue), Some(w)) = (need.src.clone(), wire) else { return };
+    let (data, given, to, name, to_name) = (s.data.clone(), need.given(), need.to, need.title.clone(), need.to_name.clone());
+    crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::DraftCarry, move || {
+        let got = crate::align::carry_draft(&data, &crate::align::OnWire(&w), &draft, &venue, to, &given);
+        Box::new(move |s: &mut Shell| draft_carried(s, got, &name, &to_name))
+    });
+}
+
+pub fn draft_carried(s: &mut Shell, got: Result<crate::align::DraftMoved, String>, name: &str, to_name: &str) {
+    let m = match got {
+        Ok(m) => m,
+        Err(why) => return s.fail(crate::actions::Refusal::named(why)),
+    };
+    let guild = s.seat == crate::state::SEATS[1];
+    let (kept, kept_roster) = (s.draft.clone(), s.roster.draft.clone());
+    if guild {
+        let Some(r) = s.roster.draft.as_mut() else { return s.fail(crate::actions::Refusal::named(crate::panel::R_NO_TARGET.to_string())) };
+        r.terms_draft = m.draft.clone();
+    } else {
+        s.draft = Some(m.draft.clone());
+    }
+    if let Err(r) = s.save_draft_here() {
+        (s.draft, s.roster.draft) = (kept, kept_roster);
+        return s.fail(r);
+    }
+    if let Err(why) = crate::tokens::register(&s.data, &m.moved.fresh) {
+        s.fail(crate::actions::Refusal::named(why));
+    }
+    s.need = None;
+    s.refresh();
+    s.toast.say(crate::lang::fill3(Key::NeedToDraftSaid, name, to_name, &m.wrote.saturating_sub(1).to_string()));
+}
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_studio_need_tests.rs"]
+mod need_tests;
+
 #[cfg(test)]
 mod across_tests {
     use super::*;
+
+    fn no_table() -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("gd-across-no-table-{}", std::process::id()))
+    }
 
     #[test]
     fn a_quote_written_on_the_first_chain_is_written_for_the_same_venue_on_every_added_chain() {
@@ -1615,16 +2401,16 @@ mod across_tests {
         let mut draft = Draft { items: vec![item(1), item(10)], ..Draft::default() };
         let part = item(1).key_part().to_string();
         draft.quotes.push(amanah::Quote { key: amanah::quote_key(1, &part, None), type_string: "(uint256 fee)".into(), cells: vec!["7".into()] });
-        assert_eq!(quotes_across(&mut draft, &[1, 10]).wrote, 1);
+        assert_eq!(quotes_across(&no_table(), &mut draft, &[1, 10]).wrote, 1);
         let on10 = draft.quotes.iter().find(|q| q.key == amanah::quote_key(10, &part, None)).expect("written for chain 10");
         assert_eq!(on10.cells, vec!["7".to_string()]);
-        assert_eq!(quotes_across(&mut draft, &[1, 10]).wrote, 0, "already the same: nothing written");
-        assert_eq!(quotes_across(&mut draft, &[1]).wrote, 0, "a home on one chain writes nothing");
+        assert_eq!(quotes_across(&no_table(), &mut draft, &[1, 10]).wrote, 0, "already the same: nothing written");
+        assert_eq!(quotes_across(&no_table(), &mut draft, &[1]).wrote, 0, "a home on one chain writes nothing");
         let mut lone = Draft { items: vec![item(1)], quotes: draft.quotes[..1].to_vec(), ..Draft::default() };
-        assert_eq!(quotes_across(&mut lone, &[1, 10]).wrote, 0, "no such venue on 10: nothing");
+        assert_eq!(quotes_across(&no_table(), &mut lone, &[1, 10]).wrote, 0, "no such venue on 10: nothing");
         let stray = "0x00000000000000000000000000000000000000ee";
         let mut odd = Draft { items: vec![item(1), item(424_271)], quotes: vec![amanah::Quote { key: amanah::quote_key(1, &part, Some(stray)), type_string: "(uint256 fee)".into(), cells: vec!["7".into()] }], ..Draft::default() };
-        let across = quotes_across(&mut odd, &[1, 424_271]);
+        let across = quotes_across(&no_table(), &mut odd, &[1, 424_271]);
         assert_eq!(across.wrote, 0);
         assert_eq!(across.left, vec![amanah::LeftQuote { chain: 424_271, key: amanah::quote_key(1, &part, Some(stray)), token: stray.into() }], "t22: the quote with no matching token is named as left behind, not dropped quietly");
     }
@@ -1665,7 +2451,7 @@ mod across_tests {
         let mut draft = Draft { items: vec![item(1), item(10)], quotes: vec![first.clone()], ..Draft::default() };
         assert_eq!(quote_rows_for_unquoted(&mut draft), 1, "opening the fees tab adds a blank row for the venue with no quote on the new chain");
         assert!(draft.quotes.iter().any(|q| q.chain() == 10 && is_blank(q)));
-        assert_eq!(quotes_across(&mut draft, &[1, 10]).wrote, 1, "saving the draft carries over one quote with its token");
+        assert_eq!(quotes_across(&no_table(), &mut draft, &[1, 10]).wrote, 1, "saving the draft carries over one quote with its token");
         let on10: Vec<Quote> = draft.quotes.iter().filter(|q| q.chain() == 10).cloned().collect();
         assert_eq!(on10.len(), 1, "that group keeps only the carried quote: {on10:?}");
         assert_eq!(on10[0].key, amanah::quote_key(10, venue, Some(&usdc_10)));
@@ -1698,12 +2484,32 @@ mod across_tests {
         assert_eq!(on, vec![1, 10]);
         assert_eq!(lacking.iter().map(|(c, _)| *c).collect::<Vec<_>>(), vec![424242]);
         let mut draft = Draft::default();
-        assert!(add_on(&mut draft, &Adding::Preset(p), &on));
+        let data = std::env::temp_dir().join(format!("gd-studio-add-on-{}", std::process::id()));
+        assert!(add_on(&data, &mut draft, &Adding::Preset(p), &on));
         assert_eq!(draft.items.iter().map(|it| it.chain_id).collect::<Vec<_>>(), vec![1, 10]);
-        assert!(!add_on(&mut draft, &Adding::Preset(p), &on), "added once");
+        assert!(!add_on(&data, &mut draft, &Adding::Preset(p), &on), "added once");
         let custom = amanah::Item { contract: "0x00000000000000000000000000000000000000bb".into(), code_hash: format!("0x{}", "22".repeat(32)), ..amanah::Item::default() };
         assert!(add_custom_to(&mut draft, 1, &custom, None));
         assert!(!add_custom_to(&mut draft, 1, &custom, None), "the same venue on the same chain is refused once its chain is set");
         assert!(add_custom_to(&mut draft, 10, &custom, None), "the same address on another chain is its own");
+    }
+
+    #[test]
+    fn a_custom_venue_goes_on_each_chosen_chain_through_the_carry_and_is_judged_there_alone() {
+        let data = std::env::temp_dir().join(format!("gd-studio-custom-on-{}", std::process::id()));
+        let custom = amanah::Item { contract: "0x00000000000000000000000000000000000000Bb".into(), code_hash: format!("0x{}", "22".repeat(32)), ..amanah::Item::default() };
+        let qt = "(address token,uint256 fee)".to_string();
+        let mut draft = Draft::default();
+        assert!(add_on(&data, &mut draft, &Adding::Custom(custom.clone(), Some(qt.clone())), &[1, 10]));
+        let on: Vec<(u64, String)> = draft.items.iter().map(|it| (it.chain_id, it.contract.to_ascii_lowercase())).collect();
+        assert_eq!(on, vec![(1, "0x00000000000000000000000000000000000000bb".to_string()), (10, "0x00000000000000000000000000000000000000bb".to_string())], "the same address on each chosen chain");
+        assert!(draft.quotes.iter().any(|q| q.chain() == 10 && q.type_string == qt), "a row of its type to price on the other chain: {:?}", draft.quotes);
+        assert!(on_every(&draft, &custom, &[1, 10]));
+        assert!(!on_every(&draft, &custom, &[1, 10, 11_155_111]), "a chosen chain without it");
+        assert!(!on_every(&draft, &custom, &[]), "no chain chosen");
+        assert!(!add_on(&data, &mut draft, &Adding::Custom(custom.clone(), Some(qt.clone())), &[1, 10]), "added once");
+        let lower = amanah::Item { contract: custom.contract.to_ascii_lowercase(), ..custom.clone() };
+        assert!(on_every(&draft, &lower, &[1, 10]) && !add_custom_to(&mut draft, 1, &lower, None), "the address in another case is the same venue");
+        assert!(add_on(&data, &mut draft, &Adding::Custom(custom.clone(), Some(qt)), &[11_155_111]), "on a chain it is not yet on: judged on that chain");
     }
 }

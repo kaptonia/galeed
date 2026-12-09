@@ -195,6 +195,7 @@ mod tests {
 
     #[test]
     fn a_shortfall_is_an_action_with_the_number_in_it() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         let verb = crate::lang::Key::ALL.into_iter().find(|k| crate::lang::both(*k).0.contains("{0}") && !crate::lang::both(*k).0.contains("{1}")).expect("一句一格的话");
         crate::lang::set(crate::lang::Lang::Zh);
         assert_eq!(gap_line(verb, 3), crate::lang::both(verb).0.replace("{0}", "3"));

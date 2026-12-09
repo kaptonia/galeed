@@ -759,7 +759,7 @@ pub enum DeskJob {
     ServicePublish { wire: crate::publish::Wire, change: crate::served::Change, at: u64 },
     ServiceMigrate { wire: crate::publish::Wire, to: crate::moves::NewKey, at: u64, out: Option<std::path::PathBuf>, steps: Option<Steps> },
     AlignFix { role: crate::roles::Role, only: Option<u64>, at: u64 },
-    Carry { role: crate::roles::Role, record: galeed_seal::ground::Chain, at: u64 },
+    Carry { role: crate::roles::Role, record: galeed_seal::ground::Chain, at: u64, given: Option<crate::align::Given>, legs: Option<Legs> },
 }
 }
 
@@ -907,9 +907,14 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
             let failed = shown.sent.iter().find(|(_, _, s)| !s.ok).map(|(_, _, s)| s.says.clone()).or_else(|| (left > 0).then(|| crate::lang::with_detail(crate::align::R_LEFT, left.to_string())));
             DeskDone { what: DeskWhat::Align, ok: failed.is_none(), says: failed.unwrap_or_default(), gate: Some(shown.face()), files: Vec::new(), note: None, reread: None }
         }
-        DeskJob::Carry { role, record, at } => {
+        DeskJob::Carry { role, record, at, given, legs } => {
             let seat = crate::align::Seat::of(data, signer.key(), role);
-            let (ok, says, gate) = crate::align::carry_job(&seat, signer, &record, at);
+            let tell = |now: &[(crate::align::Leg, crate::align::LegState)]| {
+                if let Some(l) = &legs {
+                    l.put(now);
+                }
+            };
+            let (ok, says, gate) = crate::align::carry_job(&seat, signer, &record, at, given.as_ref(), &tell);
             DeskDone { what: DeskWhat::Carry, ok, says, gate: Some(gate), files: Vec::new(), note: None, reread: None }
         }
     };
@@ -1238,21 +1243,21 @@ impl Follow {
 }
 
 fn follows_of(data: &std::path::Path, address: &str, what: &Signing) -> Option<Follow> {
-    use crate::align::Thing;
-    use crate::roles::Role;
     let first = crate::endpoints::home_chains(data, address).filter(|set| set.len() > 1).and_then(|set| set.first().copied())?;
-    let on_first = |w: &crate::publish::Wire| w.chain_id == first;
+    let (thing, role) = crate::align::Thing::pressed_by(what.name())?;
+    let (wire, now) = match what {
+        Signing::Anchor { from: AnchorFor::Dispatch, .. } => return None,
+        Signing::Anchor { wire, .. } | Signing::JoinGuild { wire, .. } | Signing::Register { wire, .. } | Signing::DocRepublish { wire } | Signing::SetStatus { wire, .. } | Signing::ReferralDeclare { wire, .. } | Signing::ReferralClient { wire, .. } | Signing::ReferralPublish { wire, .. } | Signing::DuesPublish { wire, .. } => (wire, None),
+        Signing::RosterStatus { wire, now, .. } | Signing::CardPublish { wire, now, .. } | Signing::RosterPublish { wire, now, .. } | Signing::CovenantPublish { wire, now, .. } => (wire, Some(*now)),
+        _ => return None,
+    };
+    if wire.chain_id != first {
+        return None;
+    }
     match what {
-        Signing::SetStatus { wire, .. } if on_first(wire) => Some(Follow::Thing(Role::Judge, Thing::Status, None)),
-        Signing::Register { wire, .. } | Signing::DocRepublish { wire } if on_first(wire) => Some(Follow::Thing(Role::Judge, Thing::Doc, None)),
-        Signing::RosterStatus { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Status, Some(*now))),
-        Signing::CardPublish { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Card, Some(*now))),
-        Signing::RosterPublish { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Roster, Some(*now))),
-        Signing::CovenantPublish { wire, now, .. } if on_first(wire) => Some(Follow::Thing(Role::Guild, Thing::Covenant, Some(*now))),
-        Signing::ReferralDeclare { wire, .. } | Signing::ReferralClient { wire, .. } if on_first(wire) => Some(Follow::Thing(Role::Judge, Thing::Referral, None)),
-        Signing::ReferralPublish { wire, ask } if on_first(wire) && crate::align::carried_on(ask.replaces.as_deref()) => Some(Follow::Referral(ask.clone())),
-        Signing::DuesPublish { wire, ask } if on_first(wire) => Some(Follow::Dues(ask.clone())),
-        _ => None,
+        Signing::ReferralPublish { ask, .. } => crate::align::carried_on(ask.replaces.as_deref()).then(|| Follow::Referral(ask.clone())),
+        Signing::DuesPublish { ask, .. } => Some(Follow::Dues(ask.clone())),
+        _ => Some(Follow::Thing(role, thing, now)),
     }
 }
 
@@ -1331,6 +1336,56 @@ mod tests {
         assert!(super::follows_of(&data, &me, &ask(Some("0xab"))).is_none(), "a replacement stays where the declaration it replaces is");
         assert!(matches!(super::follows_of(&data, &me, &ask(Some("  "))), Some(super::Follow::Referral(_))), "a blank replaces is none");
         assert!(crate::align::carried_on(None) && !crate::align::carried_on(Some("0xab")), "one judgment for the follow and for the alignment");
+    }
+
+    #[test]
+    fn every_thing_the_alignment_sends_has_its_follow_from_the_first_chain() {
+        use crate::align::{Along, Thing};
+        let (_turn, data, me) = crate::desk_port::bench::vault(&[0x7cu8; 16], "judge");
+        let home = crate::endpoints::family_home(&data, &me).expect("the seat's home");
+        let mut s = crate::settings::Settings::read(&home).ok().expect("its settings");
+        let first = galeed_cli::chain::first().id;
+        s.put_chain(galeed_seal::ground::Chain::new(galeed_cli::names::OP_MAINNET, galeed_seal::ground::Standing::Earlier, galeed_cli::chain::registry_bytes(), 0));
+        s.write(&home).ok().expect("an added chain");
+        let on = |chain: u64| crate::endpoints::line(&data, &me, chain, &galeed::hexform::encode(&galeed_cli::chain::registry_bytes()));
+        let ask = crate::company::Ask::Export;
+        let pressed = |name: &str, chain: u64| -> Signing {
+            let wire = on(chain);
+            match name {
+                "Anchor" => Signing::Anchor { wire, entry_id: "0xe1".into(), from: AnchorFor::Studio },
+                "JoinGuild" => Signing::JoinGuild { wire, pointer: String::new() },
+                "Register" => Signing::Register { wire, doc: vec![1] },
+                "DocRepublish" => Signing::DocRepublish { wire },
+                "SetStatus" => Signing::SetStatus { wire, open: true },
+                "RosterStatus" => Signing::RosterStatus { wire, active: true, now: 7, ask },
+                "CardPublish" => Signing::CardPublish { wire, card: Box::default(), now: 7, ask },
+                "RosterPublish" => Signing::RosterPublish { wire, doc: galeed::json::Value::Null, receipt: galeed::json::Value::Null, now: 7, ask },
+                "CovenantPublish" => Signing::CovenantPublish { wire, draft: Box::new(crate::roster::Draft::default()), now: 7, ask },
+                "ReferralDeclare" => Signing::ReferralDeclare { wire, ask: Box::default() },
+                "ReferralClient" => Signing::ReferralClient { wire, ask: Default::default() },
+                "ReferralPublish" => Signing::ReferralPublish { wire, ask: Box::default() },
+                "DuesPublish" => Signing::DuesPublish { wire, ask: Box::default() },
+                other => panic!("Signing::{other} is named as a press of a thing the alignment sends, and this table has no form of it"),
+            }
+        };
+        for t in Thing::ALL {
+            match t.along() {
+                Along::Press(by) => {
+                    for (name, role) in by {
+                        assert!(Signing::NAMES.contains(name), "{t:?} names Signing::{name}");
+                        match super::follows_of(&data, &me, &pressed(name, first)) {
+                            Some(super::Follow::Thing(r, x, _)) => assert_eq!((r, x), (*role, t), "Signing::{name}"),
+                            Some(super::Follow::Referral(_) | super::Follow::Dues(_)) => assert_eq!(t, Thing::Referral, "Signing::{name}"),
+                            None => panic!("Signing::{name} on the first chain does not follow {t:?} to the added chain"),
+                        }
+                        assert!(super::follows_of(&data, &me, &pressed(name, galeed_cli::names::OP_MAINNET)).is_none(), "Signing::{name} on an added chain stays there");
+                    }
+                }
+                Along::Carry | Along::Service => {}
+                Along::Unsent => assert!(!t.sends()),
+            }
+        }
+        assert!(super::follows_of(&data, &me, &Signing::Anchor { wire: on(first), entry_id: "0xe1".into(), from: AnchorFor::Dispatch }).is_none(), "a dispatch anchor is not a version");
     }
 
     #[test]
@@ -1498,6 +1553,29 @@ mod tests {
         assert!(matches!(said, Some(Done::Ok(Outcome::Read(Readout::Door(_))))), "后台那一件做完落进通道");
     }
 }
+
+#[derive(Clone, Debug, Default)]
+pub struct Legs(std::sync::Arc<std::sync::Mutex<Vec<(crate::align::Leg, crate::align::LegState)>>>);
+
+impl Legs {
+    pub fn put(&self, legs: &[(crate::align::Leg, crate::align::LegState)]) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = legs.to_vec();
+        }
+    }
+
+    pub fn read(&self) -> Vec<(crate::align::Leg, crate::align::LegState)> {
+        self.0.lock().map(|l| l.clone()).unwrap_or_default()
+    }
+}
+
+impl PartialEq for Legs {
+    fn eq(&self, other: &Legs) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Legs {}
 
 #[derive(Clone, Debug, Default)]
 pub struct Steps(std::sync::Arc<std::sync::atomic::AtomicU8>);

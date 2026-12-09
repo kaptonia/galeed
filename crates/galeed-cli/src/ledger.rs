@@ -828,13 +828,13 @@ pub mod checked {
     }
 
     #[cfg(test)]
-    mod t80_tests {
+    mod t84_tests {
         use super::*;
         use galeed_scan::kept::Record as _;
 
         #[test]
         fn two_readings_at_once_keep_both_and_a_failed_save_is_said() {
-            let dir = std::env::temp_dir().join(format!("gc-t42-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("gc-t46-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let at = dir.join(FILE);

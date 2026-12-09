@@ -16,3 +16,5 @@ mod desk_tasks;
 mod path_door;
 #[path = "../one_place_pins.rs"]
 mod one_place_pins;
+#[path = "../page_go.rs"]
+mod page_go;

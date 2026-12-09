@@ -7,6 +7,8 @@ use crate::ledger::Lamp;
 
 pub const KIND_KEY: &str = "ledger.kind";
 
+pub const BINDING_AT: crate::nav::Place = crate::nav::Place::View(crate::nav::View::Log, crate::nav::tab::LOG_HEALTH);
+
 pub fn part(ui: &mut egui::Ui, s: &mut Shell, health_part: bool) {
     if s.ledger.is_none() {
         s.read_ledger();

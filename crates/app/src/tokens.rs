@@ -51,9 +51,44 @@ const AVALANCHE_C: u64 = 43114;
 const X_LAYER: u64 = 196;
 const MONAD: u64 = 143;
 
-pub fn same_on(from: u64, token: &str, to: u64) -> Option<String> {
-    let (label, ..) = FACTORY.iter().find(|(c, _, a, _)| *c == from && a.eq_ignore_ascii_case(token)).map(|(_, l, a, d)| (*l, *a, *d))?;
-    FACTORY.iter().find(|(c, l, ..)| *c == to && *l == label).map(|(_, _, a, _)| a.to_ascii_lowercase())
+pub fn same_on(data: &Path, from: u64, token: &str, to: u64) -> Option<String> {
+    same_in(&list(data, from), token, &list(data, to))
+}
+
+pub fn same_in(from: &[TokenRow], token: &str, to: &[TokenRow]) -> Option<String> {
+    let t = from.iter().find(|r| r.address.eq_ignore_ascii_case(token.trim()))?;
+    let d = t.decimals?;
+    let mut alike = to.iter().filter(|r| r.label.trim() == t.label.trim() && r.decimals == Some(d));
+    let one = alike.next()?;
+    alike.next().is_none().then(|| one.address.to_ascii_lowercase())
+}
+
+pub fn checked_as(reading: Reading, decimals: u8) -> Result<bool, String> {
+    match reading {
+        Reading::NoCode => Err(R_NO_CODE.to_string()),
+        Reading::Decimals(said, _) if said != decimals => Err(crate::lang::with_detail(R_DECIMALS_MISMATCH, said.to_string())),
+        Reading::Decimals(_, single) => Ok(single),
+        Reading::NoDecimals | Reading::Unreachable => Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()),
+    }
+}
+
+pub fn register(data: &Path, rows: &[TokenRow]) -> Result<(), String> {
+    let mut chains: Vec<u64> = rows.iter().map(|r| r.chain).collect();
+    chains.sort_unstable();
+    chains.dedup();
+    for chain in chains {
+        let mut now = list(data, chain);
+        let before = now.len();
+        for r in rows.iter().filter(|r| r.chain == chain) {
+            if !now.iter().any(|t| t.address.eq_ignore_ascii_case(&r.address)) {
+                now.push(TokenRow { address: r.address.to_ascii_lowercase(), ..r.clone() });
+            }
+        }
+        if now.len() > before {
+            write(data, chain, now)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn factory_here(chain: u64) -> impl Iterator<Item = (&'static str, &'static str, u8)> {
@@ -231,7 +266,7 @@ pub fn set_manual(data: &Path, chain: u64, address: &str, decimals: &str) -> Res
     let mut now = list(data, chain);
     let row = now.iter_mut().find(|t| t.address.eq_ignore_ascii_case(address)).ok_or_else(|| R_UNKNOWN.to_string())?;
     if row.decimals_source != global::DECIMALS_MANUAL && row.decimals_source != global::DECIMALS_PENDING {
-        return Err(R_DECIMALS_BAD.to_string());
+        return if row.decimals == Some(d) { Ok(()) } else { Err(R_DECIMALS_MISMATCH.to_string()) };
     }
     (row.decimals, row.decimals_source) = (Some(d), global::DECIMALS_MANUAL.to_string());
     write(data, chain, now)
@@ -257,7 +292,7 @@ pub fn remove(data: &Path, chain: u64, address: &str) -> Result<(), String> {
     if !now.iter().any(|t| t.address.eq_ignore_ascii_case(address)) {
         return Err(R_UNKNOWN.to_string());
     }
-    if !used_in(data, address).is_empty() {
+    if !used_in(data, chain, address).is_empty() {
         return Err(R_IN_USE.to_string());
     }
     write(data, chain, now.into_iter().filter(|t| !t.address.eq_ignore_ascii_case(address)).collect())
@@ -272,17 +307,61 @@ fn write(data: &Path, chain: u64, rows: Vec<TokenRow>) -> Result<(), String> {
     .map_err(|e| e.kind().to_string())
 }
 
-pub fn used_in(data: &Path, address: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for addr in galeed_store::identity::list(data) {
-        if let Some(d) = crate::amanah::Draft::read(data, &addr) {
-            let named = d.quotes.iter().any(|q| q.key.split(':').nth(2).is_some_and(|t| t.eq_ignore_ascii_case(address)) || q.cell(&[crate::amanah::field::TOKEN]).is_some_and(|t| t.eq_ignore_ascii_case(address)));
-            if named {
-                out.push(format!("quotes:{addr}"));
+fn names_token(key: &str, cells: &[String], words: &str, address: &str) -> bool {
+    let address = address.trim().to_ascii_lowercase();
+    let padded = format!("{}{}", "0".repeat(24), address.trim_start_matches("0x"));
+    key.split(crate::amanah::KEY_SEP).nth(2).is_some_and(|t| t.eq_ignore_ascii_case(&address))
+        || cells.iter().any(|c| c.trim().eq_ignore_ascii_case(&address))
+        || words.as_bytes().chunks(64).any(|w| w.eq_ignore_ascii_case(padded.as_bytes()))
+}
+
+pub fn quoted_by(data: &Path, account: &str, chain: u64, address: &str) -> Vec<String> {
+    let on = |key: &str| key.split(crate::amanah::KEY_SEP).next().and_then(|c| c.parse::<u64>().ok()) == Some(chain);
+    let mut keys = Vec::new();
+    let rows = crate::ledger::read(data, account).rows().map(|r| r.to_vec()).unwrap_or_default();
+    if let Some(latest) = crate::amanah::versions(&rows).into_iter().max_by_key(|v| v.seq) {
+        if let Some(galeed::json::Value::Obj(quotes)) = latest.body.get(crate::amanah::member::QUOTES) {
+            for (k, v) in quotes.iter().filter(|(k, _)| on(k)) {
+                let words = v.as_str().unwrap_or_default().trim_start_matches("0x");
+                if names_token(k, &[], words, address) {
+                    keys.push(k.clone());
+                }
             }
         }
     }
-    out
+    for d in crate::amanah::Draft::read(data, account).into_iter().chain(crate::roster::Draft::read(data, account).map(|r| r.terms_draft)) {
+        keys.extend(d.quotes.iter().filter(|q| on(&q.key) && names_token(&q.key, &q.cells, "", address)).map(|q| q.key.clone()));
+    }
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+pub fn listed(data: &Path, account: Option<&str>, chains: &[u64]) -> galeed::json::Value {
+    use galeed::json::Value;
+    let s = |x: &str| Value::Str(x.to_string());
+    Value::Arr(
+        chains
+            .iter()
+            .flat_map(|c| list(data, *c))
+            .map(|r| {
+                let quotes = account.map(|a| quoted_by(data, a, r.chain, &r.address)).unwrap_or_default();
+                Value::Obj(vec![
+                    ("address".to_string(), s(&r.address)),
+                    ("builtin".to_string(), Value::Bool(builtin(&r))),
+                    ("chain".to_string(), Value::Int(r.chain)),
+                    ("decimals".to_string(), r.decimals.map_or(Value::Null, |d| Value::Int(u64::from(d)))),
+                    ("decimalsSource".to_string(), s(&r.decimals_source)),
+                    ("label".to_string(), s(&r.label)),
+                    ("quotes".to_string(), Value::Arr(quotes.into_iter().map(Value::Str).collect())),
+                ])
+            })
+            .collect(),
+    )
+}
+
+pub fn used_in(data: &Path, chain: u64, address: &str) -> Vec<String> {
+    galeed_store::identity::list(data).into_iter().filter(|a| !quoted_by(data, a, chain, address).is_empty()).map(|a| format!("quotes:{a}")).collect()
 }
 
 #[cfg(test)]
@@ -296,6 +375,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn the_list_reads_each_chain_asked_with_the_quotes_naming_each_token_and_a_named_token_is_not_removed() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x63; 16], "judge");
+        let me = crate::account::root_of(&d, &me);
+        let (one, two) = (31_337u64, 424_242u64);
+        let (a, b, c) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2", "0x00000000000000000000000000000000000000c3");
+        add_manual(&d, one, a, "美元券", "6").unwrap();
+        add_manual(&d, two, b, "中文币", "18").unwrap();
+        add_manual(&d, two, c, "C", "6").unwrap();
+        let code = format!("0x{}", "9f".repeat(32));
+        let key = crate::amanah::quote_key(two, &code, Some(b));
+        let draft = crate::amanah::Draft { quotes: vec![crate::amanah::Quote::blank(&key, "(address token)")], ..Default::default() };
+        draft.write(&d, &me).expect("the draft");
+        let rows = |chains: &[u64]| match listed(&d, Some(&me), chains) {
+            galeed::json::Value::Arr(a) => a,
+            other => panic!("{other:?}"),
+        };
+        let cell = |r: &galeed::json::Value, k: &str| r.get(k).cloned();
+        let both = rows(&[one, two]);
+        assert_eq!(both.iter().map(|r| (cell(r, "chain"), cell(r, "address"))).collect::<Vec<_>>(), vec![
+            (Some(galeed::json::Value::Int(one)), Some(galeed::json::Value::Str(a.into()))),
+            (Some(galeed::json::Value::Int(two)), Some(galeed::json::Value::Str(b.into()))),
+            (Some(galeed::json::Value::Int(two)), Some(galeed::json::Value::Str(c.into()))),
+        ]);
+        let of = |addr: &str| both.iter().find(|r| r.get("address").and_then(galeed::json::Value::as_str) == Some(addr)).cloned().expect("listed");
+        assert_eq!(cell(&of(b), "quotes"), Some(galeed::json::Value::Arr(vec![galeed::json::Value::Str(key.clone())])), "the draft's quote names it");
+        assert_eq!(cell(&of(c), "quotes"), Some(galeed::json::Value::Arr(vec![])));
+        assert_eq!((cell(&of(b), "label"), cell(&of(b), "decimals"), cell(&of(b), "decimalsSource"), cell(&of(b), "builtin")), (Some(galeed::json::Value::Str("中文币".into())), Some(galeed::json::Value::Int(18)), Some(galeed::json::Value::Str("manual".into())), Some(galeed::json::Value::Bool(false))));
+        assert_eq!(rows(&[two]).len(), 2, "one chain asked: its rows alone");
+        assert_eq!(quoted_by(&d, &me, one, b), Vec::<String>::new(), "a quote on another chain is not this chain's");
+        assert_eq!(remove(&d, two, b), Err(R_IN_USE.to_string()));
+        remove(&d, two, c).expect("named by no quote");
+        assert_eq!(rows(&[two]).len(), 1);
+    }
+
+    #[test]
+    fn a_token_is_kept_while_a_quote_on_its_chain_names_it_in_any_seats_latest_version_or_covenant_draft() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x64; 16], "judge");
+        let signer = crate::account::Signer::of(&d, &me);
+        let me = crate::account::root_of(&d, &me);
+        let other = galeed_cli::vault_own::port().add_words(&[0x65; 16], "judge", "", 1).expect("a second seat");
+        crate::desk_port::bench::on_first_row(&d, &other);
+        let other = crate::account::root_of(&d, &other);
+        let (one, two) = (31_337u64, 424_242u64);
+        let (a, b, c) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2", "0x00000000000000000000000000000000000000c3");
+        let guild = galeed_cli::vault_own::port().add_words(&[0x66; 16], "guild", "", 1).expect("a guild seat");
+        crate::desk_port::bench::on_first_row(&d, &guild);
+        let guild = crate::account::root_of(&d, &guild);
+        let e = "0x00000000000000000000000000000000000000e5";
+        for (chain, t) in [(one, a), (one, b), (one, c), (two, c), (one, e)] {
+            add_manual(&d, chain, t, "T", "6").unwrap();
+        }
+        let code = format!("0x{}", "9f".repeat(32));
+        let quote = |chain: u64, t: &str| crate::amanah::Quote::blank(&crate::amanah::quote_key(chain, &code, Some(t)), "(address token)");
+        let (root, dir) = crate::publish::ledger_at(&d, &me).expect("its ledger");
+        let genesis = galeed::json::Value::Obj(vec![(galeed_cli::names::B_STATEMENT_MD.to_string(), galeed::json::Value::Str("seat".into()))]);
+        for (entry_type, body) in [(galeed::body::GENESIS, genesis), (galeed::body::AMANAH, crate::amanah::Draft { version: 1, text_md: "terms".into(), quotes: vec![quote(one, a)], ..Default::default() }.body())] {
+            let minted = galeed_cli::v1::mint(galeed_cli::v1::Mint { key: crate::publish::signing_key(&d, &signer).expect("the seat's key"), root: root.clone(), dir: dir.clone(), entry_type, body });
+            assert_eq!(minted.get(galeed_cli::names::K_OK), Some(&galeed::json::Value::Bool(true)), "{minted:?}");
+        }
+        crate::amanah::Draft { quotes: vec![quote(two, c)], ..Default::default() }.write(&d, &me).expect("this seat's draft");
+        crate::amanah::Draft { quotes: vec![quote(one, b)], ..Default::default() }.write(&d, &other).expect("the other seat's draft");
+        assert_eq!(quoted_by(&d, &me, one, a).len(), 1, "named by this seat's latest version alone");
+        assert_eq!(remove(&d, one, a), Err(R_IN_USE.to_string()), "what the token sheet counts as used is not removed");
+        assert_eq!((quoted_by(&d, &me, one, b).len(), quoted_by(&d, &other, one, b).len()), (0, 1));
+        assert_eq!(remove(&d, one, b), Err(R_IN_USE.to_string()), "a quote of another seat on this machine keeps it");
+        assert_eq!(used_in(&d, one, b), vec![format!("quotes:{other}")]);
+        crate::roster::Draft { terms_draft: crate::amanah::Draft { quotes: vec![quote(one, e)], ..Default::default() }, ..Default::default() }.write(&d, &guild).expect("the guild's covenant draft");
+        assert_eq!((quoted_by(&d, &guild, one, e).len(), used_in(&d, one, e)), (1, vec![format!("quotes:{guild}")]), "the guild's covenant draft counts as the judge's draft does");
+        assert_eq!(remove(&d, one, e), Err(R_IN_USE.to_string()));
+        assert_eq!(remove(&d, two, c), Err(R_IN_USE.to_string()));
+        remove(&d, one, c).expect("the same address on another chain is named there, not here");
+        assert!(!list(&d, one).iter().any(|r| r.address == c) && list(&d, two).iter().any(|r| r.address == c));
     }
 
     #[test]
@@ -342,7 +496,9 @@ mod tests {
             }
         }
         let usdc = FACTORY.iter().find(|(c, l, ..)| *c == SEPOLIA && *l == "USDC").map(|(_, _, a, _)| a.to_ascii_lowercase()).unwrap();
-        assert_eq!(same_on(MAINNET, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", SEPOLIA), Some(usdc), "主网 USDC 在 Sepolia 上对得上");
+        let d = tmp("same-factory");
+        assert_eq!(same_on(&d, MAINNET, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", SEPOLIA), Some(usdc), "主网 USDC 在 Sepolia 上对得上");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -387,7 +543,10 @@ mod tests {
         assert_eq!((row(6).decimals, row(6).decimals_source.as_str()), (Some(6), global::DECIMALS_CHAIN));
         set_manual(&d, CHAIN, &a(2), "5").unwrap();
         assert_eq!(row(2).decimals, Some(5), "手填的可改");
-        assert_eq!(set_manual(&d, CHAIN, &a(3), "5").unwrap_err(), R_DECIMALS_BAD, "链上读成的不手改");
+        assert_eq!(set_manual(&d, CHAIN, &a(3), "5").unwrap_err(), R_DECIMALS_MISMATCH, "链上读成的不手改,另填的位数照与链上不符拒");
+        assert_eq!(set_manual(&d, CHAIN, &a(3), "18"), Ok(()), "与链上相同即无可改");
+        assert_eq!((row(3).decimals, row(3).decimals_source.as_str()), (Some(18), global::DECIMALS_CHAIN));
+        assert_eq!(set_manual(&d, CHAIN, &a(3), "78").unwrap_err(), R_DECIMALS_BAD);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -485,12 +644,60 @@ mod tests {
         assert!(list(&d, ARBITRUM_ONE).iter().all(|r| r.chain == ARBITRUM_ONE && r.decimals_source == global::DECIMALS_FACTORY));
         assert_eq!(rows_in(Vec::new(), ARBITRUM_ONE).len(), 3, "币种页与 token-list --chain 同读");
         let usdc_1 = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
-        assert_eq!(same_on(MAINNET, usdc_1, ARBITRUM_ONE).as_deref(), Some("0xaf88d065e77c8cc2239327c5edb3a432268e5831"), "主网 USDC 照搬到 Arbitrum One 的 USDC");
-        assert_eq!(same_on(MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", BASE), None, "Base 表里没有 USDT:照搬具名不带");
-        assert_eq!(same_on(MAINNET, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", BASE), None, "Base 表里没有 WBTC");
-        assert_eq!(same_on(MAINNET, usdc_1, BASE).as_deref(), Some("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), "USDC 对得上");
-        assert_eq!(same_on(MAINNET, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", OP_MAINNET), None, "OP 的 WBTC 已去掉");
-        assert_eq!(same_on(MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", OP_MAINNET).as_deref(), Some("0x01bff41798a0bcf287b996046ca68b395dbc1071"), "OP 的 USDT 是 USDT0 官方那一枚");
+        assert_eq!(same_on(&d, MAINNET, usdc_1, ARBITRUM_ONE).as_deref(), Some("0xaf88d065e77c8cc2239327c5edb3a432268e5831"), "主网 USDC 照搬到 Arbitrum One 的 USDC");
+        assert_eq!(same_on(&d, MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", BASE), None, "Base 表里没有 USDT:照搬具名不带");
+        assert_eq!(same_on(&d, MAINNET, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", BASE), None, "Base 表里没有 WBTC");
+        assert_eq!(same_on(&d, MAINNET, usdc_1, BASE).as_deref(), Some("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"), "USDC 对得上");
+        assert_eq!(same_on(&d, MAINNET, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", OP_MAINNET), None, "OP 的 WBTC 已去掉");
+        assert_eq!(same_on(&d, MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", OP_MAINNET).as_deref(), Some("0x01bff41798a0bcf287b996046ca68b395dbc1071"), "OP 的 USDT 是 USDT0 官方那一枚");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_token_is_carried_to_the_one_row_of_the_same_name_and_decimals_in_the_local_table() {
+        let d = tmp("same-local");
+        let op_sepolia = 11_155_420;
+        let usdc_s = factory_here(SEPOLIA).find(|(l, ..)| *l == "USDC").map(|(_, a, _)| a.to_ascii_lowercase()).unwrap();
+        assert_eq!(same_on(&d, SEPOLIA, &usdc_s, op_sepolia), None, "nothing registered on a chain outside the built-in table");
+        let mine = "0x5fd84259d66cd46123540766be93dfe6d43130d7";
+        add_manual(&d, op_sepolia, mine, "USDC", "6").unwrap();
+        assert_eq!(same_on(&d, SEPOLIA, &usdc_s.to_ascii_uppercase().replacen("0X", "0x", 1), op_sepolia).as_deref(), Some(mine), "registered here under the same name and decimals: the same token");
+        let six_other = "0x00000000000000000000000000000000000000c6";
+        add_manual(&d, op_sepolia, six_other, "USDC", "18").unwrap();
+        assert_eq!(same_on(&d, SEPOLIA, &usdc_s, op_sepolia).as_deref(), Some(mine), "the same name with other decimals is not the same token");
+        let twin = "0x00000000000000000000000000000000000000c7";
+        add_manual(&d, op_sepolia, twin, "USDC", "6").unwrap();
+        assert_eq!(same_on(&d, SEPOLIA, &usdc_s, op_sepolia), None, "two of the same name and decimals: none taken");
+        assert_eq!(same_on(&d, SEPOLIA, "0x00000000000000000000000000000000000000ee", op_sepolia), None, "a token the first chain's table does not list");
+        let pending = TokenRow { chain: SEPOLIA, address: "0x00000000000000000000000000000000000000d0".into(), label: "USDC".into(), decimals: None, decimals_source: global::DECIMALS_PENDING.into(), single_source: false };
+        assert_eq!(same_in(&[pending], "0x00000000000000000000000000000000000000d0", &list(&d, op_sepolia)), None, "decimals not read yet: no match");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_token_given_for_another_chain_is_checked_against_the_first_chains_decimals() {
+        assert_eq!(checked_as(Reading::Decimals(6, true), 6), Ok(true));
+        assert_eq!(checked_as(Reading::Decimals(6, false), 6), Ok(false));
+        assert_eq!(checked_as(Reading::NoCode, 6), Err(R_NO_CODE.to_string()));
+        assert_eq!(checked_as(Reading::Decimals(18, false), 6), Err(crate::lang::with_detail(R_DECIMALS_MISMATCH, "18")));
+        assert_eq!(checked_as(Reading::NoDecimals, 6), Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()));
+        assert_eq!(checked_as(Reading::Unreachable, 6), Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()));
+    }
+
+    #[test]
+    fn registering_the_checked_tokens_adds_each_once_beside_the_rows_already_there() {
+        let d = tmp("register");
+        let op_sepolia = 11_155_420;
+        let row = |chain: u64, a: &str, l: &str| TokenRow { chain, address: a.into(), label: l.into(), decimals: Some(6), decimals_source: global::DECIMALS_CHAIN.into(), single_source: false };
+        let fresh = vec![row(op_sepolia, "0x5FD84259D66CD46123540766BE93DFE6D43130D7", "USDC"), row(op_sepolia, "0x00000000000000000000000000000000000000c8", "USDT"), row(SEPOLIA, "0x00000000000000000000000000000000000000c9", "EURX")];
+        register(&d, &fresh).unwrap();
+        let op = list(&d, op_sepolia);
+        assert_eq!(op.iter().map(|r| (r.address.as_str(), r.label.as_str(), r.decimals, r.decimals_source.as_str())).collect::<Vec<_>>(), vec![("0x5fd84259d66cd46123540766be93dfe6d43130d7", "USDC", Some(6), global::DECIMALS_CHAIN), ("0x00000000000000000000000000000000000000c8", "USDT", Some(6), global::DECIMALS_CHAIN)]);
+        assert_eq!(list(&d, SEPOLIA).len(), factory_here(SEPOLIA).count() + 1, "a chain with built-in rows keeps them beside the new one");
+        register(&d, &fresh).unwrap();
+        assert_eq!(list(&d, op_sepolia).len(), 2, "registered again: nothing doubled");
+        register(&d, &[]).unwrap();
+        assert_eq!(list(&d, op_sepolia).len(), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -515,9 +722,10 @@ mod tests {
 mod same_on_tests {
     #[test]
     fn a_token_on_one_chain_is_the_same_symbols_row_on_another_or_none() {
+        let d = std::env::temp_dir().join(format!("tokens-same-none-{}", std::process::id()));
         let usdc_1 = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48";
-        assert_eq!(super::same_on(1, usdc_1, 10).as_deref(), Some("0x0b2c639c533813f4aa9d7837caf62653d097ff85"));
-        assert_eq!(super::same_on(1, "0xdC035D45d973E3EC169d2276DDab16f1e407384F", 10), None, "USDS has no OP Mainnet row");
-        assert_eq!(super::same_on(1, "0x00000000000000000000000000000000000000ee", 10), None, "a token not in the table");
+        assert_eq!(super::same_on(&d, 1, usdc_1, 10).as_deref(), Some("0x0b2c639c533813f4aa9d7837caf62653d097ff85"));
+        assert_eq!(super::same_on(&d, 1, "0xdC035D45d973E3EC169d2276DDab16f1e407384F", 10), None, "USDS has no OP Mainnet row");
+        assert_eq!(super::same_on(&d, 1, "0x00000000000000000000000000000000000000ee", 10), None, "a token not in the table");
     }
 }

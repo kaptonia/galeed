@@ -197,10 +197,15 @@ pub fn venue_named(s: &Shell, chain: u64, key: &str) -> Option<String> {
     crate::venues::named(&party_labels(s).unwrap_or_default(), chain, key)
 }
 
+pub fn chain_named(s: &Shell, chain: u64) -> String {
+    let acct = s.account().unwrap_or_default();
+    crate::kept::held("venue.chain.word", &format!("{acct}:{chain}"), || crate::own::chain_word(&s.data, &acct, chain))
+}
+
 pub fn venue_titled(s: &Shell, chain: u64, key: &str) -> String {
     let acct = s.account().unwrap_or_default();
     let home = crate::kept::held("venue.home.chains", &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
-    crate::venues::on_chain(venue_word(s, chain, key), &home, || crate::kept::held("venue.chain.word", &format!("{acct}:{chain}"), || crate::own::chain_word(&s.data, &acct, chain)))
+    crate::venues::on_chain(venue_word(s, chain, key), &home, || chain_named(s, chain))
 }
 
 pub fn venue_of_quote_key(s: &Shell, key: &str) -> String {
@@ -1214,14 +1219,8 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
     let mut check: Option<String> = None;
     let (mut export_input, mut again) = (false, false);
     let mut go: Option<usize> = None;
+    let mut to_binding = false;
     let labels = party_labels(s).unwrap_or_default();
-    if let Some(say) = crate::keybind::point(s).wanting() {
-        if galeed_ui::own::statecard::statecard(ui, "dispatch.binding", galeed_ui::own::statecard::CardState::Pending, t(Key::BindTitle), "", t(say)) {
-            s.page = crate::state::Page::Ledger;
-            return;
-        }
-        ui.add_space(galeed_ui::tokens::CARD_GAP);
-    }
     galeed_ui::card::two_cols(ui, galeed_ui::tokens::SIDE_W, galeed_ui::tokens::MAIN_MIN_W, |ui, pane| match pane {
         galeed_ui::card::Side::Main => {
             let name = s.seats.iter().find(|x| x.case_id == s.pick.case_id).map_or_else(|| t(Key::PickNone).to_string(), |x| parties_line(&labels, x));
@@ -1265,6 +1264,7 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
             let zone = s.zone();
             let busy = s.worker.busy();
             let (signed, next) = (!s.note_hash.is_empty(), s.dispatch_steps.next());
+            let binding_say = (next == Some(0)).then(|| crate::keybind::point(s).wanting()).flatten();
             galeed_ui::card::form(ui, |ui, fm| {
                 let d = &mut s.dispatch_draft;
                 fm.field_tall(ui, t(Key::DispatchScope), None, |ui, _| galeed_ui::input::area_hint(ui, &mut d.scope_md, 3, ""));
@@ -1307,6 +1307,16 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
                         crate::window::desk::common::keys_row(ui, |ui| {
                             if crate::window::desk::keys::write_key(ui, t(Key::DispatchServingAnyway), galeed_ui::button::Role::Guide, ready).clicked() {
                                 sign_anyway = true;
+                            }
+                        });
+                    });
+                }
+                if let Some(say) = binding_say {
+                    fm.note(ui, t(say));
+                    fm.free(ui, |ui| {
+                        crate::window::desk::common::keys_row(ui, |ui| {
+                            if crate::window::desk::keys::key(ui, t(Key::BindOpen), galeed_ui::button::Role::Secondary, true).clicked() {
+                                to_binding = true;
                             }
                         });
                     });
@@ -1380,6 +1390,9 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
                 Err(e) => s.fail(crate::actions::Refusal::named(e)),
             })
         });
+    }
+    if to_binding {
+        s.go_place(crate::window::desk::ledger::BINDING_AT);
     }
     if let Some(i) = go {
         dispatch_step(ui.ctx(), s, i);

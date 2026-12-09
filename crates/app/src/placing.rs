@@ -147,20 +147,22 @@ fn after_on(data: &std::path::Path, addr: &str, ids: &[String], anchored: Option
     let Ok(pile) = home.ledger().and_then(|l| l.pile()) else { return };
     let covered = covered.unwrap_or(set[0]);
     let at = now();
-    let _ = crate::queue::amend(&home, |q| {
-        for id in ids {
-            let id = format!("0x{}", id.trim().trim_start_matches("0x").to_ascii_lowercase());
-            let Some(b) = bytes_of(&pile.items, &id) else { continue };
-            if let Some(c) = anchored {
-                if !q.anchored_on(&id, c) {
-                    q.anchored.push((id.clone(), c));
-                }
-            }
-            for c in of_entry(b, &set).into_iter().filter(|c| *c != covered) {
-                let _ = q.push_on(&id, c, at);
-            }
+    let _ = crate::queue::amend(&home, |q| landed_on(q, &pile.items, &set, ids, anchored, covered, at));
+}
+
+fn landed_on(q: &mut crate::queue::Queue, pile: &[Vec<u8>], set: &[u64], ids: &[String], anchored: Option<u64>, covered: u64, at: u64) -> usize {
+    let mut out = 0;
+    for id in ids {
+        let id = format!("0x{}", id.trim().trim_start_matches("0x").to_ascii_lowercase());
+        let Some(b) = bytes_of(pile, &id) else { continue };
+        if let Some(c) = anchored {
+            out += q.anchored_out_on(std::slice::from_ref(&id), c);
         }
-    });
+        for c in of_entry(b, set).into_iter().filter(|c| *c != covered) {
+            let _ = q.push_on(&id, c, at);
+        }
+    }
+    out
 }
 
 pub fn owed_on(q: &crate::queue::Queue) -> Vec<(String, u64)> {
@@ -334,6 +336,33 @@ mod tests {
         let mut alone = crate::queue::Queue { chain: FIRST, ..Default::default() };
         let _ = alone.push(&id(&a), 1);
         assert_eq!(pass(&mut alone, &pile, &[FIRST], 2), 0, "只有首链的家:同件");
+    }
+
+    #[test]
+    fn a_send_that_lands_on_a_chain_takes_that_chains_row_out_of_the_queue_and_records_it() {
+        let g = entry(galeed::body::GENESIS, 0, None, r#"{"statement_md":"s"}"#);
+        let a = entry(galeed::body::AMANAH, 1, Some(&g), r#"{"text_md":"t","version":2}"#);
+        let pile = vec![g.clone(), a.clone()];
+        let set = [FIRST, ADDED];
+        let v = id(&a);
+        let mut q = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        assert!(push(&mut q, &v, &pile, &set, 1).landed());
+        assert_eq!(owed_on(&q).into_iter().map(|(_, c)| c).collect::<Vec<_>>(), vec![FIRST, ADDED], "the version is owed on both chains");
+        assert_eq!(landed_on(&mut q, &pile, &set, std::slice::from_ref(&v), Some(FIRST), FIRST, 2), 1, "the press lands on the first chain: its row leaves");
+        assert_eq!(owed_on(&q), vec![(v.clone(), ADDED)], "the added chain's row stays until that chain has it");
+        assert_eq!(landed_on(&mut q, &pile, &set, std::slice::from_ref(&v), Some(ADDED), ADDED, 3), 1, "the follow lands on the added chain: that row leaves by the same exit");
+        assert!(owed_on(&q).is_empty() && !q.has(&v), "nothing owed, nothing left for a frame to settle");
+        assert!(q.anchored_on(&v, FIRST) && q.anchored_on(&v, ADDED), "each landing is recorded on its own chain");
+        assert_eq!(landed_on(&mut q, &pile, &set, std::slice::from_ref(&v), Some(ADDED), ADDED, 4), 0, "landing again takes nothing out");
+        assert_eq!(q.anchored.iter().filter(|(x, c)| *x == v && *c == ADDED).count(), 1, "and records nothing twice");
+        let h32 = "0x".to_string() + &"ab".repeat(32);
+        let c20 = "0x".to_string() + &"cd".repeat(20);
+        let j = entry(galeed::body::JUDGMENT, 2, Some(&a), &format!(r#"{{"amanah":"{h32}","decision":{{}},"subjectRef":{{"chainId":{ADDED},"codeHash":"{h32}","contract":"{c20}","id":"{h32}","kind":"evm"}},"verdict_md":"v"}}"#));
+        let pile = vec![g, a, j.clone()];
+        let mut q = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        assert!(push(&mut q, &id(&j), &pile, &set, 1).landed());
+        assert_eq!(landed_on(&mut q, &pile, &set, &[id(&j)], Some(ADDED), ADDED, 2), 1, "the venue anchored the judgment on its case chain: that row leaves");
+        assert_eq!(owed_on(&q), vec![(id(&j), FIRST)], "the first chain's anchor is still owed");
     }
 
     #[test]

@@ -21,7 +21,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, Value, String) {
 }
 
 fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T87_WALK") {
+    if let Ok(d) = std::env::var("T91_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -73,7 +73,7 @@ fn a_working_directory_gets_the_sample_registry_only_on_the_chain_it_said() {
     let (c, v, out) = run(&unsaid, &["registry-save", "--data", d.to_str().unwrap(), "--root", ME, "--registry", galeed_cli::chain::REGISTRY]);
     raw.push_str(&out);
     assert_eq!((c, token(&v)), (1, Some(galeed_cli::chain::R_CHAIN_UNSET)), "{out}");
-    walk("t51-1-sample-registry", &raw);
+    walk("t55-1-sample-registry", &raw);
     let _ = std::fs::remove_dir_all(&said);
     let _ = std::fs::remove_dir_all(&unsaid);
 }
@@ -91,7 +91,7 @@ fn a_registry_on_a_chain_where_it_is_not_deployed_is_refused_unasked() {
     let d = root.join("d");
     let (c, v, out) = run(&root, &["registry-save", "--data", d.to_str().unwrap(), "--root", ME, "--chain", &mainnet.id.to_string(), "--registry", galeed_cli::chain::REGISTRY, "--rpc", &node]);
     let n = asked.load(Ordering::SeqCst);
-    walk("t51-2-registry-undeployed", &format!("{out}node connections: {n}\n"));
+    walk("t55-2-registry-undeployed", &format!("{out}node connections: {n}\n"));
     assert_eq!((c, token(&v)), (1, Some(galeed_chain::logs::UNDEPLOYED)), "{out}");
     assert_eq!(n, 0, "no node asked: {out}");
     assert!(app::endpoints::registry_read(&d, ME).map(|r| r.map(|(_, a)| a)) != Ok(Some(galeed_cli::chain::REGISTRY.to_ascii_lowercase())), "nothing kept");

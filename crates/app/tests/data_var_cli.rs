@@ -221,8 +221,8 @@ fn a_data_folder_named_as_a_file_is_refused_where_it_is_read() {
     }
 }
 
-#[test]
 #[cfg(unix)]
+#[test]
 fn a_data_folder_without_write_permission_is_refused_where_it_is_written() {
     use std::os::unix::fs::PermissionsExt;
     let (h, keys) = (room("ro-home"), room("ro-keys"));

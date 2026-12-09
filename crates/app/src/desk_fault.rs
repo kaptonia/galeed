@@ -280,6 +280,7 @@ names! {
     PoolEmpty = "pool-empty" => Other,
     NoPanelBook = "no-panel-book" => Other,
     PanelBookKey = crate::panel::R_BOOK_KEY => Input,
+    PanelTargetAbsent = crate::panel::R_NO_TARGET => Input,
     RosterAdoptNone = "roster-adopt-none" => Other,
     RosterSameAsCurrent = crate::roster::R_SAME_AS_CURRENT => Other,
     RosterAdoptUnreadable = "roster-adopt-unreadable" => Network,

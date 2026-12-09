@@ -9,6 +9,20 @@ impl Shell {
         self.go_now(page);
     }
 
+    pub fn go_place(&mut self, place: crate::nav::Place) {
+        let Some(page) = crate::window::desk_window::page_at(place) else { return };
+        if self.page != page && self.unsaved() {
+            self.leave_ask = Some(super::Leave::Place(place));
+            return;
+        }
+        self.go_place_now(page, place);
+    }
+
+    fn go_place_now(&mut self, page: Page, place: crate::nav::Place) {
+        self.go_now(page);
+        self.go_wanted = Some(super::Go::Place(place));
+    }
+
     pub fn unsaved(&self) -> bool {
         if self.seat == SEATS[1] {
             return self.roster_unsaved();
@@ -46,6 +60,11 @@ impl Shell {
             super::Leave::Page(p) => {
                 self.go_now(p);
                 self.go_wanted = Some(super::Go::Page(p));
+            }
+            super::Leave::Place(place) => {
+                if let Some(page) = crate::window::desk_window::page_at(place) {
+                    self.go_place_now(page, place);
+                }
             }
             super::Leave::Seat(seat) => self.pick_seat(seat),
             super::Leave::Role(role) => self.role_now = Some(role),
@@ -86,6 +105,8 @@ impl Shell {
 
     pub fn save_draft_here(&mut self) -> Result<(), crate::actions::Refusal> {
         let addr = self.account().ok_or_else(|| crate::actions::Refusal::named(galeed_cli::names::R_NO_KEY.to_string()))?;
+        let data = self.data.clone();
+        let settled = |s: &Self, d: &mut crate::amanah::Draft| d.settle_amounts(&mut |c, t| crate::money::action_decimals(&data, &addr, &s.tokens_on(c), c, t)).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())));
         if self.seat == SEATS[1] {
             let in_hand = self.roster.draft.clone();
             self.follow_roster_disk();
@@ -93,7 +114,8 @@ impl Shell {
                 self.roster.draft = in_hand;
                 return Err(crate::actions::Refusal::named(crate::roster::R_DRAFT_MOVED.to_string()));
             }
-            let Some(draft) = self.roster.draft.clone() else { return Ok(()) };
+            let Some(mut draft) = self.roster.draft.clone() else { return Ok(()) };
+            settled(self, &mut draft.terms_draft)?;
             let draft = crate::desk_action::save_roster(self, addr.clone(), draft).map_err(crate::actions::Refusal::named)?;
             self.roster.draft = Some(draft.clone());
             self.roster_kept = Some(draft);
@@ -105,8 +127,7 @@ impl Shell {
                 return Err(crate::actions::Refusal::named(crate::desk_action::drafts::R_COVENANT_MOVED.to_string()));
             }
             let Some(mut draft) = self.draft.clone() else { return Ok(()) };
-            let data = self.data.clone();
-            draft.settle_amounts(&mut |c, t| crate::money::action_decimals(&data, &addr, &self.tokens_on(c), c, t)).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())))?;
+            settled(self, &mut draft)?;
             crate::desk_action::save_judge_draft(self, addr.clone(), draft.clone()).map_err(crate::actions::Refusal::named)?;
             self.draft = Some(draft.clone());
             self.draft_kept = Some(draft);

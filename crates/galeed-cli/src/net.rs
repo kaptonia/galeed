@@ -160,9 +160,12 @@ pub fn tape_checked(replay: Option<&std::ffi::OsStr>, record: Option<&std::ffi::
     match (replay, record) {
         (Some(_), Some(_)) => Err(Misuse::flags(&[names::O_RECORD, names::O_REPLAY], crate::out::Said::RecordRealOnly)),
         (Some(p), None) => {
-            let w = galeed_chain::wire::parse(&cmd::read(p)?).ok_or_else(|| Misuse::of_value(crate::codes::Reason::Unreadable, p, crate::out::Said::NotJson))?;
+            let armed = match galeed_chain::nodes::replay_call(&p.to_string_lossy(), &cmd::read(p)?) {
+                Ok(a) => a,
+                Err(u) => return Err(tape_unread(p, u)),
+            };
             galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
-            Ok(TapeCall { _armed: Some(galeed_chain::nodes::replay_call(&p.to_string_lossy(), w)), write: None })
+            Ok(TapeCall { _armed: Some(armed), write: None })
         }
         (None, Some(p)) => {
             let tape = tapes().lock().unwrap_or_else(|e| e.into_inner()).entry(p.to_os_string()).or_default().clone();
@@ -170,6 +173,14 @@ pub fn tape_checked(replay: Option<&std::ffi::OsStr>, record: Option<&std::ffi::
         }
         (None, None) => Ok(idle),
     }
+}
+
+fn tape_unread(p: &std::ffi::OsStr, u: galeed_chain::nodes::TapeUnread) -> Misuse {
+    let said = match u {
+        galeed_chain::nodes::TapeUnread::NotJson => crate::out::Said::NotJson,
+        galeed_chain::nodes::TapeUnread::NotTape => crate::out::Said::ReplayShape,
+    };
+    Misuse::of_value(crate::codes::Reason::Unreadable, p, said)
 }
 
 pub fn tape_call_of(o: &Opts) -> Result<TapeCall, Misuse> {
@@ -192,6 +203,7 @@ pub fn rows_over(o: &Opts, chain: u64) -> Result<Vec<Row>, Misuse> {
     rows.retain(|r| !r.nodes.is_empty());
     Ok(rows)
 }
+
 
 pub fn reader_rows() -> Vec<Row> {
     let held = READER.with(|r| r.borrow().clone());
@@ -469,8 +481,8 @@ impl Net {
         let replayed = o.get(names::O_REPLAY).map(|p| galeed_chain::action::open(galeed_chain::action::keeper().map(|_| passing(p))));
         let (wire, record_to) = match o.get(names::O_REPLAY) {
             Some(p) => {
-                let w = galeed_chain::wire::parse(&cmd::read(p)?).ok_or_else(|| Misuse::of_value(crate::codes::Reason::Unreadable, p, crate::out::Said::NotJson))?;
-                let nodes = Nodes::replay(&p.to_string_lossy(), &w).map_err(|_| Misuse::of_value(crate::codes::Reason::Unreadable, p, crate::out::Said::ReplayShape))?;
+                let w = galeed_chain::nodes::tape_of(&cmd::read(p)?).map_err(|u| tape_unread(p, u))?;
+                let nodes = Nodes::replay(&p.to_string_lossy(), &w).map_err(|_| tape_unread(p, galeed_chain::nodes::TapeUnread::NotTape))?;
                 galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
                 (nodes, None)
             }
@@ -2008,12 +2020,14 @@ mod kept_tests {
     #[cfg(unix)]
     const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_AS, names::O_CHAIN, names::O_START_BLOCK], multi: &[names::O_RPC], dirs: &[] };
     #[cfg(unix)]
-    const HOME: &str = "/kept-home";
+    fn home() -> std::path::PathBuf {
+        std::env::temp_dir().join("kept-home")
+    }
     const ADDED: u64 = 560_048;
 
     #[cfg(unix)]
     fn kept(data: &std::path::Path, _: &str) -> Vec<galeed_seal::ground::Chain> {
-        if data != std::path::Path::new(HOME) {
+        if cmd::path(home().as_os_str()).ok().as_deref() != Some(data) {
             return Vec::new();
         }
         let mut root = galeed_seal::ground::Chain::new(31_337, galeed_seal::ground::Standing::Write, [0xa1; 20], 0);
@@ -2027,7 +2041,7 @@ mod kept_tests {
     #[cfg(unix)]
     fn opts(args: &[&str]) -> Opts {
         home_kept_by(kept);
-        let mut all: Vec<std::ffi::OsString> = vec!["--data".into(), HOME.into(), "--as".into(), "0x00000000000000000000000000000000000000b1".into()];
+        let mut all: Vec<std::ffi::OsString> = vec!["--data".into(), home().into_os_string(), "--as".into(), "0x00000000000000000000000000000000000000b1".into()];
         all.extend(args.iter().map(std::ffi::OsString::from));
         Opts::parse(&all, &SPEC).unwrap()
     }
@@ -2061,5 +2075,30 @@ mod kept_tests {
         assert_eq!(net.held.get(&31_337), Some(&vec![names::endpoint_alias(1)]));
         assert_eq!(net.held.get(&ADDED), Some(&vec![names::endpoint_alias(2), names::endpoint_alias(1)]));
         assert_eq!(net.pool(424_999), net.rpcs, "a chain outside the rows takes every node");
+    }
+}
+
+#[cfg(test)]
+mod tape_tests {
+    use super::*;
+
+    #[test]
+    fn a_replay_file_that_does_not_read_as_a_tape_is_refused_unreadable_before_the_call() {
+        let dir = std::env::temp_dir().join(format!("galeed-tape-forms-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (form, bytes, said) in [
+            ("num", &b"42\n"[..], crate::out::Said::ReplayShape),
+            ("arr", b"[]\n", crate::out::Said::ReplayShape),
+            ("obj", b"{}\n", crate::out::Said::ReplayShape),
+            ("objkey", b"{\"x\":1}\n", crate::out::Said::ReplayShape),
+            ("notjson", b"not json\n", crate::out::Said::NotJson),
+        ] {
+            let p = dir.join(form);
+            std::fs::write(&p, bytes).unwrap();
+            let m = tape_checked(Some(p.as_os_str()), None).err().unwrap_or_else(|| panic!("{form}: refused"));
+            assert_eq!((m.reason, m.lines().1), (crate::codes::Reason::Unreadable, said.text()), "{form}");
+            assert!(!galeed_chain::nodes::call_taped(), "{form}: no tape armed, so the call never runs");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

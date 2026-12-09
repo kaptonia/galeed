@@ -893,6 +893,7 @@ impl RowCover {
         }
     }
 
+
     pub fn covered(&self) -> bool {
         self.undetermined.is_none() && (1..=3).contains(&self.level)
     }
@@ -1611,7 +1612,7 @@ mod tests {
 
     #[test]
     fn an_unread_ledger_keeps_the_client_note_on_the_seats_own_road() {
-        let data = std::env::temp_dir().join(format!("gd-t43-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gd-t47-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let judge = "0x00000000000000000000000000000000000000e1";
         let ask = || ClientAsk { declaration: format!("0x{}", "01".repeat(32)), client: "0x00000000000000000000000000000000000000c1".into(), until: Some(900), strict: false };

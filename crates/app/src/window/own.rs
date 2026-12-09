@@ -758,7 +758,15 @@ fn pre_rows(p: crate::align::Pre) -> (Key, Key) {
     }
 }
 
-fn why_said(why: &str) -> String {
+pub(crate) fn carry_given(s: &crate::state::Shell) -> crate::align::Given {
+    s.need.as_ref().filter(|n| n.of == crate::window::desk::studio::NeedFor::Carry).map(|n| n.given()).unwrap_or_default()
+}
+
+pub(crate) fn carry_asked(s: &crate::state::Shell) -> Option<crate::align::Given> {
+    (!s.carry.as_ref().is_some_and(crate::align::Carry::started)).then(|| carry_given(s))
+}
+
+pub(crate) fn why_said(why: &str) -> String {
     let (name, detail) = match why.split_once(crate::lang::DETAIL_JOIN) {
         Some((h, d)) => (h, Some(d)),
         None => (why, None),
@@ -776,19 +784,42 @@ impl Win {
         Some(crate::align::Seat::of(&self.shell.desk.data, key, self.shell.settings.role))
     }
 
+    fn carry_given(&self) -> crate::align::Given {
+        carry_given(&self.shell.desk)
+    }
+
     fn carry_plan_read(&mut self, ctx: &egui::Context) {
         let Some(seat) = self.own_seat_now() else { return };
         let Some(record) = self.shell.desk.carry.as_ref().map(|c| c.record.clone()) else { return };
         let chain = record.chain_id;
+        let given = self.carry_given();
+        let seed = self.shell.desk.need.as_ref().is_none_or(|n| n.of == crate::window::desk::studio::NeedFor::Carry && !n.rows());
         crate::desk_action::read(&mut self.shell.desk, Some(ctx), true, crate::desk_task::Read::CarryPlan, move || {
             let held = seat.settings().and_then(|s| s.chain(chain).cloned());
-            let plan = crate::align::plan(&seat, &record, None);
+            let plan = crate::align::plan(&seat, &record, None, &given);
             let legs = if held.is_some() { crate::align::legs_now(&seat, &record) } else { Vec::new() };
+            let rows = crate::ledger::read(&seat.data, &seat.account).rows().map(|r| r.to_vec()).unwrap_or_default();
+            let body = crate::amanah::versions(&rows).into_iter().max_by_key(|v| v.seq).map(|v| v.body);
+            let need = match (seed, body, crate::endpoints::record_line(&record)) {
+                (true, Some(body), Some(w)) => {
+                    let src = crate::window::desk::studio::Src::Body(body);
+                    let kept = if held.is_some() { crate::align::given_kept(&seat, chain) } else { crate::align::Given::default() };
+                    let out = crate::window::desk::studio::need_seeded(&seat.data, &crate::align::OnWire(&w), &src, chain, &kept);
+                    Some((src, out))
+                }
+                _ => None,
+            };
             Box::new(move |s: &mut crate::state::Shell| {
-                if let Some(c) = s.carry.as_mut().filter(|c| c.record.chain_id == chain) {
-                    c.plan = Some(plan);
-                    if !legs.is_empty() {
-                        c.legs = legs;
+                let Some(c) = s.carry.as_mut().filter(|c| c.record.chain_id == chain) else { return };
+                c.plan = Some(plan);
+                if !legs.is_empty() {
+                    c.legs = legs;
+                }
+                let name = label_of(&c.record);
+                if let Some((src, out)) = need {
+                    if s.need.as_ref().is_none_or(|n| n.of == crate::window::desk::studio::NeedFor::Carry && !n.rows()) {
+                        s.need = Some(crate::window::desk::studio::Need::new(chain, name.clone(), crate::window::desk::studio::NeedFor::Carry, name, src));
+                        crate::window::desk::studio::need_landed(s, chain, &crate::window::desk::studio::NeedFor::Carry, out);
                     }
                 }
             })
@@ -797,17 +828,24 @@ impl Win {
 
     pub(super) fn carry_open(&mut self, ctx: &egui::Context, record: galeed_seal::ground::Chain) {
         self.shell.desk.carry = Some(crate::align::Carry::new(record, self.shell.settings.role));
+        self.shell.desk.need = None;
         self.carry_plan_read(ctx);
     }
 
     fn carry_go(&mut self, ctx: &egui::Context) {
+        let given = carry_asked(&self.shell.desk);
         let Some(c) = self.shell.desk.carry.as_mut() else { return };
         c.running = true;
         c.said = None;
-        let what = crate::work::DeskJob::Carry { role: c.role, record: c.record.clone(), at: crate::window::desk::now() };
-        if !crate::desk_action::apply(&mut self.shell.desk, Some(ctx), crate::desk_action::Action::Desk { what }).started() {
-            if let Some(c) = self.shell.desk.carry.as_mut() {
-                c.running = false;
+        c.heard.put(&[]);
+        let what = crate::work::DeskJob::Carry { role: c.role, record: c.record.clone(), at: crate::window::desk::now(), given, legs: Some(c.heard.clone()) };
+        let started = crate::desk_action::apply(&mut self.shell.desk, Some(ctx), crate::desk_action::Action::Desk { what }).started();
+        if let Some(c) = self.shell.desk.carry.as_mut() {
+            c.running = started;
+            if started {
+                for (_, state) in c.legs.iter_mut().filter(|(_, x)| matches!(x, crate::align::LegState::Failed(_))) {
+                    *state = crate::align::LegState::Todo;
+                }
             }
         }
     }
@@ -906,31 +944,41 @@ impl Win {
     }
 
     pub(super) fn carry_sheet(&mut self, ctx: &egui::Context, now: f64) {
+        use crate::window::desk::studio::NeedFor;
+        if let Some(c) = self.shell.desk.carry.as_mut() {
+            c.hear();
+        }
         let Some(cy) = self.shell.desk.carry.clone() else { return };
+        let need = self.shell.desk.need.clone().filter(|n| n.of == NeedFor::Carry && n.to == cy.record.chain_id);
         let name = label_of(&cy.record);
         let reading = self.shell.desk.reading_now(crate::desk_task::Read::CarryPlan);
+        let need_reading = self.shell.desk.reading_now(crate::desk_task::Read::CarryNeed);
         let running = cy.running;
         let run_view = running || cy.started() || cy.done();
         let unfinished = cy.unfinished();
-        let editable = !running && !cy.done() && !cy.asked;
+        let need_view = !run_view && !cy.asked && need.as_ref().is_some_and(|n| n.shown);
+        let editable = !running && !cy.done() && !cy.asked && !need_view;
         let title = if cy.done() { fill1(Key::SaidRestAdded, &name) } else { fill1(Key::CarryTitle, &name) };
+        let sub = if need_view { fill1(Key::NeedSub, &name) } else { String::new() };
         let settings = self.shell.settings.clone();
         let from = self.shell.desk.tokens();
-        let (mut cancel, mut next, mut back, mut go, mut done, mut resume) = (false, false, false, false, false, false);
+        let given = need.as_ref().map(|n| n.given()).unwrap_or_default();
+        let (mut cancel, mut next, mut back, mut go, mut done, mut resume, mut need_next, mut need_back) = (false, false, false, false, false, false, false, false);
+        let mut launch = false;
         let out = sheet::show(
             ctx,
             sheet::Spec::new("chain-carry", tk::SHEET_WIDE),
             self,
             |ui, me| {
-                sheet::title(ui, &title, "");
+                sheet::title(ui, &title, &sub);
                 if run_view {
-                    let first_todo = cy.legs.iter().position(|(_, s)| *s == crate::align::LegState::Todo);
+                    let now_at = cy.legs.iter().position(|(_, s)| *s != crate::align::LegState::Done);
                     card::form(ui, |ui, f| {
                         for (i, (leg, state)) in cy.legs.iter().enumerate() {
                             let (mark, sub) = match state {
                                 crate::align::LegState::Done => (Mark::Ok, t(Key::Done).to_string()),
-                                crate::align::LegState::Failed(w) => (Mark::Warn, fill1(Key::CarryLegStopped, &why_said(w))),
-                                crate::align::LegState::Todo if running && Some(i) == first_todo => (Mark::Work, t(Key::GuildColInFlight).to_string()),
+                                crate::align::LegState::Failed(w) => (Mark::Bad, fill1(Key::CarryLegStopped, &why_said(w))),
+                                crate::align::LegState::Todo if running && Some(i) == now_at => (Mark::Work, t(Key::GuildColInFlight).to_string()),
                                 crate::align::LegState::Todo => (Mark::Todo, String::new()),
                             };
                             f.row_with(ui, Some(mark), t(leg_label(*leg)), &sub, card::Value::None, |_| ());
@@ -942,6 +990,8 @@ impl Win {
                     if let Some(w) = cy.said.as_ref().filter(|_| cy.legs.iter().all(|(_, s)| *s == crate::align::LegState::Todo)) {
                         states::banner(ui, states::Banner::Bad, &why_said(w), |_| ());
                     }
+                } else if need_view {
+                    launch = crate::window::desk::studio::need_cards(ui, &mut me.shell.desk);
                 } else if cy.asked {
                     if let Some(p) = &cy.plan {
                         paint::text(ui, &fill1(Key::CarryIntro, &name), Type::Note, c(C::Ink2));
@@ -969,9 +1019,12 @@ impl Win {
                             Self::fee_table(ui, &format!("carry-fees-{chain}"), &fill1(Key::CarryOn, &label), rows, true, widths);
                         }
                         Self::fee_table(ui, "carry-fees-total", "", vec![total_row], false, widths);
+                        if let Some(why) = &p.refused {
+                            states::banner(ui, states::Banner::Bad, &why_said(why), |_| ());
+                        }
                         if !p.left.is_empty() {
                             card::form(ui, |ui, f| {
-                                let shown: Vec<String> = p.left.iter().map(|a| crate::ledgerx::short(a)).collect();
+                                let shown: Vec<String> = p.left.iter().map(|a| need.as_ref().and_then(|n| n.name_of(a)).map_or_else(|| crate::ledgerx::short(a), str::to_string)).collect();
                                 f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryLeft, &p.left.len().to_string()), &fill2(Key::CarryLeftSays, &name, &shown.join(", ")), card::Value::None, |_| ());
                             });
                         }
@@ -1002,7 +1055,7 @@ impl Win {
                     None
                 }
             },
-            |ui, _me| {
+            |ui, me| {
                 if run_view {
                     if cy.done() {
                         done = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked();
@@ -1012,8 +1065,13 @@ impl Win {
                     } else {
                         cancel = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
                     }
+                } else if need_view {
+                    let can = me.shell.desk.need.as_ref().is_some_and(|n| n.can_go(need_reading));
+                    need_next = key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(can)).clicked();
+                    need_back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
                 } else if cy.asked {
-                    go = key::show(ui, key::Key::new(t(Key::CarryGo), Role::Primary).enabled(cy.plan.as_ref().is_some_and(|p| p.ready()))).clicked();
+                    let fresh = cy.plan.as_ref().is_some_and(|p| p.ready() && p.given == given);
+                    go = key::show(ui, key::Key::new(t(Key::CarryGo), Role::Primary).enabled(fresh && !reading)).clicked();
                     back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
                 } else {
                     let ready = cy.plan.as_ref().is_some_and(|p| p.ready());
@@ -1026,21 +1084,41 @@ impl Win {
             self.carry_nodes_set(ctx, nodes, now);
             return;
         }
+        if need_view {
+            crate::window::desk::studio::need_tick(ctx, &mut self.shell.desk, launch);
+        }
         if cancel || out.esc {
             self.shell.desk.carry = None;
+            self.shell.desk.need = None;
             self.shell.desk.aligned = None;
         } else if done {
             self.shell.desk.carry = None;
+            self.shell.desk.need = None;
             self.shell.desk.aligned = None;
             let _ = self.act(Action::ReadChains, now);
         } else if back {
             if let Some(m) = self.shell.desk.carry.as_mut() {
                 m.asked = false;
             }
+        } else if need_back {
+            if let Some(n) = self.shell.desk.need.as_mut() {
+                n.shown = false;
+            }
         } else if next {
+            match self.shell.desk.need.as_mut().filter(|n| n.of == NeedFor::Carry && n.rows()) {
+                Some(n) => n.shown = true,
+                None => {
+                    if let Some(m) = self.shell.desk.carry.as_mut() {
+                        m.asked = true;
+                    }
+                }
+            }
+        } else if need_next {
             if let Some(m) = self.shell.desk.carry.as_mut() {
                 m.asked = true;
+                m.plan = None;
             }
+            self.carry_plan_read(ctx);
         } else if go || resume {
             self.carry_go(ctx);
         }

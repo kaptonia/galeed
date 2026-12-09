@@ -9,7 +9,7 @@ impl Drop for Gone {
 }
 
 fn shell_with_home() -> (app::shell::Shell, std::path::PathBuf) {
-    let base = std::env::temp_dir().join(format!("gl-t71-reads-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t75-reads-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(base.join("machine")), user_home: None });
     app::keybox::set_pin("27618394").expect("开得了这一趟的库");

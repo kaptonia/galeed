@@ -1,10 +1,10 @@
-pub fn named(labels: &[(String, String)], chain: u64, key: &str) -> Option<String> {
+pub fn named(labels: &[(String, String)], _chain: u64, key: &str) -> Option<String> {
     let key = key.trim();
     if key.is_empty() {
         return None;
     }
     let k = crate::roster::written_address(key);
-    labels.iter().find(|(a, _)| *a == k).map(|(_, l)| l.clone()).or_else(|| crate::amanah::kinds::preset_for(chain, key).map(|p| p.name().to_string()))
+    labels.iter().find(|(a, _)| *a == k).map(|(_, l)| l.clone()).or_else(|| crate::amanah::kinds::by_code(key).map(|p| p.name().to_string()))
 }
 
 pub fn name_of(labels: &[(String, String)], chain: u64, key: &str) -> String {
@@ -46,7 +46,8 @@ mod tests {
         let preset = crate::amanah::kinds::presets()[0].name().to_string();
         assert_eq!(name_of(&[], 11155111, eravon), preset);
         assert_eq!(name_of(&[(crate::roster::written_address(eravon), "我的担保".into())], 11155111, eravon), "我的担保");
-        assert_eq!(name_of(&[], 5, eravon), crate::window::desk::rail::short(eravon));
+        assert_eq!(name_of(&[], 11155420, eravon), preset, "the code names the venue on a chain outside the table too");
+        assert_eq!(name_of(&[], 5, &format!("0x{}", "00".repeat(32))), crate::window::desk::rail::short(&format!("0x{}", "00".repeat(32))));
         let addr = format!("0x{}", "44".repeat(20));
         assert_eq!(name_of(&[], 11155111, &addr), crate::window::desk::rail::short(&addr));
         assert_eq!(of_quote_key(&[], &crate::amanah::quote_key(11155111, eravon, Some(&addr))), preset);

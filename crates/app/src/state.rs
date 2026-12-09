@@ -132,6 +132,7 @@ pub const SEATS: [&str; 3] = galeed::literals::SEATS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Leave {
     Page(Page),
+    Place(crate::nav::Place),
     Seat(&'static str),
     Role(crate::roles::Role),
     Close,
@@ -182,6 +183,7 @@ pub enum First {
 pub enum Go {
     SetUp,
     Page(Page),
+    Place(crate::nav::Place),
     Settings(crate::nav::Section),
 }
 
@@ -497,6 +499,9 @@ pub struct Shell {
     pub venue_edit: Option<crate::window::desk::studio::VenueEdit>,
     pub venue_new: crate::window::desk::studio::VenueNew,
     pub venue_on: Option<crate::window::desk::studio::VenueOn>,
+    pub need: Option<crate::window::desk::studio::Need>,
+    pub token_seen: Option<crate::window::desk::settings::TokenSeen>,
+    pub token_decimals_open: bool,
     pub wallet_chain_at: crate::chaintime::ChainNow,
     pub stuck_asked: Option<String>,
     pub cases_filter: usize,
@@ -901,6 +906,9 @@ impl Shell {
             venue_edit: None,
             venue_new: Default::default(),
             venue_on: None,
+            need: None,
+            token_seen: None,
+            token_decimals_open: false,
             wallet_chain_at: crate::chaintime::ChainNow::default(),
             stuck_asked: None,
             cases_filter: 1,
@@ -2029,6 +2037,39 @@ mod tests {
         assert_eq!((s.page, s.leave_ask), (Page::Home, Some(Leave::Page(Page::Review))));
         s.answer_leave(LeaveAnswer::Discard);
         assert_eq!(s.roster.draft.as_ref(), Some(&kept), "不保存即回到上次存的那一份");
+    }
+
+    #[test]
+    fn going_to_a_place_lands_on_its_tab_and_asks_first_over_unsaved_changes() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[3u8; 16], "judge");
+        let mut s = Shell::new(d.clone());
+        s.opened();
+        s.set_current(&me).unwrap();
+        s.seat = SEATS[0];
+        let health = crate::nav::Place::View(crate::nav::View::Log, crate::nav::tab::LOG_HEALTH);
+        s.go_place(health);
+        assert_eq!((s.page, s.leave_ask, s.go_wanted), (Page::Ledger, None, Some(Go::Place(health))), "nothing unsaved: straight to the tab");
+        s.go_wanted = None;
+        s.go_place(health);
+        assert_eq!((s.page, s.go_wanted), (Page::Ledger, Some(Go::Place(health))), "already on the page: the tab is still asked for");
+        s.opened();
+        s.set_current(&me).unwrap();
+        s.seat = SEATS[1];
+        s.page = Page::Home;
+        s.go_wanted = None;
+        let kept = crate::roster::Draft::read(&d, &me).unwrap();
+        let mut now = kept.clone();
+        now.protocols = "甲".into();
+        s.roster_kept = Some(kept.clone());
+        s.roster.draft = Some(now);
+        assert!(s.unsaved());
+        s.go_place(health);
+        assert_eq!((s.page, s.leave_ask, s.go_wanted), (Page::Home, Some(Leave::Place(health)), None), "unsaved: asked first, not moved");
+        s.answer_leave(LeaveAnswer::Cancel);
+        assert_eq!((s.page, s.leave_ask, s.go_wanted), (Page::Home, None, None), "cancelled: stays");
+        s.go_place(health);
+        s.answer_leave(LeaveAnswer::Discard);
+        assert_eq!((s.page, s.go_wanted), (Page::Ledger, Some(Go::Place(health))), "answered: goes on to the tab");
     }
 
     #[test]

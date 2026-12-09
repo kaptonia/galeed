@@ -64,7 +64,7 @@ Clicking a seat not yet opened in the seat segment of the left column does not g
 **Judge seat** (choose "Judge" at the top of the sidebar):
 
 1. Finish the wizard: passcode, seat, identity, "Create the judge ledger" (required for the judge seat), gas, backup. The network is chosen in the seat step (see "Getting set up" in the manual).
-2. "Covenant" > "Venue": declare the venues you serve ("Add address item" or "Add standard item"), then set "Acceptance", "Fees" and "Text".
+2. "Covenant" > "Venue": declare the venues you serve ("Add" on a preset venue under "Add venue", or switch on "Add a custom venue" and choose address item or standard item under "Type"), then set "Acceptance", "Fees" and "Text".
 3. "Covenant" > "Publish": "Publish version N" takes four steps: 1 · Create version (an `amanah` entry), 2 · Anchor, 3 · Build the judge document, 4 · Publish the judge document (sent to the registry contract, offering this version; "New cases use this version; publishing cannot be undone"). One confirmation runs the four in turn, anchoring and publishing each sending one transaction; a step that fails stops there, and pressing again goes on from that step.
 4. "Ledger": "Put all on chain" sends whatever waits in the pending queue in one transaction per chain. Under "Ledger check", "Receiving binding": "Publish receiving binding" writes this seat's receiving key into the ledger and anchors it, so that parties and verifiers can seal evidence to you. "Export audit input" hands the verifier the very input the ledger check read. An anchored entry's detail offers "Fetch the proof again", and a ruling's "Export ruling".
 5. "Case": cases filed at your venues are read from the chain. A case that needs your ruling shows on "Verdicts".
@@ -94,7 +94,7 @@ The toolbar holds the case filter ("Offers", "In progress" and "Ended", each wit
 - "Subscribed venues" lists the venues whose cases are read.
 - A case's parties: on the ERAVON standard (its quote type and five parties) they are listed by role ("Buyer key", "Seller key", "Seller deposit vault", "Buyer payout", "Seller payout"); at another venue the roles do not read and it says "Party · role not read".
 - The confirmation card of stepping down lists the "Split": on the ERAVON standard the figures are computed from the frozen quote and the case's phase, marked "Computed by the ERAVON standard from the frozen quote; the contract's own figures prevail"; at another venue it says "By the venue's own rules".
-- "Draft dispatch": the dispatch page is that case's (back and forward land on it), pick or type the verifier (a party to the case says "This address is a party to the case" and the sign key stays grey), fill in the "Procedure hash" or "Import procedure table" to read the table the verifier exported and pick a row, set the deadline; where the rules list no verifier, a "Guild pointer" takes them from the guild's roster; once signed, "Export dispatch note" and "Export audit input" hand them to the verifier, the key that writes on chain last in that row; once a note is signed, "Sign another" is there. Below, "Notes signed for this case" lists each from the disk ("Signed, no entry yet", "Entry made, not on chain", "On chain"); a row not on chain is taken up from where it stands.
+- "Draft dispatch": the dispatch page is that case's (back and forward land on it), pick or type the verifier (a party to the case says "This address is a party to the case" and the sign key stays grey), fill in the "Procedure hash" or "Import procedure table" to read the table the verifier exported and pick a row, set the deadline; where the rules list no verifier, a "Guild pointer" takes them from the guild's roster; where this seat has no usable receiving binding, the reason shows above the sign key and "Go to receiving binding" opens that section under "Ledger check", while signing goes on as before; once signed, "Export dispatch note" and "Export audit input" hand them to the verifier, the key that writes on chain last in that row; once a note is signed, "Sign another" is there. Below, "Notes signed for this case" lists each from the disk ("Signed, no entry yet", "Entry made, not on chain", "On chain"); a row not on chain is taken up from where it stands.
 
 ### Verdicts
 
@@ -119,7 +119,7 @@ The covenant is edited as a draft ("Save draft") and published as an `amanah` en
 | Tab | What it holds |
 |---|---|
 | "Acceptance" | Whether and how new cases are taken; "0 means no new cases" |
-| "Venue" | "Declared venues" ("Type", "Quotes"), with "Add address item" and "Add standard item"; "Remove venue" takes the venue out with its quotes, the confirmation card listing the quotes removed |
+| "Venue" | "Declared venues" ("Type", "Quotes"), "Add venue" (one row per chain for each preset venue, each with "Add") and "Add a custom venue" ("Type": address item or standard item; with two or more chains, a "chain" cell as well); a venue's "Chains" says "Declared here" or "The covenant on this chain does not have this venue yet" per chain, the latter with "Add to …"; "Remove venue" takes the venue out with its quotes, the confirmation card listing the quotes removed |
 | "Fees" | The quotes per venue; the ruling and offer windows are typed in "Days", "Hours" and "Minutes"; "Settlement price source (contract address)" takes a contract address only; "Same fees for all venues" applies one quote to all; "Resignation terms", one of three ("Full refund", "Amount to the seller", "Split the amount"), shown the same in the preview, the judge's detail and the case card |
 | "Text" | The text of the covenant, in the text editor |
 | "Publish" | The four steps of "Publish version N" (create the version, anchor, build the judge document, publish the judge document); the card's three cells (name, home page, remark) and the "Judge's name card"; after a key change, or when the card changed, "Publish the judge document again" sends it once more from the current key, the covenant version unchanged |
@@ -252,7 +252,7 @@ The settings list carries this desk's own sections after the family's "Local dat
 
 | Section | Seats | Contains |
 |---|---|---|
-| "Tokens" | judge, guild | The tokens listed on this machine ("Built-in" ones and the ones added with "Add a token"); with two or more chains, a chain is picked at the top and the tokens are listed by chain |
+| "Tokens" | judge, guild | The tokens listed on this machine ("Built-in" ones and the ones added with "Add a token"), in one section per chain, each ending with "Add a token"; a token opens its detail: "Used in" lists the quotes on that chain that use it, "Read on chain" the name and decimals read on chain, with "Remove…", "Change decimals" (only for decimals typed by hand) and "Close" |
 | "ZIKARON" | judge, verifier | The ZIKARON machine folder this desk reads kits from ("ZIKARON folder", optional) |
 
 Three of the family's sections carry rows of this desk's own as well:

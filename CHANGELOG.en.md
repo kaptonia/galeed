@@ -2,6 +2,74 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.3
+
+This version is mostly about adding a network: when a judge adds a chain there is one more step, filling in the new chain's matches for venues and for the tokens quotes are priced in, so venues and quotes also reach chains outside the built-in table (test networks, custom chains). The covenant page lists venues by chain and can put a venue on another chain, and the tokens page has a section per chain. Also a set of fixes to sending on several chains and to the command line.
+
+### Upgrading from 0.1.2
+
+- Install over the old version; this machine's data is used as it is. Settings, covenant drafts, the token table and the pending queue keep their format.
+- Venues and quotes that 0.1.2 left behind on a chain it added are not filled in on their own after upgrading: open the venue on the covenant page, press "Add to …" on that chain's row under "Chains", fill in the matches into the draft, then publish a new version; on the command line use `amanah-draft-carry`.
+- Entries and covenants keep their format: judges, verifiers and guilds need not upgrade together.
+- Do not finish a half-added chain in 0.1.2: it does not know the matches this version keeps, and goes on without them.
+
+### Adding a network
+
+- When a judge seat adds a network, the sheet has one more step after the checks, for the new chain's matches: venues and the tokens quotes are priced in that have no match found on the new chain are listed one by one. A standard venue takes the block its code was deployed at on the new chain (the start block), an address venue takes its contract address on the new chain (checked to hold the same code as the original), a token takes its address on the new chain (checked to have the same decimals); anything left empty stays behind. With nothing to ask, the step says "Everything was found; nothing to fill in."
+- Standard venues are known by their code, whatever chain they were declared on; for the token a quote is priced in, this machine's token table is searched first for the one token on the new chain with the same name and decimals, and when found nothing is asked.
+- The matches filled in are kept with the sheet: reopened after an interruption, each cell is filled back and can be changed or cleared; once the chain is added, the new chain's tokens in use go into this machine's token table.
+- While the sheet sends, each step is ticked as it lands; a step not sent says why.
+- The "venues not carried over" line on the confirmation card points to "Add to …" on the covenant page after the chain is added.
+
+### Covenant
+
+- In a home with two or more chains, a venue's page has a "Chains" section: one row per chain, "Declared here" where the venue is, "The covenant on this chain does not have this venue yet" where it is not, with "Add to …" to put the venue and its quotes into the draft, filling in the new chain's matches on the same sheet; then publish a new version under "Publish".
+- On the "Add venue" card, preset venues have a row per chain; on a chain outside the table that has no deployment, "Add" opens the same sheet of matches.
+- "Add a custom venue" has a "chain" cell for the chain the venue is declared on; for an address venue the code is read on that chain first and the venue goes into the draft only once it matches. When the chosen chain has no such contract at that address, it says "The chosen chain has no such contract at this address" and keeps what was typed.
+
+### Tokens
+
+- The tokens page in Settings has a section per chain, each listing that chain's tokens and their kind, with "Add a token" at the end.
+- A token opens a sheet: "Used in" (how many quotes use it), "Read on chain" (the decimals, or why they could not be read), its contract address and chain, and the keys "Remove…", "Change decimals" (for a token with typed decimals) and "Close".
+- A token whose contract does not answer `decimals()` says "The contract at this address does not answer decimals()" instead of asking you to reconnect and try again.
+
+### Command line and AI apps
+
+- `chain-add` also takes `--standard-from-block <code hash>=<block>`, `--venue-address <old>=<new>` and `--token-address <old>=<new>` (each repeatable), the window's step of matches; its `plan` answers with `given` and `freshTokens`, and with `givenRefused` when a value given does not hold.
+- A new verb `amanah-draft-carry` (`--root`, `--venue`, `--chain`, and the three flags above) puts a venue of the draft, with its quotes, on another chain.
+- A new verb `token-list` (optionally `--root`, `--chain`) lists this machine's tokens by chain, with the quotes that use each.
+- `token-decimals` on a token whose decimals were read on chain: the same number answers ok and changes nothing, a different one is refused as `token-decimals-mismatch` (before, both were refused as `token-decimals-bad`).
+- Both new verbs work through `--home` and MCP as well.
+- In MCP, a tool taking `home` also takes `root` when its verb takes `--root`.
+
+### Several chains
+
+- An answer of sending on every chain lists each chain once, as owed if any step for it was not sent.
+
+### Fixes
+
+- On a chain outside the built-in table (a test network, a custom chain), a covenant's standard venues and their quotes could not reach an added chain, and the window had no way to add them; fixed (see "Adding a network" and "Covenant").
+- Carrying quotes to an added chain looked for the matching token only in the built-in token table, so with a test network or custom chain as the ledger root chain or the added chain no quote was carried; fixed, this machine's token table is searched.
+- While adding a chain, only the first step showed as running and all steps were ticked together at the end; fixed.
+- In a home with two or more chains, a new covenant version was anchored only on the ledger root chain, not on the added chains, and the alignment check reported it missing; fixed.
+- In a home with two or more chains, after sending on every chain the row that landed on an added chain stayed in the pending queue: the window rewrote the queue and the settings every frame, stayed busy, and switches on the page did not respond; fixed.
+- Working through the credential, giving `--data` with the home's own registry or start block for a chain the home added was refused as `network-fixed` unless `--vault` was given too; fixed.
+- `--replay` pointing at a file that is not a recording (a number, an array, an empty object, an object of other keys) let the calls run and answered `E_UNREACHABLE` at the first question; fixed, it answers `E_UNREADABLE` before any call.
+- The check before a token is removed now looks at each seat's latest published covenant and covenant drafts (the guild's included) on that chain: a token a published covenant uses cannot be removed, and quotes on other chains no longer hold it back; the sheet's "Used in" counts the same way.
+- Engaging a panel when the chosen chain has no such contract at that address says why instead of the bare refusal name.
+- The judge's home page and the dispatch page carried a "Receiving binding" item that could not be put away; changed: neither page shows it now, and the binding lives in the "Receiving binding" section under "Ledger check". In the checklist, a missing binding is a to-do rather than red; one that cannot be used or is not on this machine is still red and says why.
+- Signing a dispatch note with no usable receiving binding for this seat shows the reason above the sign key, and "Go to receiving binding" opens that section under "Ledger check"; it is a reminder only, and signing goes on as before.
+- "Fix basis" on the Alerts page did not change the page; fixed, it opens the covenant page.
+- With a home outside the data folder, switching seats froze the window for about a second; fixed.
+- Switching seats often showed "This machine could not keep what this read settled"; fixed, what was read before the switch is kept.
+
+### Known limits
+
+- An added network cannot be removed; a home in test mode cannot add a network.
+- A guild's router is not carried when a chain is added.
+- If, after every step of adding a chain is sent, reading the chain fails while the new chain's tokens are put into this machine's token table, the window has no way to try again; run `chain-add` for the same chain once more to put them in.
+- Ciphertexts sealed to a 0.1.1 receiving key cannot be opened in this version.
+
 ## 0.1.2
 
 Evidence is now sealed to a post-quantum hybrid receiving key (`courtevidence/2`); after upgrading, a judge publishes a receiving binding once more. Also: the place of this machine's data can be named by the environment variable `GALEED_DATA`, the network page lists the gas balance chain by chain, a command line verb reads the current receiving binding, and a set of multi-chain and command line fixes.
@@ -9,7 +77,7 @@ Evidence is now sealed to a post-quantum hybrid receiving key (`courtevidence/2`
 ### Upgrading from 0.1.1
 
 - Install over the old version; this machine's data is used as it is. With `GALEED_DATA` unset the data stays where it was.
-- Receiving keys are now of the post-quantum hybrid kind (starting `age1pq`, 1,959 characters). A receiving binding published by 0.1.1 cannot be used in this version: the binding page, the judge's home page, the dispatch page and the checklist say so, and a verifier writing a report to it is refused by name. After upgrading, a judge presses "Publish receiving binding" once more (one transaction on chain).
+- Receiving keys are now of the post-quantum hybrid kind (starting `age1pq`, 1,959 characters). A receiving binding published by 0.1.1 cannot be used in this version: the binding page, the judge's home page, the dispatch page and the checklist say so, and a verifier writing a report to it is refused by name. After upgrading, a judge presses "Publish receiving binding" once more (one transaction on chain). From 0.1.3 the home page no longer shows this item, and the dispatch page reminds only at signing (see the 0.1.3 "Fixes").
 - Ciphertexts sealed to a 0.1.1 receiving key cannot be opened in this version. Before upgrading, open the sealed evidence still waiting with 0.1.1; files already opened into the case dossier stay there.
 - Judges and verifiers upgrade together: 0.1.1 cannot seal to the new kind of receiving key, and 0.1.2 cannot seal to the old kind.
 - For an identity imported from a private key or a key file, the receiving secret is generated at random the first time a receiving binding is published on this machine and kept in this machine's key store; a whole-machine backup carries it, a key file does not. An identity with a recovery phrase computes it from the phrase.
@@ -21,7 +89,7 @@ Evidence is now sealed to a post-quantum hybrid receiving key (`courtevidence/2`
 - The evidence law is now `courtevidence/2`: receiving keys are of the post-quantum hybrid kind; a manifest's `spec` is read under either literal, and new manifests are still written as `courtevidence/1`.
 - The receiving secret no longer comes from the signing key: an identity with a recovery phrase derives it from the phrase on a path of its own; an imported identity gets one generated at random, kept in this machine's key store, carried by whole-machine backup and restore, and deleted with the identity.
 - Before a report is written the judge's receiving key is checked: not of the form, failing the modulus check, or holding a small-order point, each is refused by its own name (`report-recipient-form`, `report-recipient-modulus`, `report-recipient-small-order`), and nothing is encrypted or signed.
-- When the current receiving binding cannot be used or is not on this machine, the binding page, the judge's home page, the dispatch page and the checklist say why and ask the judge to publish again; with no receiving identity for this seat on this machine, opening sealed evidence is refused by name (`age-identity-unavailable`).
+- When the current receiving binding cannot be used or is not on this machine, the binding page, the judge's home page, the dispatch page and the checklist say why and ask the judge to publish again (from 0.1.3 the home page no longer shows it, and the dispatch page reminds only at signing); with no receiving identity for this seat on this machine, opening sealed evidence is refused by name (`age-identity-unavailable`).
 - The receiving binding cell shows the receiving key cut short, with one key to copy it whole.
 
 ### Local data and networks
@@ -57,7 +125,7 @@ Evidence is now sealed to a post-quantum hybrid receiving key (`courtevidence/2`
 - For a verifier or guild seat with two or more chains, opening the alignment check, adding a network or pressing a key sent on every chain crashed the command line and the window while the ledger root chain's nodes could not be read; fixed.
 - What was sent on each chain used to be dropped, and a chain not reached went unsaid; fixed (see "Several chains").
 - Before a key is deleted, the binding check takes the current receiving binding that holds on chain, not the latest local one not yet anchored.
-- The "Receiving binding" item on the home page, the dispatch page and the checklist shows the right state without visiting the ledger page first.
+- The "Receiving binding" item on the home page, the dispatch page and the checklist shows the right state without visiting the ledger page first (from 0.1.3 the home page and the dispatch page no longer carry this item).
 - Pressing "Fetch ledger" puts "Fetch ledger" on the status line.
 - When a ledger is checked, entries signed and anchored by a retired key after it retired are left out everywhere.
 

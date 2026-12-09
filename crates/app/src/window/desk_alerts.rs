@@ -210,7 +210,7 @@ pub(crate) fn pressed(s: &mut Shell, r: &crate::duty::Row) {
 
 fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
     let state = s.audit.state();
-    let mut rescan = false;
+    let (mut rescan, mut fix_basis) = (false, false);
     let report = s.audit.report.clone();
     let says = s.audit.says.clone();
     crate::window::desk::common::section(ui, t(Key::AuditTitle), "", |ui| {
@@ -226,9 +226,7 @@ fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
                 if let Some(entry) = state.entry() {
                     if crate::window::desk::keys::key(ui, &super::said(entry), galeed_ui::button::Role::Secondary, true).clicked() {
                         rescan = entry == crate::audit::ENTRY_RESCAN;
-                        if entry == crate::audit::ENTRY_FIX_BASIS {
-                            s.page = Page::Studio;
-                        }
+                        fix_basis = entry == crate::audit::ENTRY_FIX_BASIS;
                     }
                 }
                 galeed_ui::states::okline(ui, crate::window::desk::common::mark_of(lamp_of(state)), t(state.sentence()));
@@ -260,6 +258,9 @@ fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
     if rescan {
         crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Rescan);
         crate::desk_trace::mark(galeed::marks::Feature::J13);
+    }
+    if fix_basis {
+        s.go(Page::Studio);
     }
 }
 

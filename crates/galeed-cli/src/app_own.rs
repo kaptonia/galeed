@@ -87,6 +87,7 @@ app_verbs! {
     token_add = n::A_TOKEN_ADD { single: [n::O_DATA, n::O_TOKEN, n::O_LABEL, n::O_DECIMALS, n::O_CHAIN, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     token_decimals = n::A_TOKEN_DECIMALS { single: [n::O_DATA, n::O_TOKEN, n::O_DECIMALS, n::O_CHAIN], multi: [] };
     token_remove = n::A_TOKEN_REMOVE { single: [n::O_DATA, n::O_TOKEN, n::O_CHAIN], multi: [] };
+    token_list = n::A_TOKEN_LIST { single: [n::O_DATA, n::O_ROOT, n::O_CHAIN], multi: [] };
     account_receive = n::A_ACCOUNT_RECEIVE { single: [n::O_DATA, n::O_ROOT, n::O_DIR], multi: [] };
     account_take_over = n::A_ACCOUNT_TAKE_OVER { single: [n::O_DATA, n::O_ROOT, n::O_HANDOFF], multi: [] };
     account_hand_over = n::A_ACCOUNT_HAND_OVER { single: [n::O_DATA, n::O_ROOT, n::O_OUT], multi: [] };
@@ -204,12 +205,13 @@ app_verbs! {
     log_asks = n::A_LOG_ASKS { single: [n::O_DATA, n::O_ASKS], multi: [] };
     chain_list = n::A_CHAIN_LIST { single: [n::O_DATA], multi: [] };
     chain_test = n::A_CHAIN_TEST { single: [n::O_DATA, n::O_PRESET, n::O_CHAIN, n::O_NAME, n::O_FROM_BLOCK, n::O_REGISTRY, n::O_BOOK_ADDRESS], multi: [n::O_ENDPOINT] };
-    chain_add = n::A_CHAIN_ADD { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_PRESET, n::O_CHAIN, n::O_NAME, n::O_FROM_BLOCK, n::O_REGISTRY, n::O_BOOK_ADDRESS, n::O_REPLAY, n::O_RECORD], multi: [n::O_ENDPOINT] };
+    chain_add = n::A_CHAIN_ADD { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_PRESET, n::O_CHAIN, n::O_NAME, n::O_FROM_BLOCK, n::O_REGISTRY, n::O_BOOK_ADDRESS, n::O_REPLAY, n::O_RECORD], multi: [n::O_ENDPOINT, n::O_STANDARD_FROM_BLOCK, n::O_VENUE_ADDRESS, n::O_TOKEN_ADDRESS] };
     chain_remove = n::A_CHAIN_REMOVE { single: [n::O_DATA, n::O_CHAIN], multi: [] };
     chain_align = n::A_CHAIN_ALIGN { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_FIX, n::O_CHAIN, n::O_REPLAY, n::O_RECORD], multi: [] };
     face_consent = n::A_FACE_CONSENT { single: [n::O_DATA, n::O_IDENTITY, n::O_ROLE], multi: [] };
     draft_save = n::A_DRAFT_SAVE { single: [n::O_DATA, n::O_ROOT, n::O_FILE], multi: [] };
     draft_read = n::A_DRAFT_READ { single: [n::O_DATA, n::O_ROOT], multi: [] };
+    draft_carry = n::A_DRAFT_CARRY { single: [n::O_DATA, n::O_ROOT, n::O_VENUE, n::O_CHAIN, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC, n::O_STANDARD_FROM_BLOCK, n::O_VENUE_ADDRESS, n::O_TOKEN_ADDRESS] };
     card_save = n::A_CARD_SAVE { single: [n::O_DATA, n::O_ROOT, n::O_NAME, n::O_HOME_PAGE, n::O_NOTE_MD], multi: [] };
     card_read = n::A_CARD_READ { single: [n::O_DATA, n::O_ROOT], multi: [] };
     roster_draft_save = n::A_ROSTER_DRAFT_SAVE { single: [n::O_DATA, n::O_ROOT, n::O_FILE], multi: [] };

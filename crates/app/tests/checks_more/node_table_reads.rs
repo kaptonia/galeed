@@ -231,7 +231,7 @@ fn the_exit_gate_leaves_out_a_node_of_another_chain_however_late_it_says_so() {
         "eth_blockNumber" => Reply::Result("\"0x100000\"".into()),
         _ => chain(m, b, PLENTY),
     });
-    let mut shell = bench("t99-gate-serving-late", &[&live]);
+    let mut shell = bench("t103-gate-serving-late", &[&live]);
     app::chainx::forget_serving();
     shell.endpoints.push(app::chainx::Endpoint::at(31337, late.url.clone()));
     let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
@@ -251,7 +251,7 @@ fn the_exit_gate_reads_over_the_nodes_that_serve_the_chain() {
         "eth_blockNumber" => Reply::Result("\"0x100000\"".into()),
         _ => chain(m, b, PLENTY),
     });
-    let mut shell = bench("t99-gate-serving", &[&live]);
+    let mut shell = bench("t103-gate-serving", &[&live]);
     app::chainx::forget_serving();
     shell.endpoints.push(app::chainx::Endpoint::at(31337, far.url.clone()));
     let ask = app::exitgate::ask_of(&shell).expect("the gate's question");
@@ -275,7 +275,7 @@ fn an_earlier_chain_whose_nodes_disagree_holds_the_export_by_that_name_and_the_a
         })
     };
     let (low, high) = (at("0x40"), at("0x100000"));
-    let mut shell = bench("t100-gate-earlier-disagree", &[&live]);
+    let mut shell = bench("t104-gate-earlier-disagree", &[&live]);
     let laid = shell.commit_settings(|s| {
         s.put_chain(galeed_seal::ground::Chain { nodes: vec![low.url.clone(), high.url.clone()], ..galeed_seal::ground::Chain::new(EARLIER, galeed_seal::ground::Standing::Earlier, [0x12; 20], 0) });
     });

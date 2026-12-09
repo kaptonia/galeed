@@ -1261,7 +1261,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t68-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t72-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1271,7 +1271,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t84-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t88-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();

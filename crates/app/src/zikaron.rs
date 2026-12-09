@@ -359,6 +359,7 @@ mod tests {
 
     #[test]
     fn the_four_marks_read_as_the_table_says() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         let words = |r: &Read| mark_words(r);
         assert_eq!(words(&read_of(vec![anchored(8453, 5)], &[8453], None, true)).0, "锚定于 Base(eip155:8453)");
         assert_eq!(words(&read_of(vec![anchored(11155111, 5)], &[11155111], None, true)).0, "锚定于 Sepolia(测试网)(eip155:11155111)", "测试网必带测试网");
@@ -377,6 +378,7 @@ mod tests {
 
     #[test]
     fn the_anchoring_sentence_comes_from_the_result_only() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         let lines = |r: &Read| anchor_lines_in(r);
         let one = read_of(vec![anchored(8453, 1790000000)], &[8453], Some(1), true);
         assert_eq!(

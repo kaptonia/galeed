@@ -1,7 +1,7 @@
 {
  "schema": 2,
  "product": "GALEED",
- "release": "0.1.2",
+ "release": "0.1.3",
  "components": [
   {
    "id": "transport",
@@ -10122,10 +10122,10 @@
   {
    "id": "md-editor",
    "nameZh": "Markdown 编辑器、导入与读块",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "GALEED",
-    "previous": 4
+    "previous": 5
    },
    "home": [
     {

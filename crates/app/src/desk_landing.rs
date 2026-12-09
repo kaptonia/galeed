@@ -139,7 +139,10 @@ const fn read(r: Read) -> Landing {
         | Read::RosterBook
         | Read::ChainAlign
         | Read::CarryPlan
-        | Read::WalletGas => own(k),
+        | Read::WalletGas
+        | Read::CarryNeed
+        | Read::DraftCarry
+        | Read::TokenList => own(k),
     }
 }
 

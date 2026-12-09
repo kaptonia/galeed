@@ -782,6 +782,16 @@ pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &gale
     out
 }
 
+pub fn join_carried(into: &mut Vec<(u64, Carried)>, more: Vec<(u64, Carried)>) {
+    for (chain, got) in more {
+        match into.iter_mut().find(|(c, _)| *c == chain) {
+            None => into.push((chain, got)),
+            Some(held) if !matches!(held.1, Carried::Owed(_)) && matches!(got, Carried::Owed(_)) => held.1 = got,
+            Some(_) => {}
+        }
+    }
+}
+
 pub fn carried_face(face: Value, carried: &[(u64, Carried)]) -> Value {
     if carried.is_empty() {
         return face;
@@ -896,5 +906,14 @@ mod carried_tests {
             _ => Vec::new(),
         };
         assert_eq!(states, vec!["landed", "no-book", "owed"]);
+    }
+
+    #[test]
+    fn two_steps_followed_to_one_chain_answer_one_row_owed_if_either_step_owed() {
+        let mut carried = vec![(10u64, Carried::Owed("align.no-gas".to_string())), (20, Carried::Landed)];
+        join_carried(&mut carried, vec![(10, Carried::Landed), (20, Carried::Owed("align.no-node".to_string())), (30, Carried::Landed)]);
+        assert_eq!(carried, vec![(10, Carried::Owed("align.no-gas".to_string())), (20, Carried::Owed("align.no-node".to_string())), (30, Carried::Landed)]);
+        join_carried(&mut carried, vec![(20, Carried::Owed("align.not-sent".to_string()))]);
+        assert_eq!(carried[1], (20, Carried::Owed("align.no-node".to_string())), "the first step owed keeps its why");
     }
 }

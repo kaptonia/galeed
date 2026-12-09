@@ -34,10 +34,7 @@ pub fn seat_has(name: &str, seat: &str) -> bool {
 pub fn page(ui: &mut egui::Ui, s: &mut Shell, at: crate::nav::Section) {
     use crate::nav::Section as S;
     match at {
-        S::Token => match s.settings_token.clone() {
-            Some(addr) => token_detail(ui, s, &addr),
-            None => go(s, S::Tokens),
-        },
+        S::Token => go(s, S::Tokens),
         S::OldData => match s.settings_aside.clone() {
             Some(id) => aside_view(ui, s, &id),
             None => go(s, S::Data),
@@ -130,65 +127,109 @@ pub fn decimals_words(r: &galeed_store::global::TokenRow) -> String {
     }
 }
 
-fn token_line(s: &Shell) -> crate::publish::Wire {
+const READ_TOKEN_LIST: crate::desk_task::Read = crate::desk_task::Read::TokenList;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenSeen {
+    pub chain: u64,
+    pub address: String,
+    pub quotes: Vec<String>,
+    pub read: crate::tokens::Reading,
+}
+
+fn chain_wire(s: &Shell, chain: u64) -> crate::publish::Wire {
     let acct = s.account().unwrap_or_default();
-    let chain = s.tokens_page_chain();
     match s.seat_chain() {
         Some(c) if c == chain => crate::endpoints::seat_line(&s.data, &acct),
         _ => crate::endpoints::chain_line(&s.data, &acct, chain).unwrap_or_else(|| crate::endpoints::unset(chain)),
     }
 }
 
-fn token_chains(ui: &mut egui::Ui, s: &mut Shell) {
+fn token_line(s: &Shell) -> crate::publish::Wire {
+    chain_wire(s, s.tokens_page_chain())
+}
+
+pub fn token_set(s: &Shell) -> Vec<u64> {
     let acct = s.account().unwrap_or_default();
     let set = crate::kept::held("tokens.page.set", &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
-    if set.len() < 2 {
+    if set.len() > 1 { set } else { vec![s.tokens_page_chain()] }
+}
+
+use crate::window::desk::cases::chain_named;
+
+fn fill_pending(ui: &egui::Ui, s: &mut Shell, set: &[u64]) {
+    let now = super::now();
+    let pending: Vec<u64> = set.iter().copied().filter(|c| s.tokens_on(*c).iter().any(|r| r.decimals_source == galeed_store::global::DECIMALS_PENDING)).collect();
+    if pending.is_empty() || now.saturating_sub(s.tokens_filled_at) < 60 {
         return;
     }
-    let words: Vec<String> = set.iter().map(|c| crate::own::chain_word(&s.data, &acct, *c)).collect();
-    let labels: Vec<&str> = words.iter().map(String::as_str).collect();
-    let mut at = set.iter().position(|c| *c == s.tokens_page_chain()).unwrap_or(0);
-    if crate::window::desk::common::segmented(ui, "settings.tokens.chain", &labels, &[], &[], &mut at).is_some() {
-        s.tokens_chain = set.get(at).copied();
-    }
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    s.tokens_filled_at = now;
+    let (data, lines) = (s.data.clone(), pending.iter().map(|c| chain_wire(s, *c)).collect::<Vec<_>>());
+    crate::desk_action::read(s, Some(ui.ctx()), false, READ_TOKEN_FILL, move || {
+        let mut n: Result<usize, String> = Ok(0);
+        for w in &lines {
+            match crate::tokens::fill_pending(&data, w.chain_id, &|address| crate::tokens::read_chain(w, address)) {
+                Ok(k) => n = n.map(|x| x + k),
+                Err(why) => {
+                    n = Err(why);
+                    break;
+                }
+            }
+        }
+        Box::new(move |s: &mut Shell| match n {
+            Ok(0) => {}
+            Ok(_) => s.refresh(),
+            Err(why) => s.fail(crate::actions::Refusal::named(why)),
+        })
+    });
 }
 
 fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
-    token_chains(ui, s);
-    let rows = s.tokens_on(s.tokens_page_chain());
-    let mut add = false;
-    let now = super::now();
-    if rows.iter().any(|r| r.decimals_source == galeed_store::global::DECIMALS_PENDING) && now.saturating_sub(s.tokens_filled_at) >= 60 {
-        s.tokens_filled_at = now;
-        let (data, w) = (s.data.clone(), token_line(s));
-        crate::desk_action::read(s, Some(ui.ctx()), false, READ_TOKEN_FILL, move || {
-            let n = crate::tokens::fill_pending(&data, w.chain_id, &|address| crate::tokens::read_chain(&w, address));
-            Box::new(move |s: &mut Shell| match n {
-                Ok(0) => {}
-                Ok(_) => s.refresh(),
-                Err(why) => s.fail(crate::actions::Refusal::named(why)),
-            })
-        });
-    }
+    let set = token_set(s);
+    fill_pending(ui, s, &set);
     if let Some(why) = s.tokens_unread.clone() {
         super::fault(ui, &super::said(&why), "", &why);
     }
-    let cols = [galeed_ui::own::table::Col::new(t(Key::SettingsHomeTokens)), galeed_ui::own::table::Col::new(t(Key::U3RawType))];
-    let row_of = |i: usize| {
-        let r = &rows[i];
-        let kind = t(if crate::tokens::builtin(r) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
-        vec![galeed_ui::own::table::Cell::Text(r.label.clone()), galeed_ui::own::table::Cell::Note(kind.to_string()), galeed_ui::own::table::Cell::Empty]
-    };
-    let generation = crate::window::desk::common::gen_of(s, rows.len());
-    let open = crate::window::desk::common::section(ui, t(Key::SettingsHomeTokens), "", |ui| crate::window::desk::common::rows(ui, "settings.tokens", &cols, true, true, t(Key::SettingsTokensNone), generation, rows.len(), row_of).row);
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
-    galeed_ui::card::form(ui, |ui, fm| {
-        if fm.add_row(ui, t(Key::SettingsTokensAdd)).clicked() {
-            s.refusal = None;
-            s.token_sheet = true;
+    let mut open: Option<(u64, String)> = None;
+    let mut adding: Option<u64> = None;
+    for (k, chain) in set.iter().enumerate() {
+        if k > 0 {
+            ui.add_space(galeed_ui::tokens::CARD_GAP);
         }
-    });
+        let rows = s.tokens_on(*chain);
+        crate::window::desk::common::section(ui, &chain_named(s, *chain), "", |ui| {
+            galeed_ui::card::form(ui, |ui, fm| {
+                if rows.is_empty() {
+                    let _ = fm.info(ui, t(Key::SettingsHomeTokens), galeed_ui::card::Show::Empty(t(Key::SettingsTokensNone)));
+                }
+                for r in &rows {
+                    fm.key(("settings.token", *chain, r.address.clone()));
+                    let kind = t(if crate::tokens::builtin(r) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
+                    if fm.row(ui, &r.label, "", galeed_ui::card::Value::NavWith(kind)).clicked() {
+                        open = Some((*chain, r.address.clone()));
+                    }
+                }
+                fm.key(("settings.token.add", *chain));
+                if fm.go(ui, t(Key::SettingsTokensAdd), "", true, "").clicked() {
+                    adding = Some(*chain);
+                }
+            });
+        });
+    }
+    if let Some(chain) = adding {
+        s.tokens_chain = Some(chain);
+        s.refusal = None;
+        s.token_sheet = true;
+    }
+    if let Some((chain, address)) = open {
+        s.tokens_chain = Some(chain);
+        s.settings_token = Some(address);
+        s.token_seen = None;
+        s.token_decimals_open = false;
+        s.token_remove = false;
+        s.refusal = None;
+    }
+    let mut add = false;
     if s.token_sheet {
         let id = "settings.tokens.add";
         let mut hit = None;
@@ -227,7 +268,7 @@ fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
             Box::new(move |s: &mut Shell| match got {
                 Ok(crate::tokens::Added::NeedsDecimals) => {
                     s.token_needs_decimals = Some(asked);
-                    let w = t(Key::SettingsTokensDecimalsTypedAsk).to_string();
+                    let w = crate::lang::fill1(Key::SettingsTokensDecimalsTypedAsk, &reading_words(&crate::tokens::Reading::NoDecimals));
                     s.toast.say(w);
                 }
                 Ok(crate::tokens::Added::Pending) => {
@@ -240,10 +281,7 @@ fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
             })
         });
     }
-    if let Some(r) = open.and_then(|i| rows.get(i)) {
-        s.settings_token = Some(r.address.clone());
-        go(s, crate::nav::Section::Token);
-    }
+    token_sheet(ui, s);
 }
 
 fn token_added(s: &mut Shell) {
@@ -260,66 +298,111 @@ fn typed_decimals(s: &Shell) -> bool {
     s.token_needs_decimals.as_ref().is_some_and(|a| *a == s.token_address.trim().to_ascii_lowercase())
 }
 
-fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
-    let Some(row) = s.tokens_on(s.tokens_page_chain()).into_iter().find(|t| t.address.eq_ignore_ascii_case(addr)) else {
-        go(s, crate::nav::Section::Tokens);
+pub fn used_words(quotes: &[String]) -> String {
+    match quotes.len() {
+        0 => t(Key::StudioRoleNone).to_string(),
+        1 => t(Key::StudioVenueQuoteOne).to_string(),
+        n => crate::lang::fill1(Key::StudioVenueQuotes, &n.to_string()),
+    }
+}
+
+pub fn reading_words(read: &crate::tokens::Reading) -> String {
+    match read {
+        crate::tokens::Reading::Decimals(d, single) => {
+            let d = crate::lang::fill1(Key::NeedTokenOk, &d.to_string());
+            if *single { format!("{d} \u{b7} {}", t(Key::ChainAtSingle)) } else { d }
+        }
+        crate::tokens::Reading::NoCode => t(Key::CheckNoContract).to_string(),
+        crate::tokens::Reading::NoDecimals => t(Key::SettingsTokensNoDecimals).to_string(),
+        crate::tokens::Reading::Unreachable => super::said(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD),
+    }
+}
+
+fn token_closed(s: &mut Shell) {
+    s.settings_token = None;
+    s.token_seen = None;
+    s.token_decimals_open = false;
+    s.token_remove = false;
+    s.decimals_edit.land();
+}
+
+fn token_sheet(ui: &mut egui::Ui, s: &mut Shell) {
+    let Some(addr) = s.settings_token.clone() else { return };
+    let chain = s.tokens_page_chain();
+    let Some(row) = s.tokens_on(chain).into_iter().find(|r| r.address.eq_ignore_ascii_case(&addr)) else {
+        token_closed(s);
         return;
     };
-    let used = crate::kept::held("tokens.used", addr, || crate::tokens::used_in(&s.data, addr));
-    let kind = t(if crate::tokens::builtin(&row) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
-    let where_used = if used.is_empty() { t(Key::StudioRoleNone).to_string() } else { used.iter().map(|u| { let w = u.split(':').next().unwrap_or_default(); Key::of_token_used(w).map_or_else(|| w.to_string(), |k| t(k).to_string()) }).collect::<Vec<_>>().join(" · ") };
-    galeed_ui::card::form(ui, |ui, fm| {
-        fm.summary(ui, galeed_ui::icons::Glyph::Vault, galeed_ui::card::Tint::Blue, &row.label, None, kind, |ui| {
-            if !used.is_empty() {
-                let words = t(Key::DeskProcedureInUse);
-                let w = galeed_ui::mark::pill_w(ui, words, false);
-                ui.allocate_ui_with_layout(egui::vec2(w, 32.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let _ = galeed_ui::mark::pill(ui, words, galeed_ui::palette::Tone::Blue);
-                });
-            }
+    let seen = s.token_seen.clone().filter(|x| x.chain == chain && x.address.eq_ignore_ascii_case(&addr));
+    if seen.is_none() && !s.reading_now(READ_TOKEN_LIST) {
+        let (data, acct, w, at) = (s.data.clone(), s.account().unwrap_or_default(), token_line(s), row.address.clone());
+        crate::desk_action::read(s, Some(ui.ctx()), false, READ_TOKEN_LIST, move || {
+            let quotes = crate::tokens::quoted_by(&data, &acct, chain, &at);
+            let read = crate::tokens::read_chain(&w, &at);
+            Box::new(move |s: &mut Shell| s.token_seen = Some(TokenSeen { chain, address: at, quotes, read }))
         });
-    });
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
+    if s.token_remove {
+        token_remove(ui, s, &row);
+        return;
+    }
+    let kind = t(if crate::tokens::builtin(&row) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
     let typed = [galeed_store::global::DECIMALS_MANUAL, galeed_store::global::DECIMALS_PENDING].contains(&row.decimals_source.as_str());
     let decimals = decimals_words(&row);
     let stored = row.decimals.map(|d| d.to_string()).unwrap_or_default();
-    let mut got = None;
-    crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
+    let chain_id = chain.to_string();
+    let editing = typed && s.token_decimals_open;
+    let mut keys: Vec<(galeed_ui::button::Role, &str, bool)> = vec![(galeed_ui::button::Role::Secondary, t(Key::TokenRemoveAsk), true)];
+    if typed {
+        keys.push((galeed_ui::button::Role::Secondary, t(Key::TokenDecimalsEdit), !editing));
+    }
+    keys.push((galeed_ui::button::Role::Primary, t(Key::ToastClose), true));
+    let id = "settings.token.detail";
+    let (mut got, mut hit) = (None, None);
+    crate::window::desk::sheet(ui.ctx(), id, crate::window::desk::dims::SHEET_WIDTHS[0], |ui| {
+        crate::window::desk::sheet_title(ui, &row.label);
         galeed_ui::card::form(ui, |ui, fm| {
             let _ = fm.info(ui, t(Key::ReadNetName), galeed_ui::card::Show::Text(&row.label));
             let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
-            let _ = fm.info(ui, t(Key::SettingsTokensUsed), galeed_ui::card::Show::Text(&where_used));
-            if typed {
+            let used = seen.as_ref().map(|x| used_words(&x.quotes));
+            let _ = fm.info(ui, t(Key::SettingsTokensUsed), used.as_deref().map_or(galeed_ui::card::Show::Mark(galeed_ui::mark::Mark::Busy, ""), galeed_ui::card::Show::Text));
+            if editing {
                 got = crate::window::desk::common::setting(ui, fm, t(Key::SettingsTokensDecimals), &mut s.decimals_edit, &stored, decimals_typed);
             } else {
                 let _ = fm.info(ui, t(Key::SettingsTokensDecimals), galeed_ui::card::Show::Text(&decimals));
             }
+            let read = seen.as_ref().map(|x| reading_words(&x.read));
+            let _ = fm.info(ui, t(Key::TokenOnChain), read.as_deref().map_or(galeed_ui::card::Show::Mark(galeed_ui::mark::Mark::Busy, ""), galeed_ui::card::Show::Text));
+            crate::window::common::details_row(ui, fm, "settings.token.details", &[(t(Key::StudioItemContract), galeed_ui::kv::Val::mono(&row.address)), (t(Key::BasisChain), galeed_ui::kv::Val::mono(&chain_id))]);
         });
+        hit = crate::window::desk::sheets::sheet_keys(ui, &keys);
     });
-    {
-        if let Some(decimals) = got {
-            match crate::desk_action::set_token_decimals(s, addr.to_string(), decimals) {
-                Ok(()) => {
-                    s.decimals_edit.land();
-                    s.refusal = None;
-                    s.refresh();
-                }
-                Err(e) => s.fail(actions::Refusal::named(e)),
+    if crate::window::desk::sheets::sheet_esc(ui.ctx(), id) {
+        hit = Some(keys.len() - 1);
+    }
+    if let Some(decimals) = got {
+        match crate::desk_action::set_token_decimals(s, row.address.clone(), decimals) {
+            Ok(()) => {
+                s.decimals_edit.land();
+                s.token_decimals_open = false;
+                s.refusal = None;
+                s.refresh();
             }
+            Err(e) => s.fail(actions::Refusal::named(e)),
         }
     }
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
-    crate::window::common::details_card(ui, "settings.token.details", &[(t(Key::StudioItemContract), galeed_ui::kv::Val::mono(&row.address))]);
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
-    galeed_ui::card::form(ui, |ui, fm| {
-        if fm.danger(ui, t(Key::KitRemove)).clicked() {
+    match hit.and_then(|i| keys.get(i)).map(|k| k.1) {
+        Some(w) if w == t(Key::TokenRemoveAsk) => {
             s.refusal = None;
             s.token_remove = true;
         }
-    });
-    if !s.token_remove {
-        return;
+        Some(w) if w == t(Key::TokenDecimalsEdit) => s.token_decimals_open = true,
+        Some(_) => token_closed(s),
+        None => {}
     }
+}
+
+fn token_remove(ui: &mut egui::Ui, s: &mut Shell, row: &galeed_store::global::TokenRow) {
     let rows = vec![(t(Key::SettingsHomeTokens).to_string(), row.label.clone()), (t(Key::IdDeleteEffect).to_string(), t(Key::SettingsTokensRemoveEffectSays).to_string())];
     let raw = vec![(t(Key::StudioItemContract).to_string(), row.address.clone())];
     let title = crate::lang::with_detail(t(Key::SettingsTokensRemoveTitle), &row.label);
@@ -337,11 +420,11 @@ fn token_detail(ui: &mut egui::Ui, s: &mut Shell, addr: &str) {
     match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
         Some(true) => {
             s.token_remove = false;
-            match crate::desk_action::remove_token(s, addr.to_string()) {
+            match crate::desk_action::remove_token(s, row.address.clone()) {
                 Ok(()) => {
                     s.refusal = None;
+                    token_closed(s);
                     s.refresh();
-                    go(s, crate::nav::Section::Tokens);
                 }
                 Err(e) => s.fail(actions::Refusal::named(e)),
             }
@@ -713,3 +796,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_settings_retrieve_tests.rs"]
 mod desk_settings_retrieve_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_settings_tokens_tests.rs"]
+mod tokens_tests;

@@ -23,7 +23,7 @@ fn run(root: &Path, args: &[&str]) -> (i32, Value, String) {
 }
 
 fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T89_WALK") {
+    if let Ok(d) = std::env::var("T93_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -91,7 +91,7 @@ fn an_undeployed_registry_is_refused_by_its_name_before_any_node_is_asked() {
         return;
     };
     let chain = bare.id.to_string();
-    let (root, d, key, mut raw) = home_dir("t54", &chain);
+    let (root, d, key, mut raw) = home_dir("t58", &chain);
     let reg_lower = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
     let reg = reg_lower.as_str();
     let exits: [(&str, Vec<&str>); 3] = [
@@ -119,7 +119,7 @@ fn an_undeployed_registry_is_refused_by_its_name_before_any_node_is_asked() {
     let (c, v, out) = run(&root, &["papers-service-of", "--address", ME, "--registry", reg, "--chain", &chain, "--rpc", &node]);
     raw.push_str(&format!("{out}node connections: {}\n\n", asked.load(Ordering::SeqCst)));
     assert_eq!((c, s(&v, "reason"), s(&v, "token")), (1, Some("E_DESK_RULE"), Some(galeed_chain::logs::UNDEPLOYED)), "papers-service-of: {out}");
-    walk("t54-mainnet-registry", &raw);
+    walk("t58-mainnet-registry", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -128,7 +128,7 @@ fn an_address_flag_has_one_gate_whatever_its_case() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, d, key, mut raw) = mainnet_dir("t55");
+    let (root, d, key, mut raw) = mainnet_dir("t59");
     let lower = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
     let mixed = checksummed(&lower);
     assert_ne!(mixed, lower, "the test's address has letters to case");
@@ -142,6 +142,6 @@ fn an_address_flag_has_one_gate_whatever_its_case() {
         answers.push(((c1, v1), (c2, v2)));
     }
     assert_eq!(answers[0], answers[1], "the mixed-case address answers as the lowercase one: {raw}");
-    walk("t55-address-case", &raw);
+    walk("t59-address-case", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }

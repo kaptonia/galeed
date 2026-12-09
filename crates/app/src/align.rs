@@ -80,8 +80,38 @@ impl Thing {
     }
 
     pub fn sends(self) -> bool {
-        self != Thing::Members
+        self.along() != Along::Unsent
     }
+
+    pub fn along(self) -> Along {
+        match self {
+            Thing::Moves => Along::Carry,
+            Thing::Amanah => Along::Press(&[("Anchor", Role::Judge), ("JoinGuild", Role::Judge)]),
+            Thing::Doc => Along::Press(&[("Register", Role::Judge), ("DocRepublish", Role::Judge)]),
+            Thing::Status => Along::Press(&[("SetStatus", Role::Judge), ("RosterStatus", Role::Guild)]),
+            Thing::Card => Along::Press(&[("CardPublish", Role::Guild)]),
+            Thing::Roster => Along::Press(&[("RosterPublish", Role::Guild)]),
+            Thing::Covenant => Along::Press(&[("CovenantPublish", Role::Guild)]),
+            Thing::Service => Along::Service,
+            Thing::Members => Along::Unsent,
+            Thing::Referral => Along::Press(&[("ReferralDeclare", Role::Judge), ("ReferralClient", Role::Judge), ("ReferralPublish", Role::Guild), ("DuesPublish", Role::Guild)]),
+        }
+    }
+
+    pub fn pressed_by(name: &str) -> Option<(Thing, Role)> {
+        Thing::ALL.into_iter().find_map(|t| match t.along() {
+            Along::Press(by) => by.iter().find(|(n, _)| *n == name).map(|(_, r)| (t, *r)),
+            _ => None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Along {
+    Press(&'static [(&'static str, Role)]),
+    Carry,
+    Service,
+    Unsent,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1161,6 +1191,9 @@ pub struct Plan {
     pub fees: Vec<Fee>,
     pub left: Vec<String>,
     pub quotes_left: Vec<crate::amanah::LeftQuote>,
+    pub given: Given,
+    pub fresh: Vec<galeed_store::global::TokenRow>,
+    pub refused: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1172,7 +1205,7 @@ pub struct Checked {
 
 impl Plan {
     pub fn ready(&self) -> bool {
-        self.pre.iter().all(|(_, r)| r.is_ok())
+        self.pre.iter().all(|(_, r)| r.is_ok()) && self.refused.is_none()
     }
 
     pub fn total(&self) -> (usize, u128, usize) {
@@ -1192,11 +1225,22 @@ pub struct Carry {
     pub running: bool,
     pub asked: bool,
     pub said: Option<String>,
+    pub heard: crate::work::Legs,
 }
 
 impl Carry {
     pub fn new(record: Chain, role: Role) -> Carry {
-        Carry { record, role, plan: None, legs: Leg::of(role).iter().map(|l| (*l, LegState::Todo)).collect(), running: false, asked: false, said: None }
+        Carry { record, role, plan: None, legs: Leg::of(role).iter().map(|l| (*l, LegState::Todo)).collect(), running: false, asked: false, said: None, heard: crate::work::Legs::default() }
+    }
+
+    pub fn hear(&mut self) {
+        if !self.running {
+            return;
+        }
+        let legs = self.heard.read();
+        if !legs.is_empty() && legs != self.legs {
+            self.legs = legs;
+        }
     }
 
     pub fn started(&self) -> bool {
@@ -1322,20 +1366,184 @@ pub struct Moved {
     pub body: Value,
     pub left: Vec<String>,
     pub quotes_left: Vec<crate::amanah::LeftQuote>,
+    pub fresh: Vec<galeed_store::global::TokenRow>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FromBlock(u64);
+
+impl FromBlock {
+    pub fn of(n: u64) -> Option<FromBlock> {
+        (1..=galeed::json::INT_MAX).contains(&n).then_some(FromBlock(n))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Given {
+    pub from_blocks: Vec<(String, FromBlock)>,
+    pub venues: Vec<(String, String)>,
+    pub tokens: Vec<(String, String)>,
+}
+
+pub const KEPT_GIVEN: &str = "carryGiven";
+pub const GIVEN: &str = "given";
+pub const FRESH_TOKENS: &str = "freshTokens";
+pub const GIVEN_REFUSED: &str = "givenRefused";
+pub const G_FROM_BLOCKS: &str = "standardFromBlocks";
+pub const G_VENUES: &str = "venueAddresses";
+pub const G_TOKENS: &str = "tokenAddresses";
+const G_CODE: &str = "codeHash";
+const G_BLOCK: &str = "fromBlock";
+const G_FROM: &str = "from";
+const G_TO: &str = "to";
+const G_CHAIN: &str = "chainId";
+
+impl Given {
+    pub fn is_empty(&self) -> bool {
+        self.from_blocks.is_empty() && self.venues.is_empty() && self.tokens.is_empty()
+    }
+
+    fn settled(&self) -> Given {
+        let mut g = Given::of_face(&self.face());
+        g.from_blocks.sort();
+        g.venues.sort();
+        g.tokens.sort();
+        g
+    }
+
+    pub fn same_as(&self, other: &Given) -> bool {
+        self.settled() == other.settled()
+    }
+
+    pub fn face(&self) -> Value {
+        let pair = |a: &str, b: &str| Value::Obj(vec![(G_FROM.to_string(), Value::Str(a.trim().to_ascii_lowercase())), (G_TO.to_string(), Value::Str(b.trim().to_ascii_lowercase()))]);
+        Value::Obj(vec![
+            (G_FROM_BLOCKS.to_string(), Value::Arr(self.from_blocks.iter().map(|(c, b)| Value::Obj(vec![(G_CODE.to_string(), Value::Str(c.trim().to_ascii_lowercase())), (G_BLOCK.to_string(), Value::Int(b.get()))])).collect())),
+            (G_TOKENS.to_string(), Value::Arr(self.tokens.iter().map(|(a, b)| pair(a, b)).collect())),
+            (G_VENUES.to_string(), Value::Arr(self.venues.iter().map(|(a, b)| pair(a, b)).collect())),
+        ])
+    }
+
+    pub fn of_face(v: &Value) -> Given {
+        let rows = |k: &str| match v.get(k) {
+            Some(Value::Arr(a)) => a.clone(),
+            _ => Vec::new(),
+        };
+        let text = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).map(str::to_string);
+        let pairs = |k: &str| rows(k).iter().filter_map(|x| Some((text(x, G_FROM)?, text(x, G_TO)?))).collect();
+        Given {
+            from_blocks: rows(G_FROM_BLOCKS).iter().filter_map(|x| Some((text(x, G_CODE)?, FromBlock::of(int_of(x, G_BLOCK)?)?))).collect(),
+            venues: pairs(G_VENUES),
+            tokens: pairs(G_TOKENS),
+        }
+    }
+
+    fn from_block(&self, code: &str) -> Option<u64> {
+        self.from_blocks.iter().find(|(c, _)| c.trim().eq_ignore_ascii_case(code)).map(|(_, b)| b.get())
+    }
+
+    fn venue(&self, contract: &str) -> Option<String> {
+        self.venues.iter().find(|(a, _)| a.trim().eq_ignore_ascii_case(contract)).map(|(_, b)| b.trim().to_ascii_lowercase())
+    }
+
+    fn token(&self, token: &str) -> Option<String> {
+        self.tokens.iter().find(|(a, _)| a.trim().eq_ignore_ascii_case(token)).map(|(_, b)| b.trim().to_ascii_lowercase())
+    }
+}
+
+pub trait Reads {
+    fn code_hash(&self, at: &str) -> Result<Option<String>, String>;
+    fn quote_type(&self, at: &str) -> Option<String>;
+    fn token(&self, at: &str) -> crate::tokens::Reading;
+}
+
+pub struct OnWire<'a>(pub &'a Wire);
+
+impl Reads for OnWire<'_> {
+    fn code_hash(&self, at: &str) -> Result<Option<String>, String> {
+        crate::publish::venue_code_at(self.0, at)
+    }
+
+    fn quote_type(&self, at: &str) -> Option<String> {
+        crate::publish::read_type_strings(self.0, at).ok().map(|(qt, _)| qt)
+    }
+
+    fn token(&self, at: &str) -> crate::tokens::Reading {
+        crate::tokens::read_chain(self.0, at)
+    }
 }
 
 const ITEMS: [&str; 2] = [crate::amanah::member::VENUES, crate::amanah::member::STANDARDS];
 
-fn venues_on(w: &Wire, body: &Value, to: u64) -> Moved {
+struct Finder<'a> {
+    data: &'a Path,
+    reads: &'a dyn Reads,
+    given: &'a Given,
+    to: u64,
+    tables: std::cell::RefCell<Vec<(u64, Vec<galeed_store::global::TokenRow>)>>,
+    found: std::cell::RefCell<Vec<((u64, String), Option<String>)>>,
+    fresh: std::cell::RefCell<Vec<galeed_store::global::TokenRow>>,
+    refused: std::cell::RefCell<Option<String>>,
+}
+
+impl Finder<'_> {
+    fn table(&self, chain: u64) -> Vec<galeed_store::global::TokenRow> {
+        if let Some((_, t)) = self.tables.borrow().iter().find(|(c, _)| *c == chain) {
+            return t.clone();
+        }
+        let t = crate::tokens::list(self.data, chain);
+        self.tables.borrow_mut().push((chain, t.clone()));
+        t
+    }
+
+    fn same(&self, from: u64, token: &str) -> Option<String> {
+        let key = (from, token.trim().to_ascii_lowercase());
+        if let Some((_, got)) = self.found.borrow().iter().find(|(k, _)| *k == key) {
+            return got.clone();
+        }
+        let got = self.look(from, &key.1);
+        self.found.borrow_mut().push((key, got.clone()));
+        got
+    }
+
+    fn look(&self, from: u64, token: &str) -> Option<String> {
+        let (from_rows, to_rows) = (self.table(from), self.table(self.to));
+        let known = from_rows.iter().find(|r| r.address.eq_ignore_ascii_case(token)).and_then(|r| Some((r.label.clone(), r.decimals?)));
+        let (Some((label, decimals)), Some(new)) = (known, self.given.token(token)) else { return crate::tokens::same_in(&from_rows, token, &to_rows) };
+        let checked = if galeed::hexform::is_hex20(&new) { crate::tokens::checked_as(self.reads.token(&new), decimals) } else { Err(crate::tokens::R_BAD_ADDRESS.to_string()) };
+        match checked {
+            Ok(single) => {
+                if !to_rows.iter().any(|r| r.address.eq_ignore_ascii_case(&new)) && !self.fresh.borrow().iter().any(|r| r.address == new) {
+                    self.fresh.borrow_mut().push(galeed_store::global::TokenRow { chain: self.to, address: new.clone(), label, decimals: Some(decimals), decimals_source: galeed_store::global::DECIMALS_CHAIN.to_string(), single_source: single });
+                }
+                Some(new)
+            }
+            Err(why) => {
+                self.refused.borrow_mut().get_or_insert(why);
+                None
+            }
+        }
+    }
+}
+
+pub fn carry_venues(data: &Path, reads: &dyn Reads, body: &Value, to: u64, given: &Given) -> Result<Moved, String> {
+    let finder = Finder { data, reads, given, to, tables: Default::default(), found: Default::default(), fresh: Default::default(), refused: Default::default() };
     let mut body = body.clone();
     let mut left = Vec::new();
     let mut quotes_left = Vec::new();
+    let mut used: Vec<String> = Vec::new();
     let mut carried: Vec<(String, String, Option<String>)> = Vec::new();
     if let Value::Obj(m) = &mut body {
         for key in ITEMS {
             let Some((_, Value::Arr(items))) = m.iter_mut().find(|(k, _)| k == key) else { continue };
-            let have: Vec<(u64, String)> = items.iter().filter_map(|i| Some((int_of(i, "chainId")?, i.get("contract").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase()))).collect();
-            let mut more = Vec::new();
+            let standard = key == crate::amanah::member::STANDARDS;
+            let part_of = |i: &Value| i.get(if standard { crate::amanah::member::CODE_HASH } else { crate::amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+            let have: Vec<(u64, String)> = items.iter().filter_map(|i| Some((int_of(i, "chainId")?, part_of(i)))).collect();
+            let mut more: Vec<Value> = Vec::new();
             for i in items.iter() {
                 let Some(chain) = int_of(i, "chainId") else { continue };
                 if chain == to {
@@ -1343,39 +1551,42 @@ fn venues_on(w: &Wire, body: &Value, to: u64) -> Moved {
                 }
                 let contract = i.get("contract").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
                 let code = i.get("codeHash").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
-                if have.iter().any(|(c, a)| *c == to && *a == contract) || more.iter().any(|x: &Value| x.get("contract").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case(&contract)) && x.get("codeHash").and_then(Value::as_str).is_some_and(|h| h.eq_ignore_ascii_case(&code))) {
+                let there = |at: &str| have.iter().any(|(c, a)| *c == to && a == at) || more.iter().any(|x| part_of(x) == at);
+                if there(&part_of(i)) {
                     continue;
                 }
-                let here = if key == crate::amanah::member::STANDARDS {
-                    crate::amanah::kinds::preset_for(chain, &code).and_then(|p| p.on(to)).map(|(h, b)| (h.to_string(), b))
+                let here = if standard {
+                    crate::amanah::kinds::by_code(&code).and_then(|p| p.deployed_at(&code, to)).or_else(|| given.from_block(&code)).map(|b| (contract.clone(), b))
                 } else {
-                    match crate::publish::venue_code_at(w, &contract) {
-                        Ok(Some(h)) if h.eq_ignore_ascii_case(&code) => Some((code.clone(), 0)),
-                        _ => None,
+                    let same_code = |at: &str| matches!(reads.code_hash(at), Ok(Some(h)) if h.eq_ignore_ascii_case(&code));
+                    if same_code(&contract) {
+                        Some((contract.clone(), 0))
+                    } else {
+                        given.venue(&contract).filter(|new| galeed::hexform::is_hex20(new) && same_code(new)).map(|new| (new, 0))
                     }
                 };
-                match here {
-                    Some((code_to, from)) => {
-                        let mut copy = i.clone();
-                        if let Value::Obj(c) = &mut copy {
-                            for (k, v) in c.iter_mut() {
-                                if k == "chainId" {
-                                    *v = Value::Int(to);
-                                }
-                                if k == "fromBlock" && key == crate::amanah::member::STANDARDS {
-                                    *v = Value::Int(from);
-                                }
-                                if k == "codeHash" && key == crate::amanah::member::STANDARDS {
-                                    *v = Value::Str(code_to.clone());
-                                }
-                            }
-                        }
-                        let typed = if key == crate::amanah::member::STANDARDS { crate::amanah::kinds::preset_for(chain, &code).map(|p| p.quote_type.clone()) } else { crate::publish::read_type_strings(w, &contract).ok().map(|(qt, _)| qt) };
-                        carried.push(if contract.is_empty() { (code.clone(), code_to.clone(), typed) } else { (contract.clone(), contract.clone(), typed) });
-                        more.push(copy);
-                    }
-                    None => left.push(if contract.is_empty() { code } else { contract }),
+                let Some((at, from)) = here else {
+                    left.push(if contract.is_empty() { code.clone() } else { contract.clone() });
+                    continue;
+                };
+                if !standard && at != contract && there(&at) {
+                    continue;
                 }
+                let mut copy = i.clone();
+                if let Value::Obj(c) = &mut copy {
+                    for (k, v) in c.iter_mut() {
+                        match k.as_str() {
+                            "chainId" => *v = Value::Int(to),
+                            "fromBlock" if standard => *v = Value::Int(from),
+                            "codeHash" if standard => *v = Value::Str(code.clone()),
+                            "contract" if !standard && at != contract => *v = Value::Str(at.clone()),
+                            _ => {}
+                        }
+                    }
+                }
+                let typed = if standard { crate::amanah::kinds::by_code(&code).map(|p| p.quote_type.clone()) } else { reads.quote_type(&at) };
+                carried.push(if standard { (code.clone(), code.clone(), typed) } else { (contract.clone(), at, typed) });
+                more.push(copy);
             }
             items.extend(more);
         }
@@ -1392,8 +1603,9 @@ fn venues_on(w: &Wire, body: &Value, to: u64) -> Moved {
                     }
                     continue;
                 };
-                match crate::amanah::carry_quote(&quote, to, id_to).map(|r| r.and_then(|c| c.encode().map(|b| (c.key, b)).map_err(|_| unread()))) {
-                    Some(Ok((key, bytes))) => {
+                match crate::amanah::carry_quote(&quote, to, id_to, &|from, t| finder.same(from, t)).map(|r| r.and_then(|c| c.encode().map(|b| (c.key.clone(), b, c)).map_err(|_| unread()))) {
+                    Some(Ok((key, bytes, c))) => {
+                        used.extend(c.key.split(crate::amanah::KEY_SEP).chain(c.cells.iter().map(String::as_str)).map(str::to_ascii_lowercase));
                         if !quotes.iter().any(|(x, _)| *x == key) && !more.iter().any(|(x, _)| *x == key) {
                             more.push((key, Value::Str(galeed::hexform::encode(&bytes))));
                         }
@@ -1413,9 +1625,114 @@ fn venues_on(w: &Wire, body: &Value, to: u64) -> Moved {
             }
         }
     }
+    if let Some(why) = finder.refused.into_inner() {
+        return Err(why);
+    }
     left.sort();
     left.dedup();
-    Moved { body, left, quotes_left }
+    let fresh = finder.fresh.into_inner().into_iter().filter(|r| used.contains(&r.address)).collect();
+    Ok(Moved { body, left, quotes_left, fresh })
+}
+
+pub struct DraftMoved {
+    pub draft: crate::amanah::Draft,
+    pub venue: String,
+    pub wrote: usize,
+    pub moved: Moved,
+}
+
+pub fn carry_draft(data: &Path, reads: &dyn Reads, draft: &crate::amanah::Draft, venue: &str, to: u64, given: &Given) -> Result<DraftMoved, String> {
+    use crate::amanah::{member, Quote, KEY_SEP};
+    let venue = venue.trim().to_ascii_lowercase();
+    let (from, part) = match venue.split_once(KEY_SEP) {
+        Some((c, p)) if c.parse::<u64>().is_ok() => (c.parse::<u64>().ok(), p.to_string()),
+        _ => (None, venue.clone()),
+    };
+    let here = |chain: u64, part: &str| draft.items.iter().any(|it| it.chain_id == chain && it.key_part().eq_ignore_ascii_case(part));
+    if here(to, &part) {
+        return Err(crate::amanah::R_VENUE_EXISTS.to_string());
+    }
+    let item = draft.items.iter().find(|it| it.key_part().eq_ignore_ascii_case(&part) && it.chain_id != to && from.is_none_or(|f| it.chain_id == f)).ok_or_else(|| crate::lang::with_detail(galeed_cli::names::R_NOT_DECLARED, &venue))?;
+    let of_venue = |q: &&Quote| q.chain() == item.chain_id && q.key.split(KEY_SEP).nth(1).is_some_and(|p| p.eq_ignore_ascii_case(&part));
+    let quotes: Vec<&Quote> = draft.quotes.iter().filter(of_venue).collect();
+    let encoded: Vec<(String, Value)> = quotes.iter().filter_map(|q| q.encode().ok().map(|b| (q.key.clone(), Value::Str(galeed::hexform::encode(&b))))).collect();
+    let list = if item.standard { member::STANDARDS } else { member::VENUES };
+    let body = Value::Obj(vec![(list.to_string(), Value::Arr(vec![item.value()])), (member::QUOTES.to_string(), Value::Obj(encoded))]);
+    let moved = carry_venues(data, reads, &body, to, given)?;
+    let carried = match moved.body.get(list) {
+        Some(Value::Arr(a)) => a.iter().find(|i| int_of(i, member::CHAIN_ID) == Some(to)).cloned(),
+        _ => None,
+    };
+    let Some(carried) = carried else { return Err(crate::lang::with_detail(crate::panel::R_NO_TARGET, &venue)) };
+    let mut new = item.clone();
+    new.chain_id = to;
+    if item.standard {
+        new.from_block = int_of(&carried, member::FROM_BLOCK).unwrap_or(item.from_block);
+    } else {
+        new.contract = carried.get(member::CONTRACT).and_then(Value::as_str).unwrap_or(&item.contract).to_string();
+    }
+    if here(to, new.key_part()) {
+        return Err(crate::amanah::R_VENUE_EXISTS.to_string());
+    }
+    let mut out = draft.clone();
+    let mut wrote = 1;
+    let type_string = quotes.first().map(|q| q.type_string.clone()).unwrap_or_default();
+    let mut quotes_left = moved.quotes_left.clone();
+    if let Some(Value::Obj(rows)) = moved.body.get(member::QUOTES) {
+        for (k, v) in rows.iter().filter(|(k, _)| k.split(KEY_SEP).next().and_then(|c| c.parse::<u64>().ok()) == Some(to)) {
+            let Some(cells) = v.as_str().and_then(|h| galeed_venue::quote::cells_of(&type_string, &galeed::hexform::decode_form(h))) else { continue };
+            if !out.quotes.iter().any(|q| q.key == *k) {
+                out.quotes.push(Quote { key: k.clone(), type_string: type_string.clone(), cells });
+                wrote += 1;
+            }
+        }
+    }
+    for q in quotes.iter().filter(|q| q.encode().is_err()) {
+        match q.key.split(KEY_SEP).nth(2) {
+            None => {
+                let key = crate::amanah::quote_key(to, new.key_part(), None);
+                if !out.quotes.iter().any(|x| x.key == key) {
+                    out.quotes.push(Quote::blank(&key, &q.type_string));
+                    wrote += 1;
+                }
+            }
+            Some(t) => quotes_left.push(crate::amanah::LeftQuote { chain: to, key: q.key.clone(), token: t.to_ascii_lowercase() }),
+        }
+    }
+    let venue_to = crate::amanah::quote_key(to, new.key_part(), None);
+    out.items.push(new);
+    Ok(DraftMoved { draft: out, venue: venue_to, wrote, moved: Moved { quotes_left, ..moved } })
+}
+
+pub fn carry_in_draft(data: &Path, account: &str, reads: &dyn Reads, venue: &str, to: u64, given: &Given) -> Result<DraftMoved, String> {
+    let unread = || crate::desk_action::drafts::R_DRAFT_UNREAD.to_string();
+    let roster = (Seat::here(data, account).role == Role::Guild).then(|| crate::roster::Draft::read(data, account).ok_or_else(unread)).transpose()?;
+    let draft = match &roster {
+        Some(r) => r.terms_draft.clone(),
+        None => crate::amanah::Draft::look(data, account).map_err(|_| unread())?,
+    };
+    let m = carry_draft(data, reads, &draft, venue, to, given)?;
+    match roster {
+        Some(mut r) => {
+            r.terms_draft = m.draft.clone();
+            crate::desk_action::drafts::keep_roster(data, account, &mut r)?;
+        }
+        None => crate::desk_action::drafts::keep_judge(data, account, &m.draft)?,
+    }
+    crate::tokens::register(data, &m.moved.fresh)?;
+    Ok(m)
+}
+
+pub fn draft_moved_face(m: &DraftMoved, to: u64, given: &Given) -> Vec<(&'static str, Value)> {
+    vec![
+        ("venue", Value::Str(m.venue.clone())),
+        ("chain", Value::Int(to)),
+        ("wrote", Value::Int(m.wrote as u64)),
+        ("notCarried", not_carried_face(&m.moved.left)),
+        (QUOTES_NOT_CARRIED, quotes_left_face(&m.moved.quotes_left)),
+        (GIVEN, given.face()),
+        (FRESH_TOKENS, fresh_face(&m.moved.fresh)),
+    ]
 }
 
 fn int_of(v: &Value, k: &str) -> Option<u64> {
@@ -1429,6 +1746,116 @@ fn latest_version(rows: &[crate::ledger::Row]) -> Option<crate::amanah::Version>
     crate::amanah::versions(rows).into_iter().max_by_key(|v| v.seq)
 }
 
+pub fn fresh_face(rows: &[galeed_store::global::TokenRow]) -> Value {
+    Value::Arr(
+        rows.iter()
+            .map(|r| {
+                Value::Obj(vec![
+                    ("address".to_string(), Value::Str(r.address.clone())),
+                    ("chain".to_string(), Value::Int(r.chain)),
+                    ("decimals".to_string(), r.decimals.map_or(Value::Null, |d| Value::Int(u64::from(d)))),
+                    ("label".to_string(), Value::Str(r.label.clone())),
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn fresh_of(v: Option<&Value>) -> Vec<galeed_store::global::TokenRow> {
+    let Some(Value::Arr(a)) = v else { return Vec::new() };
+    a.iter()
+        .filter_map(|x| {
+            Some(galeed_store::global::TokenRow {
+                chain: int_of(x, "chain")?,
+                address: x.get("address")?.as_str()?.to_string(),
+                label: x.get("label")?.as_str()?.to_string(),
+                decimals: int_of(x, "decimals").and_then(|d| u8::try_from(d).ok()),
+                decimals_source: galeed_store::global::DECIMALS_CHAIN.to_string(),
+                single_source: false,
+            })
+        })
+        .collect()
+}
+
+pub fn given_kept(seat: &Seat, chain: u64) -> Given {
+    seat.settings().and_then(|s| s.extra.into_iter().find(|(k, _)| k == KEPT_GIVEN)).map(|(_, v)| v).filter(|v| int_of(v, G_CHAIN) == Some(chain)).map(|v| Given::of_face(&v)).unwrap_or_default()
+}
+
+pub(crate) fn keep_given(seat: &Seat, chain: u64, given: &Given) -> Result<(), String> {
+    let home = seat.home().ok_or_else(|| R_NO_HOME.to_string())?;
+    let held = seat.settings().is_some_and(|s| s.extra.iter().any(|(k, _)| k == KEPT_GIVEN));
+    if given.is_empty() && !held {
+        return Ok(());
+    }
+    let kept = match given.face() {
+        Value::Obj(mut m) => {
+            m.push((G_CHAIN.to_string(), Value::Int(chain)));
+            m.sort_by(|a, b| a.0.cmp(&b.0));
+            Value::Obj(m)
+        }
+        other => other,
+    };
+    crate::settings::Settings::amend(&home, |s| {
+        s.extra.retain(|(k, _)| k != KEPT_GIVEN);
+        if !given.is_empty() {
+            s.extra.push((KEPT_GIVEN.to_string(), kept));
+        }
+    })
+    .map(|_| ())
+    .map_err(|f| f.said().to_string())
+}
+
+fn without(body: &Value, to: u64) -> Value {
+    let mut body = body.clone();
+    if let Value::Obj(m) = &mut body {
+        for (k, v) in m.iter_mut() {
+            match v {
+                Value::Arr(items) if ITEMS.contains(&k.as_str()) => items.retain(|i| int_of(i, "chainId") != Some(to)),
+                Value::Obj(quotes) if k == crate::amanah::member::QUOTES => quotes.retain(|(key, _)| key.split(crate::amanah::KEY_SEP).next().and_then(|c| c.parse::<u64>().ok()) != Some(to)),
+                _ => {}
+            }
+        }
+    }
+    body
+}
+
+fn given_refused(seat: &Seat, record: &Chain, given: &Given) -> Option<String> {
+    let latest = latest_version(&seat.ledger())?;
+    let w = crate::endpoints::record_line(record)?;
+    carry_venues(&seat.data, &OnWire(&w), &without(&latest.body, record.chain_id), record.chain_id, given).err()
+}
+
+fn finish_given(seat: &Seat, chain: u64, given: &Given) -> Result<(), String> {
+    if given.tokens.is_empty() {
+        return keep_given(seat, chain, &Given::default());
+    }
+    let w = seat.line(chain).ok_or_else(|| R_NO_NODE.to_string())?;
+    finish_given_on(seat, chain, given, &OnWire(&w))
+}
+
+fn finish_given_on(seat: &Seat, chain: u64, given: &Given, reads: &dyn Reads) -> Result<(), String> {
+    if let Some(latest) = latest_version(&seat.ledger()) {
+        let moved = carry_venues(&seat.data, reads, &without(&latest.body, chain), chain, given)?;
+        crate::tokens::register(&seat.data, &moved.fresh)?;
+    }
+    keep_given(seat, chain, &Given::default())
+}
+
+fn draft_follows(seat: &Seat, reads: &dyn Reads, chain: u64, given: &Given) -> Result<(), String> {
+    let Ok(mut draft) = crate::amanah::Draft::look(&seat.data, &seat.account) else { return Ok(()) };
+    let mut moved = false;
+    for it in draft.items.clone().iter().filter(|it| it.chain_id != chain) {
+        if let Ok(m) = carry_draft(&seat.data, reads, &draft, &crate::amanah::quote_key(it.chain_id, it.key_part(), None), chain, given) {
+            draft = m.draft;
+            moved = true;
+        }
+    }
+    if moved {
+        crate::desk_action::drafts::keep_judge(&seat.data, &seat.account, &draft)?;
+    }
+    Ok(())
+}
+
 fn carries_to(body: &Value, to: u64) -> bool {
     ITEMS.iter().any(|k| match body.get(k) {
         Some(Value::Arr(a)) => a.iter().any(|i| int_of(i, "chainId") == Some(to)),
@@ -1436,31 +1863,34 @@ fn carries_to(body: &Value, to: u64) -> bool {
     })
 }
 
-fn wants_version(seat: &Seat, w: &Wire) -> Option<Moved> {
-    let latest = latest_version(&seat.ledger())?;
+fn wants_version(seat: &Seat, w: &Wire, given: &Given) -> Result<Option<Moved>, String> {
+    let Some(latest) = latest_version(&seat.ledger()) else { return Ok(None) };
     if carries_to(&latest.body, w.chain_id) {
-        return None;
+        return Ok(None);
     }
-    let moved = venues_on(w, &latest.body, w.chain_id);
-    carries_to(&moved.body, w.chain_id).then_some(moved)
+    let moved = carry_venues(&seat.data, &OnWire(w), &latest.body, w.chain_id, given)?;
+    Ok(carries_to(&moved.body, w.chain_id).then_some(moved))
 }
 
-pub fn not_carried(seat: &Seat, w: &Wire) -> (Vec<String>, Vec<crate::amanah::LeftQuote>) {
+pub fn not_carried(seat: &Seat, w: &Wire, given: &Given) -> (Vec<String>, Vec<crate::amanah::LeftQuote>) {
     match latest_version(&seat.ledger()) {
-        Some(latest) => {
-            let m = venues_on(w, &latest.body, w.chain_id);
-            (m.left, m.quotes_left)
-        }
+        Some(latest) => match carry_venues(&seat.data, &OnWire(w), &latest.body, w.chain_id, given) {
+            Ok(m) => (m.left, m.quotes_left),
+            Err(_) => (Vec::new(), Vec::new()),
+        },
         None => (Vec::new(), Vec::new()),
     }
 }
 
-pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts>) -> Plan {
+pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts>, given: &Given) -> Plan {
     let Checked { pre, nodes, gas } = precheck(seat, record, contracts);
     let mut fees = Vec::new();
     let mut left = Vec::new();
     let mut quotes_left = Vec::new();
-    let Some(w) = crate::endpoints::record_line(record) else { return Plan { pre, nodes, gas, fees, left, quotes_left } };
+    let mut fresh_tokens = Vec::new();
+    let mut refused = None;
+    let given = given.clone();
+    let Some(w) = crate::endpoints::record_line(record) else { return Plan { pre, nodes, gas, fees, left, quotes_left, given, fresh: fresh_tokens, refused } };
     let sender = word20(&seat.me).unwrap_or([0u8; 20]);
     let registry = word20(&w.registry).unwrap_or([0u8; 20]);
     let set = seat.set();
@@ -1487,8 +1917,17 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
                 fees.push(Fee { chain: record.chain_id, leg: Leg::Moves, count: missing.len(), wei: anchor_fee(&w, &missing) });
             }
             let latest = latest_version(&rows);
-            let fresh = wants_version(seat, &w);
-            (left, quotes_left) = not_carried(seat, &w);
+            let fresh = match wants_version(seat, &w, &given) {
+                Ok(m) => m,
+                Err(why) => {
+                    refused = Some(why);
+                    None
+                }
+            };
+            if let Some(m) = &fresh {
+                fresh_tokens = m.fresh.clone();
+            }
+            (left, quotes_left) = not_carried(seat, &w, &given);
             if let Some(v) = &latest {
                 let probe = galeed_anchor::tx::Call::Anchor { registry, entries: vec![bytes_of(&v.entry_id)] };
                 let old: Vec<String> = versions(&rows).into_iter().filter(|id| check.as_ref().is_none_or(|c| c.rows.iter().any(|r| r.thing == Thing::Amanah && matches!(&r.have, Have::Lack(ids) if ids.contains(id))))).collect();
@@ -1558,7 +1997,7 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
             }
         }
     }
-    Plan { pre, nodes, gas, fees, left, quotes_left }
+    Plan { pre, nodes, gas, fees, left, quotes_left, given, fresh: fresh_tokens, refused }
 }
 
 fn pending_check(seat: &Seat, record: &Chain, things: &[Thing]) -> Shown {
@@ -1657,7 +2096,7 @@ fn leg_now(seat: &Seat, record: &Chain, leg: Leg) -> LegState {
         }
         Leg::Amanah => {
             let Some(w) = seat.line(chain) else { return LegState::Todo };
-            if wants_version(seat, &w).is_some() {
+            if !matches!(wants_version(seat, &w, &given_kept(seat, chain)), Ok(None)) {
                 return LegState::Todo;
             }
             let mut all = seat.set();
@@ -1706,11 +2145,19 @@ fn run_leg(seat: &Seat, signer: &crate::account::Signer, record: &Chain, leg: Le
         },
         Leg::Amanah => {
             let Some(w) = seat.line(chain) else { return Step { ok: false, says: R_NO_NODE.to_string(), entry_id: String::new() } };
-            if let Some(moved) = wants_version(seat, &w) {
-                let minted = mint_version(seat, signer, moved.body);
-                if !minted.ok {
-                    return minted;
+            let given = given_kept(seat, chain);
+            match wants_version(seat, &w, &given) {
+                Ok(Some(moved)) => {
+                    let minted = mint_version(seat, signer, moved.body);
+                    if !minted.ok {
+                        return minted;
+                    }
                 }
+                Ok(None) => {}
+                Err(why) => return Step { ok: false, says: why, entry_id: String::new() },
+            }
+            if let Err(why) = draft_follows(seat, &OnWire(&w), chain, &given) {
+                return Step { ok: false, says: why, entry_id: String::new() };
             }
             let mut all = seat.set();
             if !all.contains(&chain) {
@@ -1755,30 +2202,32 @@ fn run_leg(seat: &Seat, signer: &crate::account::Signer, record: &Chain, leg: Le
     }
 }
 
-pub fn carry(seat: &Seat, signer: &crate::account::Signer, record: &Chain, now: u64) -> Vec<(Leg, LegState)> {
+pub fn carry(seat: &Seat, signer: &crate::account::Signer, record: &Chain, now: u64, tell: &dyn Fn(&[(Leg, LegState)])) -> Vec<(Leg, LegState)> {
     if let Err(e) = keep_watch(seat, record) {
-        return Leg::of(seat.role).iter().map(|l| (*l, LegState::Failed(e.clone()))).collect();
+        let out: Vec<(Leg, LegState)> = Leg::of(seat.role).iter().map(|l| (*l, LegState::Failed(e.clone()))).collect();
+        tell(&out);
+        return out;
     }
     let record = pending(seat, record.chain_id).unwrap_or_else(|| record.clone());
-    let mut out = Vec::new();
+    let mut out: Vec<(Leg, LegState)> = Leg::of(seat.role).iter().map(|l| (*l, LegState::Todo)).collect();
     let mut stopped = None;
-    for leg in Leg::of(seat.role) {
-        if let Some(why) = &stopped {
-            out.push((*leg, LegState::Failed(String::clone(why))));
-            continue;
-        }
-        if leg_now(seat, &record, *leg) == LegState::Done {
-            out.push((*leg, LegState::Done));
-            continue;
-        }
-        let s = run_leg(seat, signer, &record, *leg, now);
-        if s.ok && leg_now(seat, &record, *leg) == LegState::Done {
-            out.push((*leg, LegState::Done));
+    for i in 0..out.len() {
+        let leg = out[i].0;
+        out[i].1 = if let Some(why) = &stopped {
+            LegState::Failed(String::clone(why))
+        } else if leg_now(seat, &record, leg) == LegState::Done {
+            LegState::Done
         } else {
-            let why = if s.ok { leg_unread(seat, &record, *leg).unwrap_or_else(|| R_NOT_SENT.to_string()) } else { s.says };
-            out.push((*leg, LegState::Failed(why.clone())));
-            stopped = Some(why);
-        }
+            let s = run_leg(seat, signer, &record, leg, now);
+            if s.ok && leg_now(seat, &record, leg) == LegState::Done {
+                LegState::Done
+            } else {
+                let why = if s.ok { leg_unread(seat, &record, leg).unwrap_or_else(|| R_NOT_SENT.to_string()) } else { s.says };
+                stopped = Some(why.clone());
+                LegState::Failed(why)
+            }
+        };
+        tell(&out);
     }
     out
 }
@@ -1850,12 +2299,25 @@ pub fn plan_face(p: &Plan) -> Value {
         }).collect())),
         ("nodes".to_string(), Value::Int(p.nodes as u64)),
         ("gas".to_string(), p.gas.map_or(Value::Null, |g| Value::Str(g.to_string()))),
-        ("notCarried".to_string(), Value::Arr(p.left.iter().map(|x| Value::Str(x.clone())).collect())),
-        (QUOTES_NOT_CARRIED.to_string(), Value::Arr(p.quotes_left.iter().map(left_quote_face).collect())),
+        ("notCarried".to_string(), not_carried_face(&p.left)),
+        (QUOTES_NOT_CARRIED.to_string(), quotes_left_face(&p.quotes_left)),
         ("sends".to_string(), Value::Int(count as u64)),
         ("wei".to_string(), Value::Str(wei.to_string())),
         ("unread".to_string(), Value::Int(unread as u64)),
-    ])
+        (GIVEN.to_string(), p.given.face()),
+        (FRESH_TOKENS.to_string(), fresh_face(&p.fresh)),
+    ]
+    .into_iter()
+    .chain(p.refused.iter().map(|r| (GIVEN_REFUSED.to_string(), Value::Str(r.clone()))))
+    .collect())
+}
+
+pub fn not_carried_face(left: &[String]) -> Value {
+    Value::Arr(left.iter().map(|x| Value::Str(x.clone())).collect())
+}
+
+pub fn quotes_left_face(left: &[crate::amanah::LeftQuote]) -> Value {
+    Value::Arr(left.iter().map(left_quote_face).collect())
 }
 
 pub fn plan_of(v: &Value) -> Option<Plan> {
@@ -1884,7 +2346,8 @@ pub fn plan_of(v: &Value) -> Option<Plan> {
     v.get("pre")?;
     let nodes = int_of(v, "nodes").unwrap_or(0) as usize;
     let gas = text(v, "gas").and_then(|g| g.parse::<u128>().ok());
-    Some(Plan { pre, nodes, gas, fees, left, quotes_left })
+    let given = v.get(GIVEN).map(Given::of_face).unwrap_or_default();
+    Some(Plan { pre, nodes, gas, fees, left, quotes_left, given, fresh: fresh_of(v.get(FRESH_TOKENS)), refused: text(v, GIVEN_REFUSED) })
 }
 
 pub fn carried_chain(chains: &[Chain], chain: u64) -> Option<&Chain> {
@@ -1895,11 +2358,33 @@ pub fn half_added(s: &crate::settings::Settings) -> Option<&Chain> {
     s.chains.iter().find(|c| c.standing == Standing::Watch)
 }
 
-pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, now: u64) -> (bool, String, Value) {
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum GivenUse {
+    Listed,
+    Finish(Given),
+    Run { given: Given, check: bool },
+}
+
+fn given_use(held: bool, done: bool, asked: Option<&Given>, kept: Given) -> GivenUse {
+    match (held, done, asked) {
+        (true, true, Some(g)) if !g.is_empty() && !g.same_as(&kept) => GivenUse::Listed,
+        (true, true, _) if kept.is_empty() => GivenUse::Listed,
+        (true, true, _) => GivenUse::Finish(kept),
+        (true, false, None) => GivenUse::Run { given: kept, check: false },
+        (held, _, Some(g)) => GivenUse::Run { given: g.clone(), check: held },
+        (false, _, None) => GivenUse::Run { given: Given::default(), check: false },
+    }
+}
+
+pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, now: u64, asked: Option<&Given>, tell: &dyn Fn(&[(Leg, LegState)])) -> (bool, String, Value) {
+    let used = std::cell::RefCell::new(Given::default());
     let face = |legs: &[(Leg, LegState)], plan: Option<&Plan>| {
         let mut m = vec![("chain".to_string(), Value::Int(record.chain_id)), ("steps".to_string(), legs_face(legs)), ("done".to_string(), Value::Bool(!legs.is_empty() && legs.iter().all(|(_, s)| *s == LegState::Done)))];
         if let Some(p) = plan {
             m.push(("plan".to_string(), plan_face(p)));
+        }
+        if !used.borrow().is_empty() {
+            m.push((GIVEN.to_string(), used.borrow().face()));
         }
         Value::Obj(m)
     };
@@ -1916,27 +2401,331 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
         return (false, crate::lang::with_detail(R_CARRY_OTHER, other.chain_id), face(&[], None));
     }
     let record = held.clone().unwrap_or_else(|| record.clone());
-    if held.as_ref().is_some_and(|c| c.standing.anchors()) {
-        let legs = legs_now(seat, &record);
-        if legs.iter().all(|(_, s)| *s == LegState::Done) {
-            return (false, R_LISTED.to_string(), face(&legs, None));
+    let legs = if held.as_ref().is_some_and(|c| c.standing.anchors()) { legs_now(seat, &record) } else { Vec::new() };
+    let done = !legs.is_empty() && legs.iter().all(|(_, s)| *s == LegState::Done);
+    let (given, check) = match given_use(held.is_some(), done, asked, given_kept(seat, record.chain_id)) {
+        GivenUse::Listed => return (false, R_LISTED.to_string(), face(&legs, None)),
+        GivenUse::Finish(kept) => {
+            *used.borrow_mut() = kept.clone();
+            return match finish_given(seat, record.chain_id, &kept) {
+                Ok(()) => (true, String::new(), face(&legs, None)),
+                Err(why) => (false, why, face(&legs, None)),
+            };
+        }
+        GivenUse::Run { given, check } => (given, check),
+    };
+    *used.borrow_mut() = given.clone();
+    if check {
+        if !given.is_empty() {
+            if let Some(why) = given_refused(seat, &record, &given) {
+                return (false, why, face(&[], None));
+            }
+        }
+        if let Err(why) = keep_given(seat, record.chain_id, &given) {
+            return (false, why, face(&[], None));
         }
     }
     let mut planned = None;
     if held.is_none() {
-        let p = plan(seat, &record, None);
+        let p = plan(seat, &record, None, &given);
         if let Some((_, Err(why))) = p.pre.iter().find(|(_, r)| r.is_err()) {
             return (false, why.clone(), face(&[], Some(&p)));
         }
+        if let Some(why) = &p.refused {
+            return (false, why.clone(), face(&[], Some(&p)));
+        }
+        if let Err(why) = keep_given(seat, record.chain_id, &given) {
+            return (false, why, face(&[], Some(&p)));
+        }
         planned = Some(p);
     }
-    let legs = carry(seat, signer, &record, now);
+    let legs = carry(seat, signer, &record, now, tell);
     match legs.iter().find_map(|(_, s)| match s {
         LegState::Failed(w) => Some(w.clone()),
         _ => None,
     }) {
         Some(why) => (false, why, face(&legs, planned.as_ref())),
-        None => (true, String::new(), face(&legs, planned.as_ref())),
+        None => match finish_given(seat, record.chain_id, &given) {
+            Ok(()) => (true, String::new(), face(&legs, planned.as_ref())),
+            Err(why) => (false, why, face(&legs, planned.as_ref())),
+        },
+    }
+}
+
+#[cfg(test)]
+fn no_table() -> PathBuf {
+    std::env::temp_dir().join(format!("gd-align-no-table-{}", std::process::id()))
+}
+
+#[cfg(test)]
+mod carry_given_tests {
+    use super::*;
+    use crate::tokens::Reading;
+
+    const SEPOLIA: u64 = galeed_cli::names::SEPOLIA;
+    const OP_SEPOLIA: u64 = 11_155_420;
+
+    #[derive(Default)]
+    struct Chain2 {
+        codes: Vec<(String, Result<Option<String>, String>)>,
+        types: Vec<(String, String)>,
+        tokens: Vec<(String, Reading)>,
+    }
+
+    impl Reads for Chain2 {
+        fn code_hash(&self, at: &str) -> Result<Option<String>, String> {
+            self.codes.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map_or(Ok(None), |(_, r)| r.clone())
+        }
+        fn quote_type(&self, at: &str) -> Option<String> {
+            self.types.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map(|(_, t)| t.clone())
+        }
+        fn token(&self, at: &str) -> Reading {
+            self.tokens.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map_or(Reading::NoCode, |(_, r)| *r)
+        }
+    }
+
+    fn room(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("gd-carry-given-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn eravon() -> (&'static crate::amanah::kinds::Preset, String) {
+        let p = crate::amanah::kinds::presets().first().expect("the shipped preset");
+        (p, p.on(SEPOLIA).expect("Sepolia").0.to_string())
+    }
+
+    fn usdc_sepolia() -> String {
+        crate::tokens::factory_here(SEPOLIA).find(|(l, ..)| *l == "USDC").map(|(_, a, _)| a.to_ascii_lowercase()).unwrap()
+    }
+
+    fn quote_bytes(type_string: &str, token: &str) -> Value {
+        let mut q = crate::amanah::Quote::blank("", type_string);
+        q.set(&[galeed_venue::quote::field::TOKEN], token);
+        Value::Str(galeed::hexform::encode(&q.encode().unwrap()))
+    }
+
+    fn standard_body(code: &str) -> Value {
+        let (p, _) = eravon();
+        let item = Value::Obj(vec![("acceptance".into(), Value::Obj(vec![])), ("chainId".into(), Value::Int(SEPOLIA)), ("codeHash".into(), Value::Str(code.into())), ("fromBlock".into(), Value::Int(12010682))]);
+        Value::Obj(vec![
+            ("quotes".into(), Value::Obj(vec![(format!("{SEPOLIA}:{code}:{}", usdc_sepolia()), quote_bytes(&p.quote_type, &usdc_sepolia()))])),
+            (crate::amanah::member::STANDARDS.into(), Value::Arr(vec![item])),
+            ("version".into(), Value::Int(3)),
+        ])
+    }
+
+    fn quote_keys(b: &Value) -> Vec<String> {
+        match b.get("quotes") {
+            Some(Value::Obj(q)) => q.iter().map(|(k, _)| k.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn items(b: &Value, key: &str) -> Vec<Value> {
+        match b.get(key) {
+            Some(Value::Arr(a)) => a.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn from_block(code: &str, n: u64) -> Given {
+        Given { from_blocks: vec![(code.to_ascii_uppercase().replacen("0X", "0x", 1), FromBlock::of(n).unwrap())], ..Given::default() }
+    }
+
+    #[test]
+    fn a_first_block_is_one_to_the_largest_json_integer() {
+        assert_eq!(FromBlock::of(0), None);
+        assert_eq!(FromBlock::of(1).map(FromBlock::get), Some(1));
+        assert_eq!(FromBlock::of(galeed::json::INT_MAX).map(FromBlock::get), Some(galeed::json::INT_MAX));
+        assert_eq!(FromBlock::of(galeed::json::INT_MAX + 1), None);
+        assert_eq!(FromBlock::of(u64::MAX), None);
+    }
+
+    #[test]
+    fn a_standard_venue_on_a_chain_outside_the_table_goes_with_the_first_block_given_and_its_quote_with_the_token_registered_here() {
+        let d = room("standard");
+        let (_, code) = eravon();
+        let mine = "0x5fd84259d66cd46123540766be93dfe6d43130d7";
+        crate::tokens::add_manual(&d, OP_SEPOLIA, mine, "USDC", "6").unwrap();
+        let body = standard_body(&code);
+        let bare = carry_venues(&d, &Chain2::default(), &body, OP_SEPOLIA, &Given::default()).unwrap();
+        assert_eq!((bare.left.clone(), bare.quotes_left.clone(), items(&bare.body, crate::amanah::member::STANDARDS).len()), (vec![code.clone()], Vec::new(), 1), "nothing given: the venue is named not carried, its quote goes with it unnamed");
+        let moved = carry_venues(&d, &Chain2::default(), &body, OP_SEPOLIA, &from_block(&code, 777)).unwrap();
+        assert!(moved.left.is_empty() && moved.quotes_left.is_empty() && moved.fresh.is_empty(), "{:?} {:?} {:?}", moved.left, moved.quotes_left, moved.fresh);
+        let st = items(&moved.body, crate::amanah::member::STANDARDS);
+        assert_eq!((st[1].get("chainId"), st[1].get("fromBlock"), st[1].get("codeHash").and_then(Value::as_str)), (Some(&Value::Int(OP_SEPOLIA)), Some(&Value::Int(777)), Some(code.as_str())), "the same code, the block given");
+        assert!(quote_keys(&moved.body).contains(&format!("{OP_SEPOLIA}:{code}:{mine}")), "the quote takes the token registered here under the same name and decimals: {:?}", quote_keys(&moved.body));
+        assert_eq!(moved.body.get("version"), Some(&Value::Int(4)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_standard_is_known_by_its_code_so_it_goes_once_from_two_chains_and_another_already_there_does_not_hold_it_back() {
+        let d = room("standard-twice");
+        let (_, code) = eravon();
+        let other = format!("0x{}", "cd".repeat(32));
+        let standard = |chain: u64, code: &str| Value::Obj(vec![("acceptance".into(), Value::Obj(vec![])), ("chainId".into(), Value::Int(chain)), ("codeHash".into(), Value::Str(code.into())), ("fromBlock".into(), Value::Int(5))]);
+        let body = |list: Vec<Value>| Value::Obj(vec![(crate::amanah::member::STANDARDS.into(), Value::Arr(list)), ("version".into(), Value::Int(3))]);
+        let on = |b: &Value, chain: u64| items(b, crate::amanah::member::STANDARDS).iter().filter(|i| int_of(i, "chainId") == Some(chain)).filter_map(|i| i.get("codeHash").and_then(Value::as_str).map(str::to_string)).collect::<Vec<_>>();
+        let given = Given { from_blocks: vec![(code.clone(), FromBlock::of(9).unwrap()), (other.clone(), FromBlock::of(9).unwrap())], ..Given::default() };
+        let twice = carry_venues(&d, &Chain2::default(), &body(vec![standard(SEPOLIA, &code), standard(1, &code)]), OP_SEPOLIA, &given).unwrap();
+        assert_eq!(on(&twice.body, OP_SEPOLIA), vec![code.clone()], "one standard on two chains lands once");
+        let beside = carry_venues(&d, &Chain2::default(), &body(vec![standard(OP_SEPOLIA, &other), standard(SEPOLIA, &code), standard(SEPOLIA, &other)]), OP_SEPOLIA, &given).unwrap();
+        assert_eq!(on(&beside.body, OP_SEPOLIA), vec![other.clone(), code.clone()], "a different standard already there neither holds this one back nor comes again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_guild_puts_the_venue_on_the_chain_in_its_covenant_draft_where_the_window_does() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x47; 16], galeed::literals::SEAT_GUILD);
+        let (p, code) = eravon();
+        let usdc = usdc_sepolia();
+        let new = "0x00000000000000000000000000000000000000c1";
+        let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(SEPOLIA, &code, Some(&usdc)), &p.quote_type);
+        q.set(&[galeed_venue::quote::field::TOKEN], &usdc);
+        let item = crate::amanah::Item { chain_id: SEPOLIA, code_hash: code.clone(), from_block: 12010682, standard: true, ..Default::default() };
+        let mut roster = crate::roster::Draft { terms_draft: crate::amanah::Draft { items: vec![item], quotes: vec![q], ..Default::default() }, ..Default::default() };
+        roster.write(&d, &me).expect("the guild's covenant draft");
+        let reads = Chain2 { tokens: vec![(new.to_string(), Reading::Decimals(6, true))], ..Chain2::default() };
+        let given = Given { tokens: vec![(usdc.clone(), new.to_string())], ..from_block(&code, 9) };
+        let m = carry_in_draft(&d, &me, &reads, &format!("{SEPOLIA}:{code}"), OP_SEPOLIA, &given).expect("carried in the covenant draft");
+        let kept = crate::roster::Draft::read(&d, &me).expect("read").terms_draft;
+        assert_eq!((kept.items.iter().filter(|it| it.chain_id == OP_SEPOLIA).count(), kept.quotes.len()), (1, 2), "the venue and its quote on the chosen chain");
+        assert_eq!(kept, m.draft);
+        assert!(crate::amanah::Draft::read(&d, &me).is_none_or(|j| j.items.is_empty()), "no judge's draft written beside it");
+        assert!(crate::tokens::list(&d, OP_SEPOLIA).iter().any(|r| r.address == new), "the token given is registered");
+    }
+
+    #[test]
+    fn the_draft_takes_on_the_added_chain_what_the_version_takes_so_the_next_version_keeps_it() {
+        let d = room("follows");
+        let (p, code) = eravon();
+        let usdc = usdc_sepolia();
+        let new = "0x00000000000000000000000000000000000000c1";
+        let other = format!("0x{}", "cd".repeat(32));
+        let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(SEPOLIA, &code, Some(&usdc)), &p.quote_type);
+        q.set(&[galeed_venue::quote::field::TOKEN], &usdc);
+        let standard = |chain: u64, code: &str| crate::amanah::Item { chain_id: chain, code_hash: code.to_string(), from_block: 12010682, standard: true, ..Default::default() };
+        let seat = Seat::of(&d, "0x00000000000000000000000000000000000000d1", Role::Judge);
+        crate::amanah::Draft { text_md: "terms".into(), items: vec![standard(SEPOLIA, &code), standard(1, &code), standard(SEPOLIA, &other)], quotes: vec![q], ..Default::default() }.write(&d, &seat.account).expect("the draft");
+        let reads = Chain2 { tokens: vec![(new.to_string(), Reading::Decimals(6, true))], ..Chain2::default() };
+        let given = Given { tokens: vec![(usdc.clone(), new.to_string())], ..from_block(&code, 9) };
+        draft_follows(&seat, &reads, OP_SEPOLIA, &given).expect("followed");
+        let after = crate::amanah::Draft::read(&d, &seat.account).expect("read");
+        let on: Vec<&str> = after.items.iter().filter(|it| it.chain_id == OP_SEPOLIA).map(|it| it.code_hash.as_str()).collect();
+        assert_eq!(on, vec![code.as_str()], "the venue given for once, the one nothing was given for left off as the version leaves it");
+        assert!(after.quotes.iter().any(|q| q.key == format!("{OP_SEPOLIA}:{code}:{new}")), "with its quote");
+        draft_follows(&seat, &reads, OP_SEPOLIA, &given).expect("again");
+        assert_eq!(crate::amanah::Draft::read(&d, &seat.account).expect("read"), after, "once there, nothing more");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_draft_venue_goes_on_the_chosen_chain_as_adding_that_chain_carries_it_and_one_already_there_is_refused() {
+        let d = room("draft");
+        let (p, code) = eravon();
+        let usdc = usdc_sepolia();
+        let new = "0x00000000000000000000000000000000000000c1";
+        let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(SEPOLIA, &code, Some(&usdc)), &p.quote_type);
+        q.set(&[galeed_venue::quote::field::TOKEN], &usdc);
+        let item = crate::amanah::Item { chain_id: SEPOLIA, code_hash: code.clone(), from_block: 12010682, standard: true, ..Default::default() };
+        let draft = crate::amanah::Draft { items: vec![item], quotes: vec![q], ..Default::default() };
+        let reads = Chain2 { tokens: vec![(new.to_string(), Reading::Decimals(6, true))], ..Chain2::default() };
+        let given = Given { tokens: vec![(usdc.clone(), new.to_string())], ..from_block(&code, 9) };
+        let venue = format!("{SEPOLIA}:{code}");
+        assert_eq!(carry_draft(&d, &reads, &draft, &venue, OP_SEPOLIA, &Given::default()).err(), Some(crate::lang::with_detail(crate::panel::R_NO_TARGET, &venue)), "nothing given for a chain outside the table: refused by name, nothing written");
+        let m = carry_draft(&d, &reads, &draft, &venue, OP_SEPOLIA, &given).expect("carried");
+        let added = carry_venues(&d, &reads, &standard_body(&code), OP_SEPOLIA, &given).expect("the same input through the add");
+        assert_eq!((m.moved.left.clone(), m.moved.quotes_left.clone(), m.moved.fresh.clone()), (added.left, added.quotes_left, added.fresh), "the same solve, the same answer");
+        assert_eq!((m.venue.as_str(), m.wrote, m.draft.items.len()), (format!("{OP_SEPOLIA}:{code}").as_str(), 2, 2));
+        let on = m.draft.items.iter().find(|it| it.chain_id == OP_SEPOLIA).expect("recorded on the chosen chain");
+        assert_eq!((on.code_hash.as_str(), on.from_block), (code.as_str(), 9));
+        assert!(m.draft.quotes.iter().any(|q| q.key == format!("{OP_SEPOLIA}:{code}:{new}")), "its quote with the given token");
+        assert!(crate::tokens::list(&d, OP_SEPOLIA).is_empty(), "the solve registers nothing itself");
+        assert_eq!(carry_draft(&d, &reads, &m.draft, &venue, OP_SEPOLIA, &given).err(), Some(crate::amanah::R_VENUE_EXISTS.to_string()), "already on the chosen chain");
+        assert_eq!(carry_draft(&d, &reads, &m.draft, &code, OP_SEPOLIA, &given).err(), Some(crate::amanah::R_VENUE_EXISTS.to_string()), "named without its chain: judged on the chosen chain");
+        assert_eq!(carry_draft(&d, &reads, &m.draft, &format!("{OP_SEPOLIA}:{code}"), OP_SEPOLIA, &given).err(), Some(crate::amanah::R_VENUE_EXISTS.to_string()), "named on the chosen chain itself: already there");
+        let absent = format!("{SEPOLIA}:0x{}", "ab".repeat(32));
+        assert_eq!(carry_draft(&d, &reads, &draft, &absent, OP_SEPOLIA, &given).err(), Some(crate::lang::with_detail(galeed_cli::names::R_NOT_DECLARED, &absent)), "a venue the draft does not hold");
+        let face = draft_moved_face(&m, OP_SEPOLIA, &given);
+        assert_eq!(face.iter().map(|(k, _)| *k).collect::<Vec<_>>(), vec!["venue", "chain", "wrote", "notCarried", QUOTES_NOT_CARRIED, GIVEN, FRESH_TOKENS]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_token_given_for_the_new_chain_is_checked_on_it_and_listed_to_register_only_once_the_whole_is_done() {
+        let d = room("token");
+        let (_, code) = eravon();
+        let body = standard_body(&code);
+        let new = "0x00000000000000000000000000000000000000c1";
+        let given = Given { tokens: vec![(usdc_sepolia().to_ascii_uppercase().replacen("0X", "0x", 1), new.to_ascii_uppercase().replacen("0X", "0x", 1))], ..from_block(&code, 9) };
+        let reads = |r: Reading| Chain2 { tokens: vec![(new.to_string(), r)], ..Chain2::default() };
+        let unpriced = carry_venues(&d, &reads(Reading::Decimals(6, true)), &body, OP_SEPOLIA, &from_block(&code, 9)).unwrap();
+        assert_eq!(unpriced.quotes_left.iter().map(|l| l.token.as_str()).collect::<Vec<_>>(), vec![usdc_sepolia().as_str()], "no token here and none given: the quote is named not carried");
+        let moved = carry_venues(&d, &reads(Reading::Decimals(6, true)), &body, OP_SEPOLIA, &given).unwrap();
+        assert!(quote_keys(&moved.body).contains(&format!("{OP_SEPOLIA}:{code}:{new}")) && moved.quotes_left.is_empty(), "{:?}", quote_keys(&moved.body));
+        let row = galeed_store::global::TokenRow { chain: OP_SEPOLIA, address: new.into(), label: "USDC".into(), decimals: Some(6), decimals_source: galeed_store::global::DECIMALS_CHAIN.into(), single_source: true };
+        assert_eq!(moved.fresh, vec![row], "checked here and not in the table yet: listed to register");
+        assert!(crate::tokens::list(&d, OP_SEPOLIA).is_empty(), "the solve itself registers nothing");
+        crate::tokens::register(&d, &moved.fresh).unwrap();
+        let again = carry_venues(&d, &Chain2::default(), &body, OP_SEPOLIA, &from_block(&code, 9)).unwrap();
+        assert!(quote_keys(&again.body).contains(&format!("{OP_SEPOLIA}:{code}:{new}")) && again.fresh.is_empty(), "registered: found by itself next time");
+        let d2 = room("token-refused");
+        for (r, why) in [
+            (Reading::NoCode, crate::tokens::R_NO_CODE.to_string()),
+            (Reading::Decimals(18, false), crate::lang::with_detail(crate::tokens::R_DECIMALS_MISMATCH, 18)),
+            (Reading::NoDecimals, galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()),
+            (Reading::Unreachable, galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()),
+        ] {
+            assert_eq!(carry_venues(&d2, &reads(r), &body, OP_SEPOLIA, &given).err(), Some(why), "{r:?}: the whole answer is a refusal");
+        }
+        let badform = Given { tokens: vec![(usdc_sepolia(), "0x12".into())], ..from_block(&code, 9) };
+        assert_eq!(carry_venues(&d2, &Chain2::default(), &body, OP_SEPOLIA, &badform).err(), Some(crate::tokens::R_BAD_ADDRESS.to_string()));
+        let no_venue = Given { tokens: given.tokens.clone(), ..Given::default() };
+        let left = carry_venues(&d2, &reads(Reading::NoCode), &body, OP_SEPOLIA, &no_venue).unwrap();
+        assert!(left.left == vec![code.clone()] && left.fresh.is_empty(), "the venue not carried: its token is not asked about");
+        for x in [d, d2] {
+            let _ = std::fs::remove_dir_all(x);
+        }
+    }
+
+    #[test]
+    fn an_address_venue_goes_to_the_new_address_given_only_when_the_same_code_is_read_there() {
+        let d = room("address");
+        let (p, _) = eravon();
+        let (a, b) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2");
+        let h = format!("0x{}", "5e".repeat(32));
+        let mine = "0x5fd84259d66cd46123540766be93dfe6d43130d7";
+        crate::tokens::add_manual(&d, OP_SEPOLIA, mine, "USDC", "6").unwrap();
+        let item = |chain: u64, at: &str| Value::Obj(vec![("chainId".into(), Value::Int(chain)), ("codeHash".into(), Value::Str(h.clone())), ("contract".into(), Value::Str(at.into()))]);
+        let body = |more: Vec<Value>| {
+            Value::Obj(vec![
+                ("quotes".into(), Value::Obj(vec![(format!("{SEPOLIA}:{a}:{}", usdc_sepolia()), quote_bytes(&p.quote_type, &usdc_sepolia()))])),
+                (crate::amanah::member::VENUES.into(), Value::Arr([vec![item(SEPOLIA, a)], more].concat())),
+                ("version".into(), Value::Int(1)),
+            ])
+        };
+        let at_b = |code: Result<Option<String>, String>| Chain2 { codes: vec![(b.to_string(), code)], types: vec![(b.to_string(), p.quote_type.clone())], ..Chain2::default() };
+        let given = Given { venues: vec![(a.to_ascii_uppercase().replacen("0X", "0x", 1), b.to_string())], ..Given::default() };
+        assert_eq!(carry_venues(&d, &at_b(Ok(Some(h.clone()))), &body(vec![]), OP_SEPOLIA, &Given::default()).unwrap().left, vec![a.to_string()], "no code at the same address and nothing given: named not carried");
+        let moved = carry_venues(&d, &at_b(Ok(Some(h.to_ascii_uppercase().replacen("0X", "0x", 1)))), &body(vec![]), OP_SEPOLIA, &given).unwrap();
+        let v = items(&moved.body, crate::amanah::member::VENUES);
+        assert_eq!((v.len(), v[1].get("chainId"), v[1].get("contract").and_then(Value::as_str)), (2, Some(&Value::Int(OP_SEPOLIA)), Some(b)), "the entry takes the address given");
+        assert!(moved.left.is_empty() && quote_keys(&moved.body).contains(&format!("{OP_SEPOLIA}:{b}:{mine}")), "its quote is keyed by the new address: {:?}", quote_keys(&moved.body));
+        for (code, why) in [(Ok(Some(format!("0x{}", "77".repeat(32)))), "another code"), (Ok(None), "no code"), (Err(crate::publish::CHAIN_UNREAD.to_string()), "not read")] {
+            let m = carry_venues(&d, &at_b(code), &body(vec![]), OP_SEPOLIA, &given).unwrap();
+            assert_eq!((m.left, items(&m.body, crate::amanah::member::VENUES).len()), (vec![a.to_string()], 1), "{why}: not carried");
+        }
+        let badform = Given { venues: vec![(a.to_string(), "0xb2".into())], ..Given::default() };
+        assert_eq!(carry_venues(&d, &at_b(Ok(Some(h.clone()))), &body(vec![]), OP_SEPOLIA, &badform).unwrap().left, vec![a.to_string()]);
+        let already = carry_venues(&d, &at_b(Ok(Some(h.clone()))), &body(vec![item(OP_SEPOLIA, b)]), OP_SEPOLIA, &given).unwrap();
+        assert!(already.left.is_empty() && items(&already.body, crate::amanah::member::VENUES).len() == 2, "already there at the address given: neither doubled nor named");
+        let same_place = Chain2 { codes: vec![(a.to_string(), Ok(Some(h.clone())))], types: vec![(a.to_string(), p.quote_type.clone())], ..Chain2::default() };
+        let auto = carry_venues(&d, &same_place, &body(vec![]), OP_SEPOLIA, &given).unwrap();
+        assert_eq!(items(&auto.body, crate::amanah::member::VENUES)[1].get("contract").and_then(Value::as_str), Some(a), "the same code at the same address: carried there, the address given not needed");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
 
@@ -1966,7 +2755,7 @@ mod tests {
             ("version".into(), Value::Int(3)),
         ]);
         let w = crate::endpoints::record_line(&Chain { nodes: vec!["http://127.0.0.1:1/".into()], ..Chain::new(10, Standing::Watch, [0x11; 20], 0) }).unwrap();
-        let moved = venues_on(&w, &body, 10);
+        let moved = carry_venues(&no_table(), &OnWire(&w), &body, 10, &Given::default()).unwrap();
         assert!(moved.left.is_empty(), "the preset standard is on OP Mainnet: {:?}", moved.left);
         let Some(Value::Arr(st)) = moved.body.get(crate::amanah::member::STANDARDS) else { panic!("standards") };
         assert_eq!(st.len(), 2, "the first chain's item stays, the new chain's is added");
@@ -1985,7 +2774,7 @@ mod tests {
     fn a_standard_venue_with_no_preset_on_the_new_chain_is_listed_as_not_carried() {
         let body = Value::Obj(vec![(crate::amanah::member::STANDARDS.into(), Value::Arr(vec![standard(1, "0x00000000000000000000000000000000000000000000000000000000000000aa", 5)])), ("version".into(), Value::Int(1))]);
         let w = crate::endpoints::record_line(&Chain { nodes: vec!["http://127.0.0.1:1/".into()], ..Chain::new(10, Standing::Watch, [0x11; 20], 0) }).unwrap();
-        let moved = venues_on(&w, &body, 10);
+        let moved = carry_venues(&no_table(), &OnWire(&w), &body, 10, &Given::default()).unwrap();
         assert_eq!(moved.left, vec!["0x00000000000000000000000000000000000000000000000000000000000000aa".to_string()]);
         assert!(!carries_to(&moved.body, 10));
     }
@@ -2034,8 +2823,12 @@ mod tests {
             fees: vec![Fee { chain: 10, leg: Leg::Moves, count: 2, wei: Ok(40) }, Fee { chain: 1, leg: Leg::Doc, count: 1, wei: Err("cases.chain-unread".into()) }],
             left: vec!["0xcc".into()],
             quotes_left: vec![crate::amanah::LeftQuote { chain: 10, key: "1:0xcc:0xee".into(), token: "0xee".into() }],
+            given: Given { from_blocks: vec![("0xc0de".into(), FromBlock::of(7).unwrap())], venues: vec![("0xaa".into(), "0xab".into())], tokens: vec![("0xee".into(), "0xef".into())] },
+            fresh: vec![galeed_store::global::TokenRow { chain: 10, address: "0xef".into(), label: "USDC".into(), decimals: Some(6), decimals_source: galeed_store::global::DECIMALS_CHAIN.into(), single_source: false }],
+            refused: Some(crate::tokens::R_NO_CODE.into()),
         };
         let face = plan_face(&p);
+        assert_eq!(face.get(GIVEN).and_then(|g| g.get(G_TOKENS)).map(|t| matches!(t, Value::Arr(a) if a.len() == 1)), Some(true), "所用的对应项在答里:{face:?}");
         assert_eq!(face.get(QUOTES_NOT_CARRIED).and_then(|q| if let Value::Arr(a) = q { a.first() } else { None }).and_then(|x| x.get("then")).and_then(Value::as_str), Some("token-add --chain 10; amanah-publish --draft"), "去处点名两枚动词");
         let back = plan_of(&face).unwrap();
         assert_eq!(back, p);
@@ -2155,7 +2948,7 @@ mod carry_other_tests {
         crate::settings::Settings::amend(&home, |s| s.put_chain(galeed_seal::ground::Chain::new(424_262, galeed_seal::ground::Standing::Watch, registry.0, 0))).expect("a half-added chain");
         let seat = super::Seat::here(&d, &me);
         let signer = crate::account::Signer::of(&d, &me);
-        let (ok, why, _) = super::carry_job(&seat, &signer, &galeed_seal::ground::Chain::new(424_263, galeed_seal::ground::Standing::Watch, registry.0, 0), 0);
+        let (ok, why, _) = super::carry_job(&seat, &signer, &galeed_seal::ground::Chain::new(424_263, galeed_seal::ground::Standing::Watch, registry.0, 0), 0, None, &|_| {});
         assert!(!ok);
         assert_eq!(why, crate::lang::with_detail(super::R_CARRY_OTHER, 424_262), "the command line answers what the window answers");
         assert_eq!(crate::lang::Key::of_refusal(super::R_CARRY_OTHER), Some(crate::lang::Key::CarryOther));
@@ -2275,7 +3068,7 @@ mod t24_tests {
 
     fn carried(b: &Value, q: &crate::amanah::Quote) -> (Option<Vec<String>>, Vec<crate::amanah::LeftQuote>) {
         let w = crate::endpoints::record_line(&Chain { nodes: vec!["http://127.0.0.1:1/".into()], ..Chain::new(10, Standing::Watch, [0x11; 20], 0) }).unwrap();
-        let moved = venues_on(&w, b, 10);
+        let moved = carry_venues(&no_table(), &OnWire(&w), b, 10, &Given::default()).unwrap();
         let Some(Value::Obj(qs)) = moved.body.get("quotes") else { panic!("quotes") };
         let cells = qs.iter().find(|(k, _)| k.starts_with("10:")).and_then(|(_, v)| galeed_venue::quote::cells_of(&q.type_string, &galeed::hexform::decode_form(v.as_str()?)));
         (cells, moved.quotes_left)
@@ -2285,7 +3078,7 @@ mod t24_tests {
         let item = |c: u64| crate::amanah::Item { chain_id: c, code_hash: code_1.to_string(), standard: true, ..crate::amanah::Item::default() };
         let part = item(1).key_part().to_string();
         let mut draft = crate::amanah::Draft { items: vec![item(1), item(10)], quotes: vec![crate::amanah::Quote { key: crate::amanah::quote_key(1, &part, Some(usdc_1)), ..q.clone() }], ..crate::amanah::Draft::default() };
-        let got = crate::window::desk::studio::quotes_across(&mut draft, &[1, 10]);
+        let got = crate::window::desk::studio::quotes_across(&no_table(), &mut draft, &[1, 10]);
         (draft.quotes.iter().find(|x| x.chain() == 10).map(|x| x.cells.clone()), got.left)
     }
 
@@ -2295,10 +3088,10 @@ mod t24_tests {
         let venue = "0x00000000000000000000000000000000000000d1";
         let (usdc_1, usdt_1) = (label_on(1, "USDC"), label_on(1, "USDT"));
         let usdc = crate::amanah::Quote { key: crate::amanah::quote_key(1, venue, Some(&usdc_1)), ..preset_quote(&usdc_1, zero, zero, zero) };
-        let carried = crate::amanah::carry_quote(&usdc, 42_161, venue).expect("a quote off its own chain").expect("carried");
+        let carried = crate::amanah::carry_quote(&usdc, 42_161, venue, &|from, t| crate::tokens::same_on(&no_table(), from, t, 42_161)).expect("a quote off its own chain").expect("carried");
         assert_eq!((carried.key.clone(), carried.cells[0].clone()), (crate::amanah::quote_key(42_161, venue, Some(&label_on(42_161, "USDC"))), label_on(42_161, "USDC")), "主网 USDC 到 Arbitrum One 的 USDC,键与币格同换");
         let usdt = crate::amanah::Quote { key: crate::amanah::quote_key(1, venue, Some(&usdt_1)), ..preset_quote(&usdt_1, zero, zero, zero) };
-        let left = crate::amanah::carry_quote(&usdt, 8453, venue).expect("a quote off its own chain").expect_err("Base 表里没有 USDT");
+        let left = crate::amanah::carry_quote(&usdt, 8453, venue, &|from, t| crate::tokens::same_on(&no_table(), from, t, 8453)).expect("a quote off its own chain").expect_err("Base 表里没有 USDT");
         assert_eq!((left.chain, left.key.clone()), (8453, usdt.key.clone()), "具名不带");
     }
 
@@ -2334,5 +3127,166 @@ mod t24_tests {
         assert_eq!(carried(&body_of(&fed), &fed), (None, named.clone()), "价源地址在新链上换不了:整条具名没带");
         let item_key = crate::amanah::Item { chain_id: 1, code_hash: code_1.to_string(), standard: true, ..crate::amanah::Item::default() }.key_part().to_string();
         assert_eq!(across(code_1, &usdc_1, &fed), (None, vec![crate::amanah::LeftQuote { chain: 10, key: crate::amanah::quote_key(1, &item_key, Some(&usdc_1)), token: feed.to_string() }]));
+    }
+}
+
+#[cfg(test)]
+mod carry_resume_tests {
+    use super::*;
+    use crate::tokens::Reading;
+
+    const ADDED: u64 = 424_281;
+    const SEPOLIA: u64 = galeed_cli::names::SEPOLIA;
+
+    struct Fresh(u8);
+
+    impl Reads for Fresh {
+        fn code_hash(&self, _: &str) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn quote_type(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn token(&self, _: &str) -> Reading {
+            Reading::Decimals(self.0, false)
+        }
+    }
+
+    fn half_added(entropy: u8) -> (std::sync::MutexGuard<'static, ()>, PathBuf, String, Chain) {
+        let (turn, d, me) = crate::desk_port::bench::vault(&[entropy; 16], "judge");
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        let home = crate::endpoints::family_home(&d, &crate::account::root_of(&d, &me)).expect("the seat's home");
+        let held = Chain { nodes: vec!["http://127.0.0.1:8/".to_string(), "http://127.0.0.1:7/".to_string()], ..Chain::new(ADDED, Standing::Watch, registry.0, 0) };
+        crate::settings::Settings::amend(&home, |s| {
+            s.put_write(galeed_cli::chain::ROWS[0].id, registry, 0, vec!["http://127.0.0.1:9/".to_string()]);
+            s.put_chain(held.clone());
+        })
+        .expect("a half-added chain");
+        (turn, d, me, held)
+    }
+
+    fn token_on_first(d: &Path) -> (u64, galeed_store::global::TokenRow) {
+        let first = galeed_cli::chain::ROWS[0].id;
+        (first, crate::tokens::list(d, first).into_iter().find(|r| r.decimals.is_some()).expect("a token of the first chain's table"))
+    }
+
+    fn versioned(d: &Path, me: &str, seat: &Seat) -> (String, galeed_store::global::TokenRow) {
+        let signer = crate::account::Signer::of(d, me);
+        let key = crate::publish::signing_key(d, &signer).expect("the seat's key");
+        let (root, dir) = crate::publish::ledger_at(d, me).expect("its ledger");
+        let genesis = Value::Obj(vec![(galeed_cli::names::B_STATEMENT_MD.to_string(), Value::Str("seat".into()))]);
+        let minted = galeed_cli::v1::mint(galeed_cli::v1::Mint { key, root, dir, entry_type: galeed::body::GENESIS, body: genesis });
+        assert_eq!(minted.get(galeed_cli::names::K_OK), Some(&Value::Bool(true)), "{minted:?}");
+        let p = crate::amanah::kinds::presets().first().expect("the shipped preset");
+        let code = p.on(SEPOLIA).expect("Sepolia").0.to_ascii_lowercase();
+        let (first, token) = token_on_first(d);
+        let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(first, &code, Some(&token.address)), &p.quote_type);
+        q.set(&[galeed_venue::quote::field::TOKEN], &token.address);
+        let item = crate::amanah::Item { chain_id: first, code_hash: code.clone(), from_block: 9, standard: true, ..crate::amanah::Item::default() };
+        let draft = crate::amanah::Draft { version: 1, text_md: "terms".into(), items: vec![item], quotes: vec![q], ..crate::amanah::Draft::default() };
+        let step = mint_version(seat, &signer, draft.body());
+        assert!(step.ok, "{}", step.says);
+        (code, token)
+    }
+
+    #[test]
+    fn given_values_kept_with_a_half_added_chain_go_on_into_the_resume_and_are_replaced_when_given_again() {
+        let (_turn, d, me, held) = half_added(0x71);
+        let seat = Seat::here(&d, &me);
+        let signer = crate::account::Signer::of(&d, &me);
+        assert_eq!(given_kept(&seat, ADDED), Given::default(), "a half-added chain kept before given values reads as none");
+        let first = Given { from_blocks: vec![("0xc0de".into(), FromBlock::of(5).unwrap())], venues: Vec::new(), tokens: vec![("0x00000000000000000000000000000000000000e1".into(), "0x00000000000000000000000000000000000000e2".into())] };
+        keep_given(&seat, ADDED, &first).expect("kept");
+        assert_eq!(given_kept(&seat, ADDED), first);
+        assert_eq!(given_kept(&seat, ADDED + 1), Given::default(), "kept for its own chain alone");
+        let before = crate::tokens::list(&d, ADDED);
+        let heard = std::cell::RefCell::new(Vec::new());
+        let (ok, _, face) = carry_job(&seat, &signer, &held, 0, None, &|l| heard.borrow_mut().push(l.to_vec()));
+        assert!(!ok, "{face:?}");
+        assert_eq!(face.get(GIVEN), Some(&first.face()), "the resume answers the kept values it used: {face:?}");
+        assert_eq!(given_kept(&seat, ADDED), first, "a stopped carry keeps them");
+        assert_eq!(crate::tokens::list(&d, ADDED), before, "nothing registered while not done");
+        let legs = Leg::of(Role::Judge).len();
+        let reports = heard.into_inner();
+        assert_eq!(reports.len(), legs, "one report after each step");
+        for (i, r) in reports.iter().enumerate() {
+            assert_eq!(r.iter().filter(|(_, s)| *s != LegState::Todo).count(), i + 1, "report {i} has its step and those before it settled: {r:?}");
+        }
+        assert_eq!(reports.last().map(|r| legs_face(r)), face.get("steps").cloned(), "the last report is the answer's steps");
+        let again = Given { tokens: vec![("0x00000000000000000000000000000000000000e1".into(), "0x00000000000000000000000000000000000000e3".into())], ..Given::default() };
+        let (_, _, face) = carry_job(&seat, &signer, &held, 0, Some(&again), &|_| {});
+        assert_eq!(face.get(GIVEN), Some(&again.face()), "{face:?}");
+        assert_eq!(given_kept(&seat, ADDED), again, "given again: the new set is kept in its place");
+    }
+
+    #[test]
+    fn a_chain_added_takes_no_new_given_values_and_finishes_only_what_was_kept() {
+        let kept = Given { tokens: vec![("0x00000000000000000000000000000000000000e1".into(), "0x00000000000000000000000000000000000000e2".into())], ..Given::default() };
+        let new = Given { tokens: vec![("0x00000000000000000000000000000000000000e1".into(), "0x00000000000000000000000000000000000000e9".into())], ..Given::default() };
+        let none = Given::default();
+        assert_eq!(given_use(true, true, Some(&new), kept.clone()), GivenUse::Listed, "given again for a chain added: listed, nothing kept or registered");
+        assert_eq!(given_use(true, true, Some(&new), none.clone()), GivenUse::Listed);
+        assert_eq!(given_use(true, true, Some(&kept), kept.clone()), GivenUse::Finish(kept.clone()), "the same values given again after the finish failed: the finish goes on");
+        let shouted = Given { tokens: vec![(" 0x00000000000000000000000000000000000000E1".into(), "0x00000000000000000000000000000000000000E2".into())], ..Given::default() };
+        assert_eq!(given_use(true, true, Some(&shouted), kept.clone()), GivenUse::Finish(kept.clone()), "the same values in other case: the same");
+        assert_eq!(given_use(true, true, None, kept.clone()), GivenUse::Finish(kept.clone()), "every step done and the finish left: the kept values are registered");
+        assert_eq!(given_use(true, true, None, none.clone()), GivenUse::Listed);
+        assert_eq!(given_use(true, false, None, kept.clone()), GivenUse::Run { given: kept.clone(), check: false }, "not given: the kept values go on");
+        assert_eq!(given_use(true, false, Some(&none), kept.clone()), GivenUse::Run { given: none.clone(), check: true }, "given as none: none goes, and takes the place of the kept");
+        assert_eq!(given_use(true, false, Some(&new), kept.clone()), GivenUse::Run { given: new.clone(), check: true });
+        assert_eq!(given_use(false, false, Some(&new), none.clone()), GivenUse::Run { given: new.clone(), check: false });
+        assert_eq!(given_use(false, false, None, kept), GivenUse::Run { given: none, check: false });
+    }
+
+    #[test]
+    fn the_window_sheet_takes_each_step_as_the_job_reports_it_and_only_while_it_runs() {
+        let record = Chain::new(ADDED, Standing::Watch, [0x5d; 20], 0);
+        let mut c = Carry::new(record, Role::Judge);
+        let job = c.heard.clone();
+        let one = vec![(Leg::Moves, LegState::Done), (Leg::Amanah, LegState::Todo)];
+        job.put(&one);
+        c.hear();
+        assert_ne!(c.legs, one, "a sheet not running takes no report");
+        c.running = true;
+        c.hear();
+        assert_eq!(c.legs, one, "the first step lands in the sheet before the job is done");
+        let two = vec![(Leg::Moves, LegState::Done), (Leg::Amanah, LegState::Done)];
+        job.put(&two);
+        c.hear();
+        assert_eq!(c.legs, two, "then the next");
+    }
+
+    #[test]
+    fn a_given_token_that_fails_its_check_is_refused_before_any_step_runs_and_nothing_is_kept() {
+        let (_turn, d, me, held) = half_added(0x72);
+        let seat = Seat::here(&d, &me);
+        let signer = crate::account::Signer::of(&d, &me);
+        let (code, token) = versioned(&d, &me, &seat);
+        let rows = seat.ledger().len();
+        let bad = Given { from_blocks: vec![(code, FromBlock::of(7).unwrap())], venues: Vec::new(), tokens: vec![(token.address.clone(), "0xnot-an-address".into())] };
+        let heard = std::cell::RefCell::new(0usize);
+        let (ok, why, face) = carry_job(&seat, &signer, &held, 0, Some(&bad), &|_| *heard.borrow_mut() += 1);
+        assert_eq!((ok, why.as_str()), (false, crate::tokens::R_BAD_ADDRESS), "{face:?}");
+        assert_eq!(*heard.borrow(), 0, "no step ran, nothing was sent");
+        assert_eq!(seat.ledger().len(), rows, "no version minted");
+        assert_eq!(given_kept(&seat, ADDED), Given::default(), "the refused set is not kept");
+        let p = plan(&seat, &held, None, &bad);
+        assert_eq!(p.refused.as_deref(), Some(crate::tokens::R_BAD_ADDRESS));
+        assert!(!p.ready(), "a refused set is not ready to go");
+    }
+
+    #[test]
+    fn the_given_tokens_are_registered_once_the_carry_is_done_and_the_kept_values_cleared() {
+        let (_turn, d, me, _held) = half_added(0x73);
+        let seat = Seat::here(&d, &me);
+        let (code, token) = versioned(&d, &me, &seat);
+        let new = "0x00000000000000000000000000000000000000e4".to_string();
+        let given = Given { from_blocks: vec![(code, FromBlock::of(7).unwrap())], venues: Vec::new(), tokens: vec![(token.address.clone(), new.clone())] };
+        keep_given(&seat, ADDED, &given).expect("kept");
+        assert!(!crate::tokens::list(&d, ADDED).iter().any(|r| r.address == new));
+        finish_given_on(&seat, ADDED, &given, &Fresh(token.decimals.unwrap())).expect("done");
+        let row = crate::tokens::list(&d, ADDED).into_iter().find(|r| r.address == new).expect("registered on the new chain");
+        assert_eq!((row.label.as_str(), row.decimals), (token.label.as_str(), token.decimals), "under the first chain's name and decimals");
+        assert_eq!(given_kept(&seat, ADDED), Given::default(), "the kept values are cleared once done");
     }
 }

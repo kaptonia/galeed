@@ -685,6 +685,29 @@ pub fn recording_in(doc: &W) -> Option<W> {
     Some(W::of(Body::Obj(vec![(RECORDING_RPC.to_string(), doc.member(RECORDING_RPC)?.clone())])))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TapeUnread {
+    NotJson,
+    NotTape,
+}
+
+pub fn tape_of(bytes: &[u8]) -> Result<W, TapeUnread> {
+    use crate::wire::Body;
+    let doc = crate::wire::parse(bytes).ok_or(TapeUnread::NotJson)?;
+    let tape = recording_in(&doc).ok_or(TapeUnread::NotTape)?;
+    let Some(Body::Obj(names)) = tape.member(RECORDING_RPC).map(|r| &r.body) else { return Err(TapeUnread::NotTape) };
+    for (name, section) in names {
+        let exchanges = section.as_arr().ok_or(TapeUnread::NotTape)?;
+        if !exchanges.iter().all(|e| e.member("method").and_then(W::as_str).is_some()) {
+            return Err(TapeUnread::NotTape);
+        }
+        for round in rounds_of(exchanges) {
+            crate::rpc::Replay::new(name.clone(), &round).map_err(|_| TapeUnread::NotTape)?;
+        }
+    }
+    Ok(tape)
+}
+
 fn without_recordings(w: &W) -> W {
     use crate::wire::Body;
     W::of(match &w.body {
@@ -879,8 +902,9 @@ fn arm(t: CallTape) -> Armed {
     Armed { before: Some(held.replace(t)) }
 }
 
-pub fn replay_call(tag: &str, recording: W) -> Armed {
-    arm(CallTape::Replay { tag: tag.to_string(), recording: Arc::new(recording) })
+pub fn replay_call(tag: &str, bytes: &[u8]) -> Result<Armed, TapeUnread> {
+    let recording = tape_of(bytes)?;
+    Ok(arm(CallTape::Replay { tag: tag.to_string(), recording: Arc::new(recording) }))
 }
 
 pub fn record_call(tape: Tape) -> Armed {
@@ -1137,19 +1161,19 @@ mod tests {
     #[test]
     fn a_question_a_rest_row_does_not_serve_leaves_it_asked_for_the_rest_of_the_round() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let n = Nodes::new(|name| (format!("t67-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(|name| (format!("t71-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
         let eps = crate::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
         let p = Value::Arr(vec![]);
         let _round = crate::phase::open();
         let first = crate::consensus::load_bearing(&n, &eps, 1, "eth_getCode", &p);
         assert!(matches!(&first, crate::consensus::Reading::SingleSource { .. }), "{first:?}");
-        assert!(crate::phase::passed_over("t67-b").is_none(), "不答这一问不算节点有病");
+        assert!(crate::phase::passed_over("t71-b").is_none(), "不答这一问不算节点有病");
         let later = crate::consensus::load_bearing(&n, &eps, 1, "eth_call", &p);
         assert!(later.green(), "它答得了的下一问照问照比:{later:?}");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::NoKey { node: "b".into() })));
-        assert!(crate::phase::passed_over("t67-b").is_none(), "这里没钥的 REST 行不跳过");
+        assert!(crate::phase::passed_over("t71-b").is_none(), "这里没钥的 REST 行不跳过");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() })));
-        assert!(crate::phase::passed_over("t67-b").is_some(), "断了的路照跳过");
+        assert!(crate::phase::passed_over("t71-b").is_some(), "断了的路照跳过");
     }
 
     struct Held3 {
@@ -1331,6 +1355,38 @@ mod tests {
         assert!(crate::wire::write(&got).contains("0.25"), "the fraction as it was said");
         let back = Nodes::replay("t", &crate::wire::parse(crate::wire::write(&got).as_bytes()).unwrap());
         assert!(back.is_ok(), "the written recording reads back as a replay");
+    }
+
+    #[test]
+    fn a_file_reads_as_a_tape_only_in_the_shape_a_recording_is_written() {
+        let tape = Tape::default();
+        let ex = crate::wire::parse(br#"{"method":"eth_blockNumber","params":[],"result":"0x7"}"#).unwrap();
+        tape.0.lock().unwrap().insert("alpha".into(), vec![ex.clone(), ex]);
+        let written = crate::wire::write(&tape.settled().expect("a recording"));
+        assert!(tape_of(written.as_bytes()).is_ok(), "what a recording writes reads back");
+        assert!(tape_of(br#"{"rpc":{}}"#).is_ok(), "a tape of no node");
+        assert!(tape_of(br#"{"rpc":{"rpc-1":[],"rpc-2":[]}}"#).is_ok(), "a node that answered nothing");
+        assert_eq!(tape_of(b"not json\n").err(), Some(TapeUnread::NotJson));
+        for (form, bytes) in [
+            ("a number", &b"42\n"[..]),
+            ("an array", b"[]\n"),
+            ("an empty object", b"{}\n"),
+            ("an object of another key", b"{\"x\":1}\n"),
+            ("a tape member that is not an object", br#"{"rpc":[]}"#),
+            ("a node whose exchanges are not a list", br#"{"rpc":{"alpha":5}}"#),
+            ("an exchange that is not an object", br#"{"rpc":{"alpha":[3]}}"#),
+            ("an exchange with no method", br#"{"rpc":{"alpha":[{"params":[],"result":"0x1"}]}}"#),
+        ] {
+            assert_eq!(tape_of(bytes).err(), Some(TapeUnread::NotTape), "{form}");
+        }
+    }
+
+    #[test]
+    fn a_call_tape_is_armed_only_by_a_file_that_reads_as_a_tape() {
+        for bytes in [&b"42"[..], b"[]", b"{}", b"{\"x\":1}", b"not json"] {
+            assert!(replay_call("t", bytes).is_err());
+            assert!(!call_taped(), "nothing armed, so no line is answered from it");
+        }
     }
 
     #[test]

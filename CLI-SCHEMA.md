@@ -469,7 +469,8 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `payout-read`: read the payout address; needs `--data`, `--root`.
 - `token-add`: add a token; needs `--data`, `--token`, `--decimals`.
 - `token-decimals`: set a token's decimals; needs `--data`, `--token`, `--decimals`.
-- `token-remove`: remove a token; needs `--data`, `--token`.
+- `token-remove`: remove a token; refused `token-in-use` while any seat on this machine names it as `token-list` counts; needs `--data`, `--token`.
+- `token-list`: list the tokens of `--chain`, or of every chain of the home (`tokens`: `chain`, `address`, `label`, `decimals`, `decimalsSource` `chain`/`manual`/`factory`/`pending`, `builtin`, `quotes`: the quote keys on that chain naming it in the latest covenant version and the draft (for a guild, its covenant draft) of `--root` or the current seat); needs `--data`.
 - `account-receive`: receive an account handed over; needs `--data`, `--root`, `--dir`.
 - `account-take-over`: take an account over from a handoff; needs `--data`, `--handoff`.
 - `account-hand-over`: hand an account over (handoff file at `--out`); needs `--data`, `--out`.
@@ -588,11 +589,12 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `log-asks`: set the cap on questions to the chain; needs `--data`, `--asks`.
 - `chain-list`: list this home's chains (`chains`: `chain`, `name`, `standing` `first`/`added`/`adding`, `registry`, `book`, `nodes`, `contracts` as read now); needs `--data`.
 - `chain-test`: check a chain's two required contracts without saving it; needs `--data`, `--preset` or `--chain`; takes `--name`, `--from-block`, `--endpoint` (repeatable, `chain=url` or a url), `--registry`, `--book-address` (both prefilled at the shared address). Answers `chain` and `contracts` (`contract` `registry`/`book`, `verdict` `pass`/`noContract`/`notPinned`/`otherChain`/`down`); one failing is `E_CONTRACT_CHECK`.
-- `chain-add`: add a chain and carry this home's set over to it, step by step (`gate.steps`: `step`, `state` `done`/`todo`/`stopped`, `why`); cells as `chain-test`. Refused in test mode (`align.test-mode`). Checks first (`gate.plan.pre`; `gate.plan.nodes` and `gate.plan.gas` give the nodes answering and the balance): contracts pass (`align.contracts`), two nodes answer and agree (`align.few-nodes`), no batch out (`align.in-flight`), the ledger root chain passes the exit gate, the current key has gas there (`align.no-gas`); `gate.plan.notCarried` lists venues the chain lacks. Cut off, the same call goes on from the step not done; a chain already added or the ledger root chain is `align.listed`; needs `--data`, one of `--preset`/`--chain`.
+- `chain-add`: add a chain and carry this home's set over to it, step by step (`gate.steps`: `step`, `state` `done`/`todo`/`stopped`, `why`); cells as `chain-test`. Refused in test mode (`align.test-mode`). Checks first (`gate.plan.pre`; `gate.plan.nodes` and `gate.plan.gas` give the nodes answering and the balance): contracts pass (`align.contracts`), two nodes answer and agree (`align.few-nodes`), no batch out (`align.in-flight`), the ledger root chain passes the exit gate, the current key has gas there (`align.no-gas`); `gate.plan.notCarried` lists venues the chain lacks, `gate.plan.quotesNotCarried` quotes whose token has no match there, `gate.plan.given` the values this call carries, as given or as kept with a cut-off add (`standardFromBlocks`: `codeHash`, `fromBlock`; `venueAddresses`, `tokenAddresses`: `from`, `to`), `gate.plan.freshTokens` the given tokens to register once every step is done. A given token that fails its check on the new chain refuses before anything is sent (`token-no-code`, `token-decimals-mismatch`, `token-decimals-unread`, `token-bad-address`). Given values are kept with the half-added chain: the call that goes on without them uses the kept ones (answered as `gate.given`), with them replaces them. Cut off, the same call goes on from the step not done; a chain already added or the ledger root chain is `align.listed`, and given values for a chain already added are not kept (`amanah-draft-carry` puts a venue on it); needs `--data`, one of `--preset`/`--chain`.
 - `chain-remove`: always refused: `CHAIN_KEPT` for a chain of the home, `CHAIN_NOT_ADDED` for any other; needs `--data`, `--chain`.
 - `chain-align`: check that every chain of the home holds the same set (`gate.rows`: `chain`, `item`, `state` `in`/`absent`/`lack`/`unread`, `missing`; `gate.aligned`); `--fix on` sends what is missing and answers the rows read again with `gate.sent`, refused `align.left` when rows are still not `in`; `--chain` keeps it to one chain of the set; needs `--data`.
 - `amanah-draft-save`: save this seat's covenant draft from a draft file (`--file`, the form `amanah-draft-read` answers); another form is refused `draft-form`; needs `--data`, `--root`.
 - `amanah-draft-read`: read this seat's covenant draft, answered as `draft`; needs `--data`, `--root`.
+- `amanah-draft-carry`: put a venue of this seat's draft (a guild's: its covenant draft) (`--venue`, its address or code hash, or `chain:` before it) with its quotes on `--chain`, carried as `chain-add` carries, with the same given-value flags; answers `venue` (its key there), `chain`, `wrote`, `notCarried`, `quotesNotCarried`, `given`, `freshTokens` (registered); refused `venue-not-declared`, `venue-exists`, `panel-target-absent` (not carried), the four token refusals, `draft-unread`; `amanah-publish` sends the next version; needs `--data`, `--root`, `--venue`, `--chain`.
 - `judge-card-save`: save this seat's card: `--name`, `--home-page`, `--note-md` (a file); a flag not given keeps what is saved; needs `--data`, `--root`.
 - `judge-card-read`: read this seat's card: `name`, `home-page`, `note-md`; needs `--data`, `--root`.
 - `roster-draft-save`: save the guild's roster draft from a draft file (`--file`); the covenant draft beside it is kept; needs `--data`, `--root`.
@@ -642,6 +644,9 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--preset`: `chain-test`, `chain-add`: a preset network of the add-network sheet (`op-mainnet`).
 - `--endpoint`: `chain-test`, `chain-add`: a node of the chain being added, repeatable.
 - `--book-address`: `chain-test`, `chain-add`: the succession book's address on that chain.
+- `--standard-from-block`: `chain-add`, `amanah-draft-carry`: `codeHash=block`, the first block of a standard venue on a chain outside the presets, 1 to 2^53-1, repeatable.
+- `--venue-address`: `chain-add`, `amanah-draft-carry`: `old=new`, a venue's address on the new chain (its code must match), repeatable.
+- `--token-address`: `chain-add`, `amanah-draft-carry`: `old=new`, a token's address on the new chain (code and decimals read there), repeatable.
 - `--fix`: `chain-align`: `on` sends what is missing.
 - `--carry`: `admission`: `on` also carries the reviewed candidate into the roster draft.
 - `--estimate`: `panel-engage`, `referral-declare`, `referral-publish`, `dues-declare`: `on` only estimates sends and fees, sends nothing (`sent`, `gasEstimate`, `fellBack`).
@@ -707,7 +712,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--chain`: chain id of this build's table.
 - `--rpc`: node address `http(s)://host[:port][/path]`, repeatable; with `--replay` an alias `rpc-N`.
 - `--proxy`: `system` (default), `none`, or `scheme://[user[:password]@]host:port` (`http`, `https`, `socks5`, `socks5h`, `socks4`, `socks4a`).
-- `--replay`: replay file read instead of the nodes.
+- `--replay`: replay file read instead of the nodes; a file that is not a recording is `E_UNREADABLE`.
 - `--record`: file the live run's answers are recorded to.
 - `--start-block`: first block every log scan asks (default 0).
 - `--entry`: entry file (`verify`, `registry-doc`, `judgment-export`), else an entry id, hex32; repeatable on `anchor`, `kit-fetch`.
@@ -861,7 +866,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`; others `-32601`; malformed `-32600`, not JSON `-32700`; unknown tool or arguments not an object `-32602`.
 - Flags: none, or the key road: `--key-file` with `--rpc` (repeatable) and `--proxy`; `--rpc` or `--proxy` without `--key-file` is misuse.
 - Calls run one at a time, in order, each as this program in its own process; the result's text is that stdout, `structuredContent` `{"answer":…,"exit":…}`; exit 2 and a refused parameter are `isError`.
-- Tools: every verb but `mcp` and the three done only on the desktop (`vault-reseal`, `key-words`, `key-primary`); a verb with `homeFlags` takes those, `home` (required) and `as` where the verb takes it; another verb takes its own flags.
+- Tools: every verb but `mcp` and the three done only on the desktop (`vault-reseal`, `key-words`, `key-primary`); a verb with `homeFlags` takes those, `home` (required), and `as` and `root` where the verb takes them; another verb takes its own flags.
 - Read tools: `verify`, `proofkit`, `papers-note-check`, `papers-note-entry`, `papers-pass-check`, `papers-report-check`, `papers-pair`, `papers-refusal-check`, `papers-pair-refusal`, `papers-service-check`, `terms-verify`, `contract`; their parameters are the verb's flags.
 - `home` becomes: with `--key-file`, for a verb taking it, `--data <home>` (or `--ledger <home>`) and the key road's flags; else, with the credential on this machine, `--data <machine folder>` (and `--vault` the same) or `--ledger <home>/ledger`; else `--home <home>`.
 - A repeatable flag is an array of strings; a path parameter is an absolute path on this machine.

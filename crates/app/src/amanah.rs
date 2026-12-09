@@ -565,8 +565,8 @@ pub enum QuoteTo {
     Left(LeftQuote),
 }
 
-pub fn carry_quote(q: &Quote, to: u64, id_to: &str) -> Option<Result<Quote, LeftQuote>> {
-    let key = match quote_to(&q.key, to, id_to)? {
+pub fn carry_quote(q: &Quote, to: u64, id_to: &str, same: &dyn Fn(u64, &str) -> Option<String>) -> Option<Result<Quote, LeftQuote>> {
+    let key = match quote_to(&q.key, to, id_to, same)? {
         QuoteTo::Carried { key, .. } => key,
         QuoteTo::Left(l) => return Some(Err(l)),
     };
@@ -577,7 +577,7 @@ pub fn carry_quote(q: &Quote, to: u64, id_to: &str) -> Option<Result<Quote, Left
         if is_zero_address(&cell) {
             continue;
         }
-        match crate::tokens::same_on(from, &cell, to) {
+        match same(from, &cell) {
             Some(x) => out.cells[i] = x,
             None => return Some(Err(LeftQuote { chain: to, key: q.key.clone(), token: cell.to_ascii_lowercase() })),
         }
@@ -585,7 +585,7 @@ pub fn carry_quote(q: &Quote, to: u64, id_to: &str) -> Option<Result<Quote, Left
     Some(Ok(out))
 }
 
-pub fn quote_to(key: &str, to: u64, id_to: &str) -> Option<QuoteTo> {
+pub fn quote_to(key: &str, to: u64, id_to: &str, same: &dyn Fn(u64, &str) -> Option<String>) -> Option<QuoteTo> {
     let parts: Vec<&str> = key.split(KEY_SEP).collect();
     let from = parts.first()?.parse::<u64>().ok()?;
     if from == to || parts.len() < 2 {
@@ -593,7 +593,7 @@ pub fn quote_to(key: &str, to: u64, id_to: &str) -> Option<QuoteTo> {
     }
     Some(match parts.get(2) {
         None => QuoteTo::Carried { key: quote_key(to, id_to, None), token: None },
-        Some(t) => match crate::tokens::same_on(from, t, to) {
+        Some(t) => match same(from, t) {
             Some(x) => QuoteTo::Carried { key: quote_key(to, id_to, Some(&x)), token: Some(x) },
             None => QuoteTo::Left(LeftQuote { chain: to, key: key.to_string(), token: t.to_ascii_lowercase() }),
         },

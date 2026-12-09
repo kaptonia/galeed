@@ -761,7 +761,7 @@ impl Win {
             Some(Point::Step(s)) => self.wizard_open(s),
             Some(Point::Backup) => self.bk_open(Bk::Export),
             Some(Point::Network) => self.go(Place::Settings(Section::Network), now),
-            Some(Point::Binding) => self.shell.desk.go_wanted = Some(crate::state::Go::Page(crate::state::Page::Ledger)),
+            Some(Point::Binding) => self.shell.desk.go_place(crate::window::desk::ledger::BINDING_AT),
             Some(Point::Fetch) => self.go(Place::Settings(Section::Data), now),
             None => {}
         }
@@ -826,7 +826,8 @@ impl Win {
                     Author::GasFloat => (gas.0, t(Key::PointGasFloat), gas.1.to_string()),
                     Author::Genesis => (if self.shell.rooted { Mark::Ok } else { Mark::Bad }, t(Key::WizGenesisTitle), t(Key::GuideGenesis).to_string()),
                     Author::Binding => match crate::keybind::point(&self.shell.desk) {
-                        p @ (crate::keybind::Point::Missing | crate::keybind::Point::Unusable | crate::keybind::Point::Elsewhere) => (Mark::Bad, t(Key::BindTitle), p.wanting().map_or_else(String::new, |k| t(k).to_string())),
+                        crate::keybind::Point::Missing => (Mark::Todo, t(Key::BindTitle), t(Key::BindNone).to_string()),
+                        p @ (crate::keybind::Point::Unusable | crate::keybind::Point::Elsewhere) => (Mark::Bad, t(Key::BindTitle), p.wanting().map_or_else(String::new, |k| t(k).to_string())),
                         crate::keybind::Point::Held => (Mark::Ok, t(Key::BindTitle), String::new()),
                         crate::keybind::Point::Unread => (Mark::Todo, t(Key::BindTitle), t(Key::U4ChainUnread).to_string()),
                     },

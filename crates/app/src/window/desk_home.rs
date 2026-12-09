@@ -39,13 +39,6 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         }
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
-    if let Some(say) = crate::keybind::point(s).wanting() {
-        if galeed_ui::own::statecard::statecard(ui, "home.binding", galeed_ui::own::statecard::CardState::Pending, t(Key::BindTitle), "", t(say)) {
-            s.page = Page::Ledger;
-            return;
-        }
-        ui.add_space(galeed_ui::tokens::CARD_GAP);
-    }
     let mut go: Option<Page> = None;
     galeed_ui::card::grid2(ui, "home.58", 2, |ui, i| match i {
         0 => {

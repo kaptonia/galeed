@@ -245,6 +245,7 @@ pub fn other_network_kept(chain: u64, registry: Option<&str>, start_block: Optio
     Ok(reg || start)
 }
 
+
 pub fn other_on_every_row(registry: Option<&str>, start_block: Option<&str>) -> Result<bool, crate::cmd::Misuse> {
     let mut other = true;
     for p in &ROWS {

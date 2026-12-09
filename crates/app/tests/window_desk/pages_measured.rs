@@ -25,11 +25,11 @@ fn input(i: usize) -> Vec<egui::Event> {
 }
 
 fn out() -> Option<std::path::PathBuf> {
-    std::env::var("T82_OUT").ok().map(std::path::PathBuf::from)
+    std::env::var("T86_OUT").ok().map(std::path::PathBuf::from)
 }
 
 fn secs() -> u64 {
-    std::env::var("T82_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6)
+    std::env::var("T86_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6)
 }
 
 fn window(seat: &'static str, role: crate::roles::Role) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, crate::window::desk_frames::Painter, egui::Context, f64) {

@@ -8,7 +8,7 @@ pub const PROGRAM: &str = n::BINARY;
 
 pub const WRITE: [&str; 1] = [n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 215] = [
+const NEEDS: [(&str, &[Need]); 217] = [
     (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
     (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
@@ -91,6 +91,7 @@ const NEEDS: [(&str, &[Need]); 215] = [
     (n::A_PARTY_LABEL, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_DRAFT_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FILE)]),
     (n::A_DRAFT_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_DRAFT_CARRY, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_VENUE), Need::Flag(n::O_CHAIN)]),
     (n::A_CARD_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
     (n::A_CARD_READ, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
     (n::A_ROSTER_DRAFT_SAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FILE)]),
@@ -131,6 +132,7 @@ const NEEDS: [(&str, &[Need]); 215] = [
     (n::A_TOKEN_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_TOKEN), Need::Flag(n::O_DECIMALS)]),
     (n::A_TOKEN_DECIMALS, &[Need::Flag(n::O_DATA), Need::Flag(n::O_TOKEN), Need::Flag(n::O_DECIMALS)]),
     (n::A_TOKEN_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_TOKEN)]),
+    (n::A_TOKEN_LIST, &[Need::Flag(n::O_DATA)]),
     (n::A_ACCOUNT_RECEIVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_DIR)]),
     (n::A_ACCOUNT_TAKE_OVER, &[Need::Flag(n::O_DATA), Need::Flag(n::O_HANDOFF)]),
     (n::A_ACCOUNT_HAND_OVER, &[Need::Flag(n::O_DATA), Need::Flag(n::O_OUT)]),
@@ -361,7 +363,7 @@ pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 179] = [
+pub(crate) const ALL_FLAGS: [&str; 182] = [
     n::O_PRESET,
     n::O_ENDPOINT,
     n::O_BOOK_ADDRESS,
@@ -506,6 +508,9 @@ pub(crate) const ALL_FLAGS: [&str; 179] = [
     n::O_VENUE_CODE_HASH,
     n::O_ENGAGEMENTS,
     n::O_STANDARD_CODE_HASH,
+    n::O_STANDARD_FROM_BLOCK,
+    n::O_VENUE_ADDRESS,
+    n::O_TOKEN_ADDRESS,
     n::O_PANEL_BOOK,
     n::O_ROUTER,
     n::O_CURRENT,
@@ -572,7 +577,16 @@ pub(crate) fn network_gate(a: &Args) -> Option<Answer> {
             if let Some(v) = a.one(n::O_VAULT).and_then(|v| crate::cmd::path(std::ffi::OsStr::new(&v)).ok()).filter(|v| !crate::keysource::opened(v)) {
                 crate::keysource::unlock_held(&v);
             }
-            crate::cmd::path(std::ffi::OsStr::new(&d)).ok().map(|d| crate::net::home_kept_at(&d, &who.trim().to_ascii_lowercase())).unwrap_or_default()
+            match crate::cmd::path(std::ffi::OsStr::new(&d)) {
+                Ok(d) if !crate::keysource::local_open_held(&d) => {
+                    if let Err(m) = crate::chain::other_network(named.unwrap_or(crate::chain::first().id), registry.as_deref(), start.as_deref()) {
+                        out::misuse(m.reason, m.subject, m.said);
+                    }
+                    return None;
+                }
+                Ok(d) => crate::net::home_kept_at(&d, &who.trim().to_ascii_lowercase()),
+                Err(_) => Vec::new(),
+            }
         }
         _ => Vec::new(),
     };

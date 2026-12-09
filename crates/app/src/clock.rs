@@ -162,6 +162,7 @@ mod tests {
 
     #[test]
     fn a_terms_days_are_its_seconds_here_alone() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         let z = Zone::Utc;
         assert_eq!(day_first(z, (1970, 1, 2)), Some(86_400));
         assert_eq!(day_last(z, (1970, 1, 2)), Some(2 * 86_400 - 1));

@@ -69,8 +69,8 @@ fn the_count_online_takes_only_chains_read_and_up() {
     assert_eq!(cp::order(vec![(7, 2u8), (5, 0), (6, 1), (8, 2)], |c| c.1), vec![(5, 0), (6, 1), (7, 2), (8, 2)], "ranked, and kept in their order within a rank");
 }
 
-fn t101_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
-    let at = std::env::temp_dir().join(format!("gl-t101-{}-{tag}", std::process::id()));
+fn t105_author(tag: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    let at = std::env::temp_dir().join(format!("gl-t105-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     std::fs::create_dir_all(&at).expect("a scratch folder");
     super::vault_open();
@@ -88,7 +88,7 @@ fn each_chain_shows_its_own_gas_and_the_writing_chain_the_reading_the_sync_shows
         return;
     }
     use galeed_seal::ground::{Chain, Standing};
-    let (mut s, _) = t101_author("gas");
+    let (mut s, _) = t105_author("gas");
     super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
     s.settings.put_chain(Chain::new(10, Standing::Earlier, [0x11; 20], 0));
     s.settings.put_chain(Chain::new(777_777, Standing::Earlier, [0x22; 20], 0));
@@ -127,7 +127,7 @@ fn a_fee_is_said_in_eth_only_on_a_chain_whose_coin_is_eth() {
     let ctx = galeed_ui::egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
     for (chain, eth) in [(777_777u64, false), (11_155_111, true)] {
-        let (mut s, _) = t101_author(&format!("fee-{chain}"));
+        let (mut s, _) = t105_author(&format!("fee-{chain}"));
         super::write_on(&mut s.settings, chain, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
         let (_, texts) = app::window::probe_send_sheet(&ctx, s, 1180.0, 1600.0);
         let said: Vec<&String> = texts.iter().filter(|x| x.contains("ETH")).collect();
@@ -145,7 +145,7 @@ fn a_shortfall_names_a_coin_only_when_every_chain_it_could_be_on_has_that_coin()
     let _ = galeed_ui::skin::dress(&ctx);
     let short = || app::fault::Fault::known(app::fault::Known::InsufficientFunds, app::action::funds_tail(2_000_000_000_000_000, 1_000_000_000_000_000));
     for (earlier, eth) in [(777_777u64, false), (10, true)] {
-        let (mut s, _) = t101_author(&format!("short-{earlier}"));
+        let (mut s, _) = t105_author(&format!("short-{earlier}"));
         super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
         s.settings.put_chain(Chain::new(earlier, Standing::Earlier, [0x22; 20], 0));
         let (_, said) = app::window::probe_fault_toast(&ctx, s, short(), 900.0, 700.0);
@@ -162,10 +162,10 @@ fn a_chain_with_only_rest_rows_is_read_for_gas_through_the_table_its_contracts_a
     }
     use galeed_seal::ground::{Chain, Standing};
     galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
-    let (mut s, _) = t101_author("rest-gas");
+    let (mut s, _) = t105_author("rest-gas");
     super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
     s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
-    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("t101-rest-gas") });
+    let added = app::action::apply(&mut s, app::action::Action::AddRest { chain: "777777".into(), base: "https://127.0.0.1:1/v2/api".into(), key: app::secret::Secret::of("t105-rest-gas") });
     assert!(matches!(added, app::action::Applied::RestAdded { .. }), "{added:?}");
     let no_nodes = app::lang::t(app::lang::Key::FaultWhatNoEndpoint).to_string();
     for on in [true, false] {
@@ -193,7 +193,7 @@ fn a_fee_is_said_in_the_coin_of_the_chain_it_is_paid_on() {
     let ctx = galeed_ui::egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
     for (write, earlier) in [(11_155_111u64, 777_777u64), (777_777, 11_155_111)] {
-        let (mut s, _) = t101_author(&format!("lane-{write}"));
+        let (mut s, _) = t105_author(&format!("lane-{write}"));
         super::write_on(&mut s.settings, write, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
         s.settings.put_chain(Chain::new(earlier, Standing::Earlier, [0x22; 20], 0));
         for lane in [write, earlier] {

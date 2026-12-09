@@ -616,7 +616,7 @@ impl Shell {
                     self.after(&o);
                     let Outcome::Signed { what, step, anchors, doc, hash, followed, .. } = o else { break };
                     let (went, says) = (step.ok, step.says.clone());
-                    carried.extend(followed);
+                    crate::moves::join_carried(&mut carried, followed);
                     self.signed(what, step, anchors, doc, hash);
                     out.push((i, went, says));
                     if !went {

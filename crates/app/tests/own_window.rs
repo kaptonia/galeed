@@ -21,6 +21,7 @@ static SETUP: std::sync::Once = std::sync::Once::new();
 
 fn opened(tag: &str) -> Shell {
     SETUP.call_once(|| {
+        app::desk_port::install();
         let root = machine_root();
         let _ = std::fs::remove_dir_all(&root);
         assert!(app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(root.join("m")), user_home: None }), "the places");
@@ -199,7 +200,7 @@ fn the_cap_on_questions_per_node_is_kept_with_the_nodes_and_read_alike_by_every_
 }
 
 #[test]
-fn a_current_binding_no_producer_can_seal_to_or_held_elsewhere_is_named_on_the_home_page() {
+fn a_current_binding_no_producer_can_seal_to_or_held_elsewhere_is_named_in_the_ledger_check_and_not_on_the_home_page() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut shell = opened("bind-point");
     let corpus = |case: &str| {
@@ -216,7 +217,9 @@ fn a_current_binding_no_producer_can_seal_to_or_held_elsewhere_is_named_on_the_h
     shell.desk.bind_held = None;
     assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Unusable);
     let (back, r) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
-    assert!(r.texts.contains(&said(app::lang::Key::BindUnusable)), "the form-outside current binding is named: {:?}", r.texts);
+    assert!(!r.texts.contains(&said(app::lang::Key::BindUnusable)) && !r.texts.contains(&said(app::lang::Key::BindTitle)), "the home page carries no binding card: {:?}", r.texts);
+    let (back, r) = app::window::probe_face(&ctx, back, app::nav::Place::View(app::nav::View::Log, app::nav::tab::LOG_HEALTH), 1180.0, 1600.0);
+    assert!(r.texts.contains(&said(app::lang::Key::BindUnusable)), "the ledger check names the form-outside current binding: {:?}", r.texts);
     let mut shell = back;
     let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/audit-j.json");
     let formed = galeed_evidence::pick(&galeed::json::read_open(&std::fs::read(recorded).unwrap()).unwrap());
@@ -227,11 +230,13 @@ fn a_current_binding_no_producer_can_seal_to_or_held_elsewhere_is_named_on_the_h
     shell.desk.bind_held = Some(Vec::new());
     assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Elsewhere);
     let (back, r) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
-    assert!(r.texts.contains(&said(app::lang::Key::BindElsewhere)), "a current binding whose key is not here is named: {:?}", r.texts);
+    assert!(!r.texts.contains(&said(app::lang::Key::BindElsewhere)), "the home page carries no binding card: {:?}", r.texts);
+    let (back, r) = app::window::probe_face(&ctx, back, app::nav::Place::View(app::nav::View::Log, app::nav::tab::LOG_HEALTH), 1180.0, 1600.0);
+    assert!(r.texts.contains(&said(app::lang::Key::BindElsewhere)), "the ledger check names a current binding whose key is not here: {:?}", r.texts);
     let mut shell = back;
     shell.desk.bind_held = Some(vec![theirs]);
     assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Held);
-    let (_, r) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    let (_, r) = app::window::probe_face(&ctx, shell, app::nav::Place::View(app::nav::View::Log, app::nav::tab::LOG_HEALTH), 1180.0, 1600.0);
     assert!(!r.texts.iter().any(|t| *t == said(app::lang::Key::BindElsewhere) || *t == said(app::lang::Key::BindUnusable)), "held here: nothing to say: {:?}", r.texts);
 }
 
@@ -250,7 +255,6 @@ fn bound_and_audited(tag: &str, theirs: bool) -> Shell {
     let data = shell.desk.data.clone();
     let signer = shell.desk.signer().expect("the open seat signs");
     let recipient = if theirs { galeed::cryptox::AgeIdentity::generate().recipient() } else { app::keybind::receiving(signer.account(), true).expect("this identity's own").recipient() };
-    app::desk_port::install();
     app::keybox::unlock("27618394").expect("the vault opens");
     let key = app::publish::signing_key(&data, &signer).expect("the seat's key");
     let (root, dir) = app::publish::ledger_at(&data, signer.account()).expect("the seat's ledger");
@@ -296,7 +300,7 @@ fn bound_and_audited(tag: &str, theirs: bool) -> Shell {
 }
 
 #[test]
-fn a_current_binding_held_elsewhere_is_named_on_the_home_page_and_the_checklist_once_the_self_audit_lands_with_no_ledger_page_drawn() {
+fn a_current_binding_held_elsewhere_is_named_on_the_checklist_once_the_self_audit_lands_with_no_ledger_page_drawn_and_never_on_the_home_page() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let ctx = egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
@@ -304,15 +308,15 @@ fn a_current_binding_held_elsewhere_is_named_on_the_home_page_and_the_checklist_
     let shell = bound_and_audited("bind-elsewhere", true);
     assert!(shell.desk.bind_pick.is_none(), "no page has been drawn: nothing settled yet");
     let (shell, home) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
-    assert!(home.texts.contains(&said(app::lang::Key::BindElsewhere)), "the home page names it without the ledger page: {:?} · point {:?} · pick {:?} · audit {:?}", home.texts, app::keybind::point(&shell.desk), shell.desk.bind_pick, shell.audit.as_ref().map(|a| (a.label.clone(), a.mark, shell.book_mark)));
-    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Elsewhere);
+    assert!(!home.texts.contains(&said(app::lang::Key::BindElsewhere)), "the home page carries no binding card: {:?}", home.texts);
+    assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Elsewhere, "settled without the ledger page · pick {:?} · audit {:?}", shell.desk.bind_pick, shell.audit.as_ref().map(|a| (a.label.clone(), a.mark, shell.book_mark)));
     let (_, about) = app::window::probe_face(&ctx, shell, app::nav::Place::Settings(app::nav::Section::About), 1180.0, 760.0);
     assert!(about.texts.contains(&said(app::lang::Key::BindElsewhere)), "the checklist row is the red one that says why: {:?}", about.texts);
     assert!(!about.texts.contains(&said(app::lang::Key::U4ChainUnread)), "not 'the chain is unread': {:?}", about.texts);
     let shell = bound_and_audited("bind-held", false);
-    let (shell, home) = app::window::probe_face(&ctx, shell, app::nav::Place::Home, 1180.0, 760.0);
+    let (shell, about) = app::window::probe_face(&ctx, shell, app::nav::Place::Settings(app::nav::Section::About), 1180.0, 760.0);
     assert_eq!(app::keybind::point(&shell.desk), app::keybind::Point::Held);
-    assert!(!home.texts.iter().any(|t| *t == said(app::lang::Key::BindElsewhere) || *t == said(app::lang::Key::BindUnusable)), "held here: nothing to say: {:?}", home.texts);
+    assert!(!about.texts.iter().any(|t| *t == said(app::lang::Key::BindElsewhere) || *t == said(app::lang::Key::BindUnusable)), "held here: nothing to say: {:?}", about.texts);
 }
 
 #[test]

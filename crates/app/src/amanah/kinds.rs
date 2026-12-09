@@ -57,6 +57,16 @@ impl Preset {
     pub fn panel_on(&self, chain: u64) -> Option<&str> {
         self.panels.iter().find(|(c, _)| *c == chain).map(|(_, p)| p.as_str())
     }
+
+    pub fn is_code(&self, code_hash: &str) -> bool {
+        let h = code_hash.trim().to_ascii_lowercase();
+        self.chains.iter().any(|(_, c, _)| *c == h)
+    }
+
+    pub fn deployed_at(&self, code_hash: &str, chain: u64) -> Option<u64> {
+        let h = code_hash.trim().to_ascii_lowercase();
+        self.on(chain).filter(|(c, _)| *c == h).map(|(_, b)| b)
+    }
 }
 
 pub fn presets() -> &'static [Preset] {
@@ -85,9 +95,8 @@ pub fn presets() -> &'static [Preset] {
     })
 }
 
-pub fn preset_for(chain: u64, code_hash: &str) -> Option<&'static Preset> {
-    let h = code_hash.trim().to_ascii_lowercase();
-    presets().iter().find(|p| p.on(chain).is_some_and(|(c, _)| c == h))
+pub fn by_code(code_hash: &str) -> Option<&'static Preset> {
+    presets().iter().find(|p| p.is_code(code_hash))
 }
 
 #[cfg(test)]
@@ -117,13 +126,28 @@ mod tests {
         assert_eq!(e.on(1), Some(("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", 26108679)));
         assert_eq!(e.on(11155111).map(|x| x.1), Some(12010682));
         assert!(galeed_venue::abi::tuple_types(&e.quote_type).is_some_and(|t| t.len() == 15));
-        assert!(preset_for(1, "0x9FCD87AA6D3F7B07234D4EBA0CD8277506802498B41C377764EF05B3AFB5583F").is_some());
-        assert!(preset_for(5, &e.chains[0].1).is_none());
+        assert!(by_code("0x9FCD87AA6D3F7B07234D4EBA0CD8277506802498B41C377764EF05B3AFB5583F").is_some());
+        assert_eq!(by_code(&e.chains[0].1), Some(e), "the code is known whatever chain it is asked on");
         assert_eq!(e.panel_on(1), Some("0x4ed1d231cd27a84517f183f1455188713dbd06d1"));
         assert_eq!(e.panel_on(11155111), e.panel_on(1));
         assert_eq!(e.panel_on(5), None);
         assert_eq!(e.on(10), Some(("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", 160086565)), "OP Mainnet:实例码哈希与主网同,标准合约头一个有码的块(2026-11-29 现核)");
         assert_eq!(e.panel_on(10), e.panel_on(1), "陪审合约 OP 同址");
-        assert!(preset_for(10, "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f").is_some(), "OP 上的 ERAVON 场所认得出");
+        assert!(by_code("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f").is_some(), "OP 上的 ERAVON 场所认得出");
+    }
+
+    #[test]
+    fn a_code_is_known_on_any_chain_and_a_deployment_only_on_the_chains_listed_with_that_same_code() {
+        let e = &presets()[0];
+        let code = e.chains[0].1.clone();
+        assert_eq!(by_code(&code.to_ascii_uppercase()).map(|p| p.quote_type.as_str()), Some(e.quote_type.as_str()), "name, kind and quote type by the code alone");
+        assert!(by_code(&format!("0x{}", "00".repeat(32))).is_none(), "a code no preset lists is no preset");
+        assert_eq!(e.deployed_at(&code, 11155111), Some(12010682), "listed chain, same code: its first block");
+        assert_eq!(e.deployed_at(&code, 11155420), None, "a chain outside the table has no deployment");
+        assert_eq!(e.panel_on(11155420), None, "nor a panel");
+        let other = Preset { chains: vec![(1, code.clone(), 7), (10, format!("0x{}", "ab".repeat(32)), 9)], ..e.clone() };
+        assert_eq!(other.deployed_at(&code, 1), Some(7));
+        assert_eq!(other.deployed_at(&code, 10), None, "the chain lists another code: not this venue's deployment");
+        assert!(other.is_code(&format!("0x{}", "AB".repeat(32))), "either listed code names the preset");
     }
 }

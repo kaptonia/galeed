@@ -139,15 +139,22 @@ pub fn unlock(data: &std::path::Path) -> Result<(), Value> {
 pub fn gate_local(o: &cmd::Opts) -> Result<Option<Value>, Misuse> {
     for name in [n::O_DATA, n::O_LEDGER] {
         let Some(given) = o.get(name) else { continue };
-        let Some(root) = galeed_store::local::root_of(&cmd::path(given)?) else { continue };
-        if opened(&root) {
-            continue;
-        }
+        let Some(root) = local_shut(&cmd::path(given)?) else { continue };
         if let Err(refusal) = unlock(&root) {
             return Ok(Some(refusal));
         }
     }
     Ok(None)
+}
+
+fn local_shut(given: &std::path::Path) -> Option<PathBuf> {
+    galeed_store::local::root_of(given).filter(|root| !opened(root))
+}
+
+pub fn local_open_held(given: &std::path::Path) -> bool {
+    let Some(root) = local_shut(given) else { return true };
+    unlock_held(&root);
+    opened(&root)
 }
 
 pub fn keep_bare(o: &Opts) {

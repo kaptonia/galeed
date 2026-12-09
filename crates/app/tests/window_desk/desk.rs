@@ -17,7 +17,6 @@ const T0: u64 = T1 - 86_400;
 #[test]
 fn the_seven_lists_each_filter_by_their_own_on_chain_moments() {
     let (_turn, _) = crate::desk_port::bench::empty();
-    crate::lang::set(crate::lang::Lang::Zh);
     let d = std::env::temp_dir().join(format!("onchain-{}", std::process::id()));
     let mut s = Shell::new(d.clone());
     s.chain_id = 7;
@@ -81,7 +80,6 @@ fn a_toast_says_the_sentence_and_keeps_the_details_under_details() {
 #[test]
 fn each_failure_after_a_send_has_its_sentence_and_its_details() {
     let (_turn, _) = crate::desk_port::bench::empty();
-    crate::lang::set(crate::lang::Lang::Zh);
     use crate::actions::Refusal;
     let say = |w: &str| refusal_sentence(&Refusal::named(w.to_string()));
     let h = format!("0x{}", "ab".repeat(32));
@@ -111,7 +109,6 @@ fn each_failure_after_a_send_has_its_sentence_and_its_details() {
 #[test]
 fn a_read_failure_and_a_face_that_came_up_as_text_are_said_by_their_names() {
     let (_turn, _) = crate::desk_port::bench::empty();
-    crate::lang::set(crate::lang::Lang::Zh);
     use crate::actions::Refusal;
     let say = |w: &str| refusal_sentence(&Refusal::named(w.to_string()));
     let other = t(Key::RefusalOther);
@@ -132,7 +129,6 @@ fn a_read_failure_and_a_face_that_came_up_as_text_are_said_by_their_names() {
 #[test]
 fn a_stuck_offer_is_said_in_its_own_sentence() {
     let (_turn, _) = crate::desk_port::bench::empty();
-    crate::lang::set(crate::lang::Lang::Zh);
     let face = galeed::json::read_open(br#"{"ok":false,"reason":"E_TX_VOID","resend":{"offer":"void"}}"#).unwrap();
     let why = stuck_why(&face);
     assert_eq!(Some(why.as_str()), Key::of_stuck_offer("void").map(crate::lang::t), "{why}");
@@ -142,7 +138,6 @@ fn a_stuck_offer_is_said_in_its_own_sentence() {
 #[test]
 fn every_rule_name_the_desk_refuses_with_is_said_in_a_sentence() {
     let (_turn, _) = crate::desk_port::bench::empty();
-    crate::lang::set(crate::lang::Lang::Zh);
     use crate::cli_app as c;
     let names = [
         crate::archive::R_BAD_ADDR,

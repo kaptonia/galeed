@@ -205,12 +205,14 @@ fn hand_over(shell: &mut crate::shell::Shell) {
     }
     judge_held(shell, &root, sending);
     let rows = shell.desk.ledger.as_ref().and_then(|l| l.rows().ok());
-    let done: Vec<String> = rows.map(|rows| rows.iter().filter(|r| r.lamp == crate::ledger::Lamp::Ok && shell.queue.has(&r.entry_id)).map(|r| r.entry_id.clone()).collect()).unwrap_or_default();
+    let first = shell.queue.chain;
+    let done: Vec<String> = rows.map(|rows| rows.iter().filter(|r| r.lamp == crate::ledger::Lamp::Ok && shell.queue.step_on(&r.entry_id, first).is_some()).map(|r| r.entry_id.clone()).collect()).unwrap_or_default();
     if done.is_empty() {
         return;
     }
     let Some(home) = shell.home.as_ref() else { return };
     match crate::queue::settle(home, &done, true, None) {
+        Ok((0, q)) => shell.queue = q,
         Ok((_, q)) => {
             shell.queue = q;
             shell.book_changed();
@@ -463,10 +465,14 @@ pub fn chores(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
     }
     crate::window::desk::common::set_path_gen(ctx, shell.desk.path_gen);
     crate::window::desk_shell::chores(ctx, &mut shell.desk);
+    settings_again(shell);
+    shell.desk.reading_old = false;
+}
+
+pub fn settings_again(shell: &mut crate::shell::Shell) {
     if std::mem::take(&mut shell.desk.settings_moved) {
         settings_from_disk(shell);
     }
-    shell.desk.reading_old = false;
 }
 
 pub fn settings_from_disk(shell: &mut crate::shell::Shell) {
@@ -657,6 +663,7 @@ pub(super) fn place_of(go: crate::state::Go) -> crate::nav::Place {
         crate::state::Go::Page(crate::state::Page::Settings) => crate::nav::Place::SettingsHome,
         crate::state::Go::Page(page) => page_place(page),
         crate::state::Go::Settings(at) => crate::nav::Place::Settings(at),
+        crate::state::Go::Place(place) => place,
     }
 }
 
@@ -1043,6 +1050,10 @@ mod held_tests {
     }
 }
 
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_window_settled_tests.rs"]
+mod settled_tests;
+
 pub fn page_shown(ctx: &egui::Context, place: Option<crate::nav::Place>, page: crate::state::Page) {
     let at = egui::Id::new("win.page-shown");
     if ctx.data(|d| d.get_temp::<(Option<crate::nav::Place>, crate::state::Page)>(at)) != Some((place, page)) {
@@ -1063,10 +1074,11 @@ mod settings_again_tests {
         let home = crate::home::Home::bare(sh.home.as_ref().expect("a home").root().to_path_buf());
         crate::settings::Settings::amend(&home, |s| s.put_chain(galeed_seal::ground::Chain::new(10, galeed_seal::ground::Standing::Earlier, registry.0, 0))).expect("the carry's own write");
         assert!(sh.settings.chain(10).is_none(), "the worker thread wrote the disk, not the shell");
+        super::settings_again(&mut sh);
+        assert!(sh.settings.chain(10).is_none(), "no carry landed, no reread");
         sh.desk.settings_moved = true;
-        let moved = std::mem::take(&mut sh.desk.settings_moved);
-        assert!(moved);
-        super::settings_from_disk(&mut sh);
+        super::settings_again(&mut sh);
+        assert!(!sh.desk.settings_moved, "the landing is taken once");
         assert_eq!(sh.settings.chain(10).map(|c| c.standing), Some(galeed_seal::ground::Standing::Earlier), "read back");
         sh.commit_settings(|_| {}).expect("a save after the reread keeps every chain and is taken");
     }

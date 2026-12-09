@@ -2618,6 +2618,7 @@ mod tests {
 
     #[test]
     fn a_chain_time_no_node_gives_is_refused_and_a_disagreement_names_each() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
         let judge = "0x1111111111111111111111111111111111111111";
         let dir = std::env::temp_dir().join(format!("galeed-time-unread-{}", std::process::id()));
@@ -2821,6 +2822,7 @@ mod stop_tests {
 
     #[test]
     fn a_succession_checks_refusal_is_said_by_the_name_it_carries() {
+        let (_turn, _) = crate::desk_port::bench::empty();
         crate::lang::set(crate::lang::Lang::Zh);
         let face = galeed_cli::cmd::refused_by(galeed_cli::codes::Reason::SuccessionRefused, n::R_OWED_ANCHORS, vec![(n::K_DETAIL, galeed_cli::cmd::s("1"))]);
         let said = super::says_of(&face);

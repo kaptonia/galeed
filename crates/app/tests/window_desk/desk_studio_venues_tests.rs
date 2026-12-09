@@ -97,7 +97,7 @@ fn walk_the_venues(w: &mut walk::Walk, seat: &str, read_draft: &dyn Fn(&mut walk
     let (hash, _) = preset.on(galeed_cli::chain::first().id).expect("预置在本构建的链上");
     w.press(t(Key::PrecedentVenue), 0);
     assert!(w.shows(t(Key::StudioVenuesTitle)) && w.shows(preset.name()), "{seat}:场所页签三节:{:?}", w.painted());
-    w.press_on_row(t(Key::StudioVenueAdd), preset.name());
+    w.press_on_row(t(Key::ReadNetAdd), preset.name());
     let got = read(w);
     if got.is_empty() {
         let words: Vec<String> = w.painted().into_iter().filter(|x| x.contains("草稿") || x.contains("添加")).collect();
@@ -184,4 +184,40 @@ fn the_guilds_venues_walked_by_presses() {
     let me = w.p.shell().desk.account().unwrap();
     w.land("guild-steps.txt", &w.log.join("\n"));
     w.land("guild-draft.json", &galeed_store::local::read(&crate::roster::Draft::path(&d, &me).unwrap()).map(|b| String::from_utf8_lossy(&b).to_string()).unwrap_or_default());
+}
+
+#[test]
+fn a_custom_venue_not_on_the_chosen_chain_keeps_the_form_and_says_why_on_the_check_row() {
+    let d = std::env::temp_dir().join(format!("galeed-t40-{}", std::process::id()));
+    let mut s = Shell::new(d.clone());
+    let at = format!("0x{}", "84".repeat(20));
+    let code = format!("0x{}", "9f".repeat(32));
+    let it = amanah::Item { chain_id: 31337, contract: at.clone(), code_hash: code.clone(), ..amanah::Item::default() };
+    let filled = VenueNew { open: true, item: it.clone(), quote_type: None };
+    let ctx = egui::Context::default();
+    let mut draft = Draft::default();
+    let row = |s: &Shell| code_words(s.venue_code.as_ref().filter(|(a, _)| *a == amanah::canon_addr(&at)).map(|(_, g)| g), &code).map(|(_, w)| w);
+    let cases: [(Result<Option<String>, String>, String, &str); 3] = [
+        (Ok(None), t(Key::StudioCodeNone).to_string(), crate::panel::R_NO_TARGET),
+        (Ok(Some(format!("0x{}", "ee".repeat(32)))), t(Key::StudioCodeDiffers).to_string(), crate::panel::R_NO_TARGET),
+        (Err(crate::align::R_NO_NODE.to_string()), super::super::refusal_sentence(&crate::actions::Refusal::named(crate::align::R_NO_NODE.to_string())), crate::align::R_NO_NODE),
+    ];
+    for (read, says, why) in cases {
+        s.venue_new = filled.clone();
+        custom_read(&mut s, it.clone(), None, amanah::canon_addr(&at), vec![(31337, read)]);
+        assert!(!venue_on_confirm(&ctx, &mut s, &mut draft), "{why}: nothing added");
+        assert_eq!(s.venue_new, filled, "{why}: the form keeps what was typed");
+        assert!(draft.items.is_empty());
+        assert_eq!(row(&s), Some(says), "{why}: the check row says what the code read found, as its own key would");
+        assert_eq!(s.unsaid.last().map(|r| r.name()), Some(why.to_string()), "{why}: and the refusal is named");
+    }
+    let said = crate::lang::both_of(|| super::super::refusal_sentence(&crate::actions::Refusal::named(crate::panel::R_NO_TARGET.to_string())));
+    let own = crate::lang::both_of(|| t(Key::RefusalPanelTargetAbsent).to_string());
+    assert!(said.zh.contains(&own.zh) && said.en.contains(&own.en), "the toast for that name says its own words: {said:?}");
+    s.venue_new = filled.clone();
+    custom_read(&mut s, it.clone(), None, amanah::canon_addr(&at), vec![(31337, Ok(Some(code.to_ascii_uppercase().replace("0X", "0x"))))]);
+    assert!(venue_on_confirm(&ctx, &mut s, &mut draft), "the code is there: added");
+    assert_eq!(draft.items.len(), 1);
+    assert_eq!(s.venue_new, VenueNew::default(), "and only then the form is cleared");
+    let _ = std::fs::remove_dir_all(&d);
 }

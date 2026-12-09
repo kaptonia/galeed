@@ -3,9 +3,8 @@ use super::*;
 #[test]
 fn the_router_keys_table_and_its_refusal_in_words() {
     let (_turn, _) = crate::desk_port::bench::empty();
-    crate::lang::set(crate::lang::Lang::Zh);
     assert_eq!(router_table("").unwrap(), galeed_anchor::router::catch_all(), "none chosen: one catch-all uniform rule");
-    let dir = std::env::temp_dir().join(format!("gd-t86-router-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gd-t90-router-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let bad = dir.join("rules.json");
     std::fs::write(&bad, r#"[{"mode":"random"}]"#).unwrap();

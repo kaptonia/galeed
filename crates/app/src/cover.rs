@@ -145,7 +145,7 @@ pub const FAMILY: [Row; 81] = [
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 185] = [
+pub const DESK: [Row; 188] = [
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
     ("HandOver", Cli(n::A_ACCOUNT_HAND_OVER), false),
     ("TakeNext", ClientOnly, false),
@@ -291,6 +291,9 @@ pub const DESK: [Row; 185] = [
     ("Read.ChainAlign", Cli(n::A_CHAIN_ALIGN), false),
     ("Read.CarryPlan", Cli(n::A_CHAIN_ADD), false),
     ("Read.WalletGas", Cli(n::A_WALLET), false),
+    ("Read.CarryNeed", Cli(n::A_CHAIN_ADD), false),
+    ("Read.DraftCarry", Cli(n::A_DRAFT_CARRY), false),
+    ("Read.TokenList", Cli(n::A_TOKEN_LIST), false),
     ("Record.LabelParty", Cli(n::A_PARTY_LABEL), false),
     ("Record.WriteBench", Cli(n::A_BENCH_WRITE), false),
     ("Record.SetRouter", Cli(n::A_ROUTER_SET), false),

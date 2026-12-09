@@ -39,7 +39,7 @@ fn a_home_copied_from_another_machine_is_refused_and_not_written() {
         return;
     }
     vault_open();
-    let base = std::env::temp_dir().join(format!("gl-t71-label-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t75-label-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (mine, theirs) = (base.join("mine"), base.join("theirs"));
     let ctx = galeed_ui::egui::Context::default();
@@ -72,7 +72,7 @@ fn a_writer_mark_that_does_not_read_opens_read_only_and_is_kept() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("gl-t71-mark-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t75-mark-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("a home");
     let me = app::lock::this_machine().expect("this machine's mark");
@@ -121,7 +121,7 @@ fn an_empty_entry_file_is_named_by_the_strict_read() {
         return;
     }
     vault_open();
-    let base = std::env::temp_dir().join(format!("gl-t71-empty-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t75-empty-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));

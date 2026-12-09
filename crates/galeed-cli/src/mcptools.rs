@@ -12,7 +12,7 @@ pub static TABLE: std::sync::LazyLock<Table> = std::sync::LazyLock::new(|| Table
     joined: &[],
     sends: &SENDS,
     told,
-    alone_params: &[crate::names::O_AS],
+    alone_params: &[crate::names::O_AS, crate::names::O_ROOT],
     alone_home,
     door_reads: &crate::desk_own::READS,
 });
@@ -272,6 +272,7 @@ fn told(tool: &str) -> &'static str {
         "token-add" => ("登载一种结算币", "Add a settlement token"),
         "token-decimals" => ("改一种结算币的小数位", "Change a token's decimals"),
         "token-remove" => ("撤下一种结算币", "Remove a settlement token"),
+        crate::names::A_TOKEN_LIST => ("按链列本机的结算币与用到它们的报价", "List this machine's tokens by chain and the quotes that use them"),
         "verdict-draft" => ("存下一份裁决草稿", "Save a verdict draft"),
         "adopt" => ("收编一个已有的账本目录", "Adopt an existing ledger folder"),
         "case-pack" => ("把案件材料打成一包", "Pack a case's files"),
@@ -439,6 +440,7 @@ fn told(tool: &str) -> &'static str {
         "take-over" => ("接过另一台机器交来的账本", "Take over a ledger handed from another machine"),
         crate::names::A_DRAFT_SAVE => ("存本席的约法草稿(读一份草稿文件)", "Save this seat’s covenant draft from a draft file"),
         crate::names::A_DRAFT_READ => ("读本席的约法草稿", "Read this seat’s covenant draft"),
+        crate::names::A_DRAFT_CARRY => ("把草稿里的一个场所连同报价加到另一条链", "Put a venue of the draft, with its quotes, on another chain"),
         crate::names::A_CARD_SAVE => ("存本席的名片(名、主页、附注)", "Save this seat’s card: name, home page, note"),
         crate::names::A_CARD_READ => ("读本席的名片", "Read this seat’s card"),
         crate::names::A_ROSTER_DRAFT_SAVE => ("存行会的名册草稿(读一份草稿文件)", "Save the guild’s roster draft from a draft file"),
@@ -455,7 +457,7 @@ fn told(tool: &str) -> &'static str {
         crate::names::A_REST_ADD => ("添一行 REST 节点与它的服务钥", "Add a REST node and its service key"),
         crate::names::A_CHAIN_LIST => ("列这个家的各条链", "List this home's chains"),
         crate::names::A_CHAIN_TEST => ("只测一条链上的必要合约,不存", "Check a chain's required contracts without saving it"),
-        crate::names::A_CHAIN_ADD => ("添一条链并把这个家的那一套照搬过去,可续", "Add a chain and carry this home's set over to it; resumable"),
+        crate::names::A_CHAIN_ADD => ("添一条链并把这个家的那一套照搬过去,可续;表外的链给标准项的起始区块、地址项与币的新地址", "Add a chain and carry this home's set over to it; resumable; for a chain outside the table give standard venues' first blocks and the new addresses of venues and tokens"),
         crate::names::A_CHAIN_REMOVE => ("移除一条链(一律拒)", "Remove a chain (always refused)"),
         crate::names::A_CHAIN_ALIGN => ("多链对齐检查,带 --fix on 即补发", "Check that every chain holds the same set; --fix on sends what is missing"),
         crate::names::A_REST_REMOVE => ("移去一行 REST 节点", "Remove a REST node"),
@@ -481,6 +483,6 @@ mod tests {
         if let Some(v) = flags.iter().position(|f| f == "--vault") {
             assert_eq!(flags.get(v + 1), Some(&data_at), "the vault is the data folder's");
         }
-        assert_eq!(super::TABLE.alone_params, &[n::O_AS]);
+        assert_eq!(super::TABLE.alone_params, &[n::O_AS, n::O_ROOT]);
     }
 }

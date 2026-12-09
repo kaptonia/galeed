@@ -68,7 +68,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }
     if save || venues_save {
-        super::studio::quotes_across(&mut draft.terms_draft, &super::studio::home_set(s, s.seat_chain().unwrap_or(0)));
+        super::studio::quotes_across(&s.data, &mut draft.terms_draft, &super::studio::home_set(s, s.seat_chain().unwrap_or(0)));
     }
     if s.roster.draft.as_ref() != Some(&draft) {
         super::roster::draft_moved(s, &guild, &draft);
@@ -84,6 +84,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let title = fill1(Key::GstudioScrollTitle, &(draft.terms_draft.version as usize).to_string());
         crate::window::desk::sheets::scroll_preview(ui.ctx(), "gstudio-scroll", &mut s.scroll, &title, &sections, &words);
     }
+    super::studio::need_sheet(ui.ctx(), s);
 }
 
 pub const NO_ACCEPT_CELL: &str = "gstudio-no-accept-cell";

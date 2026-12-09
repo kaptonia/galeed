@@ -1085,7 +1085,7 @@ mod conflict_tests {
 }
 
 #[cfg(test)]
-mod t65_tests {
+mod t69_tests {
     use super::*;
 
     fn key(k: u8) -> galeed::cryptox::Privkey {

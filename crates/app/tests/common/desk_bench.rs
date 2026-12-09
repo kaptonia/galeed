@@ -52,6 +52,7 @@ pub fn place() {
 
 pub fn empty() -> (MutexGuard<'static, ()>, PathBuf) {
     let guard = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    crate::lang::set(crate::lang::Lang::Zh);
     place();
     crate::keybox::lock();
     crate::local::forget_labels();

@@ -142,3 +142,29 @@ fn entering_the_wallet_from_the_rail_draws_the_gas_card_at_once() {
     assert!(s.reading_now(crate::desk_task::Read::WalletGas) || s.wallet_gas.iter().any(|(_, _, g)| g.is_ok() || g.as_ref().err().is_some_and(|e| !e.is_empty())), "从侧栏进页也起 gas 那一读");
     assert!(texts.iter().any(|x| x == crate::lang::t(crate::lang::Key::IdGas)), "进页即有卡:{texts:?}");
 }
+
+#[test]
+fn a_guild_amount_typed_before_its_decimals_were_known_is_settled_on_save_as_the_judges_is() {
+    let (_turn, mut s, me) = guild();
+    let (read, typed) = ("0x00000000000000000000000000000000000000e5", "0x00000000000000000000000000000000000000e6");
+    let row = galeed_store::global::TokenRow { chain: 424_242, address: read.to_string(), label: "T".into(), decimals: Some(6), decimals_source: galeed_store::global::DECIMALS_CHAIN.to_string(), single_source: true };
+    crate::tokens::register(&s.data, &[row]).expect("a token whose decimals the chain answered");
+    crate::tokens::add_manual(&s.data, 424_242, typed, "U", "6").expect("a token with its decimals typed");
+    s.global = galeed_store::global::read(&s.data).ok();
+    let quote = |tok: &str| {
+        let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(424_242, &format!("0x{}", "9f".repeat(32)), Some(tok)), "(address token,uint256 amountCap)");
+        q.set(&[galeed_venue::quote::field::TOKEN], tok);
+        q.set_amount(&galeed_venue::quote::field::AMOUNT_CAP, "1.5", None).expect("typed while the decimals were not known");
+        assert!(q.encode().is_err(), "held as typed");
+        q
+    };
+    s.roster.draft.as_mut().unwrap().terms_draft.quotes = vec![quote(typed)];
+    assert_eq!(s.save_draft_here().err().map(|r| r.name()), Some(crate::lang::with_detail(galeed_cli::units::TOKEN_DECIMALS_UNREAD, crate::lang::Key::StudioFieldAmountCap.name())), "typed decimals and no chain to ask: refused by name as the judge's save is");
+    assert!(Draft::read(&s.data, &me).expect("read").terms_draft.quotes.is_empty(), "nothing written");
+    s.roster.draft.as_mut().unwrap().terms_draft.quotes = vec![quote(read)];
+    if let Err(r) = s.save_draft_here() {
+        panic!("{}", r.name());
+    }
+    let kept = Draft::read(&s.data, &me).expect("read").terms_draft.quotes;
+    assert_eq!(kept.first().and_then(|q| q.cell(&galeed_venue::quote::field::AMOUNT_CAP)), Some("1500000"), "written in the token's smallest unit");
+}

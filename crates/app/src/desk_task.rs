@@ -82,10 +82,12 @@ pub enum Read {
     CarryNeed,
     DraftCarry,
     TokenList,
+    Bridge,
+    BridgeTrial,
 }
 
 impl Read {
-    pub const ALL: [Read; 79] = [
+    pub const ALL: [Read; 81] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
@@ -165,6 +167,8 @@ impl Read {
         Read::CarryNeed,
         Read::DraftCarry,
         Read::TokenList,
+        Read::Bridge,
+        Read::BridgeTrial,
     ];
 
     pub fn starts_now(self, pressed: bool, guild: bool, auto: impl FnOnce() -> bool) -> bool {
@@ -252,6 +256,8 @@ impl Read {
             Read::CarryNeed => false,
             Read::DraftCarry => false,
             Read::TokenList => false,
+            Read::Bridge => false,
+            Read::BridgeTrial => false,
         }
     }
 
@@ -336,6 +342,8 @@ impl Read {
             Read::CarryNeed => "carry-need",
             Read::DraftCarry => "draft-carry",
             Read::TokenList => "token-list",
+            Read::Bridge => "chain-bridge",
+            Read::BridgeTrial => "chain-bridge-trial",
         }
     }
 
@@ -421,6 +429,8 @@ impl Read {
             Read::CarryNeed => Key::NeedCheck,
             Read::DraftCarry => Key::NeedToDraft,
             Read::TokenList => Key::SettingsHomeTokens,
+            Read::Bridge => Key::BridgeToOp,
+            Read::BridgeTrial => Key::BridgeDepositKey,
         }
     }
 

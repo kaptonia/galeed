@@ -206,3 +206,73 @@ fn a_fee_is_said_in_the_coin_of_the_chain_it_is_paid_on() {
         }
     }
 }
+
+fn gas_author(tag: &str) -> (app::shell::Shell, app::key::Address) {
+    use galeed_seal::ground::{Chain, Standing};
+    let (mut s, _) = t105_author(tag);
+    super::write_on(&mut s.settings, 11_155_111, app::key::Address::parse("0xc29410b882c4c3b77e33659d2f06ac563e7b08a3"));
+    s.settings.put_chain(Chain::new(10, Standing::Watch, [0x11; 20], 0));
+    s.settings.put_chain(Chain::new(777_777, Standing::Watch, [0x22; 20], 0));
+    let who = s.anchor.expect("a signing key");
+    s.chain_gas.landed(who, 10, app::chainpages::Gas::Held(5));
+    s.chain_gas.landed(who, 777_777, app::chainpages::Gas::Held(9));
+    (s, who)
+}
+
+fn fee_paid_on(chain: u64) -> app::task::Done {
+    app::task::Done::Anchored { tx: format!("0x{}", "ab".repeat(32)), chain, confirmed: true, state: "status 1 · block 9".to_string(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 0, whole: None, unbumped: None }
+}
+
+fn finished(s: &app::shell::Shell, kind: app::task::Kind) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !s.tasks.finished_in_flight(kind) && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_transaction_landed_on_a_chain_voids_that_chains_gas_reading_and_no_other() {
+    if super::alone_in(module_path!(), "a_transaction_landed_on_a_chain_voids_that_chains_gas_reading_and_no_other") {
+        return;
+    }
+    let (mut s, who) = gas_author("void");
+    assert_eq!(s.tasks.spawn(app::task::Kind::Anchor, || Ok(fee_paid_on(10))), app::task::Spawned::Started);
+    finished(&s, app::task::Kind::Anchor);
+    let _ = s.drain();
+    assert_eq!(s.chain_gas.of(10, &who), None, "the chain the fee was paid on has no reading");
+    assert_eq!(s.chain_gas.of(777_777, &who), Some(&app::chainpages::Gas::Held(9)), "another chain keeps its reading");
+}
+
+#[test]
+fn the_window_reads_gas_again_once_a_transaction_lands_on_another_chain() {
+    if super::alone_in(module_path!(), "the_window_reads_gas_again_once_a_transaction_lands_on_another_chain") {
+        return;
+    }
+    let (mut s, _) = gas_author("reread");
+    assert_eq!(s.tasks.spawn(app::task::Kind::Anchor, || Ok(fee_paid_on(10))), app::task::Spawned::Started);
+    finished(&s, app::task::Kind::Anchor);
+    let ctx = galeed_ui::egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let (s, _) = app::window::probe_face(&ctx, s, app::nav::Place::Settings(app::nav::Section::Network), 1180.0, 1600.0);
+    assert_eq!(s.tasks.starts(app::task::Kind::ChainGas), 1, "one read of each chain's gas, started on the landing");
+}
+
+#[test]
+fn a_gas_read_begun_before_a_chain_was_voided_does_not_write_that_chain_back() {
+    let who = app::key::Address([0x99; 20]);
+    let mut g = app::chainpages::GasReads::default();
+    let before = g.begin();
+    g.void(10);
+    g.landed_in(who, 10, app::chainpages::Gas::Held(1), before);
+    g.landed_in(who, 777_777, app::chainpages::Gas::Held(2), before);
+    assert_eq!(g.of(10, &who), None, "begun before the void: not written back");
+    assert_eq!(g.of(777_777, &who), Some(&app::chainpages::Gas::Held(2)), "another chain's cell from the same read lands");
+    assert!(g.owed_since(before, None), "that read owes another");
+    assert!(!g.owed_since(before, Some(10)), "a void of the writing chain owes no gas read");
+    let after = g.begin();
+    assert!(!g.owed_since(after, None), "a read begun after the void owes none");
+    g.landed_in(who, 10, app::chainpages::Gas::Held(3), after);
+    assert_eq!(g.of(10, &who), Some(&app::chainpages::Gas::Held(3)), "begun after the void: lands");
+    g.clear();
+    assert_eq!(g.begin(), after + 1, "the turns keep counting across a clear");
+}

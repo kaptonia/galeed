@@ -344,6 +344,7 @@ pub enum Said {
     NoHousehold,
     CheckedUnsaved,
     RecordsNotAll,
+    NotARecord,
     OnChain,
     ProxyCredentialsMissing,
     ProxyCredentialsRefused,
@@ -364,7 +365,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 102] = [
+    pub const ALL: [Said; 103] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -450,6 +451,7 @@ impl Said {
         Said::NoHousehold,
         Said::CheckedUnsaved,
         Said::RecordsNotAll,
+        Said::NotARecord,
         Said::OnChain,
         Said::ProxyCredentialsMissing,
         Said::ProxyCredentialsRefused,
@@ -568,6 +570,7 @@ impl Said {
             Said::PacFailed => ("代理脚本出错({0}):请用 --proxy 指定代理", "Proxy script failed ({0}): give a proxy with --proxy"),
             Said::OnChain => ("链上已有这一条(别处已上链),没有再发", "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
             Said::RecordsNotAll => ("不是每一条记录都成立:看各条的 original 与 anchored", "Not every record holds: see each one's original and anchored"),
+            Said::NotARecord => ("这不是记录包或记录文件", "This is not a record kit or a record file"),
             Said::AnchorFolderSays => ("明文账本文件夹发什么、经哪本合约,由它的条目与已知部署表定,不收这一旗", "a plain ledger folder's entries and the known deployments table say what it sends and through which contract; this flag is not taken"),
             Said::HomeSettingsSay => ("这处数据的链、合约、节点与代理由设置给,不收这一旗", "this home's chain, registry, nodes and proxy come from its settings; this flag is not taken"),
             Said::SendRefused => ("什么也没发出:看 token 与 detail", "Nothing was sent: see token and detail"),

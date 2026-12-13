@@ -208,6 +208,13 @@ app_verbs! {
     chain_add = n::A_CHAIN_ADD { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_PRESET, n::O_CHAIN, n::O_NAME, n::O_FROM_BLOCK, n::O_REGISTRY, n::O_BOOK_ADDRESS, n::O_REPLAY, n::O_RECORD], multi: [n::O_ENDPOINT, n::O_STANDARD_FROM_BLOCK, n::O_VENUE_ADDRESS, n::O_TOKEN_ADDRESS] };
     chain_remove = n::A_CHAIN_REMOVE { single: [n::O_DATA, n::O_CHAIN], multi: [] };
     chain_align = n::A_CHAIN_ALIGN { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_FIX, n::O_CHAIN, n::O_REPLAY, n::O_RECORD], multi: [] };
+    chain_bridge = n::A_CHAIN_BRIDGE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CHAIN, n::O_TO_CHAIN, n::O_AMOUNT, n::O_ESTIMATE, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
+    chain_bridge_list = n::A_CHAIN_BRIDGE_LIST { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_SCAN, n::O_TX, n::O_CHAIN, n::O_NOW, n::O_REPLAY, n::O_RECORD], multi: [] };
+    addrbook_list = n::A_ADDRBOOK_LIST { single: [n::O_DATA, n::O_ROOT, n::O_QUERY], multi: [] };
+    addrbook_add = n::A_ADDRBOOK_ADD { single: [n::O_DATA, n::O_ROOT, n::O_ADDRESS, n::O_LABEL], multi: [] };
+    addrbook_rename = n::A_ADDRBOOK_RENAME { single: [n::O_DATA, n::O_ROOT, n::O_ADDRESS, n::O_LABEL], multi: [] };
+    addrbook_readdress = n::A_ADDRBOOK_READDRESS { single: [n::O_DATA, n::O_ROOT, n::O_ADDRESS, n::O_TO], multi: [] };
+    addrbook_remove = n::A_ADDRBOOK_REMOVE { single: [n::O_DATA, n::O_ROOT, n::O_ADDRESS], multi: [] };
     face_consent = n::A_FACE_CONSENT { single: [n::O_DATA, n::O_IDENTITY, n::O_ROLE], multi: [] };
     draft_save = n::A_DRAFT_SAVE { single: [n::O_DATA, n::O_ROOT, n::O_FILE], multi: [] };
     draft_read = n::A_DRAFT_READ { single: [n::O_DATA, n::O_ROOT], multi: [] };

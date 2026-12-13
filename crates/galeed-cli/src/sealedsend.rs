@@ -225,13 +225,13 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
             let est = batch::estimate(&GasAsk { chain, call, data, eps: at.eps.clone() })?;
             let ask = gate_ask(home, &ground)?;
             let b = Batch { ids: ids.clone(), hashes, chain, registry: at.registry, urls: at.urls(None), backoff: galeed_send::node::SEND_BACKOFF.to_vec(), cleared: Vec::new(), basis: lanes_of(&ground) };
-            let sent = match batch::anchor(&Home(home), b, &signer, Some(est.gas), est.fees, ask.clone()) {
+            let sent = match batch::anchor(&Home(home), b, &signer, Some(est.gas), est.fees, ask) {
                 Ok(s) => s,
                 Err(f) => match batch::out_on(&home.read_queue()?, &ids, chain) {
                     Some((txs, _, _)) => return Ok(verbs::tx_unheard(txs.last().map(String::as_str).unwrap_or_default(), &fail_said(&f))),
                     None => {
-                        if matches!(&f, Fail::Send(t) if t.code == Code::OnChain) {
-                            seen_on_chain(home, &ask, chain);
+                        if let Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { agreed, .. }, .. }) = &f {
+                            seen_on_chain(home, agreed, chain)?;
                         }
                         return Err(f);
                     }
@@ -285,19 +285,17 @@ fn again(home: &mut Opened, ground: &galeed_seal::ground::Ground, at: &Place, id
     settled(home, at.urls(Some(&sent.url)), sent.chain, txs, sent.ids, None, wait, Some(sender), Some(nonce))
 }
 
-fn seen_on_chain(home: &Opened, ask: &galeed_send::gate::Ask, chain: u64) {
-    let Ok(r) = galeed_send::gate::read(ask, &Home(home)) else { return };
-    let Ok(q) = home.read_queue() else { return };
-    let here: Vec<String> = r.on_chain.iter().filter(|(c, _)| *c == chain).map(|(_, h)| h.clone()).collect();
-    let on_chain = leaving(&q, &here, chain);
+fn seen_on_chain(home: &Opened, agreed: &[String], chain: u64) -> Result<(), Fail> {
+    let on_chain = leaving(&home.read_queue()?, agreed, chain);
     if !on_chain.is_empty() {
-        let _ = galeed_send::keep::follow(&Home(home), &on_chain, &[], &[], now_secs());
+        galeed_send::keep::follow(&Home(home), &on_chain, &[], &[], now_secs())?;
     }
+    Ok(())
 }
 
 pub fn leaving(q: &galeed_seal::queue::Queue, anchored: &[String], chain: u64) -> Vec<(String, u64)> {
     let bare = |s: &str| s.trim().trim_start_matches("0x").to_ascii_lowercase();
-    q.items.iter().filter(|x| x.chain == chain && !x.step.in_flight() && anchored.contains(&bare(&x.id))).map(|x| (x.id.clone(), chain)).collect()
+    q.items.iter().filter(|x| x.chain == chain && !x.step.in_flight() && anchored.iter().any(|a| bare(a) == bare(&x.id))).map(|x| (x.id.clone(), chain)).collect()
 }
 
 fn fail_said(f: &Fail) -> String {
@@ -411,7 +409,7 @@ fn gate_answer(judged: Result<(), Fail>) -> Option<Answer> {
 fn refused(f: Fail) -> Answer {
     match f {
         Fail::Seal(t) => crate::sealed::refused(&t),
-        Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { names, tx, block }, .. }) => verbs::on_chain(&names, &tx, block),
+        Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { names, tx, block, .. }, .. }) => verbs::on_chain(&names, &tx, block),
         Fail::Send(Trouble { code: Code::TooEarly, why: Why::TooEarly { chain, head_time, after }, .. }) => verbs::too_early(&verbs::fence_detail(chain, head_time, after)),
         Fail::Send(t @ Trouble { why: Why::Scan { .. }, .. }) if matches!(&t.why, Why::Scan { refused, .. } if refused.iter().any(|r| r.over_asks().is_some())) => send_refused(t.code.as_str(), &said(&t.why), t.network(), out::over_asks_line()),
         Fail::Send(t) => send_refused(t.code.as_str(), &said(&t.why), t.network(), Said::SendRefused.text().to_string()),

@@ -32,19 +32,29 @@ fn seat_write_as(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &P
     };
     let key = held.as_ref().unwrap_or(key);
     net.key_gate(eps, chain, &key.address())?;
-    let plan = net.plan(eps, chain, &key.address(), &to, &call.data(), &mut weakest)?;
+    let (plan, fees) = net.plan_fees(eps, chain, &key.address(), &to, &call.data(), &mut weakest)?;
     let receipt: RefCell<Option<Value>> = RefCell::new(None);
+    let unsent: RefCell<Option<Value>> = RefCell::new(None);
     let as_call = galeed_anchor::tx::Call::Venue { venue: to, data: call.data() };
     let send_raw = |raw: &str| -> Option<String> {
-        match net.settle(eps, chain, key, &plan, &as_call, raw) {
+        match net.settle(eps, chain, key, &plan, fees, &as_call, raw) {
             Ok((landed, r)) => {
                 *receipt.borrow_mut() = Some(r);
                 Some(keccak_hex(&deployment::code_bytes(&landed)?))
             }
-            Err(face) => face.get(n::K_TX_HASH).and_then(Value::as_str).map(str::to_string),
+            Err(face) => {
+                let tx = face.get(n::K_TX_HASH).and_then(Value::as_str).map(str::to_string);
+                if tx.is_none() {
+                    *unsent.borrow_mut() = Some(face);
+                }
+                tx
+            }
         }
     };
     let sent = write::send_on(&net.wire, eps, chain, contract, key, &plan, call, before, &current, &send_raw).map_err(|e| cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![]))?;
+    if let Some(face) = unsent.into_inner() {
+        return Err(face);
+    }
     let receipt = receipt.into_inner();
     let judged = crate::net::landed(receipt.as_ref());
     let landed = judged.is_ok();

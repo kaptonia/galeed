@@ -18,5 +18,7 @@ mod sealedsend;
 mod sync_clock;
 #[path = "../tasks.rs"]
 mod tasks;
+#[path = "../update_check.rs"]
+mod update_check;
 #[path = "../zone_years.rs"]
 mod zone_years;

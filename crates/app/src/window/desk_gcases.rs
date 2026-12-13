@@ -19,15 +19,15 @@ pub fn case_key(venue: &str, case_id: &str, seat: u64) -> String {
     gcases::key(venue, case_id, seat)
 }
 
-fn parties_words(parties: &[String], case_id: &str) -> String {
+pub(super) fn parties_words(s: &Shell, parties: &[String], case_id: &str) -> String {
     if parties.is_empty() {
         return crate::window::desk::rail::short(case_id);
     }
-    parties.iter().map(|a| crate::window::desk::rail::short(a)).collect::<Vec<_>>().join(" × ")
+    parties.iter().map(|a| crate::window::addrbook_own::book_name(s, a)).collect::<Vec<_>>().join(" × ")
 }
 
-pub fn case_words(f: &crate::gstats::Fact) -> String {
-    parties_words(&f.parties, &f.case_id)
+pub fn case_words(s: &Shell, f: &crate::gstats::Fact) -> String {
+    parties_words(s, &f.parties, &f.case_id)
 }
 
 fn track_words(t_: Track) -> &'static str {
@@ -98,7 +98,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let complaints = gcases::complaints_on(&book, &r.seat.case_id).len();
         let tag = if complaints > 0 { Cell::Tag(fill1(Key::GcasesComplaints, &complaints.to_string())) } else { Cell::Empty };
         let a = crate::window::desk::cases::amount_line(s, &r.seat);
-        vec![Cell::Text(parties_words(&r.seat.parties, &r.seat.case_id)), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), Cell::Pill(state_tone(&r.seat.state_name), crate::window::desk::cases::state_word(&r.seat, s.chain_now)), tag]
+        vec![Cell::Text(parties_words(s, &r.seat.parties, &r.seat.case_id)), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), Cell::Pill(state_tone(&r.seat.state_name), crate::window::desk::cases::state_word(&r.seat, s.chain_now)), tag]
     };
     let empty = t(if s.quality.profiles.is_empty() { Key::U4ChainUnread } else { Key::CasesTableNone });
     let generation = crate::window::desk::common::gen_of(s, (at, mine.len(), book.len()));
@@ -117,7 +117,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let Some(r) = gcases::rows(&s.quality.profiles).into_iter().find(|r| r.key() == key) else { return crate::window::desk::gone(ui) };
     let venue = r.venue();
-    let title = parties_words(&r.seat.parties, &r.seat.case_id);
+    let title = parties_words(s, &r.seat.parties, &r.seat.case_id);
     galeed_ui::card::hero(ui, &title, &super::gstats::member_name(s, &r.member), false, &[galeed_ui::card::HeroPill { words: crate::window::desk::cases::state_word(&r.seat, s.chain_now).to_string(), tone: state_tone(&r.seat.state_name), live: false }]);
     let amount = crate::window::desk::cases::amount_line(s, &r.seat).whole;
     let seated = super::chain_at(s.zone(), super::block_at(s, r.item.chain_id, r.seat.block));
@@ -144,7 +144,7 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         let from = r.start.map_or_else(|| t(Key::VerdictRefundUnread).to_string(), |x| s.time_text(x));
         let committed: Vec<(String, String)> = match s.gcases.committed.as_ref().filter(|c| c.key == key) {
             Some(gcases::Committed { by: Some(by), .. }) if by.is_empty() => vec![(t(Key::GcasesCommitted).to_string(), "0".to_string())],
-            Some(gcases::Committed { by: Some(by), .. }) => by.iter().map(|(who, n)| (t(Key::GcasesCommitted).to_string(), fill2(Key::GcasesCommittedBy, &crate::window::desk::rail::short(who), &n.to_string()))).collect(),
+            Some(gcases::Committed { by: Some(by), .. }) => by.iter().map(|(who, n)| (t(Key::GcasesCommitted).to_string(), fill2(Key::GcasesCommittedBy, &crate::window::addrbook_own::book_name(s, who), &n.to_string()))).collect(),
             Some(gcases::Committed { says: Some(why), .. }) => vec![(t(Key::GcasesCommitted).to_string(), crate::window::desk::said(why))],
             _ => vec![(t(Key::GcasesCommitted).to_string(), t(Key::PeekReading).to_string())],
         };

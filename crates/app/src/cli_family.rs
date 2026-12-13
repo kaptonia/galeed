@@ -189,7 +189,8 @@ pub fn chain_cells(o: &Opts) -> Result<Vec<String>, Misuse> {
         };
         nodes.push(url);
     }
-    let mut cells = vec![text(n::O_NAME)?.unwrap_or_default(), chain, text(n::O_FROM_BLOCK)?.unwrap_or_else(|| "0".to_string()), nodes.join("\n"), String::new()];
+    let tabled = crate::deploy::KNOWN.iter().find(|d| Some(d.chain_id) == id && o.get(n::O_REGISTRY).is_none()).map(|d| d.from_block.to_string());
+    let mut cells = vec![text(n::O_NAME)?.unwrap_or_default(), chain, text(n::O_FROM_BLOCK)?.or(tabled).unwrap_or_default(), nodes.join("\n"), String::new()];
     cells.push(text(n::O_REGISTRY)?.unwrap_or_else(|| crate::own::prefilled(crate::own::Contract::Registry, id)));
     cells.push(text(n::O_BOOK_ADDRESS)?.unwrap_or_else(|| crate::own::prefilled(crate::own::Contract::Book, id)));
     Ok(cells)
@@ -325,7 +326,7 @@ fn done_answer(verb: &str, shell: &crate::shell::Shell, name: &str) -> Value {
                 Some(State::Off) => "off",
                 Some(State::Taken(_)) => "taken",
                 Some(State::Provided) => "provided",
-                Some(State::Unsupported(_)) => "unsupported",
+                Some(State::InstalledWithoutPath) | Some(State::Unsupported(_)) => "unsupported",
                 None => "unread",
             };
             m.push((n::K_STATE, cmd::s(state)));

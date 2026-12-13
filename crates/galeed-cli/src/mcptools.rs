@@ -184,7 +184,7 @@ const PATHS: [(&str, &str); 132] = [
     ("verify", "entry"),
 ];
 
-const SENDS: [&str; 42] = [
+const SENDS: [&str; 43] = [
     "anchor",
     "clear-delegation",
     "router-deploy",
@@ -227,6 +227,7 @@ const SENDS: [&str; 42] = [
     "roster-succeed",
     "chain-add",
     "chain-align",
+    "chain-bridge",
 ];
 
 fn told(tool: &str) -> &'static str {
@@ -460,6 +461,13 @@ fn told(tool: &str) -> &'static str {
         crate::names::A_CHAIN_ADD => ("添一条链并把这个家的那一套照搬过去,可续;表外的链给标准项的起始区块、地址项与币的新地址", "Add a chain and carry this home's set over to it; resumable; for a chain outside the table give standard venues' first blocks and the new addresses of venues and tokens"),
         crate::names::A_CHAIN_REMOVE => ("移除一条链(一律拒)", "Remove a chain (always refused)"),
         crate::names::A_CHAIN_ALIGN => ("多链对齐检查,带 --fix on 即补发", "Check that every chain holds the same set; --fix on sends what is missing"),
+        crate::names::A_CHAIN_BRIDGE => ("经官方桥把 ETH 从主网存入 OP;--amount 填 ETH 数或 all,带 --estimate on 只试算", "Deposit ETH from mainnet to OP over the official bridge; --amount takes an ETH figure or all; --estimate on only prices it"),
+        crate::names::A_ADDRBOOK_LIST => ("列出地址簿;--query 按备注名或地址筛选", "List the address book; --query narrows it by saved name or address"),
+        crate::names::A_ADDRBOOK_ADD => ("把一个地址加进地址簿;地址已在簿中即拒并说出它的备注名", "Add an address to the address book; an address already in it is refused with its saved name"),
+        crate::names::A_ADDRBOOK_RENAME => ("改地址簿里一个地址的备注名", "Change the saved name of an address in the address book"),
+        crate::names::A_ADDRBOOK_READDRESS => ("把地址簿里一个条目换成新地址,备注名照旧", "Move an address book entry to a new address, keeping its saved name"),
+        crate::names::A_ADDRBOOK_REMOVE => ("把一个地址移出地址簿", "Remove an address from the address book"),
+        crate::names::A_CHAIN_BRIDGE_LIST => ("列在途的存入并逐笔重判;--scan on 扫近期区块找回,--tx 加 --chain 按交易号找回", "List deposits in flight and judge each again; --scan on finds them in recent blocks, --tx with --chain finds one by its hash"),
         crate::names::A_REST_REMOVE => ("移去一行 REST 节点", "Remove a REST node"),
         crate::names::A_LOG_ASKS => ("设链上问数上限", "Set the cap on questions to the chain"),
         crate::names::A_FACE_CONSENT => ("用本席的钥签一份 ZIKARON 身份同意书", "Sign a ZIKARON identity consent with this seat's key"),

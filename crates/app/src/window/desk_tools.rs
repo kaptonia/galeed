@@ -2,11 +2,19 @@ use crate::lang::{t, fill1, Key};
 use crate::state::{Shell, SEATS};
 use galeed_ui::own::table::{Cell, Col};
 
-pub const SECTIONS: [&str; 3] = ["tools.verifiers", "archive.title", "tools.referral"];
+pub const SECTIONS: [&str; 4] = ["tools.verifiers", "archive.title", "tools.referral", "tools.addrbook"];
 pub const ARCHIVE_AT: usize = 1;
 pub const REFERRAL_AT: usize = 2;
 pub const DUES_AT: usize = 3;
-pub const GUILD_SECTIONS: [&str; 4] = ["tools.verifiers", "seatreport.title", SECTIONS[REFERRAL_AT], "tools.dues"];
+pub const BOOK_AT: usize = 3;
+pub const GUILD_BOOK_AT: usize = 4;
+pub const GUILD_SECTIONS: [&str; 5] = ["tools.verifiers", "seatreport.title", SECTIONS[REFERRAL_AT], "tools.dues", SECTIONS[BOOK_AT]];
+
+pub fn book_at(s: &Shell) -> bool {
+    let guild = s.seat == SEATS[1];
+    let at = s.tools_at.min(if guild { GUILD_SECTIONS.len() } else { SECTIONS.len() } - 1);
+    at == if guild { GUILD_BOOK_AT } else { BOOK_AT }
+}
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if inner_page(ui, s) {
@@ -22,6 +30,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     match s.tools_at {
         ARCHIVE_AT => archive(ui, s),
         REFERRAL_AT => crate::window::desk::referral::show(ui, s),
+        BOOK_AT => {}
         _ => {
             crate::window::desk::subscriptions::card(ui, s, None);
             ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -83,6 +92,7 @@ fn guild(ui: &mut egui::Ui, s: &mut Shell) {
         crate::window::desk::referral::show(ui, s);
     } else if at == DUES_AT {
         crate::window::desk::dues::show(ui, s);
+    } else if at == GUILD_BOOK_AT {
     } else {
         crate::window::desk::ghome::report_card(ui, s, &guild);
         crate::window::desk::ghome::confirm_report(ui.ctx(), s, &guild);

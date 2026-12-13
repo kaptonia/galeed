@@ -354,7 +354,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 460] = [
+const REFUSAL: [(&str, Key); 479] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -630,7 +630,26 @@ const REFUSAL: [(&str, Key); 460] = [
     (crate::align::R_CONTRACTS, Key::RefusalAlignContracts),
     (crate::align::R_NOT_ADDED, Key::RefusalAlignNotAdded),
     (crate::align::R_FEW_NODES, Key::RefusalAlignFewNodes),
+    (crate::bridge::R_NO_LANE, Key::RefusalBridgeNoLane),
+    (crate::bridge::R_NOT_HOME, Key::RefusalBridgeNotHome),
+    (crate::bridge::R_NO_BRIDGE, Key::RefusalBridgeNoBridge),
+    (crate::bridge::R_IN_FLIGHT, Key::RefusalBridgeInFlight),
+    (crate::bridge::R_UNSAVED, Key::RefusalBridgeUnsaved),
+    (crate::bridge::R_UNREAD, Key::RefusalBridgeUnread),
+    (crate::bridge::R_SHORT, Key::RefusalBridgeShort),
+    (crate::bridge::R_ALL_UNSETTLED, Key::RefusalBridgeAllUnsettled),
+    (crate::bridge::R_ZERO, Key::RefusalBridgeZero),
+    (crate::bridge::R_FIND_OTHER, Key::RefusalBridgeFindOther),
+    (crate::bridge::R_FIND_KIND, Key::RefusalBridgeFindKind),
+    (crate::bridge::R_FIND_PENDING, Key::RefusalBridgeFindPending),
+    (crate::bridge::R_REVERTED, Key::RefusalBridgeReverted),
+    (crate::addrbook::R_ADDRESS, Key::BookBadAddress),
+    (crate::addrbook::R_LABEL, Key::ErrECANDSLABEL),
+    (crate::addrbook::R_NAMED, Key::BookNamed),
+    (crate::addrbook::R_NOT_IN, Key::BookNotIn),
+    (crate::addrbook::R_VENUE, Key::BookVenue),
     (crate::align::R_LEFT, Key::RefusalAlignLeft),
+    (crate::align::R_START_UNFOUND, Key::RefusalAlignStartUnfound),
     ("covenant.draft-moved", Key::RefusalCovenantDraftMoved),
     ("rules-shape", Key::RefusalRulesShape),
     ("no-deployer", Key::RefusalNoDeployer),
@@ -1295,7 +1314,7 @@ const SETTINGS_HOME: [(&str, Key); 9] = [
     ("zikaron", Key::SettingsHomeZikaron),
 ];
 
-const SAID: [(&str, Key); 143] = [
+const SAID: [(&str, Key); 144] = [
     (crate::window::desk::tools::SECTIONS[1], Key::ArchiveTitle),
     (crate::audit::BROKE, Key::AuditBroke),
     (crate::window::desk::BROKEN_BAR, Key::AuditBrokenBar),
@@ -1402,6 +1421,7 @@ const SAID: [(&str, Key); 143] = [
     (crate::window::desk::tools::SECTIONS[0], Key::IdSeatVerifier),
     (crate::window::desk::tools::SECTIONS[crate::window::desk::tools::REFERRAL_AT], Key::ToolsReferral),
     (crate::window::desk::tools::GUILD_SECTIONS[crate::window::desk::tools::DUES_AT], Key::ToolsDues),
+    (crate::window::desk::tools::SECTIONS[crate::window::desk::tools::BOOK_AT], Key::NavAddrbook),
     (crate::verdict::CHECKS[3], Key::VerdictCheckAmanah),
     (crate::verdict::CHECKS[0], Key::VerdictCheckCited),
     (crate::verdict::CHECKS[1], Key::VerdictCheckResolved),

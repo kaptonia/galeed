@@ -22,6 +22,7 @@ pub fn install() {
     galeed_cli::net::guild_chains_by(crate::panel::guild_chains);
     galeed_cli::net::home_chains_by(crate::endpoints::home_chains);
     galeed_cli::net::home_kept_by(crate::endpoints::kept);
+    crate::bridge::wire_up();
 }
 
 struct Desk;

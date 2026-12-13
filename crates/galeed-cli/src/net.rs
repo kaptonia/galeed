@@ -113,6 +113,28 @@ pub fn home_chains() -> Vec<u64> {
     }
 }
 
+static LANDED: OnceLock<fn(u64, &str, &[String], &str)> = OnceLock::new();
+
+pub fn landed_by(f: fn(u64, &str, &[String], &str)) {
+    let _ = LANDED.set(f);
+}
+
+fn landed_as(f: &InFlight, hash: &str) {
+    if let Some(tell) = LANDED.get() {
+        tell(f.chain, &f.sender, &f.hashes, hash);
+    }
+}
+
+pub fn valued_call(sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8]) -> Value {
+    match send::estimate_call(sender, to, data) {
+        Value::Obj(mut m) if value > 0 => {
+            m.push(("value".into(), Value::Str(format!("0x{value:x}"))));
+            Value::Obj(m)
+        }
+        call => call,
+    }
+}
+
 static HOME_KEPT: OnceLock<fn(&std::path::Path, &str) -> Vec<galeed_seal::ground::Chain>> = OnceLock::new();
 
 pub fn home_kept_by(f: fn(&std::path::Path, &str) -> Vec<galeed_seal::ground::Chain>) {
@@ -776,17 +798,42 @@ impl Net {
         }
     }
 
-    pub fn plan_fees(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<(tx::Plan, Fees), Value> {
+    #[allow(clippy::too_many_arguments)]
+    fn nonce_of(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], weakest: &mut &'static str) -> Result<u64, Value> {
         let nonce = self.read_value(eps, chain, names::M_NONCE, send::nonce_params(sender), weakest)?;
-        let nonce = nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, nonce.clone())]))?;
+        nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, nonce.clone())]))
+    }
+
+    fn plan_unpriced(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], weakest: &mut &'static str) -> Result<(u64, Fees), Value> {
+        let nonce = self.nonce_of(eps, chain, sender, weakest)?;
         let read = settle::fee_reading(&self.wire, eps, chain);
         if !read.fees.from_chain {
             crate::out::tell(&format!("{}: {}", names::BINARY, FEE_FALLBACK_SAID));
         }
-        let estimate = self.estimate(eps, chain, send::estimate_call(sender, to, data), weakest)?;
-        let fees = read.fees.with_estimate(estimate);
-        Ok((tx::Plan { chain_id: chain, nonce, gas_limit: fees.gas_limit, max_fee: fees.max_fee, max_priority: fees.priority }, fees))
+        let estimate = self.estimate(eps, chain, valued_call(sender, to, value, data), weakest)?;
+        Ok((nonce, read.fees.with_estimate(estimate)))
     }
+
+    pub fn plan_fees(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<(tx::Plan, Fees), Value> {
+        self.plan_fees_valued(eps, chain, sender, to, 0, data, weakest)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn plan_fees_valued(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], weakest: &mut &'static str) -> Result<(tx::Plan, Fees), Value> {
+        let (nonce, fees) = self.plan_unpriced(eps, chain, sender, to, value, data, weakest)?;
+        let fees = fees.with_data(self.data_fee(eps, chain, &fees.draft(chain, *to, value, data), weakest)?);
+        Ok((plan_of(chain, nonce, &fees), fees))
+    }
+
+    pub fn planned_gas(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<u64, Value> {
+        self.plan_unpriced(eps, chain, sender, to, 0, data, weakest).map(|(_, f)| f.gas_limit)
+    }
+
+    pub fn data_fee(&self, eps: &Endpoints, chain: u64, tx: &send::Unsigned, weakest: &mut &'static str) -> Result<u128, Value> {
+        let shape = |_: &str, v: &Value| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, v.clone())]);
+        send::data_fee(tx, &mut |method, params| self.read_value(eps, chain, method, params.clone(), weakest), &shape)
+    }
+
 
     pub fn plan_later(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], gas: u64, weakest: &mut &'static str) -> Result<tx::Plan, Value> {
         let nonce = self.read_value(eps, chain, names::M_NONCE, send::nonce_params(sender), weakest)?;
@@ -796,13 +843,19 @@ impl Net {
     }
 
     pub fn send_asks(&self, chain: u64, head: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], key_code: bool) -> Vec<galeed_chain::proved::Ask> {
+        self.send_asks_valued(chain, head, sender, to, 0, data, key_code)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_asks_valued(&self, chain: u64, head: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], key_code: bool) -> Vec<galeed_chain::proved::Ask> {
         let tag = consensus::block_tag(head);
         let mut asks = vec![
             (names::M_NONCE.to_string(), send::nonce_params(sender)),
             (settle::BLOCK_METHOD.to_string(), Value::Arr(vec![tag, Value::Bool(false)])),
             (settle::FEE_HISTORY_METHOD.to_string(), send::tip_params(head)),
-            (names::M_ESTIMATE_GAS.to_string(), Value::Arr(vec![send::estimate_call(sender, to, data), Value::Str(format!("0x{head:x}"))])),
+            (names::M_ESTIMATE_GAS.to_string(), Value::Arr(vec![valued_call(sender, to, value, data), Value::Str(format!("0x{head:x}"))])),
             (settle::BALANCE_METHOD.to_string(), galeed_chain::phase::pinned(chain, &Value::Arr(vec![Value::Str(hexform::encode(sender)), Value::Str(settle::LATEST.into())]))),
+            oracle_ask(chain),
         ];
         if key_code {
             asks.push((galeed_chain::delegation::CODE_METHOD.to_string(), galeed_chain::delegation::code_params(sender)));
@@ -812,10 +865,6 @@ impl Net {
 
     pub fn ask_layer(&self, eps: &Endpoints, chain: u64, asks: &[galeed_chain::proved::Ask]) {
         self.wire.ask_layer(eps.of(chain), asks);
-    }
-
-    pub fn plan(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<tx::Plan, Value> {
-        self.plan_fees(eps, chain, sender, to, data, weakest).map(|(p, _)| p)
     }
 
     pub fn funds(&self, eps: &Endpoints, chain: u64, sender: &str, need: u128) -> Result<(), Value> {
@@ -915,17 +964,23 @@ impl Net {
         })
     }
 
-    pub fn settle(&self, eps: &Endpoints, chain: u64, key: &Privkey, plan: &tx::Plan, call: &tx::Call, first_raw: &str) -> Result<(String, Value), Value> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn settle(&self, eps: &Endpoints, chain: u64, key: &Privkey, plan: &tx::Plan, fees: Fees, call: &tx::Call, first_raw: &str) -> Result<(String, Value), Value> {
+        self.settle_noted(eps, chain, key, plan, fees, call, first_raw, &|_| Ok(()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settle_noted(&self, eps: &Endpoints, chain: u64, key: &Privkey, plan: &tx::Plan, fees: Fees, call: &tx::Call, first_raw: &str, note: &dyn Fn(&str) -> Result<(), Value>) -> Result<(String, Value), Value> {
         if let Some(refused) = in_flight_unplaced() {
             return Err(refused);
         }
         let sender = hexform::encode(&key.address());
-        let fees = fees_of(plan);
-        self.funds(eps, chain, &sender, fees.cap_wei())?;
+        self.funds(eps, chain, &sender, fees.cap_wei().saturating_add(call.value()))?;
         let to = call.to_and_data(&key.address()).0;
         self.broadcast(eps, chain, first_raw, plan.nonce, &to)?;
         let f = InFlight { call: call.clone(), chain, sender, nonce: plan.nonce, fees, hashes: vec![settle::raw_hash(first_raw)] };
         put_in_flight(&f);
+        note(&settle::raw_hash(first_raw))?;
         self.see_through(eps, &f, &[first_raw.to_string()]).map(|(_, raw, receipt)| (raw, receipt))
     }
 
@@ -934,6 +989,7 @@ impl Net {
         match settle::confirm(&self.wire, eps, f.chain, &f.hashes, receipt_wait(), &receipt_backoff(), self.took.borrow().as_deref()) {
             (Confirm::Included { status, block_number }, Some(h)) => {
                 drop_in_flight(f);
+                landed_as(f, &h);
                 let raw = raws.iter().find(|r| settle::raw_hash(r).eq_ignore_ascii_case(&h)).cloned().unwrap_or_default();
                 Ok((h.clone(), raw, self.receipt_value(eps, f.chain, &h, status, block_number)))
             }
@@ -946,7 +1002,7 @@ impl Net {
     }
 
     fn stuck(&self, eps: &Endpoints, f: &InFlight) -> Value {
-        let offer = settle::offer(&self.wire, eps, f.chain, f.fees, &f.hashes, f.nonce, &f.sender);
+        let offer = f.offer(&self.wire, eps);
         let reason = if offer == Offer::Void {
             drop_in_flight(f);
             crate::codes::Reason::TxVoid
@@ -963,6 +1019,7 @@ impl Net {
         match settle::confirm(&self.wire, eps, chain, &f.hashes, std::time::Duration::ZERO, &[], None) {
             (Confirm::Included { status, block_number }, Some(h)) => {
                 drop_in_flight(&f);
+                landed_as(&f, &h);
                 let receipt = self.receipt_value(eps, chain, &h, status, block_number);
                 let judged = landed(Some(&receipt));
                 let face = cmd::obj(vec![(names::K_OK, Value::Bool(judged.is_ok())), (names::K_STATUS, judged.clone().unwrap_or_else(|(_, s)| s)), (names::K_TX_HASH, cmd::s(&h))]);
@@ -978,7 +1035,7 @@ impl Net {
     pub fn send_layer(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], call: &tx::Call, codes: &[[u8; 20]]) {
         let (to, data) = call.to_and_data(sender);
         if let Ok((head, _)) = consensus::head_block(&self.wire, eps, chain) {
-            let mut asks = self.send_asks(chain, head, sender, &to, &data, false);
+            let mut asks = self.send_asks_valued(chain, head, sender, &to, call.value(), &data, false);
             if matches!(call, tx::Call::Publish { .. } | tx::Call::SetStatus { .. }) {
                 asks.extend(crate::v4::current_asks(chain, head, &[hexform::encode(sender)]));
             }
@@ -988,10 +1045,18 @@ impl Net {
     }
 
     pub fn send_call(&self, eps: &Endpoints, chain: u64, key: &Privkey, call: &tx::Call, weakest: &mut &'static str) -> Result<(tx::Signed, Value), Value> {
+        self.send_call_noted(eps, chain, key, call, None, &|_| Ok(()), weakest)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_call_noted(&self, eps: &Endpoints, chain: u64, key: &Privkey, call: &tx::Call, priced: Option<Fees>, note: &dyn Fn(&str) -> Result<(), Value>, weakest: &mut &'static str) -> Result<(tx::Signed, Value), Value> {
         let declared = eps.kept_on(chain, |n| consensus::line_of(&self.wire.place(n)).is_none_or(|l| l.fits()));
         let eps = &declared;
         let sender = key.address();
         if let Some(f) = find_in_flight(chain, &hexform::encode(&sender), |f| f.call == *call) {
+            if let Some(last) = f.hashes.last() {
+                note(last)?;
+            }
             let (hash, _, receipt) = self.see_through(eps, &f, &[])?;
             let tx_hash = hexform::decode_digits(hash.trim_start_matches("0x").as_bytes()).and_then(|b| <[u8; 32]>::try_from(b).ok()).unwrap_or_default();
             return Ok((tx::Signed { raw: Vec::new(), tx_hash, sender, kind: call.kind() }, receipt));
@@ -1001,9 +1066,12 @@ impl Net {
         if matches!(call, tx::Call::Publish { .. } | tx::Call::SetStatus { .. }) {
             crate::v4::still_current(self, eps, chain, &hexform::encode(&sender))?;
         }
-        let plan = self.plan(eps, chain, &sender, &to, &data, weakest)?;
+        let (plan, fees) = match priced {
+            Some(fees) => (plan_of(chain, self.nonce_of(eps, chain, &sender, weakest)?, &fees), fees),
+            None => self.plan_fees_valued(eps, chain, &sender, &to, call.value(), &data, weakest)?,
+        };
         let signed = tx::sign_and_encode(key, &plan, call).ok_or_else(unsignable)?;
-        let (raw, receipt) = self.settle(eps, chain, key, &plan, call, &signed.raw_hex())?;
+        let (raw, receipt) = self.settle_noted(eps, chain, key, &plan, fees, call, &signed.raw_hex(), note)?;
         let landed = if raw == signed.raw_hex() {
             signed
         } else {
@@ -1044,12 +1112,13 @@ impl Net {
                 (settle::BLOCK_METHOD.to_string(), Value::Arr(vec![consensus::block_tag(head), Value::Bool(false)])),
                 (settle::FEE_HISTORY_METHOD.to_string(), send::tip_params(head)),
                 (settle::BALANCE_METHOD.to_string(), galeed_chain::phase::pinned(chain, &Value::Arr(vec![Value::Str(sender_hex.clone()), Value::Str(settle::LATEST.into())]))),
+                oracle_ask(chain),
             ];
             asks.extend(f.hashes.iter().map(|h| (settle::TX_METHOD.to_string(), Value::Arr(vec![Value::Str(h.to_ascii_lowercase())]))));
             self.ask_layer(eps, chain, &asks);
         }
         self.key_gate(eps, chain, &sender)?;
-        let offer = settle::offer(&self.wire, eps, chain, f.fees, &f.hashes, f.nonce, &f.sender);
+        let offer = f.offer(&self.wire, eps);
         let fees = match offer {
             Offer::Resend { fees, .. } | Offer::Again { fees, .. } if fees.cap_wei() <= cap => fees,
             Offer::Resend { .. } | Offer::Again { .. } => return Err(cmd::refused(crate::codes::Reason::ResendAbove, vec![(names::K_RESEND, offer_face(&offer)), (names::K_TX_HASH, cmd::s(tx_hex))])),
@@ -1059,8 +1128,8 @@ impl Net {
             }
             Offer::NotAbove { .. } | Offer::PriceUnread | Offer::Spent => return Err(cmd::refused(crate::codes::Reason::NoResend, vec![(names::K_RESEND, offer_face(&offer)), (names::K_TX_HASH, cmd::s(tx_hex))])),
         };
-        self.funds(eps, chain, &sender_hex, fees.cap_wei())?;
-        let plan = tx::Plan { chain_id: chain, nonce: f.nonce, gas_limit: fees.gas_limit, max_fee: fees.max_fee, max_priority: fees.priority };
+        self.funds(eps, chain, &sender_hex, fees.cap_wei().saturating_add(f.call.value()))?;
+        let plan = plan_of(chain, f.nonce, &fees);
         let signed = tx::sign_and_encode(key, &plan, &f.call).ok_or_else(unsignable)?;
         let hash = hexform::encode(&signed.tx_hash);
         let mut g = f.clone();
@@ -1127,8 +1196,12 @@ fn strs(v: &[String]) -> Value {
     Value::Arr(v.iter().map(|s| cmd::s(s)).collect())
 }
 
-fn fees_of(plan: &tx::Plan) -> Fees {
-    Fees { max_fee: plan.max_fee, priority: plan.max_priority, gas_limit: plan.gas_limit, from_chain: true }
+fn oracle_ask(chain: u64) -> galeed_chain::proved::Ask {
+    (names::M_GET_CODE.to_string(), galeed_chain::phase::pinned(chain, &Value::Arr(vec![Value::Str(hexform::encode(&send::DATA_FEE_ORACLE)), Value::Str(settle::LATEST.into())])))
+}
+
+pub fn plan_of(chain: u64, nonce: u64, fees: &Fees) -> tx::Plan {
+    tx::Plan { chain_id: chain, nonce, gas_limit: fees.gas_limit, max_fee: fees.max_fee, max_priority: fees.priority }
 }
 
 fn unsignable() -> Value {
@@ -1201,8 +1274,14 @@ impl InFlight {
             Some(Value::Arr(a)) => a.iter().map(|h| h.as_str().map(str::to_string)).collect::<Option<_>>()?,
             _ => return None,
         };
-        let fees = Fees { max_fee: int(IN_MAX_FEE)?, priority: int(IN_PRIORITY)?, gas_limit: int(IN_GAS)?, from_chain: true };
+        let fees = Fees { max_fee: int(IN_MAX_FEE)?, priority: int(IN_PRIORITY)?, gas_limit: int(IN_GAS)?, from_chain: true, data: 0 };
         Some(InFlight { call: tx::Call::of_face(row.get(IN_CALL)?)?, chain: int(IN_CHAIN)?, sender: row.get(IN_SENDER)?.as_str()?.to_ascii_lowercase(), nonce: int(IN_NONCE)?, fees, hashes })
+    }
+
+    fn offer(&self, nodes: &Nodes, eps: &Endpoints) -> Offer {
+        let signer = hexform::decode(&self.sender).and_then(|b| <[u8; 20]>::try_from(b).ok()).unwrap_or([0; 20]);
+        let (to, input) = self.call.to_and_data(&signer);
+        settle::offer(nodes, eps, self.chain, self.fees, &self.hashes, self.nonce, &self.sender, to, &input)
     }
 
     fn same_send(&self, other: &InFlight) -> bool {
@@ -1549,6 +1628,191 @@ mod tests {
     }
 
     #[test]
+    fn a_send_on_a_chain_that_charges_for_data_is_capped_with_the_charge_read_for_it_and_refused_when_it_does_not_read() {
+        let funnel = |code: &'static str, fee: &'static str| {
+            let rule = move |_: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
+                let oracle = json::canonical_text(p).contains("420000000000000000000000000000000000000f");
+                let t = match m {
+                    "eth_blockNumber" => "\"0x20\"".to_string(),
+                    "eth_getTransactionCount" => "\"0x3\"".to_string(),
+                    "eth_getBlockByNumber" => "{\"number\":\"0x20\",\"baseFeePerGas\":\"0x10\",\"timestamp\":\"0x1\"}".to_string(),
+                    "eth_feeHistory" => "{\"reward\":[[\"0x2\"]],\"baseFeePerGas\":[\"0x10\"],\"oldestBlock\":\"0x1\"}".to_string(),
+                    "eth_estimateGas" => "\"0x5208\"".to_string(),
+                    "eth_getCode" if oracle => code.to_string(),
+                    "eth_call" if oracle => fee.to_string(),
+                    _ => "null".to_string(),
+                };
+                Ok(wire::parse(t.as_bytes()).unwrap())
+            };
+            let (n, asked) = net(rule, &["a", "b"]);
+            let mut weakest = consensus::SOURCING_AGREED;
+            let got = n.plan_fees(&eps(), 5, &[1; 20], &[2; 20], &[0xab, 0xcd], &mut weakest);
+            let calls = asked.lock().unwrap().iter().filter(|(_, m)| m == "eth_call").count();
+            (got, calls)
+        };
+        let word = "\"0x0000000000000000000000000000000000000000000000000000000000001b58\"";
+        let (got, _) = funnel("\"0x6080\"", word);
+        let (plan, fees) = got.expect("priced");
+        assert_eq!(fees.data, 7_000, "the charge the oracle gives for this transaction");
+        assert_eq!(fees.cap_wei(), u128::from(fees.max_fee) * u128::from(fees.gas_limit) + 7_000, "the cap the gate and the card read: gas cap and data charge");
+        assert_eq!((plan.gas_limit, plan.max_fee), (fees.gas_limit, fees.max_fee), "the plan signed is the one priced");
+        let (got, calls) = funnel("\"0x\"", word);
+        assert_eq!((got.expect("priced").1.data, calls), (0, 0), "no code at the oracle: no charge, the price never asked");
+        for (code, fee, form) in [("12", word, "code that does not read"), ("\"0x6080\"", "\"0x1b58\"", "a price shorter than a word"), ("\"0x6080\"", "\"0x0100000000000000000000000000000000000000000000000000000000001b58\"", "a price past 128 bits"), ("\"0x6080\"", "null", "no price")] {
+            let (got, _) = funnel(code, fee);
+            assert_eq!(reason(&got.expect_err(form)), Some(names::R_READ), "{form}: refused by name, never sent without the charge");
+        }
+    }
+
+    fn charging(code: &'static str, fee: &'static str, balance: u128) -> impl Fn(&str, &str, &Value, usize) -> Result<W, Trouble> + Send + Sync + 'static {
+        move |_: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
+            let oracle = json::canonical_text(p).contains("420000000000000000000000000000000000000f");
+            let t = match m {
+                "eth_chainId" => "\"0x5\"".to_string(),
+                "eth_blockNumber" => "\"0x20\"".to_string(),
+                "eth_getTransactionCount" => "\"0x3\"".to_string(),
+                "eth_getBlockByNumber" => "{\"number\":\"0x20\",\"baseFeePerGas\":\"0x10\",\"timestamp\":\"0x1\"}".to_string(),
+                "eth_feeHistory" => "{\"reward\":[[\"0x2\"]],\"baseFeePerGas\":[\"0x10\"],\"oldestBlock\":\"0x1\"}".to_string(),
+                "eth_estimateGas" => "\"0x5208\"".to_string(),
+                "eth_getBalance" => format!("\"0x{balance:x}\""),
+                "eth_getCode" if oracle => code.to_string(),
+                "eth_getCode" => "\"0x\"".to_string(),
+                "eth_call" if oracle => fee.to_string(),
+                _ => return Err(says(-1, "no")),
+            };
+            Ok(wire::parse(t.as_bytes()).unwrap())
+        }
+    }
+
+    const PRICE_WORD: &str = "\"0x0000000000000000000000000000000000000000000000000000000000001b58\"";
+
+    #[test]
+    fn a_draw_and_an_accession_request_are_gated_on_the_gas_cap_and_the_data_charge_and_refused_when_the_charge_does_not_read() {
+        let e = eps();
+        let key = Privkey::from_bytes(&[0x21; 32]).unwrap();
+        let (probe, _) = net(charging("\"0x\"", PRICE_WORD, 0), &["a", "b"]);
+        let fees = settle::fee_reading(&probe.wire, &e, 5).fees;
+        let gas_cap = u128::from(fees.max_fee) * u128::from(gas_limit(0x5208).unwrap());
+        let draw = |code: &'static str, fee: &'static str, balance: u128| {
+            let (n, _) = net(charging(code, fee, balance), &["a", "b"]);
+            crate::v4::draw_send(&n, &e, 5, std::slice::from_ref(&key), &[0x33; 20], b"\x01", None).unwrap_err()
+        };
+        let token = |v: &Value| v.get(names::K_TOKEN).and_then(Value::as_str).map(str::to_string);
+        let short = draw("\"0x6080\"", PRICE_WORD, gas_cap + 6_999);
+        assert_eq!(token(&short).as_deref(), Some(crate::v4::DRAW_NO_FUNDS), "the gas cap alone held, the charge not: {}", json::canonical_text(&short));
+        let enough = draw("\"0x6080\"", PRICE_WORD, gas_cap + 7_000);
+        assert_ne!(token(&enough).as_deref(), Some(crate::v4::DRAW_NO_FUNDS), "the gas cap and the charge held: past the gate");
+        let plain = draw("\"0x\"", PRICE_WORD, gas_cap);
+        assert_ne!(token(&plain).as_deref(), Some(crate::v4::DRAW_NO_FUNDS), "no code at the oracle: the gas cap alone, as before");
+        assert_eq!(reason(&draw("\"0x6080\"", "\"0x1b58\"", gas_cap * 2)), Some(names::R_READ), "a price that does not read: refused by name");
+
+        let fees = fees.with_estimate(0x5208);
+        let plan = plan_of(5, 3, &fees);
+        let call = tx::Call::Venue { venue: [0x44; 20], data: vec![1, 2] };
+        let signed = tx::sign_and_encode(&key, &plan, &call).unwrap();
+        let request = crate::succession::Request { to: hexform::encode(&key.address()), holder: hexform::encode(&[0x55; 20]), chain: 5, raw: signed.raw.clone() };
+        let unsigned = crate::succession::request_unsigned(&request.raw).expect("the request's transaction reads back");
+        assert_eq!((unsigned.gas, unsigned.max_fee, unsigned.to, unsigned.data.clone()), (fees.gas_limit, fees.max_fee, [0x44; 20], vec![1, 2]), "the transaction asked about is the one signed");
+        let need = fees.cap_wei();
+        let ask = |code: &'static str, fee: &'static str, balance: u128| {
+            let (n, _) = net(charging(code, fee, balance), &["a", "b"]);
+            crate::v4::request_payable(&n, &e, 5, &crate::v4::Taker::Request(&request), &request.to)
+        };
+        assert_eq!(reason(&ask("\"0x6080\"", PRICE_WORD, need + 6_999).unwrap_err()), Some(names::R_FUNDS), "the request's gas cap alone held, the charge not");
+        assert!(ask("\"0x6080\"", PRICE_WORD, need + 7_000).is_ok(), "the request's gas cap and the charge held");
+        assert!(ask("\"0x\"", PRICE_WORD, need).is_ok(), "no code at the oracle: as before");
+        assert_eq!(reason(&ask("12", PRICE_WORD, need * 2).unwrap_err()), Some(names::R_READ), "code that does not read: refused by name");
+    }
+
+    #[test]
+    fn a_send_that_lands_names_its_chain_as_spent_on() {
+        let seen = Arc::new(Mutex::new(String::new()));
+        let hash = seen.clone();
+        let rule = move |_: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
+            let t = match m {
+                "eth_blockNumber" => "\"0x20\"".to_string(),
+                "eth_getTransactionCount" => "\"0x3\"".to_string(),
+                "eth_getBlockByNumber" => "{\"number\":\"0x20\",\"baseFeePerGas\":\"0x10\",\"timestamp\":\"0x1\"}".to_string(),
+                "eth_feeHistory" => "{\"reward\":[[\"0x2\"]],\"baseFeePerGas\":[\"0x10\"],\"oldestBlock\":\"0x1\"}".to_string(),
+                "eth_estimateGas" => "\"0x5208\"".to_string(),
+                "eth_getBalance" => "\"0xffffffffffffffff\"".to_string(),
+                "eth_getCode" => "\"0x\"".to_string(),
+                "eth_sendRawTransaction" => {
+                    let raw = match p { Value::Arr(a) => a.first().and_then(Value::as_str).unwrap_or_default().to_string(), _ => String::new() };
+                    let h = hexform::encode(&galeed::cryptox::keccak256(&galeed_anchor::codehash::hex_bytes(&raw).unwrap()));
+                    *hash.lock().unwrap() = h.clone();
+                    format!("\"{h}\"")
+                }
+                "eth_getTransactionReceipt" => format!(r#"{{"status":"0x1","transactionHash":"{}","blockNumber":"0x20"}}"#, hash.lock().unwrap()),
+                _ => "null".to_string(),
+            };
+            Ok(wire::parse(t.as_bytes()).unwrap())
+        };
+        let (n, _) = net(rule, &["a", "b"]);
+        let key = Privkey::from_bytes(&[7; 32]).unwrap();
+        let mut weakest = consensus::SOURCING_AGREED;
+        let call = tx::Call::Venue { venue: [9; 20], data: vec![1] };
+        let got = n.send_call(&eps(), 5, &key, &call, &mut weakest);
+        assert!(got.is_ok(), "{got:?}");
+        assert!(!seen.lock().unwrap().is_empty(), "sent");
+        assert!(settle::spent().contains(&5), "the chain the send landed on is named spent on");
+    }
+
+    fn valued_rule(refuse: bool, raws: Arc<Mutex<Vec<String>>>) -> impl Fn(&str, &str, &Value, usize) -> Result<W, Trouble> + Send + Sync + 'static {
+        move |_: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
+            let t = match m {
+                "eth_blockNumber" => "\"0x20\"".to_string(),
+                "eth_getTransactionCount" => "\"0x3\"".to_string(),
+                "eth_getBlockByNumber" => "{\"number\":\"0x20\",\"baseFeePerGas\":\"0x10\",\"timestamp\":\"0x1\"}".to_string(),
+                "eth_feeHistory" => "{\"reward\":[[\"0x2\"]],\"baseFeePerGas\":[\"0x10\"],\"oldestBlock\":\"0x1\"}".to_string(),
+                "eth_estimateGas" => "\"0x5208\"".to_string(),
+                "eth_getBalance" => "\"0xffffffffffffffff\"".to_string(),
+                "eth_getCode" => "\"0x\"".to_string(),
+                "eth_sendRawTransaction" if refuse => return Err(says(-32000, "replacement transaction underpriced")),
+                "eth_sendRawTransaction" => {
+                    let raw = match p { Value::Arr(a) => a.first().and_then(Value::as_str).unwrap_or_default().to_string(), _ => String::new() };
+                    let h = hexform::encode(&galeed::cryptox::keccak256(&galeed_anchor::codehash::hex_bytes(&raw).unwrap()));
+                    raws.lock().unwrap().push(raw);
+                    format!("\"{h}\"")
+                }
+                "eth_getTransactionReceipt" => match raws.lock().unwrap().last() {
+                    Some(raw) => format!(r#"{{"status":"0x1","transactionHash":"{}","blockNumber":"0x20"}}"#, settle::raw_hash(raw)),
+                    None => "null".to_string(),
+                },
+                _ => "null".to_string(),
+            };
+            Ok(wire::parse(t.as_bytes()).unwrap())
+        }
+    }
+
+    #[test]
+    fn a_valued_send_notes_its_hash_only_once_a_node_took_it_and_signs_with_the_fees_it_was_priced_at() {
+        let key = Privkey::from_bytes(&[7; 32]).unwrap();
+        let call = tx::Call::WithValue { to: [9; 20], value: 5, data: vec![1] };
+        let priced = galeed_chain::send::Fees { gas_limit: 60_000, ..galeed_chain::send::Fees::of(Some(77), None) };
+        let notes = std::cell::RefCell::new(Vec::<String>::new());
+        let note = |h: &str| {
+            notes.borrow_mut().push(h.to_string());
+            Ok(())
+        };
+        let raws = Arc::new(Mutex::new(Vec::new()));
+        let (n, _) = net(valued_rule(true, raws.clone()), &["a", "b"]);
+        let mut weakest = consensus::SOURCING_AGREED;
+        assert!(n.send_call_noted(&eps(), 5, &key, &call, Some(priced), &note, &mut weakest).is_err());
+        assert!(notes.borrow().is_empty(), "victim: a deposit no node took keeps a hash that never lands and greys its lane for good");
+        let (n, _) = net(valued_rule(false, raws.clone()), &["a", "b"]);
+        let got = n.send_call_noted(&eps(), 5, &key, &call, Some(priced), &note, &mut weakest);
+        assert!(got.is_ok(), "{got:?}");
+        let raw = raws.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(*notes.borrow(), vec![settle::raw_hash(&raw)], "the hash the node took is noted once");
+        let bytes = galeed_anchor::codehash::hex_bytes(&raw).unwrap();
+        let fields = galeed::rlp::decode(&bytes[1..]).unwrap();
+        let items = fields.list().unwrap();
+        let word = |i: usize| items[i].bytes().unwrap().iter().fold(0u128, |a, b| (a << 8) | u128::from(*b));
+        assert_eq!((word(2), word(3), word(4), word(6)), (u128::from(priced.priority), u128::from(priced.max_fee), 60_000, 5), "victim: 'all' priced at one reading and re-priced at another is refused for want of funds");
+    }
+
+    #[test]
     fn several_addresses_codes_are_asked_together() {
         let rule = |_: &str, m: &str, _: &Value, _: usize| -> Result<W, Trouble> {
             Ok(wire::parse(if m == "eth_blockNumber" { b"\"0x20\"" as &[u8] } else { b"\"0x6000\"" }).unwrap())
@@ -1664,7 +1928,7 @@ mod tests {
             chain: 5,
             sender: "0xab".into(),
             nonce: 3,
-            fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true },
+            fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true, data: 0 },
             hashes: vec![format!("0x{}", "cd".repeat(32))],
         };
         assert_eq!(InFlight::of(&f.row()), Some(f.clone()));
@@ -1678,7 +1942,7 @@ mod tests {
     fn the_sends_in_flight_are_read_under_every_key_of_a_record() {
         let data = std::env::temp_dir().join(format!("galeed-in-flight-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
-        let row = |sender: &str, hash: &str| InFlight { call: tx::Call::SetStatus { active: true, registry: [7; 20] }, chain: 5, sender: sender.into(), nonce: 3, fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true }, hashes: vec![hash.to_string()] }.row();
+        let row = |sender: &str, hash: &str| InFlight { call: tx::Call::SetStatus { active: true, registry: [7; 20] }, chain: 5, sender: sender.into(), nonce: 3, fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true, data: 0 }, hashes: vec![hash.to_string()] }.row();
         let path = galeed_store::places::machine_room(&data).join(galeed_store::places::fixed::HELD_SENDS);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let rows = Value::Obj(vec![(ROWS.to_string(), Value::Arr(vec![row("0xaa", "0x01"), row("0xbb", "0x02"), row("0xcc", "0x03")]))]);
@@ -1690,7 +1954,7 @@ mod tests {
 
     #[test]
     fn each_offer_is_faced_by_its_own_name() {
-        let f = Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true };
+        let f = Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true, data: 0 };
         let face = offer_face(&Offer::Resend { fees: f, base_now: 20 });
         assert_eq!((face.get(names::K_OFFER).and_then(Value::as_str), face.get(names::K_CAP).and_then(Value::as_str)), (Some(names::OFFER_RESEND), Some("630000")));
         let all = [Offer::Again { fees: f, base_now: 1 }, Offer::NotAbove { base_now: 1 }, Offer::PriceUnread, Offer::Spent, Offer::Void];
@@ -1846,7 +2110,7 @@ mod tests {
                     Ok(q(u128::from(gas(*a))))
                 }
                 "eth_getCode" => Ok(wire::parse(format!("\"{code}\"").as_bytes()).unwrap()),
-                "eth_call" => Ok(q(l1)),
+                "eth_call" => Ok(wire::parse(format!("\"0x{l1:064x}\"").as_bytes()).unwrap()),
                 _ => Err(says(-32601, "no such method")),
             },
             &["a", "b"],
@@ -1867,14 +2131,14 @@ mod tests {
         let held = 10u128.pow(18);
         let mut w = galeed_chain::consensus::SOURCING_AGREED;
         match crate::succession::sweep_reading(&sweep_net(held, |_| 21_000, "0x6080", 7_000, true), &one_ep(), 5, &[1; 20], &[2; 20], &mut w).unwrap() {
-            crate::succession::Sweep::Send { value, data, .. } => {
-                assert_eq!(data, 7_000, "数据费从预言机读来");
+            crate::succession::Sweep::Send { value, fees, .. } => {
+                assert_eq!(fees.data, 7_000, "数据费从预言机读来");
                 assert_eq!(value, held - cost(21_000, 7_000), "全额减自己的转账费与数据费");
             }
             other => panic!("{other:?}"),
         }
         match crate::succession::sweep_reading(&sweep_net(held, |_| 21_000, "0x", 7_000, true), &one_ep(), 5, &[1; 20], &[2; 20], &mut w).unwrap() {
-            crate::succession::Sweep::Send { value, data, .. } => assert_eq!((data, value), (0, held - cost(21_000, 0)), "无预言机代码:只算燃料"),
+            crate::succession::Sweep::Send { value, fees, .. } => assert_eq!((fees.data, value), (0, held - cost(21_000, 0)), "无预言机代码:只算燃料"),
             other => panic!("{other:?}"),
         }
     }

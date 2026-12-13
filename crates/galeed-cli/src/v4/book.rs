@@ -474,9 +474,13 @@ fn declare_views(net: &Net, eps: &Endpoints, chain: u64, book: &str, from: &str,
 }
 
 
-fn request_payable(net: &Net, eps: &Endpoints, chain: u64, taker: &Taker, to: &str) -> Result<(), Value> {
+pub(crate) fn request_payable(net: &Net, eps: &Endpoints, chain: u64, taker: &Taker, to: &str) -> Result<(), Value> {
     let Taker::Request(r) = taker else { return Ok(()) };
-    let need = succession::request_cost(&r.raw).ok_or_else(|| cmd::refused_by(crate::codes::Reason::SuccessionRefused, n::R_REQUEST_FORM, vec![(n::RD_TO, cmd::s(to))]))?;
+    let form = || cmd::refused_by(crate::codes::Reason::SuccessionRefused, n::R_REQUEST_FORM, vec![(n::RD_TO, cmd::s(to))]);
+    let tx = succession::request_unsigned(&r.raw).ok_or_else(form)?;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    let data = net.data_fee(eps, chain, &tx, &mut weakest).map_err(|refusal| cmd::with(refusal, n::RD_TO, cmd::s(to)))?;
+    let need = succession::request_cost(&tx, data).ok_or_else(form)?;
     net.funds(eps, chain, to, need).map_err(|refusal| cmd::with(refusal, n::RD_TO, cmd::s(to)))
 }
 

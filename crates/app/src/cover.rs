@@ -10,7 +10,7 @@ pub type Row = (&'static str, Verb, bool);
 use galeed_cli::names as n;
 use Verb::{ClientOnly, Cli, Itself};
 
-pub const CLIENT_ONLY: [&str; 48] = [
+pub const CLIENT_ONLY: [&str; 54] = [
     "Show",
     "Quit",
     "NewIdentity",
@@ -59,9 +59,15 @@ pub const CLIENT_ONLY: [&str; 48] = [
     "StartRun.Wallet",
     "ChooseChain",
     "ReadChainGas",
+    "CheckUpdate",
+    "FetchUpdate",
+    "CancelUpdate",
+    "OpenUpdate",
+    "SetUpdateCheck",
+    "SetUpdateFetch",
 ];
 
-pub const FAMILY: [Row; 81] = [
+pub const FAMILY: [Row; 87] = [
     ("Show", ClientOnly, false),
     ("SelfCheck", Cli(n::A_SELF_CHECK), false),
     ("Measure", Cli(n::A_HOME_MEASURE), false),
@@ -142,10 +148,16 @@ pub const FAMILY: [Row; 81] = [
     ("SendAsked", Cli(n::V_ANCHOR), true),
     ("SetProxy", Cli(n::A_PROXY_SET), false),
     ("FaceConsent", Cli(n::A_FACE_CONSENT), false),
+    ("CheckUpdate", ClientOnly, false),
+    ("FetchUpdate", ClientOnly, false),
+    ("CancelUpdate", ClientOnly, false),
+    ("OpenUpdate", ClientOnly, false),
+    ("SetUpdateCheck", ClientOnly, false),
+    ("SetUpdateFetch", ClientOnly, false),
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 188] = [
+pub const DESK: [Row; 195] = [
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
     ("HandOver", Cli(n::A_ACCOUNT_HAND_OVER), false),
     ("TakeNext", ClientOnly, false),
@@ -177,6 +189,7 @@ pub const DESK: [Row; 188] = [
     ("Sign.Accede", Cli(n::A_SUCCESSION_ACCEDE), true),
     ("Sign.Request", Cli(n::A_SUCCESSION_REQUEST), false),
     ("Sign.Sweep", Cli(n::A_SUCCESSION_SWEEP), true),
+    ("Sign.Bridge", Cli(n::A_CHAIN_BRIDGE), true),
     ("Sign.WriteSuccession", Cli(n::V_SUCCESSION), false),
     ("Sign.SetPayout", Cli(n::V_VENUE_PAYOUT), true),
     ("Sign.Withdraw", Cli(n::V_VENUE_WITHDRAW), true),
@@ -294,6 +307,8 @@ pub const DESK: [Row; 188] = [
     ("Read.CarryNeed", Cli(n::A_CHAIN_ADD), false),
     ("Read.DraftCarry", Cli(n::A_DRAFT_CARRY), false),
     ("Read.TokenList", Cli(n::A_TOKEN_LIST), false),
+    ("Read.Bridge", Cli(n::A_CHAIN_BRIDGE_LIST), false),
+    ("Read.BridgeTrial", Cli(n::A_CHAIN_BRIDGE), false),
     ("Record.LabelParty", Cli(n::A_PARTY_LABEL), false),
     ("Record.WriteBench", Cli(n::A_BENCH_WRITE), false),
     ("Record.SetRouter", Cli(n::A_ROUTER_SET), false),
@@ -303,6 +318,10 @@ pub const DESK: [Row; 188] = [
     ("Record.SaveRoster", Cli(n::A_ROSTER_DRAFT_SAVE), false),
     ("Record.SaveGuildCard", Cli(n::A_GUILD_CARD_DRAFT_SAVE), false),
     ("Record.LabelMember", Cli(n::A_MEMBER_LABEL), false),
+    ("Record.BookAdd", Cli(n::A_ADDRBOOK_ADD), false),
+    ("Record.BookRename", Cli(n::A_ADDRBOOK_RENAME), false),
+    ("Record.BookReaddress", Cli(n::A_ADDRBOOK_READDRESS), false),
+    ("Record.BookRemove", Cli(n::A_ADDRBOOK_REMOVE), false),
     ("Record.DisposeComplaint", Cli(n::A_COMPLAINT_DISPOSE), false),
     ("Record.ImportDispatch", Cli(n::A_PAPERS_IMPORT), false),
     ("Record.ExportProtocolTable", Cli(n::A_PROTOCOL_EXPORT), false),

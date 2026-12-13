@@ -328,6 +328,10 @@ impl crate::align::Reads for Known {
         Ok(self.0.clone())
     }
 
+    fn first_code(&self, _: &str, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+        Err(galeed_venue::deployment::NoFirst::Head)
+    }
+
     fn quote_type(&self, _: &str) -> Option<String> {
         self.1.clone()
     }
@@ -1761,6 +1765,7 @@ pub enum Said {
     Decimals(u8),
     Unread(String),
     Read(crate::tokens::Reading),
+    Unfound(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2027,7 +2032,19 @@ pub fn need_eval(data: &std::path::Path, reads: &dyn crate::align::Reads, src: &
     let mut venues = venues.to_vec();
     if seed {
         match solve(data, reads, src, to, &crate::align::Given::default()) {
-            Ok((left, _)) => venues = seed_rows(src, to, &left),
+            Ok((left, _)) => {
+                venues = seed_rows(src, to, &left);
+                for v in venues.iter_mut().filter(|v| v.standard) {
+                    match crate::align::standard_found(reads, &v.code, to) {
+                        Some(Ok(b)) => {
+                            v.typed = b.get().to_string();
+                            v.fill = Fill::Ok;
+                        }
+                        Some(Err(e)) => v.fill = Fill::Bad(Said::Unfound(crate::own::start_said(&e))),
+                        None => {}
+                    }
+                }
+            }
             Err(why) => {
                 out.seed = Some(Vec::new());
                 out.refused = Some(why);
@@ -2183,6 +2200,7 @@ fn venue_bad(w: &Said) -> String {
         Said::OtherCode | Said::Decimals(_) => t(Key::NeedOtherCode).to_string(),
         Said::Unread(why) => crate::window::own::why_said(why),
         Said::Read(read) => super::settings::reading_words(read),
+        Said::Unfound(why) => why.clone(),
     }
 }
 
@@ -2208,6 +2226,7 @@ fn venue_field(ui: &mut egui::Ui, v: &mut NeedVenue, to: &str, carried: &[(Strin
     let said: Option<(String, bool)> = match (&v.fill, v.standard) {
         (Fill::Ok, true) => counted(Key::NeedCarried),
         (Fill::Ok, false) => counted(Key::NeedSameCode),
+        (Fill::Bad(Said::Unfound(why)), true) => Some((why.clone(), false)),
         (Fill::Bad(_), true) => Some((t(Key::NeedFromBad).to_string(), true)),
         (Fill::Empty | Fill::Typed, false) => Some((fill1(Key::NeedNotSame, to), false)),
         (Fill::Checking, _) => Some((t(Key::NeedChecking).to_string(), false)),
@@ -2221,7 +2240,7 @@ fn venue_field(ui: &mut egui::Ui, v: &mut NeedVenue, to: &str, carried: &[(Strin
         let line = said.as_ref().map(|(w, b)| (w.as_str(), *b));
         if v.standard {
             let hint = fill1(Key::NeedFromHint, to);
-            let look = galeed_ui::fields::Look { mono: true, bad: matches!(v.fill, Fill::Bad(_)), ..Default::default() };
+            let look = galeed_ui::fields::Look { mono: true, bad: matches!(v.fill, Fill::Bad(ref w) if !matches!(w, Said::Unfound(_))), ..Default::default() };
             let resp = st.field(ui, &v.name, Some(&opt), line, |ui, w| galeed_ui::fields::line(ui, &mut v.typed, &hint, w, look));
             if resp.changed() {
                 v.fill = from_fill(&v.typed);

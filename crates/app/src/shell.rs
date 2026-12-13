@@ -348,6 +348,7 @@ pub struct Shell {
     pub seen_gen: u64,
     pub copies: crate::reads::Held,
     pub regain_stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub update: crate::update::State,
     pub looks_dropped: u64,
     pub archive_mark: Option<u64>,
     pub landed: Option<(String, u64)>,
@@ -498,6 +499,7 @@ impl Shell {
             seen_gen: 0,
             copies: crate::reads::Held::default(),
             regain_stop: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            update: crate::update::State::default(),
             looks_dropped: 0,
             archive_mark: None,
             landed: None,
@@ -1543,6 +1545,12 @@ impl Shell {
         self.audit.as_ref().filter(|_| self.audit_in_step()).map(|a| &a.report)
     }
 
+    fn gas_landed(&mut self, d: &Done) {
+        if let Some(chain) = crate::landing::paid_on(d) {
+            self.chain_gas.void(chain);
+        }
+    }
+
     pub fn source_changed(&mut self, scope: Source) {
         self.tasks.new_epoch();
         let home = scope == Source::Home;
@@ -1616,6 +1624,7 @@ impl Shell {
             seen_gen: _,
             copies: _,
             regain_stop: _,
+            update: _,
             looks_dropped: _,
             archive_mark,
             landed,
@@ -1691,7 +1700,7 @@ impl Shell {
         *landed = None;
         *followed = false;
         chain_reads.clear();
-        *chain_gas = Default::default();
+        chain_gas.clear();
         if !home {
             return;
         }
@@ -1772,8 +1781,12 @@ impl Shell {
         if got.iter().any(|o| matches!(o.kind, crate::task::Kind::Seat | crate::task::Kind::Vault)) {
             crate::kept::forget();
         }
+        let _ = crate::own::gas_spent(&mut self.chain_gas);
         let audited = got.iter().any(|o| o.kind == crate::task::Kind::Audit);
         for o in got.iter_mut() {
+            if let Ok(d) = &o.result {
+                self.gas_landed(d);
+            }
             if let Some(seen) = o.seen.as_ref().filter(|s| self.copies.newer(crate::reads::Copies::Baseline, s.seq) && self.home.as_ref().is_some_and(|h| h.root() == s.root.as_path())) {
                 self.copies.raise(crate::reads::Copies::Baseline, seen.seq);
                 self.seen_entries = Some(seen.entries);
@@ -1864,6 +1877,12 @@ impl Shell {
                     }
                 }
                 Ok(Done::CliPath(s)) => self.cli_path = Some(s.clone()),
+                Ok(Done::Updated(l)) => {
+                    let fetch_on = self.machine.update_check && self.machine.update_fetch;
+                    if let Some(r) = self.update.landed(l, fetch_on) {
+                        let _ = crate::action::update_fetch_of(self, r);
+                    }
+                }
                 Ok(Done::GatePassed { .. }) => {}
                 Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => {}
                 Ok(Done::Check(r)) => self.last = Some(r.clone()),
@@ -1959,10 +1978,10 @@ impl Shell {
                     self.chain_reads = reads.clone();
                     self.chain_reads.sort_by_key(|(c, _)| *c);
                 }
-                Ok(Done::ChainGas { who, chain, gas }) => self.chain_gas.landed(*who, *chain, gas.clone()),
-                Ok(Done::ChainsGas { who, each }) => {
+                Ok(Done::ChainGas { who, chain, gas, turn }) => self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn),
+                Ok(Done::ChainsGas { who, each, turn }) => {
                     for (chain, gas) in each {
-                        self.chain_gas.landed(*who, *chain, gas.clone());
+                        self.chain_gas.landed_in(*who, *chain, gas.clone(), *turn);
                     }
                 }
                 Ok(Done::Ledger { rows, strays, handed, places, r#gen }) => {

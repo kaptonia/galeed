@@ -637,7 +637,7 @@ pub fn net_on(w: &Wire, rows: &[galeed_cli::net::Row]) -> Result<(Net, galeed_ch
     Ok((net, eps))
 }
 
-fn net_of(w: &Wire) -> Result<(Net, galeed_chain::endpoints::Endpoints), String> {
+pub(crate) fn net_of(w: &Wire) -> Result<(Net, galeed_chain::endpoints::Endpoints), String> {
     galeed_cli::net::reader_rows_by(crate::endpoints::reader_rows);
     let args = line_args(w)?;
     let shape = |e: String| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e);
@@ -1608,6 +1608,19 @@ pub fn accounts_ahead(w: &Wire, accounts: &[(String, String, String)]) {
     }
 }
 
+pub fn waiting_of(w: &Wire, who: &str) -> Result<bool, &'static str> {
+    let (net, eps) = net_of(w).map_err(|_| crate::endpoints::BAD_SHAPE)?;
+    let from = crate::key::Address::parse(who).ok_or(crate::endpoints::BAD_SHAPE)?.0;
+    let latest = Value::Arr(vec![Value::Str(who.to_ascii_lowercase()), Value::Str(galeed_chain::settle::LATEST.into())]);
+    let count = |params: &Value| {
+        galeed_chain::settle::first_answer(&net.wire, &eps, w.chain_id, galeed_chain::settle::NONCE_METHOD, params).ok().and_then(|v| v.as_str().and_then(galeed_chain::settle::wei))
+    };
+    match (count(&latest), count(&galeed_chain::send::nonce_params(&from))) {
+        (Some(on_chain), Some(pending)) => Ok(pending > on_chain),
+        _ => Err(CHAIN_UNREAD),
+    }
+}
+
 pub fn gas_of(w: &Wire, who: &str) -> Result<u128, &'static str> {
     let (net, eps) = net_of(w).map_err(|_| crate::endpoints::BAD_SHAPE)?;
     galeed_chain::settle::balance_first(&net.wire, &eps, w.chain_id, who).map_err(|_| CHAIN_UNREAD)
@@ -2328,6 +2341,11 @@ pub fn venue_code_at(w: &Wire, at: &str) -> Result<Option<String>, String> {
         galeed_venue::deployment::Recognised::NoCode { .. } => Ok(None),
         galeed_venue::deployment::Recognised::Unavailable { .. } => Err(CHAIN_UNREAD.to_string()),
     }
+}
+
+pub fn first_code_at(w: &Wire, at: &str, want: Option<&str>) -> Result<u64, galeed_venue::deployment::NoFirst> {
+    let (net, eps) = net_of(w).map_err(|_| galeed_venue::deployment::NoFirst::Head)?;
+    galeed_venue::deployment::first_code(&net.wire, &eps, w.chain_id, &amanah::canon_addr(at), want)
 }
 
 pub fn read_type_strings(w: &Wire, at: &str) -> Result<(String, String), String> {

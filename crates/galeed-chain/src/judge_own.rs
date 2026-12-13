@@ -119,6 +119,29 @@ pub const RECEIPT_FACTS: [&str; 19] = [
     "type",
 ];
 
+pub const RECEIPT_READ: [&str; 20] = [
+    "address",
+    "blockHash",
+    "blockNumber",
+    "contractAddress",
+    "cumulativeGasUsed",
+    "data",
+    "effectiveGasPrice",
+    "from",
+    "gasUsed",
+    "l1Fee",
+    "logIndex",
+    "logs",
+    "logsBloom",
+    "removed",
+    "status",
+    "to",
+    "topics",
+    "transactionHash",
+    "transactionIndex",
+    "type",
+];
+
 pub const PROOF_FACTS: [&str; 10] = ["accountProof", "address", "balance", "codeHash", "key", "nonce", "proof", "storageHash", "storageProof", "value"];
 
 pub fn rule_of(method: &str, params: &Value) -> Option<Rule> {

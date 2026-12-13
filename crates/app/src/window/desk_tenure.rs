@@ -51,6 +51,7 @@ pub fn watch_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
         let waiting = super::roster::removal_waiting(s, &listed);
         (listed, str_of(r, tenure::key::FINAL).to_string(), str_of(r, tenure::key::MARK).to_string(), waiting)
     };
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |i: usize| {
         let r = &rows[i];
         let (listed, fin, _, waiting) = facts_of(r);
@@ -61,9 +62,9 @@ pub fn watch_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
         let open = state == tenure::STATE_OPEN && !resolving;
         let key = |on: bool, k: Key| if on { galeed_ui::own::table::Cell::Key(t(k).to_string()) } else { galeed_ui::own::table::Cell::Empty };
         vec![
-            galeed_ui::own::table::Cell::Short(super::rail::short(&listed)),
-            galeed_ui::own::table::Cell::Short(super::rail::short(&fin)),
-            galeed_ui::own::table::Cell::Short(pending.as_deref().map_or_else(|| "—".to_string(), super::rail::short)),
+            crate::window::desk::cases::party_cell(&labels, &listed),
+            crate::window::desk::cases::party_cell(&labels, &fin),
+            pending.as_deref().map_or_else(|| galeed_ui::own::table::Cell::Short("—".to_string()), |p| crate::window::desk::cases::party_cell(&labels, p)),
             galeed_ui::own::table::Cell::Pill(crate::window::desk::common::tone_of(if state == tenure::STATE_OPEN { Lamp::Warn } else { Lamp::Off }), badge),
             key(open, Key::TenureVouch),
             key(open && moved, Key::TenureKeep),

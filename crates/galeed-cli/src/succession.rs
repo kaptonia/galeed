@@ -16,12 +16,19 @@ pub fn pending_slot(holder: &[u8; 20]) -> String {
     hexform::encode(&galeed::cryptox::keccak256(&pre))
 }
 
-pub fn request_cost(raw: &[u8]) -> Option<u128> {
+pub fn request_unsigned(raw: &[u8]) -> Option<galeed_chain::send::Unsigned> {
     let body = raw.get(1..).filter(|_| raw.first() == Some(&2))?;
     let item = galeed_chain::rlp::decode_all(body)?;
     let f = item.list()?;
     let int = |i: usize| f.get(i).and_then(|x| x.bytes()).filter(|b| b.len() <= 16).map(|b| b.iter().fold(0u128, |a, d| (a << 8) | u128::from(*d)));
-    int(3)?.checked_mul(int(4)?)?.checked_add(int(6)?)
+    let small = |i: usize| int(i).and_then(|x| u64::try_from(x).ok());
+    let to = f.get(5).and_then(|x| x.bytes()).and_then(|b| <[u8; 20]>::try_from(b).ok())?;
+    let data = f.get(7).and_then(|x| x.bytes())?.to_vec();
+    Some(galeed_chain::send::Unsigned { chain_id: small(0)?, nonce: small(1)?, max_priority_fee: small(2)?, max_fee: small(3)?, gas: small(4)?, to, value: int(6)?, data })
+}
+
+pub fn request_cost(tx: &galeed_chain::send::Unsigned, data: u128) -> Option<u128> {
+    galeed_chain::send::Fees { max_fee: tx.max_fee, priority: tx.max_priority_fee, gas_limit: tx.gas, from_chain: true, data }.cap_wei().checked_add(tx.value)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,7 +203,7 @@ pub fn owed_among(entries: &[Vec<u8>], holder: &str, proven: &std::collections::
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sweep {
-    Send { held: u128, value: u128, fees: galeed_chain::send::Fees, data: u128 },
+    Send { held: u128, value: u128, fees: galeed_chain::send::Fees },
     Short { held: u128, cost: u128 },
     Unsettled { held: u128 },
 }
@@ -213,42 +220,28 @@ pub const SWEEP_FEE_UNREAD: &str = "sweep-fee-unread";
 
 pub const SWEEP_ASKS: usize = 4;
 
-pub const DATA_FEE_ORACLE: [u8; 20] = [0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0f];
-
-fn transfer_call(from: &[u8; 20], to: &[u8; 20], value: u128) -> Value {
-    Value::Obj(vec![
+fn transfer_call(from: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8]) -> Value {
+    let mut call = vec![
         ("from".into(), Value::Str(hexform::encode(from))),
         ("to".into(), Value::Str(hexform::encode(to))),
         ("value".into(), Value::Str(format!("0x{value:x}"))),
-    ])
+    ];
+    if !data.is_empty() {
+        call.insert(0, ("data".into(), Value::Str(hexform::encode(data))));
+    }
+    Value::Obj(call)
 }
 
 fn quantity(v: &Value) -> Result<u128, Value> {
     v.as_str().and_then(galeed_chain::settle::wei).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, v.clone())]))
 }
 
-pub fn data_fee(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx: &galeed_chain::send::Unsigned, weakest: &mut &'static str) -> Result<u128, Value> {
-    let at = hexform::encode(&DATA_FEE_ORACLE);
-    let code = net.read_value(eps, chain, n::M_GET_CODE, Value::Arr(vec![Value::Str(at.clone()), Value::Str("latest".into())]), weakest)?;
-    if code.as_str().is_some_and(|c| c.trim_start_matches("0x").is_empty()) {
-        return Ok(0);
-    }
-    let bytes = tx.payload();
-    let word = |x: usize| {
-        let mut w = [0u8; 32];
-        w[24..].copy_from_slice(&(x as u64).to_be_bytes());
-        w
-    };
-    let mut data = galeed::cryptox::keccak256(b"getL1Fee(bytes)")[..4].to_vec();
-    data.extend_from_slice(&word(32));
-    data.extend_from_slice(&word(bytes.len()));
-    data.extend_from_slice(&bytes);
-    data.resize(4 + 64 + bytes.len().div_ceil(32) * 32, 0);
-    let call = Value::Obj(vec![("data".into(), Value::Str(hexform::encode(&data))), ("to".into(), Value::Str(at))]);
-    quantity(&net.read_value(eps, chain, n::M_CALL, Value::Arr(vec![call, Value::Str("latest".into())]), weakest)?)
+pub fn sweep_reading(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, from: &[u8; 20], to: &[u8; 20], weakest: &mut &'static str) -> Result<Sweep, Value> {
+    sweep_reading_of(net, eps, chain, from, to, &[], |n| n, weakest)
 }
 
-pub fn sweep_reading(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, from: &[u8; 20], to: &[u8; 20], weakest: &mut &'static str) -> Result<Sweep, Value> {
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_reading_of(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, from: &[u8; 20], to: &[u8; 20], data: &[u8], limit_of: fn(u64) -> u64, weakest: &mut &'static str) -> Result<Sweep, Value> {
     let held = quantity(&net.read_value(eps, chain, n::M_BALANCE, Value::Arr(vec![Value::Str(hexform::encode(from)), Value::Str("latest".into())]), weakest)?)?;
     let reading = galeed_chain::settle::fee_reading(&net.wire, eps, chain);
     if reading.head.is_none() || reading.base.is_none() {
@@ -258,26 +251,25 @@ pub fn sweep_reading(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpo
     if held == 0 {
         return Ok(Sweep::Short { held, cost: 0 });
     }
-    let limit_at = |value: u128, weakest: &mut &'static str| net.estimate(eps, chain, transfer_call(from, to, value), weakest);
+    let limit_at = |value: u128, weakest: &mut &'static str| net.estimate(eps, chain, transfer_call(from, to, value, data), weakest).map(limit_of);
     let mut asked = (held / 2).max(1);
     let mut limit = limit_at(asked, weakest)?;
-    let draft = galeed_chain::send::Unsigned { chain_id: chain, nonce: 0, max_priority_fee: fees.priority, max_fee: fees.max_fee, gas: limit, to: *to, value: asked, data: Vec::new() };
-    let data = data_fee(net, eps, chain, &draft, weakest)?;
+    let fees = fees.with_data(net.data_fee(eps, chain, &galeed_chain::send::Fees { gas_limit: limit, ..fees }.draft(chain, *to, asked, data), weakest)?);
     for i in 1..=SWEEP_ASKS {
-        let cost = u128::from(limit).saturating_mul(u128::from(fees.max_fee)).saturating_add(data);
+        let cost = fees.at_gas(limit);
         if cost >= held {
             return Ok(Sweep::Short { held, cost });
         }
         let value = held - cost;
         if value == asked {
-            return Ok(Sweep::Send { held, value, fees: galeed_chain::send::Fees { gas_limit: limit, ..fees }, data });
+            return Ok(Sweep::Send { held, value, fees: galeed_chain::send::Fees { gas_limit: limit, ..fees } });
         }
         if i == SWEEP_ASKS {
             break;
         }
         let at = limit_at(value, weakest)?;
         if at <= limit {
-            return Ok(Sweep::Send { held, value, fees: galeed_chain::send::Fees { gas_limit: at, ..fees }, data });
+            return Ok(Sweep::Send { held, value, fees: galeed_chain::send::Fees { gas_limit: at, ..fees } });
         }
         (asked, limit) = (value, at);
     }

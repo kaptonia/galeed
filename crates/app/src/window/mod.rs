@@ -61,6 +61,10 @@ enum Out {}
 
 const CLI_SWITCHES_TAG: u64 = u64::MAX - 1;
 
+const UPDATE_FETCH_TAG: u64 = u64::MAX - 2;
+
+const UPDATE_OPEN_TAG: u64 = u64::MAX - 3;
+
 pub const ROT_READ_EVERY: f64 = 15.0;
 
 impl Win {
@@ -200,6 +204,10 @@ impl Win {
     fn toast_pressed(&mut self, tag: u64, now: f64) {
         if tag == CLI_SWITCHES_TAG {
             self.go_cli_switches(now);
+        } else if tag == UPDATE_FETCH_TAG {
+            self.own_update_go(update::Press::Fetch, now, false);
+        } else if tag == UPDATE_OPEN_TAG {
+            self.own_update_go(update::Press::Open, now, false);
         } else {
             self.view_task(tag, now);
         }
@@ -524,6 +532,12 @@ impl Win {
             Applied::CliPathRead(_) => (String::new(), Tone::Note),
             Applied::Desk(_) | Applied::DeskLater(_) => (String::new(), Tone::Note),
             Applied::CliAnchorSet(to) => (fill1(Key::SaidCliAnchor, t(cli_anchor_label(to))), Tone::Note),
+            Applied::Update(crate::update::Did::Shown(at)) => (fill1(Key::UpdatePackageAt, &at), Tone::Note),
+            Applied::Update(crate::update::Did::Unmatched(v)) => {
+                self.toasts.say_full(fill1(Key::UpdateSumsFailed, &crate::update::shown(v)), t(Key::UpdateDeletedSmall), "", Tone::Bad, now);
+                (String::new(), Tone::Bad)
+            }
+            Applied::Update(_) => (String::new(), Tone::Note),
             Applied::CliDesktopSet(on) => (t(if on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string(), Tone::Note),
             Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires)), Tone::Note),
             Applied::CliAloneSet(None) => (t(Key::SaidCliAloneOff).to_string(), Tone::Note),
@@ -1118,10 +1132,14 @@ struct U3 {
 use own::{own_delete_effect, own_net_key, own_stage, own_start, task_key, task_long, OwnBk};
 
 mod about;
+mod addrbook;
+mod addrbook_own;
 mod backup;
 mod chrome;
 mod common;
+mod bridge;
 mod drive;
+mod ethbridge;
 pub mod desk;
 pub mod desk_clicks;
 pub mod desk_frames;
@@ -1148,9 +1166,11 @@ mod shared;
 mod watch;
 mod wizard;
 mod wizard_own;
+mod update;
 pub use self::faces::*;
 pub use self::drive::*;
 pub use self::probes::*;
+pub use self::chrome::{doing_now, Doing};
 use self::pages::*;
 use self::chrome::{stagger, tab_body};
 use self::common::*;

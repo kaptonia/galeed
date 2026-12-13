@@ -15,4 +15,5 @@ galeed-seal = { path = "../galeed-seal" }
 galeed-scan = { path = "../galeed-scan" }
 
 [dev-dependencies]
+galeed-record = { path = "../galeed-record" }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

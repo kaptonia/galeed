@@ -71,7 +71,8 @@ impl Win {
             | Page::Tasks
             | Page::Pass
             | Page::Report
-            | Page::Subs => {}
+            | Page::Subs
+            | Page::Book => {}
         }
     }
 
@@ -85,6 +86,7 @@ impl Win {
                 _ => self.ledger_page(ui, now),
             }),
             Route::Root(Place::View(View::Alerts, _)) => self.alerts(ui, now),
+            Route::Root(Place::View(v, _)) if self.book_here(*v) => self.book_view(ui, *v),
             Route::Root(Place::View(v, _)) => crate::window::desk_window::page(ui, &mut self.shell, v.page(), now),
             Route::Root(Place::SettingsHome) | Route::Root(Place::Settings(_)) => self.settings_home(ui, now),
             Route::Section(s) => self.settings_section(ui, *s, now),
@@ -137,6 +139,7 @@ impl Win {
                     self.seg_tab(Place::View(View::Log, tabs.get(i).copied().unwrap_or(T::LOG_ENTRIES)), now);
                 }
             }
+            Place::View(v, _) if self.book_here(*v) => self.addrbook_add_key(ui),
             Place::View(v, _) => crate::window::desk_window::acts(ui, &mut self.shell, v.page(), now),
             Place::Home => crate::window::desk_window::acts(ui, &mut self.shell, Default::default(), now),
             _ => {}

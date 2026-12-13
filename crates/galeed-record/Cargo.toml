@@ -1,0 +1,16 @@
+[package]
+name = "galeed-record"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "A record kit's entries read against the publisher's ledger and its anchors on chain: what the update check stands on"
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-chain = { path = "../galeed-chain" }
+galeed-glue = { path = "../galeed-glue" }
+galeed-os = { path = "../galeed-os" }
+galeed-recordkit = { path = "../galeed-recordkit" }
+galeed-store = { path = "../galeed-store" }
+zikaron-core = { package = "zikaron", path = "../../vendor/zikaron-crates/crates/zikaron" }

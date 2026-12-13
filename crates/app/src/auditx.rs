@@ -1,3 +1,4 @@
+use crate::chainx::Endpoint;
 use crate::fault::{Fault, Known};
 use crate::home::Home;
 use galeed::json::Value;
@@ -283,6 +284,36 @@ pub fn senders_of(items: &[Vec<u8>]) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Facts {
+    Bare,
+}
+
+pub struct Agreed {
+    pub fragment: Value,
+    pub unanswered: Vec<String>,
+    pub unproven: Vec<galeed_send::Why>,
+    pub asked: usize,
+    pub single_source: bool,
+}
+
+pub enum Scan {
+    Basis(Agreed),
+    NoLabel { report: Value, unanswered: Vec<String>, asked: usize },
+}
+
+pub fn scan_agreed_bytes_picked(eps: &[Endpoint], basis_bytes: &[u8], facts: Facts, pick: &galeed_chain::scan::Pick) -> Result<Scan, Fault> {
+    crate::chainx::speak();
+    let got = match facts {
+        Facts::Bare => galeed_send::agree::scan_picked(eps, basis_bytes, &galeed_send::Bare, pick),
+    }?;
+    let said = |w: &[galeed_send::Why]| w.iter().map(crate::chainx::said_of).collect::<Vec<String>>();
+    Ok(match got {
+        galeed_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: a.fragment, unanswered: said(&a.unanswered), unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
+        galeed_send::agree::Scan::NoLabel { report, unanswered, asked } => Scan::NoLabel { report, unanswered: said(&unanswered), asked },
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

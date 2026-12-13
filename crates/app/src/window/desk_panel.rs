@@ -769,10 +769,11 @@ fn ledger_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Dr
     let mut close_claim = false;
     let raw: Vec<(String, String)> = rows.iter().map(|r| (t(Key::IdSeatVerifier).to_string(), str_of(r, panel::key::VERIFIER).to_string())).collect();
     let cols = [Col::new(t(Key::IdSeatVerifier)), Col::new(t(Key::GuildColInFlight)), Col::new(t(Key::PanelColOntime)), Col::new(t(Key::PanelColClaims))];
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |i: usize| {
         let r = &rows[i];
         let (on_time, due) = (int_str(r, panel::key::ON_TIME), int_str(r, panel::key::DUE));
-        vec![Cell::Short(short(str_of(r, panel::key::VERIFIER))), Cell::Mono(int_str(r, panel::key::IN_FLIGHT)), Cell::Mono(format!("{on_time}/{due}")), Cell::Mono(int_str(r, panel::key::CLAIMS))]
+        vec![crate::window::desk::cases::party_cell(&labels, str_of(r, panel::key::VERIFIER)), Cell::Mono(int_str(r, panel::key::IN_FLIGHT)), Cell::Mono(format!("{on_time}/{due}")), Cell::Mono(int_str(r, panel::key::CLAIMS))]
     };
     let generation = crate::window::desk::common::gen_of(s, rows.len());
     crate::window::desk::common::section(ui, t(Key::PanelLedger), "", |ui| crate::window::desk::common::rows(ui, "panel.ledger", &cols, true, false, t(Key::PanelLedgerNone), generation, rows.len(), row_of));

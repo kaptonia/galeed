@@ -973,7 +973,7 @@ mod tests {
         use galeed_chain::rpc::{Endpoint, Trouble};
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::Arc;
-        let fees = galeed_chain::send::Fees { max_fee: 2_000_000_000, priority: 1_000_000_000, gas_limit: 60_000, from_chain: true };
+        let fees = galeed_chain::send::Fees { max_fee: 2_000_000_000, priority: 1_000_000_000, gas_limit: 60_000, from_chain: true, data: 0 };
         let (raw, hash) = galeed_chain::send::sign_plain(&[0x42; 32], 1, [0xee; 20], 0, &[0xab; 36], fees, 3).expect("signed");
         let item = galeed_chain::rlp::decode_all(&raw[1..]).expect("rlp");
         let l = item.list().expect("list");

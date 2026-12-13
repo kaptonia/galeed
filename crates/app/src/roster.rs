@@ -592,23 +592,55 @@ fn guild_track_copy(bytes: &[u8]) -> bool {
     galeed::envelope::accept(bytes).ok().and_then(|e| e.body_of_type(galeed::body::AMANAH).and_then(|b| b.get(n::B_TRACK)).and_then(|t| t.get(n::T_KIND)).and_then(Value::as_str).map(|k| k == n::TRACK_GUILD)).unwrap_or(false)
 }
 
+fn labels_path(data: &Path, owner: &str) -> Option<std::path::PathBuf> {
+    galeed_store::places::papers_dir(data, &written_address(owner)).map(|p| p.join(LABELS_FILE))
+}
+
+type LabelsSeen = (std::path::PathBuf, Option<(std::time::SystemTime, u64)>, std::sync::Arc<Vec<(String, String)>>);
+
+static LABELS_SEEN: std::sync::Mutex<Vec<LabelsSeen>> = std::sync::Mutex::new(Vec::new());
+
+pub fn labels_now(data: &Path, owner: &str) -> Result<std::sync::Arc<Vec<(String, String)>>, String> {
+    let Some(path) = labels_path(data, owner) else { return Ok(std::sync::Arc::default()) };
+    let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let mut seen = LABELS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, _, l)) = seen.iter().find(|(p, s, _)| *p == path && *s == stamp) {
+        return Ok(l.clone());
+    }
+    let l = std::sync::Arc::new(labels(data, owner)?);
+    seen.retain(|(p, _, _)| *p != path);
+    seen.push((path, stamp, l.clone()));
+    Ok(l)
+}
+
+pub fn forget_labels() {
+    LABELS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear();
+}
+
 pub fn labels(data: &Path, owner: &str) -> Result<Vec<(String, String)>, String> {
-    let Some(v) = crate::kept::load(galeed_store::places::papers_dir(data, &written_address(owner)).map(|p| p.join(LABELS_FILE)).as_deref())? else { return Ok(Vec::new()) };
+    let Some(v) = crate::kept::load(labels_path(data, owner).as_deref())? else { return Ok(Vec::new()) };
     Ok(match v {
         Value::Obj(m) => m.into_iter().filter_map(|(k, v)| v.as_str().map(|x| (k, x.to_string()))).collect(),
         _ => Vec::new(),
     })
 }
 
-pub fn set_label(data: &Path, owner: &str, addr: &str, label: &str) -> Result<(), String> {
+pub fn set_labels(data: &Path, owner: &str, writes: &[(String, String)]) -> Result<(), String> {
+    if writes.is_empty() {
+        return Ok(());
+    }
     let mut rows = labels(data, owner)?;
-    rows.retain(|(a, _)| *a != written_address(addr));
-    if !label.trim().is_empty() {
-        rows.push((written_address(addr), label.trim().to_string()));
+    for (addr, label) in writes {
+        rows.retain(|(a, _)| *a != written_address(addr));
+        if !label.trim().is_empty() {
+            rows.push((written_address(addr), label.trim().to_string()));
+        }
     }
     rows.sort();
-    let path = galeed_store::places::papers_dir(data, &written_address(owner)).map(|p| p.join(LABELS_FILE)).ok_or_else(|| owner.to_string())?;
-    crate::kept::rewrite(&path, &Value::Obj(rows.into_iter().map(|(a, l)| (a, Value::Str(l))).collect()))?;
+    let path = labels_path(data, owner).ok_or_else(|| owner.to_string())?;
+    let wrote = crate::kept::rewrite(&path, &Value::Obj(rows.into_iter().map(|(a, l)| (a, Value::Str(l))).collect()));
+    LABELS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _, _)| *p != path);
+    wrote?;
     galeed::marks::mark(galeed::marks::Feature::G1);
     Ok(())
 }
@@ -1391,7 +1423,6 @@ pub struct Desk {
     pub card_confirming: bool,
     pub query: String,
     pub history_q: String,
-    pub labeling: Option<(usize, String)>,
 }
 
 pub fn sent_line(sent: &Sent) -> String {

@@ -1541,6 +1541,20 @@ pub fn desk_reason(code: &str) -> Option<(Reason, Option<&'static str>)> {
     Some((reason_of(name)?, token))
 }
 
+pub fn down_names() -> &'static [&'static str] {
+    &[]
+}
+
+pub fn desk_names() -> Vec<&'static str> {
+    let mut out: Vec<&'static str> = Vec::new();
+    for (_, name, _) in galeed_glue::door::DESK {
+        if !Reason::ALL.iter().any(|r| r.as_str() == name) && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
+}
+
 pub const UNKNOWN_CLASS: &str = "unknown";
 
 pub fn reason_of(code: &str) -> Option<Reason> {

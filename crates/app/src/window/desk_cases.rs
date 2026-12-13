@@ -232,7 +232,7 @@ pub fn party_cell(labels: &[(String, String)], addr: &str) -> galeed_ui::own::ta
 
 pub fn party_labels(s: &Shell) -> Result<Vec<(String, String)>, String> {
     match s.account() {
-        Some(me) => crate::roster::labels(&s.data, &me),
+        Some(me) => crate::roster::labels_now(&s.data, &me).map(|l| l.to_vec()),
         None => Ok(Vec::new()),
     }
 }
@@ -382,9 +382,9 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
             }
         };
         for (title, a) in rows {
-            if fm.go(ui, &title, &party_name(&labels, &a), can_label, "").clicked() {
-                let known = labels.iter().find(|(k, _)| *k == crate::roster::written_address(&a)).map(|(_, l)| l.clone()).unwrap_or_default();
-                s.case_label = Some((a.clone(), known));
+            let known = labels.iter().find(|(k, _)| *k == crate::roster::written_address(&a)).map(|(_, l)| l.clone()).unwrap_or_default();
+            if crate::window::Win::party_row(ui, fm, &title, &a, &known) && can_label {
+                s.book_party = Some((a.clone(), known));
             }
         }
         let _ = fm.info(ui, t(Key::CasesDetailState), galeed_ui::card::Show::Text(&state));
@@ -526,7 +526,7 @@ fn label_sheet(ctx: &egui::Context, s: &mut Shell, labels: &[(String, String)]) 
                 None => Err(galeed_cli::names::R_NO_KEY.to_string()),
             };
             match saved {
-                Ok(()) => s.toast.say(t(Key::SettingSaved)),
+                Ok(_) => s.toast.say(t(Key::SettingSaved)),
                 Err(e) => s.fail(crate::actions::Refusal::named(e)),
             }
             s.case_label = None;
@@ -1420,6 +1420,7 @@ fn signed_list(ui: &mut egui::Ui, s: &mut Shell) {
         dispatching::signed_for(&s.data, &me, &s.pick.case_id, rows)
     };
     let cols = [Col::new(t(Key::VerdictNote)), Col::new(t(Key::IdSeatVerifier)), Col::new(t(Key::ColState))];
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |i: usize| {
         let r = &signed[i];
         let state = match (&r.entry, r.anchored) {
@@ -1427,7 +1428,7 @@ fn signed_list(ui: &mut egui::Ui, s: &mut Shell) {
             (Some(_), false) => Key::DispatchMintedOnly,
             (Some(_), true) => Key::LampAnchored,
         };
-        vec![Cell::Mono(crate::window::desk::rail::short(&r.hash)), Cell::Short(crate::window::desk::rail::short(&r.verifier)), Cell::Note(t(state).to_string())]
+        vec![Cell::Mono(crate::window::desk::rail::short(&r.hash)), party_cell(&labels, &r.verifier), Cell::Note(t(state).to_string())]
     };
     let generation = crate::window::desk::common::gen_of(s, (&s.pick.case_id, signed.len()));
     let hit = crate::window::desk::common::section(ui, t(Key::DispatchSignedTitle), "", |ui| crate::window::desk::common::rows(ui, "cases.dispatch.signed", &cols, true, true, t(Key::DispatchSignedNone), generation, signed.len(), row_of).row);

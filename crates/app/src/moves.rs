@@ -704,7 +704,7 @@ mod tests {
 pub fn book_roots<const N: usize>(name: &str, keys: [crate::key::Address; N]) -> [Option<crate::key::Address>; N] {
     let Some(d) = crate::deploy::named(name) else { return [None; N] };
     let Some((book, _)) = galeed_cli::chain::book_at(d.chain_id) else { return [None; N] };
-    let Ok((net, eps)) = crate::publish::net_with_wire(&crate::endpoints::Wire::of_nodes(d.chain_id, &crate::own::preset_urls(d))) else { return [None; N] };
+    let Ok((net, eps)) = crate::publish::net_with_wire(&crate::endpoints::Wire::of_nodes(d.chain_id, d.nodes)) else { return [None; N] };
     keys.map(|k| {
         let views = galeed_cli::v4::book_views(&net, &eps, d.chain_id, &book, &k.hex()).ok()?;
         crate::key::Address::parse(&views.root).filter(|r| *r != k)

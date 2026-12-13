@@ -48,6 +48,19 @@ pub fn reg_of(row: &Row, prefs: &Prefs, in_flight: Option<&str>) -> Reg {
     }
 }
 
+pub fn blank_marks(prefs: &Prefs, signing: Option<&str>) -> Vec<String> {
+    prefs.registering.iter().filter(|m| m.tx.is_empty() && signing != Some(m.key.as_str())).map(|m| m.key.clone()).collect()
+}
+
+pub fn blank_gone(blank: &[String], idle: &[u64], rows: &[Row], fresh: &[String]) -> Vec<String> {
+    blank.iter().filter(|k| chain_of(k).is_some_and(|c| idle.contains(&c)) && fresh.contains(k) && rows.iter().any(|r| key_of(r) == **k && !r.registered())).cloned().collect()
+}
+
+pub fn settle_marks(prefs: &mut Prefs, rows: &[Row], gone: &[String], signing: Option<&str>) {
+    let open: Vec<String> = rows.iter().filter(|r| !r.registered()).map(key_of).collect();
+    prefs.registering.retain(|m| !(m.tx.is_empty() && gone.contains(&m.key) && signing != Some(m.key.as_str())) && (open.contains(&m.key) || !rows.iter().any(|r| key_of(r) == m.key)));
+}
+
 pub fn register_due(row: &Row, prefs: &Prefs, tried: &[String], accepted: bool, auto: bool) -> bool {
     let key = key_of(row);
     let covered = row.cover.as_ref().is_some_and(|c| c.covered() && !c.payout.is_empty());
@@ -231,6 +244,10 @@ pub fn key_of(row: &Row) -> String {
 
 pub const SEP: &str = ":";
 
+pub fn chain_of(key: &str) -> Option<u64> {
+    key.split(SEP).next()?.parse().ok()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Seen {
     pub key: String,
@@ -385,7 +402,30 @@ pub fn read(data: &Path, addr: &str) -> Prefs {
     Prefs::of(section.as_ref())
 }
 
-pub fn write(data: &Path, addr: &str, prefs: &Prefs) -> Result<(), String> {
+pub fn change(data: &Path, addr: &str, edit: impl FnOnce(&mut Prefs)) -> (Prefs, Result<(), String>) {
+    let mut prefs = read(data, addr);
+    edit(&mut prefs);
+    let wrote = write(data, addr, &prefs);
+    (prefs, wrote)
+}
+
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Set {
+    RemindSecs(u64),
+    AutoRegister(bool),
+}
+
+impl Set {
+    pub fn apply(self, prefs: &mut Prefs) {
+        match self {
+            Set::RemindSecs(n) => prefs.remind_secs = n,
+            Set::AutoRegister(on) => prefs.auto_register = on,
+        }
+    }
+}
+
+fn write(data: &Path, addr: &str, prefs: &Prefs) -> Result<(), String> {
     galeed_store::identity::bed(data, addr).map_err(|e| e.kind().to_string())?;
     let current = galeed_store::identity::read_settings(data, addr).map_err(|e| e.kind().to_string())?;
     let Value::Obj(mut members) = current else { return Err(galeed_store::places::SETTINGS.to_string()) };
@@ -595,6 +635,39 @@ mod tests {
         assert!(Prefs::of(Some(&old)).registering.is_empty());
         let off = galeed::json::read_open(br#"{"autoRegister":false,"remindDays":7}"#).unwrap();
         assert!(!Prefs::of(Some(&off)).auto_register);
+    }
+
+    #[test]
+    fn a_register_mark_left_by_a_closed_desk_goes_once_no_node_holds_a_transaction_of_the_account_and_stays_while_one_does() {
+        let cover = crate::publish::referral::RowCover { level: 2, payout: "0x00000000000000000000000000000000000000d1".into(), declaration: "0x01".into(), dues: true, ..Default::default() };
+        let row = Row { chain_id: 1, contract: "0xc0".into(), token: "0x70".into(), holder: "0xh1".into(), claimable: crate::money::Raw::units(5), cover: Some(cover), ..Row::default() };
+        let other = Row { contract: "0xc1".into(), ..row.clone() };
+        let (k, ko) = (key_of(&row), key_of(&other));
+        assert_eq!(chain_of(&k), Some(1));
+        let tx = format!("0x{}", "ab".repeat(32));
+        let left = Prefs { registering: vec![Registering { key: k.clone(), tx: String::new(), at: 1 }, Registering { key: ko.clone(), tx: tx.clone(), at: 1 }], ..Prefs::default() };
+        let rows = vec![row.clone(), other.clone()];
+        let fresh = vec![k.clone(), ko.clone()];
+        let blank = blank_marks(&left, None);
+        assert_eq!(blank, vec![k.clone()], "only a mark with no transaction is in doubt");
+        assert!(blank_marks(&left, Some(&k)).is_empty(), "the registration this desk is signing now is not in doubt");
+        let held = blank_gone(&blank, &[], &rows, &fresh);
+        let mut p = left.clone();
+        settle_marks(&mut p, &rows, &held, None);
+        assert!(!register_due(&row, &p, &[], true, true) && !register_due(&row, &p, &[], true, false), "victim: a judge whose desk closed after a node took the registration; while the node holds a transaction of the account the registration is not sent again");
+        assert_eq!(reg_of(&row, &p, None), Reg::Registering);
+        let gone = blank_gone(&blank, &[1], &rows, &fresh);
+        assert_eq!(gone, vec![k.clone()]);
+        let mut p = left.clone();
+        settle_marks(&mut p, &rows, &gone, None);
+        assert_eq!(p.registering.iter().map(|m| (m.key.clone(), m.tx.clone())).collect::<Vec<_>>(), vec![(ko.clone(), tx.clone())], "a mark with its transaction stays");
+        assert!(register_due(&row, &p, &[], true, true) && register_due(&row, &p, &[], true, false), "victim: a judge whose desk closed while it was signing a registration no node took; the deployment registers again, by itself and by hand");
+        assert_eq!(reg_of(&row, &p, None), Reg::Unregistered);
+        let mut p = left.clone();
+        settle_marks(&mut p, &rows, &gone, Some(&k));
+        assert!(p.registering.iter().any(|m| m.key == k), "a registration this desk began signing after the read stays marked");
+        assert!(blank_gone(&blank, &[1], &rows, std::slice::from_ref(&ko)).is_empty(), "a row kept from an earlier read decides nothing");
+        assert!(blank_gone(&blank, &[10], &rows, &fresh).is_empty(), "the pool of another chain decides nothing");
     }
 
     #[test]

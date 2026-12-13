@@ -8,7 +8,7 @@ pub const PROGRAM: &str = n::BINARY;
 
 pub const WRITE: [&str; 1] = [n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 217] = [
+const NEEDS: [(&str, &[Need]); 224] = [
     (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
     (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
@@ -22,6 +22,13 @@ const NEEDS: [(&str, &[Need]); 217] = [
     (n::A_CHAIN_ADD, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_PRESET, n::O_CHAIN])]),
     (n::A_CHAIN_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_CHAIN)]),
     (n::A_CHAIN_ALIGN, &[Need::Flag(n::O_DATA)]),
+    (n::A_CHAIN_BRIDGE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AMOUNT)]),
+    (n::A_CHAIN_BRIDGE_LIST, &[Need::Flag(n::O_DATA)]),
+    (n::A_ADDRBOOK_LIST, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
+    (n::A_ADDRBOOK_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS), Need::Flag(n::O_LABEL)]),
+    (n::A_ADDRBOOK_RENAME, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS), Need::Flag(n::O_LABEL)]),
+    (n::A_ADDRBOOK_READDRESS, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS), Need::Flag(n::O_TO)]),
+    (n::A_ADDRBOOK_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::V_ANCHOR, &[Need::OneOf(&[n::O_DATA, n::O_LEDGER])]),
     (n::V_INIT, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::Flag(n::O_DATA), Need::Flag(n::O_STATEMENT)]),
     (n::V_AMANAH, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_VERSION), Need::Flag(n::O_TEXT)]),
@@ -363,7 +370,11 @@ pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 182] = [
+pub(crate) const ALL_FLAGS: [&str; 186] = [
+    n::O_QUERY,
+    n::O_AMOUNT,
+    n::O_TO_CHAIN,
+    n::O_SCAN,
     n::O_PRESET,
     n::O_ENDPOINT,
     n::O_BOOK_ADDRESS,

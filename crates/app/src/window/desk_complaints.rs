@@ -145,11 +145,8 @@ pub fn complaints_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     handle_card(ui, s, guild, &c);
 }
 
-fn case_words(r: &crate::gcases::Row) -> String {
-    if r.seat.parties.is_empty() {
-        return crate::window::desk::rail::short(&r.seat.case_id);
-    }
-    r.seat.parties.iter().map(|a| crate::window::desk::rail::short(a)).collect::<Vec<_>>().join(" × ")
+fn case_words(s: &Shell, r: &crate::gcases::Row) -> String {
+    super::gcases::parties_words(s, &r.seat.parties, &r.seat.case_id)
 }
 
 pub fn disposition_words(d: &str) -> String {
@@ -173,15 +170,15 @@ fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
     let done = complaints::dispose_refused(c).is_some();
     crate::window::desk::common::section(ui, t(Key::ComplaintsHandle), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            let _ = fm.info(ui, t(Key::IdSeatAuthor), galeed_ui::card::Show::Short(&c.judge));
+            crate::window::addrbook_own::party_line(ui, fm, s, t(Key::IdSeatAuthor), &c.judge);
             if !c.complainant.is_empty() {
                 let role = t(if c.role == complaints::file::ROLE_BUYER { Key::RoleBuyer } else { Key::RoleSeller });
-                let _ = fm.info(ui, t(Key::ComplaintsComplainant), galeed_ui::card::Show::Text(&format!("{} · {role}", crate::window::desk::rail::short(&c.complainant))));
+                crate::window::addrbook_own::party_line(ui, fm, s, &format!("{} · {role}", t(Key::ComplaintsComplainant)), &c.complainant);
             }
             let _ = fm.info(ui, t(Key::ComplaintsColAt), galeed_ui::card::Show::Text(&s.time_text(c.at)));
             match tied.as_ref() {
                 Some(r) => {
-                    if fm.row(ui, t(Key::ComplaintsCase), "", galeed_ui::card::Value::NavWith(&case_words(r))).clicked() {
+                    if fm.row(ui, t(Key::ComplaintsCase), "", galeed_ui::card::Value::NavWith(&case_words(s, r))).clicked() {
                         open_case = Some(r.key());
                     }
                 }

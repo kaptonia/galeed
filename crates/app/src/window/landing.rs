@@ -11,6 +11,7 @@ impl Win {
     }
 
     pub(super) fn land(&mut self, ctx: &egui::Context, now: f64) {
+        let spent = crate::own::gas_spent(&mut self.shell.chain_gas);
         let landed: Vec<crate::task::Outcome> = self.shell.drain_at(now).into_iter().filter(|o| !o.part).collect();
         if self.shell.followed && self.shell.rows_current() && std::mem::take(&mut self.shell.followed) && self.shell.settings.auto_anchor && self.shell.sendable_now() > 0 && self.ux.u3.confirm.is_none() {
             let n = crate::onchain::batch_count(&self.shell);
@@ -18,8 +19,15 @@ impl Win {
         }
         self.paths_landed(ctx, &landed);
         let _then = |w: Then| landed.iter().any(|o| o.result.is_ok() && landing::of(o.kind).then == w);
-        if landed.iter().any(|o| landing::rereads_gas(o, &self.shell.tasks)) && self.gas_readable() {
+        let write = self.shell.settings.chain_id();
+        let paid: Vec<u64> = landed.iter().filter_map(|o| o.result.as_ref().ok().and_then(landing::paid_on)).chain(spent).collect();
+        if (landed.iter().any(|o| landing::rereads_gas(o, &self.shell.tasks)) || paid.iter().any(|c| Some(*c) == write)) && self.gas_readable() {
             self.auto(Action::ReadChain, now);
+        }
+        let unread = |c: &u64| Some(*c) != write && self.shell.anchor.is_some_and(|a| self.shell.chain_gas.of(*c, &a).is_none());
+        let owed = landed.iter().any(|o| !o.stale && matches!(&o.result, Ok(Done::ChainsGas { turn, .. }) if self.shell.chain_gas.owed_since(*turn, write)));
+        if (paid.iter().any(unread) || owed) && self.shell.anchor.is_some() {
+            self.auto(Action::ReadChainGas, now);
         }
         self.sync_landed(&landed, now);
         for o in &landed {
@@ -70,7 +78,7 @@ impl Win {
                 Ok(Done::CliPath(galeed_os::cli_path::State::Off)) => (t(Key::SaidCliPathOff).to_string(), Tone::Note),
                 Ok(Done::CliPath(_)) => continue,
                 Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => continue,
-                Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) => continue,
+                Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) | Ok(Done::Updated(_)) => continue,
                 Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::ChainsGas { .. }) => continue,
                 Ok(Done::GatePassed { .. }) => continue,
                 Ok(Done::FetchConflict { .. }) => continue,

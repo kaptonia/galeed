@@ -1,0 +1,13 @@
+[package]
+name = "galeed-ethbridge"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "ETH deposits from a mainnet to its L2s over the official bridges: the deposit call, how its arrival is known, the record of one deposit in flight, and the scan and find that take a deposit back from the chain"
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-chain = { path = "../galeed-chain" }
+
+[features]

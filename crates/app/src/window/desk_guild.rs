@@ -500,7 +500,7 @@ fn income_tab(ui: &mut egui::Ui, s: &mut Shell, pointer: &str) {
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(f)), crate::money::cell(&s.token_rows, &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
+            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.token_rows, &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
         })
         .collect();
     let empty = t(if s.figures.of(&acct).is_none() { Key::U4ChainUnread } else { Key::GuildIncomeNone });

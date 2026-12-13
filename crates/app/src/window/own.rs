@@ -23,6 +23,8 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::Look => Key::TaskLook,
         Kind::Regain => Key::TaskRegain,
         Kind::Keep => Key::TaskKeep,
+        Kind::UpdateCheck => Key::TaskUpdateCheck,
+        Kind::UpdateFetch => Key::TaskUpdateFetch,
         Kind::Peek => Key::PeekReading,
         Kind::ChainCheck => Key::TaskChainCheck,
         Kind::ChainReads => Key::TaskChainReads,
@@ -32,7 +34,7 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
 
 pub(super) fn task_long(k: crate::task::Kind) -> bool {
     use crate::task::Kind;
-    !matches!(k, Kind::Ledger | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep)
+    !matches!(k, Kind::Ledger | Kind::Vault | Kind::Look | Kind::Regain | Kind::Keep | Kind::UpdateCheck)
 }
 
 pub(super) fn gas_unit(chain: Option<u64>) -> Option<&'static str> {
@@ -82,7 +84,9 @@ impl Win {
     }
 
     pub(super) fn own_turn(&mut self, ctx: &egui::Context, now: f64) {
+        self.update_turn(ctx, now);
         crate::window::desk_window::chores(ctx, &mut self.shell);
+        self.book_turn(ctx);
         if self.shell.desk.custom_chain.is_some() {
             crate::action::custom_settle(&mut self.shell);
         }
@@ -93,6 +97,7 @@ impl Win {
             }
         }
         self.carry_sheet(ctx, now);
+        self.bridge_sheet(ctx, now);
         self.consent_sheet(ctx, now);
         if let Some(evidence) = self.shell.desk.take_status_said() {
             self.shell.status = Some((Key::StatusNet, evidence));
@@ -106,6 +111,27 @@ impl Win {
             None => {}
         }
         crate::window::desk_window::sync_nav(&mut self.shell.desk, &mut self.ux.nav);
+    }
+
+    pub(super) fn own_update_go(&mut self, p: super::update::Press, now: f64, quiet: bool) {
+        use super::update::Press as P;
+        let a = match p {
+            P::Check => Action::CheckUpdate,
+            P::Fetch => Action::FetchUpdate,
+            P::Open => Action::OpenUpdate,
+            P::Cancel => Action::CancelUpdate,
+            P::AutoCheck(on) => Action::SetUpdateCheck { on },
+            P::AutoFetch(on) => Action::SetUpdateFetch { on },
+        };
+        if quiet {
+            let _ = apply(&mut self.shell, a);
+        } else {
+            let _ = self.act(a, now);
+        }
+    }
+
+    pub(super) fn own_working(&self) -> Vec<(String, Option<crate::task::Kind>)> {
+        crate::window::desk_window::working_now(&self.shell.desk).into_iter().map(|k| (t(k).to_string(), None)).collect()
     }
 
     pub(super) fn own_rang(&mut self) -> Vec<String> {
@@ -365,6 +391,7 @@ impl Win {
     }
 
     pub(super) fn own_net_go(&mut self, now: f64) {
+        self.shell.desk.bridge = None;
         let _ = self.act(Action::ReadChain, now);
         if crate::placing::set_of(&self.shell.settings).len() > 1 {
             let _ = self.act(Action::ReadChains, now);
@@ -388,6 +415,7 @@ impl Win {
         }
         self.carry_entry(ui);
         self.align_card(ui);
+        self.bridge_auto(ui.ctx());
         if crate::placing::set_of(&self.shell.settings).len() > 1 && self.shell.chain_reads.is_empty() && !self.shell.tasks.in_flight(crate::task::Kind::ChainReads) && !self.shell.failed.contains_key(&crate::task::Kind::ChainReads) {
             self.auto(Action::ReadChains, now);
         }
@@ -447,7 +475,10 @@ impl Win {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum OwnChainPress {}
+pub(super) enum OwnChainPress {
+    Bridge(u64, u64),
+    Copied,
+}
 
 fn rank_of(s: galeed_seal::ground::Standing) -> u8 {
     match s {
@@ -538,9 +569,10 @@ impl Win {
     }
 
     pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
+        let press = self.bridge_rows(ui, f, chain);
         if self.shell.settings.chain_id() == Some(chain) {
             self.own_write_folds(ui, f);
-            return None;
+            return press;
         }
         let read = self.shell.chain_reads.iter().find(|(c, _)| *c == chain).map(|(_, v)| v);
         if let Some(v) = read.filter(|v| !crate::own::online(v)) {
@@ -548,7 +580,7 @@ impl Win {
                 f.note(ui, &fill1(Key::SetReadFailedNow, &w));
             }
         }
-        None
+        press
     }
 
     fn own_write_folds(&self, ui: &mut egui::Ui, f: &mut card::Form) {
@@ -587,8 +619,10 @@ impl Win {
     }
 
     pub(super) fn own_chain_pressed(&mut self, p: OwnChainPress, now: f64) {
-        let _ = now;
-        match p {}
+        match p {
+            OwnChainPress::Bridge(from, to) => self.bridge_open(from, to),
+            OwnChainPress::Copied => self.toasts.say(t(Key::SaidCopied), Tone::Note, now),
+        }
     }
 
     pub(super) fn own_chain_remove(&self, chain: u64) -> Action {
@@ -662,6 +696,9 @@ impl Win {
     }
 
     pub(super) fn own_chain_said(&self, cells: &[String]) -> Option<String> {
+        if let Some((_, said)) = self.shell.desk.start_unfound.as_ref().filter(|(c, _)| c == cells) {
+            return Some(said.clone());
+        }
         let j = self.shell.chain_check.as_ref().filter(|j| j.stands(cells))?;
         crate::own::said_of(&j.each).map(|(_, w)| w)
     }
@@ -680,7 +717,10 @@ impl Win {
     }
 
     pub(super) fn own_chain_wanted(&self, cells: &[String]) -> Vec<usize> {
-        let mut want = vec![crate::chainpages::CHAIN, crate::chainpages::FROM, crate::chainpages::NODES];
+        let mut want = vec![crate::chainpages::CHAIN, crate::chainpages::NODES];
+        if self.shell.desk.start_unfound.as_ref().is_some_and(|(c, _)| c == cells) {
+            want.push(crate::chainpages::FROM);
+        }
         want.extend((0..crate::own::Contract::ALL.len()).map(|k| crate::chainpages::CONTRACTS + k));
         want.into_iter().filter(|i| cells.get(*i).is_none_or(|c| c.trim().is_empty())).collect()
     }
@@ -692,7 +732,7 @@ impl Win {
         if let Err(e) = crate::fault::whole_within_ceiling(cell(cp::CHAIN), Key::Tail024) {
             return Some((cp::CHAIN, said(&e)));
         }
-        if let Err(e) = crate::fault::whole_within_ceiling(cell(cp::FROM), Key::Tail025) {
+        if let Some(Err(e)) = (!cell(cp::FROM).trim().is_empty()).then(|| crate::fault::whole_within_ceiling(cell(cp::FROM), Key::Tail025)) {
             return Some((cp::FROM, said(&e)));
         }
         for k in 0..crate::own::Contract::ALL.len() {
@@ -797,7 +837,7 @@ impl Win {
         crate::desk_action::read(&mut self.shell.desk, Some(ctx), true, crate::desk_task::Read::CarryPlan, move || {
             let held = seat.settings().and_then(|s| s.chain(chain).cloned());
             let plan = crate::align::plan(&seat, &record, None, &given);
-            let legs = if held.is_some() { crate::align::legs_now(&seat, &record) } else { Vec::new() };
+            let legs = if held.is_some() { crate::align::legs_now(&seat, &record, &crate::align::given_kept(&seat, chain)) } else { Vec::new() };
             let rows = crate::ledger::read(&seat.data, &seat.account).rows().map(|r| r.to_vec()).unwrap_or_default();
             let body = crate::amanah::versions(&rows).into_iter().max_by_key(|v| v.seq).map(|v| v.body);
             let need = match (seed, body, crate::endpoints::record_line(&record)) {
@@ -838,7 +878,7 @@ impl Win {
         c.running = true;
         c.said = None;
         c.heard.put(&[]);
-        let what = crate::work::DeskJob::Carry { role: c.role, record: c.record.clone(), at: crate::window::desk::now(), given, legs: Some(c.heard.clone()) };
+        let what = crate::work::DeskJob::Carry { role: c.role, record: c.record.clone(), at: crate::window::desk::now(), given, legs: Some(c.heard.clone()), find: false };
         let started = crate::desk_action::apply(&mut self.shell.desk, Some(ctx), crate::desk_action::Action::Desk { what }).started();
         if let Some(c) = self.shell.desk.carry.as_mut() {
             c.running = started;
@@ -1254,6 +1294,9 @@ mod fee_table_tests {
 pub(super) fn action_word(a: &Action) -> Option<Key> {
     Some(match a {
         Action::SelfCheck => Key::DoSelfCheck,
+        Action::CheckUpdate => Key::UpdateCheckGo,
+        Action::FetchUpdate => Key::UpdateFetchGo,
+        Action::OpenUpdate => Key::UpdateInstall,
         Action::Measure => Key::DoMeasure,
         Action::ConfirmIdentity { .. } => Key::WizKeyTitle,
         Action::ImportIdentity { .. } => Key::IdDoImportGo,
@@ -1325,6 +1368,9 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::ReadCliPath
         | Action::SetCliAnchor { .. }
         | Action::SetCliDesktop { .. }
+        | Action::SetUpdateCheck { .. }
+        | Action::SetUpdateFetch { .. }
+        | Action::CancelUpdate
         | Action::CliAloneOff
         | Action::SendAsked { .. }
         | Action::SetProxy { .. }

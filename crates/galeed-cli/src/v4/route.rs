@@ -194,8 +194,8 @@ pub fn route_key(key: Option<&Privkey>, net: &Net, eps: &Endpoints, chain: u64, 
         });
     }
     let gas = net
-        .plan(eps, chain, &sender_bytes, &to, &data, &mut weakest)
-        .map_or(Value::Null, |p| Value::Int(p.gas_limit));
+        .planned_gas(eps, chain, &sender_bytes, &to, &data, &mut weakest)
+        .map_or(Value::Null, Value::Int);
     let to_hex = hexform::encode(&to);
     let data_hex = hexform::encode(&data);
     let call_row = cmd::obj(vec![
@@ -299,15 +299,15 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
         let gas = draw_gas(estimate, route_gas)?;
         let nonce = net.read_value(eps, chain, n::M_NONCE, galeed_chain::send::nonce_params(&sender), &mut weakest)?;
         let nonce = nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, nonce.clone())]))?;
-        let fees = galeed_chain::settle::fee_reading(&net.wire, eps, chain).fees.with_estimate(estimate);
-        let plan = tx::Plan { chain_id: chain, nonce, gas_limit: gas, max_fee: fees.max_fee, max_priority: fees.priority };
-        let need = u128::from(plan.max_fee).saturating_mul(u128::from(gas));
-        if !draw_funded(have, need) {
+        let fees = galeed_chain::send::Fees { gas_limit: gas, ..galeed_chain::settle::fee_reading(&net.wire, eps, chain).fees.with_estimate(estimate) };
+        let fees = fees.with_data(net.data_fee(eps, chain, &fees.draft(chain, *case, 0, data), &mut weakest)?);
+        let plan = crate::net::plan_of(chain, nonce, &fees);
+        if !draw_funded(have, fees.cap_wei()) {
             continue;
         }
         let call = tx::Call::Venue { venue: *case, data: data.to_vec() };
         let signed = tx::sign_and_encode(key, &plan, &call).ok_or_else(|| cmd::refused(crate::codes::Reason::SendRefused, vec![]))?;
-        let (_, receipt) = net.settle(eps, chain, key, &plan, &call, &signed.raw_hex())?;
+        let (_, receipt) = net.settle(eps, chain, key, &plan, fees, &call, &signed.raw_hex())?;
         crate::net::landed(Some(&receipt)).map_err(|(why, face)| cmd::refused_by(crate::codes::Reason::SendRefused, why, vec![(n::K_RECEIPT, face)]))?;
         let block = receipt.get(n::L_BLOCK_NUMBER).and_then(Value::as_str).and_then(hex_quantity);
         return Ok(DrawSent { tx: hexform::encode(&signed.tx_hash), block, from: hexform::encode(&sender) });

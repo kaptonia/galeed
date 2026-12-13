@@ -306,11 +306,12 @@ fn task_table(ui: &mut egui::Ui, s: &mut Shell, me: &str, queue: &[crate::inbox:
     if days.is_some() {
         cols.insert(2, Col::new(t(Key::ColOnChain)));
     }
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |r: &crate::inbox::InRow| {
         let (tone, key) = task_state(&done, &r.note, now);
         let (rtone, rword, _) = relation_word(&s.note_relation(&r.note.hash), &[]);
         let mut row = vec![
-            Cell::Mono(short(&r.note.judge)),
+            crate::window::desk::cases::party_cell(&labels, &r.note.judge),
             Cell::Two(case_name(&r.note.case), first_line(&r.note.scope_md)),
             Cell::Mono(due(&r.note, now, zone)),
             Cell::Pill(rtone, rword),
@@ -703,14 +704,14 @@ fn task_detail(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
     }
     let proto = procedure_name(s, me, &note);
     let (tone, key) = task_state(&reported(s, me), &note, now);
-    galeed_ui::card::hero(ui, &case_name(&note.case), &format!("{} · {proto}", with_detail(t(Key::IdSeatAuthor), short(&note.judge))), false, &[galeed_ui::card::HeroPill { words: t(key).to_string(), tone, live: false }]);
+    galeed_ui::card::hero(ui, &case_name(&note.case), &format!("{} · {proto}", with_detail(t(Key::IdSeatAuthor), crate::window::addrbook_own::book_name(s, &note.judge))), false, &[galeed_ui::card::HeroPill { words: t(key).to_string(), tone, live: false }]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
-        galeed_ui::card::card(ui, |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskTaskScope), galeed_ui::kv::Val::text(&note.scope_md))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskTaskProcedure), galeed_ui::kv::Val::text(&proto))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::IdSeatAuthor), galeed_ui::kv::Val::mono(&short(&note.judge)))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DispatchDeadlineAt), galeed_ui::kv::Val::mono(&due(&note, now, s.zone())))]);
+        galeed_ui::card::form(ui, |ui, fm| {
+            let _ = fm.info(ui, t(Key::DeskTaskScope), galeed_ui::card::Show::Text(&note.scope_md));
+            let _ = fm.info(ui, t(Key::DeskTaskProcedure), galeed_ui::card::Show::Text(&proto));
+            crate::window::addrbook_own::party_line(ui, fm, s, t(Key::IdSeatAuthor), &note.judge);
+            let _ = fm.info(ui, t(Key::DispatchDeadlineAt), galeed_ui::card::Show::Mono(&due(&note, now, s.zone())));
         });
     });
     let relation = s.note_relation(&note.hash);
@@ -905,9 +906,10 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let shown: Vec<&crate::inbox::InRow> = queue.iter().copied().filter(|r| crate::sift::keep(zone, &[&r.note.judge, &case_name(&r.note.case), &procedure_name(s, &me, &r.note)], held_at(s, &r.note).secs(), &s.desk.pass_q, &from, &to)).collect();
     let cols = [Col::new(t(Key::IdSeatAuthor)), Col::new(t(Key::ColCase)), Col::new(t(Key::DeskTaskProcedure)), Col::new(t(Key::ColOnChain)), Col::new(t(Key::DispatchDeadlineAt))];
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |i: usize| {
         let r = shown[i];
-        vec![Cell::Mono(short(&r.note.judge)), Cell::Text(case_name(&r.note.case)), Cell::Note(procedure_name(s, &me, &r.note)), Cell::Mono(super::chain_at(zone, held_at(s, &r.note))), Cell::Mono(due(&r.note, now, zone)), Cell::Empty]
+        vec![crate::window::desk::cases::party_cell(&labels, &r.note.judge), Cell::Text(case_name(&r.note.case)), Cell::Note(procedure_name(s, &me, &r.note)), Cell::Mono(super::chain_at(zone, held_at(s, &r.note))), Cell::Mono(due(&r.note, now, zone)), Cell::Empty]
     };
     let generation = crate::window::desk::common::gen_of(s, (&s.desk.pass_q, &from, &to, shown.len(), now / 60));
     if let Some(h) = crate::window::desk::common::rows(ui, "desk.pass.todo", &cols, true, true, t(Key::DeskPassNone), generation, shown.len(), row_of).row.and_then(|i| shown.get(i).map(|r| r.note.hash.clone())) {
@@ -1673,6 +1675,7 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let zone = s.zone();
     let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::ColOnChain)), Col::new(t(Key::IdSeatAuthor))];
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     crate::window::desk::common::section(ui, t(Key::DeskMirror), "", |ui| {
         let (from, to) = super::search_row(ui, zone, "desk.mirror.q", &mut s.desk.mirror_q, t(Key::DeskMirrorSearch));
         ui.add_space(galeed_ui::tokens::S2);
@@ -1680,7 +1683,7 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
         let generation = crate::window::desk::common::gen_of(s, (&s.desk.mirror_q, &from, &to, shown.len()));
         crate::window::desk::common::rows(ui, "desk.mirror", &cols, true, false, t(Key::DeskMirrorNone), generation, shown.len(), |i| {
             let c = shown[i];
-            vec![Cell::Text(case_name(&c.case)), Cell::Mono(super::chain_at(zone, cite_at(c))), Cell::Mono(short(&c.judge))]
+            vec![Cell::Text(case_name(&c.case)), Cell::Mono(super::chain_at(zone, cite_at(c))), crate::window::desk::cases::party_cell(&labels, &c.judge)]
         })
         .row
     });

@@ -13,11 +13,45 @@ fn name_of(signature: &str) -> String {
     signature.split('(').next().unwrap_or_default().to_string()
 }
 
+fn source_of(rel: &str) -> String {
+    std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
+}
+
+fn quoted(rest: &str) -> Option<String> {
+    let rest = rest.trim();
+    let (raw, body) = match rest.strip_prefix('r') {
+        Some(r) => (true, r.strip_prefix('"')?),
+        None => (false, rest.strip_prefix('"')?),
+    };
+    let end = body.find('"')?;
+    let text = &body[..end];
+    Some(if raw { text.to_string() } else { text.replace("\\\\", "\\") })
+}
+
+fn written(rel: &str, name: &str) -> String {
+    source_of(rel)
+        .lines()
+        .find_map(|l| {
+            let l = l.trim();
+            l.strip_prefix(&format!("{name}: ")).or_else(|| l.strip_prefix(&format!("pub const {name}: &str = "))).and_then(quoted)
+        })
+        .unwrap_or_else(|| panic!("{rel}: no {name}"))
+}
+
+const PACK_OWN: &str = "crates/galeed-pack/src/own.rs";
+
 fn places() -> Vec<(&'static str, String)> {
     use galeed::cryptox::vault::{USE_RECEIVE, USE_RECOVERY};
     use galeed::literals::derivation_purpose;
     use galeed_venue::quote::field;
     vec![
+        ("galeed_pack::own::WINDOWS.product", written(PACK_OWN, "product")),
+        ("galeed_pack::own::WINDOWS.upgrade", written(PACK_OWN, "upgrade")),
+        ("galeed_pack::own::WINDOWS.menu_id", written(PACK_OWN, "menu_id")),
+        ("galeed_pack::own::WINDOWS.desktop_id", written(PACK_OWN, "desktop_id")),
+        ("galeed_pack::own::WINDOWS.machine_path_id", written(PACK_OWN, "machine_path_id")),
+        ("galeed_pack::own::WINDOWS.user_path_id", written(PACK_OWN, "user_path_id")),
+        ("galeed_pack::own::WINDOWS.registry", written(PACK_OWN, "registry")),
         ("galeed::LAW", galeed::LAW.into()),
         ("galeed_os::cli_path::NAME", galeed_os::cli_path::NAME.into()),
         ("galeed_os::door::NAME_HEAD", galeed_os::door::NAME_HEAD.into()),
@@ -269,6 +303,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("galeed_chain::settled::FORM", galeed_chain::settled::FORM.into()),
         ("galeed_send::checked::PLAIN_DIR", galeed_send::checked::PLAIN_DIR.into()),
         ("app::machine::SHAPE", app::machine::SHAPE.into()),
+        ("app::update::FORM", app::update::FORM.into()),
         ("app::backup::INDEX_FORM", app::backup::INDEX_FORM.into()),
         ("app::keybox::NAMES_INFO", utf8(app::keybox::NAMES_INFO)),
         ("app::keybox::BIND_DOMAIN", utf8(app::keybox::BIND_DOMAIN)),
@@ -276,6 +311,16 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::local::PLACE_KEY_INFO", app::local::PLACE_KEY_INFO.into()),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
         ("galeed_os::DATA_VAR", galeed_os::DATA_VAR.into()),
+        ("app::update::DIR", app::update::DIR.into()),
+        ("app::own::UPDATE_REPO", app::own::UPDATE_REPO.into()),
+        ("app::own::UPDATE_PUBLISHER", app::own::UPDATE_PUBLISHER.into()),
+        ("app::own::UPDATE_REGISTRY", app::own::UPDATE_REGISTRY.into()),
+        ("galeed_chain::scan::ANCHORED_SIGNATURE", galeed_chain::scan::ANCHORED_SIGNATURE.into()),
+        ("galeed_ethbridge::table::OP_DEPOSIT.send", galeed_ethbridge::table::OP_DEPOSIT.send.into()),
+        ("galeed_ethbridge::table::OP_DEPOSIT.log", galeed_ethbridge::table::OP_DEPOSIT.log.into()),
+        ("galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.send", galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.send.into()),
+        ("galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.log", galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.log.into()),
+        ("galeed_ethbridge::table::L2_BRIDGE", galeed_ethbridge::table::L2_BRIDGE.into()),
     ]
 }
 
@@ -355,4 +400,36 @@ fn a_register_with_a_cross_role_literal_and_no_pair_is_refused() {
 fn the_send_gas_limit_is_the_registered_one() {
     assert_eq!(galeed::literals::datum("sendGasLimit"), Some(galeed_chain::send::GAS_LIMIT));
     assert_eq!(galeed_chain::send::GAS_LIMIT, 1 << 24);
+}
+
+#[test]
+fn the_installers_names_are_this_products_and_its_definition_names_none() {
+    let reg = galeed::literals::parse(galeed::literals::REGISTRY_TEXT).expect("the register reads");
+    let literals: Vec<String> = reg.entries.iter().map(|e| e.literal.clone()).collect();
+    for field in ["product", "folder", "menu", "registry", "upgrade", "menu_id", "desktop_id", "machine_path_id", "user_path_id"] {
+        let v = written(PACK_OWN, field);
+        assert!(literals.contains(&v), "{field} {v:?}: each name the installer gives this product is in the register");
+    }
+    let platform = "crates/galeed-os/src/own.rs";
+    assert_eq!(written(platform, "INSTALL_RECORD"), written(PACK_OWN, "registry"), "the switch and the update check read the key the installer writes");
+    assert_eq!(written(platform, "RECORD_VALUE"), written("crates/galeed-pack/src/windows.rs", "RECORD_VALUE"), "and the value under it");
+    let definition = source_of("packaging/windows/installer.wxs");
+    let mut bare = String::new();
+    let mut rest = definition.as_str();
+    while let Some(at) = rest.find("$(var.") {
+        bare.push_str(&rest[..at]);
+        rest = rest[at..].find(')').map(|e| &rest[at + e + 1..]).unwrap_or("");
+    }
+    bare.push_str(rest);
+    let lower = bare.to_lowercase();
+    for v in ["product", "publisher", "folder", "registry", "upgrade", "menu_id", "desktop_id", "machine_path_id", "user_path_id", "url", "window_exe", "cli_exe"] {
+        let named = written(PACK_OWN, v).to_lowercase();
+        assert!(!lower.contains(&named), "the definition spells {v} {named:?}: every value is handed in");
+    }
+    let guid = bare.split(|c: char| !(c.is_ascii_hexdigit() || c == '-')).any(|w| {
+        let parts: Vec<usize> = w.split('-').map(str::len).collect();
+        parts == [8, 4, 4, 4, 12]
+    });
+    assert!(!guid, "no identity is written in the definition");
+    assert!(!definition.contains("<!--"), "the definition carries no comments");
 }

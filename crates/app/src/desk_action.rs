@@ -331,7 +331,8 @@ fn signing_writes_ledger(s: &Signing) -> bool {
         | Signing::CompanyExecute { .. }
         | Signing::ComplaintAnchor { .. }
         | Signing::ReportSend { .. }
-        | Signing::Resend { .. } => false,
+        | Signing::Resend { .. }
+        | Signing::Bridge { .. } => false,
     }
 }
 
@@ -585,6 +586,9 @@ fn check_runs(s: &mut Shell) -> Applied {
         return Applied::Idle;
     }
     let unsent = left + s.batch.unsent;
+    if s.wallet_run == crate::state::WalletRun::Running {
+        s.wallet_run = crate::state::WalletRun::Ended;
+    }
     s.stamp_queue.clear();
     s.wallet_queue.clear();
     s.batch = crate::state::Batch::default();
@@ -724,11 +728,23 @@ records! {
     SetDrawer fn set_drawer_here(guild: String, drawer: String) -> Result<(), String>
         = |s, now| { let _ = now; crate::panel::set_drawer(&s.data, &guild, &drawer) };
         held |r| Err(r.name()); ledger false; act None;
-    LabelParty fn label_party(owner: String, addr: String, label: String) -> Result<(), String>
-        = |s, now| { let _ = now; crate::roster::set_label(&s.data, &owner, &addr, &label) };
+    LabelParty fn label_party(owner: String, addr: String, label: String) -> Result<Vec<(String, String)>, String>
+        = |s, now| { let _ = now; crate::addrbook::pinned(&s.data, &owner, &addr, &label) };
         held |r| Err(r.name()); ledger false; act None;
     LabelMember fn label_member(guild: String, addr: String, label: String) -> Result<(), String>
-        = |s, now| { let _ = now; crate::roster::set_label(&s.data, &guild, &addr, &label) };
+        = |s, now| { let _ = now; crate::addrbook::pin(&s.data, &guild, &addr, &label) };
+        held |r| Err(r.name()); ledger false; act None;
+    BookAdd fn book_add(owner: String, to: String, label: String) -> Result<Vec<(String, String)>, String>
+        = |s, now| { let _ = now; crate::addrbook::change(&s.data, &owner, &crate::addrbook::book(s, &owner), &crate::addrbook::Change::Add { to, label }) };
+        held |r| Err(r.name()); ledger false; act None;
+    BookRename fn book_rename(owner: String, to: String, label: String) -> Result<Vec<(String, String)>, String>
+        = |s, now| { let _ = now; crate::addrbook::change(&s.data, &owner, &crate::addrbook::book(s, &owner), &crate::addrbook::Change::Rename { to, label }) };
+        held |r| Err(r.name()); ledger false; act None;
+    BookReaddress fn book_readdress(owner: String, was: String, to: String) -> Result<Vec<(String, String)>, String>
+        = |s, now| { let _ = now; crate::addrbook::change(&s.data, &owner, &crate::addrbook::book(s, &owner), &crate::addrbook::Change::Readdress { was, to }) };
+        held |r| Err(r.name()); ledger false; act None;
+    BookRemove fn book_remove(owner: String, to: String) -> Result<Vec<(String, String)>, String>
+        = |s, now| { let _ = now; crate::addrbook::change(&s.data, &owner, &crate::addrbook::book(s, &owner), &crate::addrbook::Change::Remove { to }) };
         held |r| Err(r.name()); ledger false; act None;
     DisposeComplaint fn dispose_complaint(guild: String, id: String, disposition: String, note: String) -> Result<crate::complaints::Complaint, String>
         = |s, now| crate::complaints::dispose(&s.data, &guild, &id, &disposition, &note, now);
@@ -817,8 +833,8 @@ records! {
     SaveVerdictDraft fn save_verdict_draft(addr: String, case_id: String, md: String) -> Result<Option<PathBuf>, String>
         = |s, now| { let _ = now; crate::verdict::save_draft(&s.data, &addr, &case_id, &md) };
         held |r| Err(r.name()); ledger false; act None;
-    SaveWalletPrefs fn save_wallet_prefs(addr: String, prefs: crate::wallet::Prefs) -> Result<(), String>
-        = |s, now| { let _ = now; crate::wallet::write(&s.data, &addr, &prefs) };
+    SaveWalletPrefs fn save_wallet_prefs(addr: String, set: crate::wallet::Set) -> Result<crate::wallet::Prefs, String>
+        = |s, now| { let _ = now; let (prefs, wrote) = crate::wallet::change(&s.data, &addr, |p| set.apply(p)); wrote.map(|()| prefs) };
         held |r| Err(r.name()); ledger false; act None;
     Adopt fn adopt(addr: String, from: PathBuf) -> Result<crate::archive::Adopted, Refusal>
         = |s, now| { let _ = now; crate::archive::adopt(&s.data, &addr, &from) };

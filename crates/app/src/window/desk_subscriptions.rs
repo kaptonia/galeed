@@ -45,6 +45,7 @@ pub fn card(ui: &mut egui::Ui, s: &mut Shell, roster: Option<&mut crate::roster:
     let mut release: Option<String> = None;
     let cols = [Col::new(t(Key::IdSeatVerifier)), Col::new(t(Key::SubsColSince)), Col::new(t(Key::SubsColRead)), Col::new(t(Key::ColState))];
     let states: Vec<&str> = rows.iter().map(panel::sub_state).collect();
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |i: usize| {
         let (r, st) = (&rows[i], &states[i]);
         let word = match r.read.as_ref().and_then(|x| x.said.token()) {
@@ -55,7 +56,7 @@ pub fn card(ui: &mut egui::Ui, s: &mut Shell, roster: Option<&mut crate::roster:
             || t(Key::SetNotRead).to_string(),
             |x| if x.sourcing == galeed_chain::consensus::SOURCING_SINGLE { format!("{} · {}", s.time_text(x.at), t(Key::DoorSingleSource)) } else { s.time_text(x.at) },
         );
-        vec![Cell::Short(super::rail::short(&r.addr)), Cell::Mono(s.time_text(r.since)), Cell::Mono(at), Cell::Pill(state_tone(st), word)]
+        vec![crate::window::desk::cases::party_cell(&labels, &r.addr), Cell::Mono(s.time_text(r.since)), Cell::Mono(at), Cell::Pill(state_tone(st), word)]
     };
     let listed = states.iter().filter(|x| **x == panel::SUB_LISTED).count();
     let generation = crate::window::desk::common::gen_of(s, rows.len());

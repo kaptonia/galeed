@@ -150,6 +150,15 @@ pub const R_CONTEXT_MOVED: &str = "context-moved";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GateSaid(pub Refusal);
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WalletRun {
+    #[default]
+    Idle,
+    Running,
+    Ended,
+    Clearing,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Batch {
     pub key: Option<crate::work::KeyId>,
@@ -206,6 +215,7 @@ pub enum Page {
     Pass,
     Report,
     Subs,
+    Book,
 }
 
 #[derive(Default)]
@@ -382,8 +392,15 @@ pub struct Shell {
     pub custom_chain: Option<crate::deploy::Custom>,
     pub carry: Option<crate::align::Carry>,
     pub aligned: Option<crate::align::Shown>,
+    pub bridge: Option<crate::bridge::Shown>,
+    pub bridge_sheet: Option<crate::bridge::Sheet>,
+    pub book_q: String,
+    pub book_form: Option<crate::addrbook::Form>,
+    pub book_bad: Option<(String, String, String)>,
+    pub book_party: Option<(String, String)>,
     pub settings_moved: bool,
     pub choosing_custom: bool,
+    pub start_unfound: Option<(Vec<String>, String)>,
     pub sweeps: Vec<crate::moves::Due>,
     pub sweep_balances: Vec<(String, Result<u128, String>)>,
     pub sweep_opening: u64,
@@ -594,6 +611,7 @@ pub struct Shell {
     pub wallet_rows: Vec<crate::wallet::Row>,
     pub wallet_unwritten: Option<String>,
     pub wallet_sent: Vec<String>,
+    pub wallet_run: WalletRun,
     pub wallet_queue: Vec<(String, bool)>,
     pub wallet_prefs: crate::wallet::Prefs,
     pub wallet_reg: crate::wallet::Session,
@@ -794,7 +812,14 @@ impl Shell {
             carry: None,
             settings_moved: false,
             aligned: None,
+            bridge: None,
+            bridge_sheet: None,
+            book_q: String::new(),
+            book_form: None,
+            book_bad: None,
+            book_party: None,
             choosing_custom: false,
+            start_unfound: None,
             sweeps: Vec::new(),
             sweep_balances: Vec::new(),
             sweep_opening: 0,
@@ -996,6 +1021,7 @@ impl Shell {
             wallet_rows: Vec::new(),
             wallet_unwritten: None,
             wallet_sent: Vec::new(),
+            wallet_run: WalletRun::Idle,
             wallet_queue: Vec::new(),
             wallet_prefs: crate::wallet::Prefs::default(),
             wallet_reg: Default::default(),
@@ -1549,6 +1575,12 @@ impl Shell {
             self.drop_draft();
         }
         self.note_md.clear();
+        self.bridge_sheet = None;
+        self.book_q.clear();
+        self.book_form = None;
+        self.book_bad = None;
+        self.book_party = None;
+        crate::roster::forget_labels();
         self.gate = Gate::Passcode;
         self.gate_said = None;
         self.forget_local_key();
@@ -1924,6 +1956,18 @@ mod tests {
         pin.typed.push_str("ab");
         pin.clear();
         assert!(pin.typed.is_empty() && pin.refusals == 1);
+    }
+
+    #[test]
+    fn locking_leaves_no_typed_address_book_text_and_no_bridge_sheet() {
+        let mut s = Shell::new(std::env::temp_dir().join("galeed-lock-book-unused"));
+        s.book_q = "0xab".into();
+        s.book_form = Some(crate::addrbook::Form::of(crate::addrbook::Mode::Add, "甲"));
+        s.book_bad = Some(("label".into(), "addrbook.label".into(), "x".into()));
+        s.book_party = Some(("0x11".into(), "甲".into()));
+        s.bridge_sheet = Some(crate::bridge::Sheet::new(1, 10));
+        s.lock();
+        assert!(s.book_q.is_empty() && s.book_form.is_none() && s.book_bad.is_none() && s.book_party.is_none() && s.bridge_sheet.is_none(), "victim: whoever unlocks next sees the search, the half-filled form and the amount someone else typed");
     }
 
     #[test]

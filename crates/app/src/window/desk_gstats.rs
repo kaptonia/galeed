@@ -161,7 +161,7 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(f)), crate::money::cell(&s.token_rows, &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
+            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.token_rows, &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
         })
         .collect();
     let open = crate::window::desk::common::section(ui, t(Key::GstatsByCase), "", |ui| galeed_ui::own::table::stacked(ui, "gstats.cases", &cols, &rows, true, true, t(Key::GuildIncomeNone)));

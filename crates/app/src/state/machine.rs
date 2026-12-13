@@ -125,10 +125,18 @@ impl Shell {
 
 
     pub fn wallet_read(&mut self) {
+        self.wallet_run_after();
         self.wallet_read_async(None, false);
     }
 
+    pub fn wallet_run_after(&mut self) {
+        if self.wallet_run == crate::state::WalletRun::Ended {
+            self.wallet_run = crate::state::WalletRun::Clearing;
+        }
+    }
+
     pub fn wallet_refresh(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
+        self.wallet_run_after();
         self.gas_read_async(None, pressed);
         crate::window::desk::cases::read_chain_then(self, ctx, pressed, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
     }
@@ -147,6 +155,7 @@ impl Shell {
         let still = crate::wallet::polled(&self.wallet_rows);
         let settled: Vec<crate::wallet::Row> = self.wallet_rows.iter().filter(|r| !still.contains(r)).cloned().collect();
         let read_against = self.chain_now;
+        let signing = self.wallet_reg.now.as_ref().map(|(k, _)| k.clone());
         if pressed {
             self.wallet_reg.tried.clear();
             self.wallet_reg.said.clear();
@@ -165,6 +174,12 @@ impl Shell {
                 .map(|a| (a.at.clone(), a.holder.clone(), a.token.clone()))
                 .collect();
             let line_of = |c: u64| crate::endpoints::read_line(&data, &addr, if c == 0 { first } else { c });
+            let blank = crate::wallet::blank_marks(&crate::wallet::read(&data, &addr), signing.as_deref());
+            let mut idle: Vec<u64> = blank.iter().filter_map(|k| crate::wallet::chain_of(k)).collect();
+            idle.sort();
+            idle.dedup();
+            idle.retain(|c| crate::publish::waiting_of(&line_of(*c), &addr) == Ok(false));
+            let mut fresh: Vec<String> = Vec::new();
             let mut on: Vec<u64> = accounts.iter().map(|a| a.item.chain_id).collect();
             on.sort();
             on.dedup();
@@ -180,32 +195,42 @@ impl Shell {
                     continue;
                 }
                 match crate::publish::account_of(&wire, &at, &holder, &token) {
-                    Ok((payout, claimable)) => rows.push(crate::wallet::Row {
-                        cover: crate::publish::referral::cover_of_row(&data, &addr, &wire, &at, &holder, &payout, &may),
-                        chain_id: item.chain_id,
-                        contract: at.clone(),
-                        item_key: if item.standard { item.code_hash.clone() } else { item.contract.clone() },
-                        standard: item.standard,
-                        token: token.clone(),
-                        payout,
-                        claimable: crate::money::Raw::of(&claimable),
-                        case_id: shown.0,
-                        seat: shown.1,
-                        state_name: shown.2,
-                        holder,
-                        seats: list,
-                        read_at: crate::window::desk::now(),
-                    }),
+                    Ok((payout, claimable)) => {
+                        rows.push(crate::wallet::Row {
+                            cover: crate::publish::referral::cover_of_row(&data, &addr, &wire, &at, &holder, &payout, &may),
+                            chain_id: item.chain_id,
+                            contract: at.clone(),
+                            item_key: if item.standard { item.code_hash.clone() } else { item.contract.clone() },
+                            standard: item.standard,
+                            token: token.clone(),
+                            payout,
+                            claimable: crate::money::Raw::of(&claimable),
+                            case_id: shown.0,
+                            seat: shown.1,
+                            state_name: shown.2,
+                            holder,
+                            seats: list,
+                            read_at: crate::window::desk::now(),
+                        });
+                        fresh.extend(rows.last().map(crate::wallet::key_of));
+                    }
                     Err(why) => says = Some(why),
                 }
             }
+            let gone = crate::wallet::blank_gone(&blank, &idle, &rows, &fresh);
             Box::new(move |s: &mut Shell| {
-                s.wallet_prefs = crate::wallet::read(&s.data, &addr);
+                if s.wallet_run == crate::state::WalletRun::Clearing {
+                    s.wallet_sent.clear();
+                    s.wallet_run = crate::state::WalletRun::Idle;
+                }
+                let mut pushed = Vec::new();
+                let signing = s.wallet_reg.now.as_ref().map(|(k, _)| k.clone());
+                s.wallet_prefs_change(&addr, |p| {
+                    crate::wallet::settle_marks(p, &rows, &gone, signing.as_deref());
+                    pushed = crate::wallet::note_read(p, &rows, crate::window::desk::now());
+                });
                 s.wallet_rows = rows;
-                let open: Vec<String> = s.wallet_rows.iter().filter(|r| !r.registered()).map(crate::wallet::key_of).collect();
-                s.wallet_prefs.registering.retain(|m| open.contains(&m.key) || !s.wallet_rows.iter().any(|r| crate::wallet::key_of(r) == m.key));
-                s.wallet_pushed = crate::wallet::note_read(&mut s.wallet_prefs, &s.wallet_rows, crate::window::desk::now());
-                s.wallet_unwritten = crate::wallet::write(&s.data, &addr, &s.wallet_prefs).err();
+                s.wallet_pushed = pushed;
                 s.wallet_says = says;
                 s.wallet_landed = true;
                 s.wallet_chain_at = read_against;
@@ -286,9 +311,10 @@ impl Shell {
             say(self, crate::actions::Refusal::ScreenLocked.name());
             return false;
         }
-        self.wallet_prefs.registering.retain(|m| m.key != key);
-        self.wallet_prefs.registering.push(crate::wallet::Registering { key: key.to_string(), tx: String::new(), at: crate::window::desk::now() });
-        self.wallet_unwritten = crate::wallet::write(&self.data, &me, &self.wallet_prefs).err();
+        self.wallet_prefs_change(&me, |p| {
+            p.registering.retain(|m| m.key != key);
+            p.registering.push(crate::wallet::Registering { key: key.to_string(), tx: String::new(), at: crate::window::desk::now() });
+        });
         self.wallet_reg.now = Some((key.to_string(), auto));
         if auto {
             self.wallet_reg.tried.push(key.to_string());
@@ -296,25 +322,32 @@ impl Shell {
         let started = crate::desk_action::apply(self, ctx, a).started();
         if !started {
             self.wallet_reg.now = None;
-            self.wallet_prefs.registering.retain(|m| m.key != key);
-            self.wallet_unwritten = crate::wallet::write(&self.data, &me, &self.wallet_prefs).err();
+            self.wallet_prefs_change(&me, |p| p.registering.retain(|m| m.key != key));
         }
         started
+    }
+
+    pub fn wallet_prefs_change(&mut self, me: &str, edit: impl FnOnce(&mut crate::wallet::Prefs)) {
+        let (prefs, wrote) = crate::wallet::change(&self.data, me, edit);
+        self.wallet_prefs = prefs;
+        self.wallet_unwritten = wrote.err();
     }
 
     pub fn land_register(&mut self, step: &crate::publish::Step) -> bool {
         let Some((key, auto)) = self.wallet_reg.now.take() else { return false };
         let me = self.account().unwrap_or_default();
         if step.ok {
-            if let Some(m) = self.wallet_prefs.registering.iter_mut().find(|m| m.key == key) {
-                m.tx = step.says.clone();
-            }
+            self.wallet_prefs_change(&me, |p| {
+                if let Some(m) = p.registering.iter_mut().find(|m| m.key == key) {
+                    m.tx = step.says.clone();
+                }
+            });
             self.wallet_reg.said.retain(|(k, _)| *k != key);
             if !auto {
                 self.toast.say(crate::lang::t(Key::WalletRegistered));
             }
         } else {
-            self.wallet_prefs.registering.retain(|m| m.key != key);
+            self.wallet_prefs_change(&me, |p| p.registering.retain(|m| m.key != key));
             if auto {
                 self.wallet_reg.said.retain(|(k, _)| *k != key);
                 self.wallet_reg.said.push((key.clone(), step.says.clone()));
@@ -322,7 +355,6 @@ impl Shell {
                 self.fail(crate::actions::Refusal::named(step.says.clone()));
             }
         }
-        self.wallet_unwritten = crate::wallet::write(&self.data, &me, &self.wallet_prefs).err();
         self.wallet_register_due();
         true
     }
@@ -349,5 +381,89 @@ mod wallet_read_tests {
         assert!(s.wallet_landed, "the wallet read landed");
         assert_eq!(s.wallet_chain_at, crate::chaintime::ChainNow::at(100), "记读起点那份,不记落地时那份");
         assert!(s.wallet_chain_at < s.chain_now, "下次进页即重读");
+    }
+
+    fn landed(s: &mut Shell) {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !s.wallet_landed && std::time::Instant::now() < until {
+            s.settle_reads();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(s.wallet_landed, "the wallet read landed");
+    }
+
+    #[test]
+    fn the_withdraw_all_record_stays_through_its_run_and_goes_with_the_first_read_asked_after_it() {
+        use crate::state::WalletRun;
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[10u8; 16], "judge");
+        let mut s = Shell::new(d);
+        s.seat = SEATS[0];
+        s.seat_key = Some(me);
+        s.wallet_sent = vec!["sent".to_string()];
+        s.wallet_run = WalletRun::Running;
+        s.wallet_read();
+        landed(&mut s);
+        assert_eq!(s.wallet_sent, vec!["sent".to_string()], "a read asked while the run goes on keeps the record");
+        s.wallet_run = WalletRun::Ended;
+        s.wallet_landed = false;
+        s.wallet_read_async(None, false);
+        landed(&mut s);
+        assert_eq!((s.wallet_sent.len(), s.wallet_run), (1, WalletRun::Ended), "a read asked before the run ended keeps it");
+        s.wallet_landed = false;
+        s.wallet_read();
+        assert_eq!(s.wallet_run, WalletRun::Clearing);
+        landed(&mut s);
+        assert_eq!((s.wallet_sent.is_empty(), s.wallet_run), (true, WalletRun::Idle), "the first read asked after the run clears it as it lands");
+        s.wallet_sent = vec!["sent".to_string()];
+        s.wallet_run = WalletRun::Ended;
+        s.forget_duty();
+        assert_eq!((s.wallet_sent.is_empty(), s.wallet_run), (true, WalletRun::Idle), "a seat or identity switch clears it");
+    }
+
+    #[test]
+    fn a_withdrawal_that_fails_inside_withdraw_all_is_listed_with_the_results() {
+        use crate::state::WalletRun;
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[11u8; 16], "judge");
+        let mut s = Shell::new(d);
+        s.seat = SEATS[0];
+        s.seat_key = Some(me);
+        s.wallet_run = WalletRun::Running;
+        s.signed(crate::work::SignedKind::Withdraw, crate::publish::Step { ok: true, says: "0xaaaa".into(), entry_id: String::new() }, Vec::new(), Vec::new(), String::new());
+        s.signed(crate::work::SignedKind::Withdraw, crate::publish::Step { ok: false, says: galeed_cli::names::R_NO_KEY.into(), entry_id: String::new() }, Vec::new(), Vec::new(), String::new());
+        assert_eq!(s.wallet_sent.len(), 2, "victim: one who withdraws all reads a result list without the withdrawal that failed: {:?}", s.wallet_sent);
+        assert!(s.wallet_sent[1].starts_with(crate::lang::t(crate::lang::Key::WalletFailed)), "{:?}", s.wallet_sent);
+        s.wallet_run = WalletRun::Idle;
+        s.signed(crate::work::SignedKind::Withdraw, crate::publish::Step { ok: false, says: galeed_cli::names::R_NO_KEY.into(), entry_id: String::new() }, Vec::new(), Vec::new(), String::new());
+        assert_eq!(s.wallet_sent.len(), 2, "a single withdrawal outside the run keeps no result list");
+    }
+
+    #[test]
+    fn a_wallet_setting_written_by_the_command_line_while_the_window_is_open_survives_the_window_writes() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[11u8; 16], "judge");
+        let mut s = Shell::new(d);
+        s.seat = SEATS[0];
+        s.seat_key = Some(me);
+        let addr = s.account().unwrap();
+        use crate::wallet::Set;
+        s.wallet_prefs = crate::wallet::read(&s.data, &addr);
+        let cli = |s: &Shell, set: Set| crate::wallet::change(&s.data, &addr, |p| set.apply(p)).1.unwrap();
+        let disk = |s: &Shell| {
+            let p = crate::wallet::read(&s.data, &addr);
+            (p.remind_secs, p.auto_register)
+        };
+        cli(&s, Set::RemindSecs(3 * 86_400));
+        crate::window::desk::wallet::set_auto_register(&mut s, false).unwrap();
+        assert_eq!(disk(&s), (3 * 86_400, false), "victim: a judge whose reminder, set on the command line, the window's switch set back");
+        cli(&s, Set::AutoRegister(true));
+        crate::window::desk::wallet::save_remind(&mut s, 5 * 86_400);
+        assert_eq!(disk(&s), (5 * 86_400, true), "victim: a judge whose switch, set on the command line, the window's reminder set back");
+        cli(&s, Set::AutoRegister(false));
+        s.wallet_prefs_change(&addr, |p| p.registering.retain(|_| true));
+        assert_eq!(disk(&s), (5 * 86_400, false), "victim: a judge whose switch, set on the command line, a register record from the window set back");
+        cli(&s, Set::RemindSecs(7 * 86_400));
+        s.wallet_read();
+        landed(&mut s);
+        assert_eq!(disk(&s), (7 * 86_400, false), "victim: a judge whose reminder, set on the command line, a landing wallet read set back");
+        assert_eq!((s.wallet_prefs.remind_secs, s.wallet_prefs.auto_register), (7 * 86_400, false), "the window shows what is on disk after it writes");
     }
 }

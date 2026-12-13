@@ -69,6 +69,16 @@ fn a_frame_with_input_reads_no_book() {
 }
 
 #[test]
+fn a_name_written_shows_on_the_next_read_of_the_name_list() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "verifier");
+    let a = "0x1111111111111111111111111111111111111111";
+    crate::roster::set_labels(&d, &me, &[(a.to_string(), "甲".to_string())]).unwrap();
+    assert_eq!(crate::roster::labels_now(&d, &me).unwrap().as_slice(), &[(a.to_string(), "甲".to_string())]);
+    crate::roster::set_labels(&d, &me, &[(a.to_string(), "乙".to_string())]).unwrap();
+    assert_eq!(crate::roster::labels_now(&d, &me).unwrap().as_slice(), &[(a.to_string(), "乙".to_string())], "victim: a judge who renames a party and still sees the old name in every table");
+}
+
+#[test]
 fn a_job_that_wrote_shows_on_the_next_frame() {
     let (_turn, d, me, mut p, ctx, mut t) = verifier_window(3, 100);
     let save = |name: &str| crate::desk_action::Action::Record(crate::desk_action::Record::SaveProtocol { verifier: me.clone(), over: None, protocol: crate::protocols::Protocol { name: name.into(), scene: String::new(), text_md: String::new(), items: Vec::new() } });

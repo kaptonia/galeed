@@ -25,12 +25,13 @@ pub enum Page {
     Pass,
     Report,
     Subs,
+    Book,
     Skeleton,
     About,
 }
 
 impl Page {
-    pub const ALL: [Page; 22] = [
+    pub const ALL: [Page; 23] = [
         Page::Ledger,
         Page::Queue,
         Page::Audit,
@@ -47,6 +48,7 @@ impl Page {
         Page::Pass,
         Page::Report,
         Page::Subs,
+        Page::Book,
         Page::FirstRun,
         Page::Identity,
         Page::Archive,
@@ -81,6 +83,7 @@ impl Page {
             Page::Pass => crate::lang::Key::RailPass,
             Page::Report => crate::lang::Key::RailReport,
             Page::Subs => crate::lang::Key::RailSubs,
+            Page::Book => crate::lang::Key::NavAddrbook,
             Page::Skeleton => crate::lang::Key::PageSkeleton,
             Page::About => crate::lang::Key::PageAbout,
         }
@@ -92,7 +95,7 @@ impl Page {
             Page::Ledger | Page::Queue | Page::Audit | Page::Watch => Icon::Ledger,
             Page::Cases | Page::Verdicts | Page::Studio | Page::Guild | Page::Review | Page::Stats => Icon::Grant,
             Page::Wallet | Page::Tools => Icon::Anchor,
-            Page::Tasks | Page::Pass | Page::Report | Page::Subs => Icon::Kit,
+            Page::Tasks | Page::Pass | Page::Report | Page::Subs | Page::Book => Icon::Kit,
             Page::FirstRun | Page::Identity | Page::Archive | Page::Mirror | Page::Skeleton | Page::About => Icon::Gear,
         }
     }
@@ -233,11 +236,12 @@ pub enum View {
     Pass,
     Report,
     Subs,
+    Book,
     Alerts,
 }
 
 impl View {
-    pub const ALL: [View; 14] = [
+    pub const ALL: [View; 15] = [
         View::Cases,
         View::Verdicts,
         View::Log,
@@ -251,6 +255,7 @@ impl View {
         View::Pass,
         View::Report,
         View::Subs,
+        View::Book,
         View::Alerts,
     ];
 
@@ -269,6 +274,7 @@ impl View {
             View::Pass => Page::Pass,
             View::Report => Page::Report,
             View::Subs => Page::Subs,
+            View::Book => Page::Book,
             View::Alerts => Page::Watch,
         }
     }
@@ -292,6 +298,7 @@ impl View {
             View::Pass => "Pass",
             View::Report => "Report",
             View::Subs => "Subs",
+            View::Book => "Book",
             View::Alerts => "Alerts",
         }
     }
@@ -369,6 +376,7 @@ pub const VERIFIER: [Group; 1] = [Group {
         view(View::Pass, Key::RailPass, Glyph::Key),
         view(View::Report, Key::RailReport, Glyph::File),
         view(View::Subs, Key::RailSubs, Glyph::Delivery),
+        view(View::Book, Key::NavAddrbook, Glyph::Person),
         ALERTS,
     ],
 }];
@@ -392,7 +400,7 @@ pub fn tabs(view: View, _role: Role) -> &'static [u8] {
     }
 }
 
-pub fn home_of(page: Page, _role: Role) -> Place {
+pub fn home_of(page: Page, role: Role) -> Place {
     match page {
         Page::FirstRun | Page::Skeleton | Page::About => Place::Settings(Section::About),
         Page::Identity => Place::Settings(Section::Keys),
@@ -412,6 +420,10 @@ pub fn home_of(page: Page, _role: Role) -> Place {
         Page::Pass => Place::View(View::Pass, 0),
         Page::Report => Place::View(View::Report, 0),
         Page::Subs => Place::View(View::Subs, 0),
+        Page::Book => match role {
+            Role::Verifier => Place::View(View::Book, 0),
+            Role::Judge | Role::Guild => Place::View(View::Tools, 0),
+        },
     }
 }
 

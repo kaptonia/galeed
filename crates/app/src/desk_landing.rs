@@ -142,7 +142,9 @@ const fn read(r: Read) -> Landing {
         | Read::WalletGas
         | Read::CarryNeed
         | Read::DraftCarry
-        | Read::TokenList => own(k),
+        | Read::TokenList
+        | Read::Bridge
+        | Read::BridgeTrial => own(k),
     }
 }
 

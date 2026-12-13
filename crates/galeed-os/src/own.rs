@@ -1,5 +1,5 @@
 use crate::{imp, named, sync_dir, user_home, CHILDREN};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layout {
@@ -38,6 +38,30 @@ pub fn sync_placed(placed: &Path) -> std::io::Result<()> {
 }
 
 pub const TEST_DIR_HEAD: &str = "galeed-os-";
+
+pub(crate) fn open_folder(dir: &Path) -> bool {
+    let child = crate::spawn(std::process::Command::new("xdg-open").arg(dir).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()));
+    match child {
+        Ok(mut c) => {
+            std::thread::spawn(move || {
+                let _ = c.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+#[cfg(windows)]
+pub const INSTALL_RECORD: &str = r"Software\Kaptonia\Galeed";
+
+#[cfg(windows)]
+pub const RECORD_VALUE: &str = "InstallDir";
+
+pub fn machine_default(folder: &Path, named: bool) -> PathBuf {
+    let _ = named;
+    folder.join(crate::machine::APP_DIR)
+}
 
 #[cfg(test)]
 pub(crate) fn scratch_dir(tag: &str) -> std::path::PathBuf {
@@ -177,6 +201,13 @@ mod tests {
         let dir = id_of(&d).unwrap();
         assert!(same_file(&dir, &d) && !same_file(&dir, &p), "目录也有身份");
         assert!(id_of(&d.join("absent")).is_err());
+    }
+
+    #[test]
+    fn this_products_machine_directory_sits_in_the_data_folder_named_or_not() {
+        let folder = Path::new("/data/folder");
+        assert_eq!(machine_default(folder, false), folder.join(".galeed-desk.d"));
+        assert_eq!(machine_default(folder, true), folder.join(".galeed-desk.d"));
     }
 
     #[test]

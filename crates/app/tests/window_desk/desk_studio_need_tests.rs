@@ -15,6 +15,9 @@ impl Reads for Chain2 {
     fn code_hash(&self, at: &str) -> Result<Option<String>, String> {
         self.codes.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map_or(Ok(None), |(_, r)| r.clone())
     }
+    fn first_code(&self, _: &str, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+        Err(galeed_venue::deployment::NoFirst::Head)
+    }
     fn quote_type(&self, _: &str) -> Option<String> {
         None
     }
@@ -179,7 +182,7 @@ fn a_standard_venue_off_the_table_is_asked_for_its_start_block_then_its_token_an
     let reads = Chain2 { tokens: vec![(new.clone(), Reading::Decimals(6, true))], ..Chain2::default() };
     let first = need_eval(&d, &reads, &src, OP_SEPOLIA, &[], &[], true);
     let rows = first.seed.clone().expect("seeded");
-    assert_eq!(rows.iter().map(|v| (v.chain, v.part.as_str(), v.standard, v.quotes, v.fill.clone())).collect::<Vec<_>>(), vec![(SEPOLIA, code.as_str(), true, 1, Fill::Empty)], "one row: the venue the new chain cannot find by itself, with its one quote");
+    assert_eq!(rows.iter().map(|v| (v.chain, v.part.as_str(), v.standard, v.quotes, v.fill.clone())).collect::<Vec<_>>(), vec![(SEPOLIA, code.as_str(), true, 1, Fill::Bad(Said::Unfound(crate::own::start_said(&galeed_venue::deployment::NoFirst::Head))))], "one row: the venue whose start block was looked for and not found, the reason said and the cell left to fill, with its one quote");
     assert!(first.tokens.is_empty() && first.carried.is_empty() && first.refused.is_none(), "nothing given: no token asked, nothing carried: {first:?}");
     let mut v = rows.clone();
     v[0].typed = "9".into();
@@ -421,7 +424,7 @@ fn values_kept_then_all_cleared_go_out_as_none_in_the_confirm_sheet_the_press_an
     assert_eq!(asked, Some(Given::default()), "every cell cleared: given as none");
     let plan = crate::align::plan(&seat, &held, None, &crate::window::own::carry_given(&s));
     assert_eq!((plan.given.clone(), plan.left.clone()), (Given::default(), vec![code.clone()]), "the confirm sheet counts the venue left behind");
-    let (_, _, face) = crate::align::carry_job(&seat, &signer, &held, 0, asked.as_ref(), &|_| {});
+    let (_, _, face) = crate::align::carry_job(&seat, &signer, &held, 0, asked.as_ref(), false, &|_| {});
     assert_eq!(face.get(crate::align::GIVEN), None, "the job carries what the sheet confirmed: {face:?}");
     assert_eq!(crate::align::given_kept(&seat, OP_SEPOLIA), Given::default(), "the kept values give way to the cleared cells");
     if let Some(c) = s.carry.as_mut() {

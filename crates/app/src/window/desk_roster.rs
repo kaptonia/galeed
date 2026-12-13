@@ -491,7 +491,7 @@ fn member_detail(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::
     let (mut to_label, mut to_figures, mut to_cases, mut update) = (false, false, false, false);
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            to_label = fm.go(ui, t(Key::RosterColLabel), if label.is_empty() { "—" } else { &label }, true, "").clicked();
+            to_label = crate::window::Win::party_row(ui, fm, t(Key::Address), &addr, &label);
             fm.row(ui, t(Key::RosterColSince), "", galeed_ui::card::Value::Mono(if j.since.trim().is_empty() { "—" } else { &j.since }));
             let _ = fm.info(ui, t(Key::RosterColGuildVersion), galeed_ui::card::Show::Mark(mark, t(word)));
             to_figures = fm.go(ui, t(Key::QualityNumbers), &figures_line, true, "").clicked();
@@ -532,9 +532,8 @@ fn member_detail(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::
         s.roster.removing = Some(i);
     }
     if to_label {
-        s.roster.labeling = Some((i, label.clone()));
+        s.book_party = Some((addr.clone(), label.clone()));
     }
-    label_sheet(ui.ctx(), s, guild, &addr, &title);
     if to_figures {
         s.go(crate::state::Page::Stats);
         s.push(crate::desk_nav::Frame::Figures(addr.clone()));
@@ -569,32 +568,6 @@ fn member_detail(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::
                 Err(e) => s.fail(crate::actions::Refusal::named(e)),
             }
         }
-    }
-}
-
-fn label_sheet(ctx: &egui::Context, s: &mut Shell, guild: &str, addr: &str, title: &str) {
-    let Some((i, mut text)) = s.roster.labeling.clone() else { return };
-    let mut hit = None;
-    crate::window::desk::sheets::sheet_area(ctx, "roster.label", 480.0, |ui| {
-        galeed_ui::sheet::title(ui, t(Key::RosterColLabel), title);
-        crate::window::desk::common::field(ui, t(Key::RosterColLabel), None, |ui| {
-            galeed_ui::input::line(ui, &mut text, "");
-        });
-        hit = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::ReadNetSave), true)]);
-    });
-    if crate::window::desk::sheets::sheet_esc(ctx, "roster.label") {
-        hit = Some(0);
-    }
-    match hit {
-        Some(1) => {
-            match crate::desk_action::label_member(s, guild.to_string(), addr.to_string(), text.clone()) {
-                Ok(()) => s.toast.say(t(Key::SettingSaved)),
-                Err(e) => s.fail(crate::actions::Refusal::named(e)),
-            }
-            s.roster.labeling = None;
-        }
-        Some(_) => s.roster.labeling = None,
-        None => s.roster.labeling = Some((i, text)),
     }
 }
 

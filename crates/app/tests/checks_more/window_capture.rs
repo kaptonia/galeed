@@ -116,7 +116,7 @@ const GWEI: u64 = 1_000_000_000;
 const TX: &str = "0x00000000000000000000000000000000000000000000000000000000000000b1";
 
 fn stuck_at(base: u64, cap: u64, left: Vec<String>) -> Stuck {
-    let fees = |max: u64| galeed_chain::send::Fees { max_fee: max * GWEI, priority: GWEI, gas_limit: 100_000, from_chain: true };
+    let fees = |max: u64| galeed_chain::send::Fees { max_fee: max * GWEI, priority: GWEI, gas_limit: 100_000, from_chain: true, data: 0 };
     Stuck {
         txs: vec![TX.to_string()],
         chain: 31337,
@@ -227,7 +227,7 @@ fn the_send_sheet_names_the_nodes_left_out_of_the_fee_reading() {
         let ctx = watched(&seen);
         let mut shell = probe_shell(&ctx);
         shell.gas = Some((1, 21_000));
-        shell.fees = Some(galeed_chain::send::Fees { max_fee: 20 * GWEI, priority: GWEI, gas_limit: 21_000, from_chain: true });
+        shell.fees = Some(galeed_chain::send::Fees { max_fee: 20 * GWEI, priority: GWEI, gas_limit: 21_000, from_chain: true, data: 0 });
         shell.fees_left = left.clone();
         let mut probe = app::window::SendProbe::pressed(shell, 1);
         for i in 0..8 {

@@ -206,12 +206,13 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
             }
             if !all.is_empty() {
                 let cols = [Col::new(t(Key::U3RawSeq)), Col::new(t(Key::DeskGateRecipient)), Col::new(t(Key::ColState))];
+                let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
                 let row_of = |i: usize| {
                     let b = &all[i];
                     let state = if !read {
                         Cell::Note(t(Key::HomeChainUnchecked).to_string())
                     } else if Some(b.seq) == current { Cell::Lamp(lamp, t(Key::BindCurrent).to_string()) } else if b.counted { Cell::Note(t(Key::LampAnchored).to_string()) } else { Cell::Note(t(Key::U3AuUnanchored).to_string()) };
-                    vec![Cell::Mono(b.seq.to_string()), Cell::Mono(galeed_ui::card::short(&b.recipient)), state]
+                    vec![Cell::Mono(b.seq.to_string()), crate::window::desk::cases::party_cell(&labels, &b.recipient), state]
                 };
                 let generation = crate::window::desk::common::gen_of(s, (all.len(), read, current, lamp == Mark::Ok));
                 crate::window::desk::common::rows(ui, "ledger.bindings", &cols, true, false, "", generation, all.len(), row_of);

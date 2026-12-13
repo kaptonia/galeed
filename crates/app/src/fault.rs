@@ -99,6 +99,7 @@ pub enum Known {
     Conflict,
     HandedOver,
     NoBytes,
+    NotARecord,
     WorkerPanicked,
     OutcomeLost,
     NotHisBook,
@@ -244,7 +245,7 @@ impl Known {
         Known::NETWORK.contains(&self)
     }
 
-    pub const ALL: [Known; 211] = [
+    pub const ALL: [Known; 212] = [
         Known::FontMissing,
         Known::FileMissing,
         Known::Denied,
@@ -344,6 +345,7 @@ impl Known {
         Known::Conflict,
         Known::HandedOver,
         Known::NoBytes,
+        Known::NotARecord,
         Known::WorkerPanicked,
         Known::OutcomeLost,
         Known::NotHisBook,
@@ -559,6 +561,7 @@ impl Known {
             Known::Conflict => "CONFLICT",
             Known::HandedOver => "HANDED_OVER",
             Known::NoBytes => "NO_BYTES",
+            Known::NotARecord => "NOT_A_RECORD",
             Known::WorkerPanicked => "WORKER_PANICKED",
             Known::OutcomeLost => "OUTCOME_LOST",
             Known::NotHisBook => "NOT_HIS_BOOK",
@@ -778,6 +781,7 @@ impl Known {
             Known::Conflict => L::FaultWhatConflict,
             Known::HandedOver => L::FaultWhatHandedOver,
             Known::NoBytes => L::FaultWhatNoBytes,
+            Known::NotARecord => L::FaultWhatNotARecord,
             Known::WorkerPanicked => L::FaultWhatWorkerPanicked,
             Known::OutcomeLost => L::FaultWhatOutcomeLost,
             Known::NotHisBook => L::FaultWhatNotHisBook,
@@ -995,6 +999,7 @@ impl Known {
             Known::Conflict => Some(L::FaultNextConflict),
             Known::HandedOver => Some(L::FaultNextHandedOver),
             Known::NoBytes => Some(L::FaultNextNoBytes),
+            Known::NotARecord => Some(L::FaultNextNotARecord),
             Known::WorkerPanicked => Some(L::FaultNextWorkerPanicked),
             Known::OutcomeLost => Some(L::FaultNextOutcomeLost),
             Known::NotHisBook => Some(L::FaultNextNotHisBook),
@@ -1212,6 +1217,7 @@ pub fn translate(k: Known) -> &'static str {
         Known::Conflict => "另一写者先写了这一处",
         Known::HandedOver => "这本账已经承继给新钥了,这一台转只读",
         Known::NoBytes => "只见锚,未见字节",
+        Known::NotARecord => "放进来的不是记录包或记录文件",
         Known::WorkerPanicked => "后台那一趟自己塌了",
         Known::OutcomeLost => "后台那一趟做完了,结果没有回到壳",
         Known::NotHisBook => "这一叠字节不是所填那一位的账本",
@@ -1827,7 +1833,7 @@ impl From<galeed_send::Trouble> for Fault {
     fn from(t: galeed_send::Trouble) -> Fault {
         let f = match (&t.code, &t.why) {
             (galeed_send::Code::ScanRefused, galeed_send::Why::Scan { refused, .. }) => Fault::scan_refused(crate::lang::both_of(|| crate::chainx::said_of(&t.why)), refused),
-            (galeed_send::Code::OnChain, galeed_send::Why::OnChain { names, tx, block }) => {
+            (galeed_send::Code::OnChain, galeed_send::Why::OnChain { names, tx, block, .. }) => {
                 Fault { on_chain: Some((names.clone(), tx.clone(), *block)), ..Fault::known(Known::OnChain, crate::lang::both_of(|| crate::chainx::said_of(&t.why))) }
             }
             _ => Fault::known(known_of_sent(t.code), crate::lang::both_of(|| crate::chainx::said_of(&t.why))),

@@ -12,6 +12,7 @@ pub enum Call {
     Venue { venue: [u8; 20], data: Vec<u8> },
     Router { table: Vec<u8> },
     ClearDelegation,
+    WithValue { to: [u8; 20], value: u128, data: Vec<u8> },
 }
 
 pub const KIND_ANCHOR: &str = "anchor";
@@ -22,6 +23,7 @@ pub const KIND_ACCEDE: &str = "accede";
 pub const KIND_VENUE: &str = "venue";
 pub const KIND_ROUTER: &str = "router";
 pub const KIND_CLEAR_DELEGATION: &str = "clear-delegation";
+pub const KIND_WITH_VALUE: &str = "with-value";
 
 impl Call {
     pub fn kind(&self) -> &'static str {
@@ -34,6 +36,14 @@ impl Call {
             Call::Venue { .. } => KIND_VENUE,
             Call::Router { .. } => KIND_ROUTER,
             Call::ClearDelegation => KIND_CLEAR_DELEGATION,
+            Call::WithValue { .. } => KIND_WITH_VALUE,
+        }
+    }
+
+    pub fn value(&self) -> u128 {
+        match self {
+            Call::WithValue { value, .. } => *value,
+            _ => 0,
         }
     }
 
@@ -47,6 +57,7 @@ impl Call {
             Call::Venue { venue, data } => (*venue, data.clone()),
             Call::Router { table } => (public_deployer(), crate::router::deploy_data(&crate::router::init_code().unwrap_or_default(), signer, table)),
             Call::ClearDelegation => (*signer, Vec::new()),
+            Call::WithValue { to, data, .. } => (*to, data.clone()),
         }
     }
 }
@@ -63,6 +74,7 @@ mod key {
     pub const TO: &str = "to";
     pub const HOLDER: &str = "holder";
     pub const TABLE: &str = "table";
+    pub const VALUE: &str = "value";
 }
 
 impl Call {
@@ -97,6 +109,11 @@ impl Call {
             }
             Call::Router { table } => m.push(s(key::TABLE, hexform::encode(table))),
             Call::ClearDelegation => {}
+            Call::WithValue { to, value, data } => {
+                m.push(s(key::TO, hexform::encode(to)));
+                m.push(s(key::VALUE, value.to_string()));
+                m.push(s(key::DATA, hexform::encode(data)));
+            }
         }
         m.sort_by(|a, b| a.0.cmp(&b.0));
         Value::Obj(m)
@@ -125,6 +142,7 @@ impl Call {
             KIND_VENUE if members(&[key::KIND, key::VENUE, key::DATA]) => Some(Call::Venue { venue: addr(key::VENUE)?, data: bytes(key::DATA)? }),
             KIND_ROUTER if members(&[key::KIND, key::TABLE]) => Some(Call::Router { table: bytes(key::TABLE)? }),
             KIND_CLEAR_DELEGATION if members(&[key::KIND]) => Some(Call::ClearDelegation),
+            KIND_WITH_VALUE if members(&[key::KIND, key::TO, key::VALUE, key::DATA]) => Some(Call::WithValue { to: addr(key::TO)?, value: text(key::VALUE)?.parse().ok()?, data: bytes(key::DATA)? }),
             _ => None,
         }
     }
@@ -159,7 +177,7 @@ impl Signed {
 
 fn unsigned(plan: &Plan, call: &Call, sender: &[u8; 20]) -> galeed_chain::send::Unsigned {
     let (to, data) = call.to_and_data(sender);
-    galeed_chain::send::Unsigned { chain_id: plan.chain_id, nonce: plan.nonce, max_priority_fee: plan.max_priority, max_fee: plan.max_fee, gas: plan.gas_limit, to, value: 0, data }
+    galeed_chain::send::Unsigned { chain_id: plan.chain_id, nonce: plan.nonce, max_priority_fee: plan.max_priority, max_fee: plan.max_fee, gas: plan.gas_limit, to, value: call.value(), data }
 }
 
 
@@ -186,6 +204,7 @@ mod tests {
             Call::Accede { book: [7; 20], holder: [9; 20] },
             Call::Venue { venue: [6; 20], data: vec![0xde, 0xad] },
             Call::ClearDelegation,
+            Call::WithValue { to: [5; 20], value: 7_000_000_000_000_000, data: vec![0x09, 0xfc] },
         ]
     }
 
@@ -201,6 +220,8 @@ mod tests {
         let empty = format!(r#"{{"entries":[],"kind":"anchor","registry":"0x{}"}}"#, "5f".repeat(20));
         assert_eq!(Call::of_face(&read(&empty)), None, "一条也不带的锚不是锚");
         assert_eq!(Call::of_face(&read(r#"{"kind":"clear-delegation","to":"0x00"}"#)), None, "多一员即不是那一类");
+        let hexed = format!(r#"{{"data":"0x","kind":"with-value","to":"0x{}","value":"0x10"}}"#, "05".repeat(20));
+        assert_eq!(Call::of_face(&read(&hexed)), None, "金额只认十进制");
     }
 
     fn key() -> Privkey {
@@ -213,19 +234,23 @@ mod tests {
     }
 
     #[test]
-    fn every_class_has_a_name_and_a_destination_and_the_key_never_carries_value() {
+    fn every_class_has_a_name_and_a_destination_and_only_the_valued_class_carries_value() {
         let k = key();
         let signer = k.address();
         let mut kinds: Vec<&str> = calls().iter().map(Call::kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
-        assert_eq!(kinds.len(), 7, "七类各有各的名");
+        assert_eq!(kinds.len(), 8, "八类各有各的名");
         for c in &calls() {
             let signed = sign_and_encode(&k, &plan(), c).expect("signed");
             assert_eq!(signed.sender, signer);
             let body = galeed::rlp::decode(&signed.raw[1..]).unwrap();
             let items = body.list().unwrap();
-            assert_eq!(items[6].bytes().unwrap(), b"", "只出 gas:value 恒零");
+            let value = items[6].bytes().unwrap();
+            match c {
+                Call::WithValue { value: v, .. } => assert_eq!(value, &v.to_be_bytes()[v.leading_zeros() as usize / 8..], "带金额一类:value 即它带的金额"),
+                _ => assert_eq!(value, b"", "除带金额一类外只出 gas:value 恒零"),
+            }
             assert_eq!(items[0].uint().unwrap(), 31337);
         }
     }

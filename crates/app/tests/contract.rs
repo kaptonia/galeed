@@ -105,8 +105,12 @@ fn the_contract_answer_is_what_the_tables_say() {
         .collect();
     assert_eq!(exits, pinned);
     let reasons: Vec<String> = arr(member(&v, Contract::Reasons)).iter().map(text).collect();
-    let real: Vec<String> = Reason::ALL.iter().map(|r| r.as_str().to_string()).collect();
+    let down = galeed_cli::codes_own::down_names();
+    let real: Vec<String> = Reason::ALL.iter().map(|r| r.as_str().to_string()).chain(galeed_cli::codes_own::desk_names().into_iter().map(str::to_string)).chain(down.iter().map(|d| d.to_string())).collect();
     assert_eq!(reasons, real);
+    let above: Vec<&str> = Reason::ALL.iter().map(|r| r.as_str()).chain(galeed_cli::codes_own::desk_names()).collect();
+    assert!(down.iter().all(|d| !above.contains(d)), "a name below collides with no reason and no desk name");
+    assert!(down.iter().enumerate().all(|(i, d)| !down[..i].contains(d)), "each name below once");
     let stands = stands_for(&v);
     let real: Vec<(String, String)> = galeed_cli::args::STANDS_FOR.iter().map(|(f, o)| (f.to_string(), o.to_string())).collect();
     assert_eq!(stands, real);

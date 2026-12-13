@@ -1,6 +1,6 @@
 [package]
 name = "app"
-version = "0.1.3"
+version = "0.1.4"
 license.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -48,6 +48,10 @@ name = "node_change_reads"
 path = "tests/node_change_reads.rs"
 
 [[test]]
+name = "update_stop"
+path = "tests/update_stop.rs"
+
+[[test]]
 name = "wizard_keys"
 path = "tests/wizard_keys.rs"
 
@@ -76,8 +80,11 @@ galeed-ui = { path = "../galeed-ui" }
 galeed = { path = "../galeed" }
 galeed-store = { path = "../galeed-store" }
 galeed-chain = { path = "../galeed-chain" }
+galeed-ethbridge = { path = "../galeed-ethbridge" }
+galeed-addrbook = { path = "../galeed-addrbook" }
 galeed-net = { path = "../galeed-net" }
 galeed-glue = { path = "../galeed-glue" }
+galeed-record = { path = "../galeed-record" }
 galeed-os = { path = "../galeed-os" }
 galeed-seal = { path = "../galeed-seal" }
 galeed-send = { path = "../galeed-send" }

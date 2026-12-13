@@ -20,6 +20,8 @@ pub enum Kind {
     Look,
     Regain,
     Keep,
+    UpdateCheck,
+    UpdateFetch,
     Peek,
     ChainCheck,
     ChainReads,
@@ -46,7 +48,9 @@ impl Kind {
             | Kind::Peek
             | Kind::ChainCheck
             | Kind::ChainReads
-            | Kind::ChainGas => false,
+            | Kind::ChainGas
+            | Kind::UpdateCheck
+            | Kind::UpdateFetch => false,
         }
     }
 
@@ -68,11 +72,13 @@ impl Kind {
             | Kind::Peek
             | Kind::ChainCheck
             | Kind::ChainReads
-            | Kind::ChainGas => false,
+            | Kind::ChainGas
+            | Kind::UpdateCheck
+            | Kind::UpdateFetch => false,
         }
     }
 
-    pub const ALL: [Kind; 24] = [
+    pub const ALL: [Kind; 26] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -93,6 +99,8 @@ impl Kind {
         Kind::Look,
         Kind::Regain,
         Kind::Keep,
+        Kind::UpdateCheck,
+        Kind::UpdateFetch,
         Kind::Peek,
         Kind::ChainCheck,
         Kind::ChainReads,
@@ -110,7 +118,7 @@ impl Kind {
             | Kind::Gas
             | Kind::Migrate
             | Kind::Look => true,
-            Kind::Regain | Kind::Keep => false,
+            Kind::Regain | Kind::Keep | Kind::UpdateCheck | Kind::UpdateFetch => false,
             Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek | Kind::ChainCheck | Kind::ChainReads | Kind::ChainGas => false,
         }
     }
@@ -137,6 +145,8 @@ impl Kind {
             Kind::Look => "look",
             Kind::Regain => "regain",
             Kind::Keep => "keep",
+            Kind::UpdateCheck => "update-check",
+            Kind::UpdateFetch => "update-fetch",
             Kind::Peek => "peek",
             Kind::ChainCheck => "chain-check",
             Kind::ChainReads => "chain-reads",
@@ -146,6 +156,7 @@ impl Kind {
 
     pub fn keeps_reads(self) -> bool {
         match self {
+            Kind::UpdateCheck | Kind::UpdateFetch => false,
             Kind::SelfCheck
             | Kind::Archive
             | Kind::Chain

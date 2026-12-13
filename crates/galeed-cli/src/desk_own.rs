@@ -30,7 +30,7 @@ pub fn home_flags(verb: &str) -> Option<Vec<&'static str>> {
 }
 
 
-pub const READS: [&str; 9] = [n::V_AMANAH_RESOLVE, n::ZK_FIND_VERB, n::ZK_KITS_VERB, n::A_PAYOUT_READ, n::R_DUES_VERB, n::V_REFERRAL_LIST, n::V_PAYOUT_CASES, n::V_PAYOUT_VERIFY, n::V_DUES_LIST];
+pub const READS: [&str; 10] = [n::A_ADDRBOOK_LIST, n::V_AMANAH_RESOLVE, n::ZK_FIND_VERB, n::ZK_KITS_VERB, n::A_PAYOUT_READ, n::R_DUES_VERB, n::V_REFERRAL_LIST, n::V_PAYOUT_CASES, n::V_PAYOUT_VERIFY, n::V_DUES_LIST];
 
 pub fn writes_home(verb: &str) -> bool {
     home_flags(verb).is_some() && !READS.contains(&verb)

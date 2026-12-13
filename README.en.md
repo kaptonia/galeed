@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-Version 0.1.3
+Version 0.1.4
 
 Galeed is a desktop application for your own machine: the judge's workbench for the Galeed protocol. One app holds three seats. A judge publishes a covenant, takes cases from the venues that covenant declares, rules on them, and dispatches tasks to verifiers; a guild publishes the roster of its judges, reviews members and engages panels for venues; a verifier carries out the tasks judges dispatch, issues exit passes, and writes and signs reports. Each seat has its own key and its own signed, append-only ledger, anchored by a transaction to the registry contract on an Ethereum chain; whoever is handed a covenant, a ruling, a roster, a pass or a report can check it against the chain themselves, on any machine.
 
@@ -10,22 +10,22 @@ The `galeed` command line does on its own what the window does: every seat's wor
 
 ## Download
 
-The 0.1.3 packages ([release page](https://github.com/kaptonia/galeed/releases/tag/v0.1.3)):
+The 0.1.4 packages ([release page](https://github.com/kaptonia/galeed/releases/tag/v0.1.4)):
 
 | Platform | Download |
 |---|---|
-| macOS (Apple silicon, macOS 11 or later) | [`GALEED-0.1.3-macos-arm64.dmg`](https://github.com/kaptonia/galeed/releases/download/v0.1.3/GALEED-0.1.3-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/galeed/releases/download/v0.1.3/GALEED-0.1.3-macos-arm64.pkg) |
-| Windows 10 / 11 (x86_64) | [`GALEED-0.1.3-windows-x86_64.zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.3/GALEED-0.1.3-windows-x86_64.zip) |
-| Linux (x86_64, glibc 2.31 or later) | [`galeed-desk_0.1.3_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.3/galeed-desk_0.1.3_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.3/GALEED-0.1.3-x86_64.AppImage) |
-| Source | [`galeed-0.1.3-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.3/galeed-0.1.3-src.tar.gz) |
+| macOS (Apple silicon, macOS 11 or later) | [`GALEED-0.1.4-macos-arm64.dmg`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-macos-arm64.dmg) · [`.pkg` installer](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-macos-arm64.pkg) |
+| Windows 10 / 11 (x86_64) | [`GALEED-0.1.4-windows-x86_64.msi`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-windows-x86_64.msi) · [`zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-windows-x86_64.zip) |
+| Linux (x86_64, glibc 2.31 or later) | [`galeed-desk_0.1.4_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-desk_0.1.4_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-x86_64.AppImage) |
+| Source | [`galeed-0.1.4-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-0.1.4-src.tar.gz) |
 
-After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.3/SHA256SUMS.txt), then install as described under "Install" below.
+After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/SHA256SUMS.txt), then install as described under "Install" below.
 
 ## Platforms
 
 - macOS on Apple silicon (`.dmg` and `.pkg` installers)
 - Linux on x86_64 (`.deb` and AppImage packages)
-- Windows 10 and 11 on x86_64 (a zip; unpack and run)
+- Windows 10 and 11 on x86_64 (an `.msi` installer and a zip)
 
 Every push to `main` and every pull request is built and tested on macOS, Linux and Windows with release builds of `cargo build` and `cargo test --workspace` (`.github/workflows/test.yml`); the Windows cell is not required to pass until it has also passed on a Windows machine.
 
@@ -50,14 +50,14 @@ On Ethereum mainnet, publishing and anchoring pay gas in real ETH; to try the de
 
 ## Install
 
-0.1.3 comes as installers for macOS and Linux and as a zip for Windows. Every package carries the third-party licences (on macOS in `Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the unpacked folder); in the app they are under Settings > About.
+0.1.4 comes as installers for macOS, Linux and Windows and as a zip for Windows. Every package carries the third-party licences (on macOS in `Galeed.app/Contents/Resources/THIRD-PARTY-LICENSES.txt`, on Linux in `/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt`, on Windows in the install folder or the unpacked folder); in the app they are under Settings > About.
 
 **macOS.** Install `Galeed.app` from the `.dmg` (drag it to Applications), or with the `.pkg` installer (which puts the app in `/Applications` and the command line at `/usr/local/bin/galeed`). The app is self-signed and not notarized by Apple. Files downloaded in a browser carry macOS's quarantine flag, and macOS refuses to open them; on recent macOS, "Open Anyway" in System Settings > Privacy & Security does not always work either. Check the SHA-256 with `shasum -a 256 <file>` first, then remove the quarantine flag in Terminal:
 
 - With the dmg: before opening the dmg, run the command below, then open the dmg and drag `Galeed.app` to Applications:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.3-macos-arm64.dmg
+  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.4-macos-arm64.dmg
   ```
 
   If you have already dragged the app in, run this instead:
@@ -69,16 +69,16 @@ On Ethereum mainnet, publishing and anchoring pay gas in real ETH; to try the de
 - With the pkg: run the command below, then double-click the pkg to install:
 
   ```
-  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.3-macos-arm64.pkg
+  xattr -d com.apple.quarantine ~/Downloads/GALEED-0.1.4-macos-arm64.pkg
   ```
 
 Change the paths to wherever you downloaded the files.
 
 macOS 11 or later is required. The command line is at `Galeed.app/Contents/MacOS/galeed`. Installed with the pkg, `galeed` works in a terminal right away; installed from the dmg, drag the app to Applications first, then turn on "Enable the galeed command" in the app's Settings > Command line and AI control (it places a link in `/usr/local/bin` pointing at the command line inside the app bundle, and when needed macOS shows its own administrator password dialog), and `galeed` works in a terminal; an app run straight from the dmg cannot do this. Local data is in `~/.galeed-desk.d/`.
 
-**Linux.** On x86_64, use the `.deb` or the AppImage. The `.deb` is for Debian, Ubuntu and their derivatives: `sudo apt install ./galeed-desk_0.1.3_amd64.deb` installs the window program `galeed-desk` (also in the applications menu) and the command line `galeed` in `/usr/bin`, so `galeed` works in a terminal right after installing. The AppImage needs no installation: after `chmod +x GALEED-0.1.3-x86_64.AppImage`, run it and it opens the window program; the command line inside is not exposed, and "Enable the galeed command" and "Connect an AI app" are not available in an AppImage, so install the `.deb` for the command line; on a system without FUSE, run it with `--appimage-extract-and-run`. Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later); the packages are not signed, so check them with `sha256sum <file>` first. File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` (the `.deb` recommends both); without a portal, drag files into the window instead. Only on GNOME with XWayland turned off do drops not reach the window; use the file dialog there. Local data is in `~/.galeed-desk.d/`.
+**Linux.** On x86_64, use the `.deb` or the AppImage. The `.deb` is for Debian, Ubuntu and their derivatives: `sudo apt install ./galeed-desk_0.1.4_amd64.deb` installs the window program `galeed-desk` (also in the applications menu) and the command line `galeed` in `/usr/bin`, so `galeed` works in a terminal right after installing. The AppImage needs no installation: after `chmod +x GALEED-0.1.4-x86_64.AppImage`, run it and it opens the window program; the command line inside is not exposed, and "Enable the galeed command" and "Connect an AI app" are not available in an AppImage, so install the `.deb` for the command line; on a system without FUSE, run it with `--appimage-extract-and-run`. Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later); the packages are not signed, so check them with `sha256sum <file>` first. File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` (the `.deb` recommends both); without a portal, drag files into the window instead. Only on GNOME with XWayland turned off do drops not reach the window; use the file dialog there. Local data is in `~/.galeed-desk.d/`.
 
-**Windows.** On x86_64 Windows 10 or 11, use `GALEED-0.1.3-windows-x86_64.zip`: check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`, unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder (it runs in a terminal; double-clicked, it prints its usage and closes at once). Nothing to install, and no runtime to add. The programs are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn Smart App Control off first in Windows Security › App & browser control › Smart App Control settings. To upgrade, replace the folder with the new version's. Local data is in `%LOCALAPPDATA%\galeed-desk\`; deleting the unpacked folder does not delete it. No Start menu entry or desktop shortcut is added. To type `galeed` in any terminal, turn on "Enable the galeed command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed).
+**Windows.** On x86_64 Windows 10 or 11, use the installer `GALEED-0.1.4-windows-x86_64.msi` or `GALEED-0.1.4-windows-x86_64.zip`; check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`. The programs and the installer are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn Smart App Control off first in Windows Security › App & browser control › Smart App Control settings. The installer: double-click it and install for all users (into `Program Files\Galeed`, with administrator rights) or for yourself only; the Start menu then has "Galeed". On its "附加任务" (Additional Tasks) page, "添加到 PATH" (Add to PATH) and "创建桌面快捷方式" (Create a desktop shortcut) are both checked by default. With Add to PATH, terminals opened afterwards run `galeed` by name and "Enable the galeed command" in the app shows "Provided by the installed package"; without it, the switch says the command is not on PATH and running the installer again adds it. To upgrade, install the new version; a lower version does not install over a higher one. Uninstall it in Settings › Apps. The zip: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder (it runs in a terminal; double-clicked, it prints its usage and closes at once); no runtime to add. To upgrade, replace the folder with the new version's. It adds no Start menu entry or desktop shortcut. To type `galeed` in any terminal, turn on "Enable the galeed command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed). Local data is in `%LOCALAPPDATA%\galeed-desk\`; uninstalling or deleting the unpacked folder does not delete it.
 
 The window program takes no arguments: started with any, it opens no window and only says why. To work with a file, open the window and drop the file on it.
 
@@ -132,9 +132,10 @@ CI runs the tests as release builds (`cargo test --workspace --locked --release`
 | `packaging/macos/build.sh [--identity NAME]` | `Galeed.app` in a `.dmg`, and a `.pkg` (macOS; without `--identity`, an ad-hoc signature) |
 | `packaging/linux/build.sh` | A native build on Linux: on x86_64 a `.deb` and an AppImage; on aarch64 only the `.deb` (the AppImage step stops with an error, as no AppImage runtime is pinned for that architecture). Also needs `dpkg-deb` and `mksquashfs` |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages, cross-built from another host with zig and `cargo-zigbuild` (glibc 2.31 or later) |
-| `cargo run --release --locked -p galeed-pack -- windows --out dist` | The Windows x86_64 package folder: the window program, the command line, the licences (built on Windows with the MSVC toolchain, the runtime linked in statically; `.github/workflows/package-windows.yml` runs exactly this) |
+| `cargo run --release --locked -p galeed-pack -- windows --out dist` | The Windows x86_64 package folder: the window program, the command line, the licences, and the `.msi` installer made from that folder (built on Windows with the MSVC toolchain, the runtime linked in statically; the installer needs WiX 5.0.2 and its UI extension, or `--no-msi` lays out the folder alone; `.github/workflows/package-windows.yml` runs exactly this) |
+| `cargo run --release --locked -p galeed-pack -- windows-check --dist dist --out check` | Installs, reinstalls, upgrades, refuses a downgrade of and removes the installer on this Windows machine, for the whole machine and for one user, and writes what it found to `check/windows-check.json` (it changes the machine; the packaging workflow runs it on a throwaway one) |
 
-The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<arch>.txt`; the Windows command only lays out the folder `dist/GALEED-<version>-windows-x86_64/`, with no zip and no checksum file (the zip on the release page is made from that folder). Every package carries the third-party notices (`THIRD-PARTY-LICENSES.txt`, generated from `Cargo.lock` for the target platform) and nothing of the build machine: no user name, owner, host or system version.
+The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<arch>.txt`; the Windows command lays out the folder `dist/GALEED-<version>-windows-x86_64/` and makes `dist/GALEED-<version>-windows-x86_64.msi` from it, with no zip and no checksum file (the zip on the release page is made from that folder). Every package carries the third-party notices (`THIRD-PARTY-LICENSES.txt`, generated from `Cargo.lock` for the target platform) and nothing of the build machine: no user name, owner, host or system version.
 
 ## Layout
 
@@ -157,7 +158,7 @@ The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<
 | `crates/galeed-glue` | Conventions shared by the app and the command line: the local door, single-file packs, ledger mirrors |
 | `crates/galeed-os` | What differs by operating system: system randomness, owner-only files, durable writes, system proxy settings, where the machine folder lives, "Enable the galeed command", the local door between the app and the command line |
 | `crates/galeed-cli` | The verbs, flags, answer shapes and MCP service of the `galeed` command line |
-| `crates/galeed-pack` | Packaging: the third-party notice generator, the steps that keep build-machine details out of packages, building and laying out the Windows package, checking the AppImage runtime |
+| `crates/galeed-pack` | Packaging: the third-party notice generator, the steps that keep build-machine details out of packages, building and laying out the Windows package, the Windows installer and its install check, checking the AppImage runtime |
 | `crates/galeed-ui` | Component library and look |
 | `crates/app` | The desktop app `app` and the command-line program `galeed`: the three seats' pages, the key store and local data, settings |
 | `vendor/zikaron-crates` | A frozen snapshot of the ZIKARON core crate the identity face builds on |

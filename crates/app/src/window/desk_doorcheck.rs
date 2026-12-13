@@ -57,7 +57,7 @@ impl Default for Form {
             kits: String::new(),
             kits_unread: false,
             candidates: Vec::new(),
-            endpoint: crate::own::preset_urls(row).join(crate::endpoints::SEP),
+            endpoint: row.nodes.join(crate::endpoints::SEP),
             registry: row.registry.to_string(),
             start: row.from_block.to_string(),
             bench: false,
@@ -72,7 +72,7 @@ impl Default for Form {
 
 impl Form {
     pub fn follow_chain(&mut self, chain: u64) {
-        let preset = |d: &crate::deploy::Deployment| (crate::own::preset_urls(d).join(crate::endpoints::SEP), d.registry.to_string(), d.from_block.to_string());
+        let preset = |d: &crate::deploy::Deployment| (d.nodes.join(crate::endpoints::SEP), d.registry.to_string(), d.from_block.to_string());
         let now = (self.endpoint.clone(), self.registry.clone(), self.start.clone());
         let held = |(_, e, r, s): &(u64, String, String, String)| (e.clone(), r.clone(), s.clone());
         let untouched = crate::deploy::KNOWN.iter().any(|d| preset(d) == now) || self.home.iter().any(|h| held(h) == now);

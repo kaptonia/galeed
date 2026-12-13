@@ -2,6 +2,74 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.4
+
+This version adds checking for and downloading updates, a Windows installer, bridging ETH from the network page and an address book. On OP-stack chains such as OP Mainnet, a transaction's fee now includes its L1 data fee, and the start block may be left blank when adding a network. Also a set of fixes to waiting for transactions to land and to the wallet.
+
+### Upgrading from 0.1.3
+
+- Install over the old version; local data is used as it is. The formats of settings, identity records, the send queue, wallet settings and saved names are unchanged. Names given to addresses in 0.1.3 are in the address book after upgrading.
+- Entry, covenant, roster and registry formats are unchanged: judges, validators and guilds need not upgrade together.
+- The built-in networks' nodes are the same as in 0.1.3, and an existing home keeps the nodes it saved.
+- Moving from the zip to the installer on Windows: if "Enable the galeed command" was turned on in the old version, turn it off first, then quit, delete the unpacked folder and run the installer. The machine data is in `%LOCALAPPDATA%\galeed-desk\` and does not need to move.
+- Going back to 0.1.3: 0.1.3 does not know the two update switches and keeps them as they are; it does not read the downloaded update in the machine folder; ETH deposits in flight are not shown in 0.1.3 and are judged again as usual once back on 0.1.4.
+
+### Checking for and downloading updates
+
+- Settings > About has an update card. "Check for updates" looks for a release higher than this one; when there is one it says "Version … is available" and "Download update" downloads it. "Install" appears only once the package is downloaded and verified, and hands the package (or its folder) to the system for you to install.
+- "Check for updates automatically" is on by default. While it is on, each time the app opens it connects, after unlocking, to Galeed's release page on GitHub (the release list of `kaptonia/galeed`), and again every 24 hours after that; verifying a downloaded package reads Ethereum mainnet. Requests carry only the fixed `User-Agent: GALEED` and go through the proxy in Settings > Network. Turned off, the app no longer connects to the release page on its own, only when you press "Check for updates". The command line and MCP never connect.
+- "Download updates automatically" is off by default and can be turned on only while automatic checking is on: when a new version is found, it is downloaded and verified in the background.
+- A downloaded package passes two checks before it can be installed: it matches its line in that release's `SHA256SUMS.txt`, and the publisher's record of that release, anchored on Ethereum mainnet, names it with that digest. Failing either, it is deleted. When mainnet cannot be read, the package is kept as not yet verified and "Try again" checks it again.
+- "Cancel" stops a download and deletes what was received. A verified package can still be installed after a restart; one not verified is deleted the next time the app opens; only the latest is kept.
+- Finding a new version and having one downloaded and verified each show a notification.
+
+### Windows installer
+
+- New installer `GALEED-0.1.4-windows-x86_64.msi`: it installs for all users of the machine (`Program Files\Galeed`, with administrator rights) or for yourself only (`%LOCALAPPDATA%\Apps\Galeed`); the Start menu has "Galeed"; the "附加任务" (Additional Tasks) page has "添加到 PATH" (Add to PATH) and "创建桌面快捷方式" (Create a desktop shortcut), both checked by default; to upgrade, install the new version, which keeps both choices, and a lower version does not install over a higher one; uninstalling in Settings › Apps removes the programs, the shortcuts and the `PATH` entry and leaves the machine data. "Enable the galeed command" in Settings > Command line and AI control knows the installed copy: "Provided by the installed package" when the installer added it to `PATH`, otherwise "The command is not on PATH; run the installer again to add it". The zip is still provided. first proposed by @yihtseu in #1
+
+### Network
+
+- On OP-stack chains such as OP Mainnet, the app reads the L1 data fee for the transaction about to be sent and counts it in the fee cap, the balance check, the confirmation card and a resend's offer; if the data fee cannot be read, nothing is sent. Chains without a data fee, such as Ethereum mainnet, are as before.
+- Bridging ETH: the network page's Ethereum mainnet group has "Bridge to OP" beside its "Gas balance" row, which deposits the current seat's signing key's ETH on mainnet to the same address on OP Mainnet over the OP official bridge. A grey key says why (the target chain is not added, the last deposit has not arrived yet, and so on). The deposit sheet estimates first and takes an amount or "All"; once sent, each deposit has a row under the group (signing and sending, waiting for confirmation, deposited, past the expected time, or arrival not completed) with "Copy transaction hash". While a deposit is in flight the network page judges it again every 30 seconds, and "Read chain" does too; mainnet's gas balance is read again once the deposit is confirmed, and an arrived deposit leaves the list and OP Mainnet's gas balance is read again.
+- While waiting for a transaction to land, every node is asked in each round, and two nodes giving the same receipt count as landed; a node that hangs or keeps saying not yet no longer holds up the others.
+- When adding a network or a custom network, the start block may be left blank: once the registry passes its check, the app finds the first block with the contract's code, every read agreed by several nodes. When it cannot, the field says why (the chain head could not be read, only one node answered, the nodes disagree, the nodes lack that block's history) and the start block becomes required. When adding a chain, a standard venue of the built-in table has its start block found the same way; where the new chain has no such contract, it still says "The chosen chain has no such contract at this address".
+
+### Address book
+
+- Judges and guilds have "Address book" on the Tools page, validators in the sidebar: the addresses this seat has named, which can be searched, added, renamed, moved to another address and deleted.
+- In the details of a case, a member, a complaint, a verdict, a referral and a task, the party row shows the short address and the saved name and opens a sheet to name it or clear the name; a named address in a table shows its name.
+
+### Wallet and notifications
+
+- Once "Withdraw all" is sent, "Withdraw all results" below lists each row as "Skipped" or "Withdrawal failed" with why, or "Sent" with its transaction hash; it is cleared at the next wallet read.
+- "Alerts" in the sidebar is now "Notifications", and its page is "Notification list"; the settings section formerly "Notifications" is now "Notification settings".
+
+### Command line and AI apps
+
+- New verbs `chain-bridge` (`--amount <ETH figure or all>`, `--estimate on` only estimates) and `chain-bridge-list` (`--scan on` scans recent blocks, `--tx` with `--chain` finds a deposit by its hash): bridging as in the window.
+- New verbs `addrbook-list`, `addrbook-add`, `addrbook-rename`, `addrbook-readdress`, `addrbook-remove`: the address book.
+- `chain-add` without `--from-block` takes the table's start block for a chain of the built-in table and finds it for other chains (answered as `gate.fromBlock`), or answers `align.start-unfound` with the reason; standard venues not found are listed in `gate.startNotFound`.
+- `anchor-estimate`'s `cap`, the offers of `stuck` and `resend`, and the comparison for `resend --cap` include the L1 data fee.
+- `cli-path` knows a copy installed by the Windows installer: it answers `provided` or `unsupported`.
+- The new verbs work the same through `--home` and MCP; in MCP `chain-bridge` is marked as a tool that spends.
+
+### Fixes
+
+- While waiting for a transaction to land, a first node saying not yet stopped the others from being asked, and with one node behind or rate-limited a landed batch was reported as stuck and ready to resend; fixed (see Network).
+- Closing the app midway through signing an automatic registration left that row at "Registering" for good; fixed: at the next wallet read, if the node holds no pending transaction and the row is still unregistered, it is registered again as usual.
+- Changing "Withdrawal reminder" or "Register declared cases automatically" in the window could overwrite wallet settings the command line or the background had just written; fixed, only that setting changes.
+- "Withdraw all" did not list a failed withdrawal, its results were never cleared, and single withdrawals piled up in them; fixed.
+- Resuming a chain add, the steps used the matches saved earlier instead of the ones given this time; fixed.
+- After a transaction landed, the network page kept that chain's gas balance from before sending; fixed, it is read again.
+- On the command line, `stuck --tx` and `resend` used the default chain's nodes instead of those of the chain the transaction is on; fixed.
+- On the command line, when sending found entries already on chain, taking them out of the send queue did not go by the entries several nodes agreed on, and a failed write was not reported; fixed.
+
+### Known limits
+
+- Bridging goes one way only, from Ethereum mainnet to OP Mainnet (on test networks, Sepolia to OP Sepolia); a test-mode home cannot add networks, so its "Bridge to OP" stays grey.
+- The on-chain check of an update asks only the three built-in Ethereum mainnet nodes, which must all answer and agree; nodes set under Settings > Network are not used for it.
+- The installer wizard is in Simplified Chinese only.
+
 ## 0.1.3
 
 This version is mostly about adding a network: when a judge adds a chain there is one more step, filling in the new chain's matches for venues and for the tokens quotes are priced in, so venues and quotes also reach chains outside the built-in table (test networks, custom chains). The covenant page lists venues by chain and can put a venue on another chain, and the tokens page has a section per chain. Also a set of fixes to sending on several chains and to the command line.

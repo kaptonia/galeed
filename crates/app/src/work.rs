@@ -105,6 +105,7 @@ impl Signing {
             "ComplaintAnchor" => Key::DispatchGoAnchor,
             "ReportSend" => Key::SeatreportConfirmTitle,
             "Resend" => Key::U3BumpKey,
+            "Bridge" => Key::BridgeDepositKey,
             _ => return None,
         })
     }
@@ -156,7 +157,7 @@ impl Signing {
     pub fn effect(&self) -> crate::publish::Effect {
         use crate::publish::Effect;
         match self {
-            Signing::ClearDelegation { .. } | Signing::Sweep { .. } => Effect::KeyOwn,
+            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::Bridge { .. } => Effect::KeyOwn,
             Signing::RotateKey { .. } | Signing::WriteSuccession { .. } => Effect::HandOff,
             _ => Effect::Write,
         }
@@ -199,6 +200,7 @@ impl Signing {
             Signing::ReportSend { .. } => Act::ReportSend,
             Signing::CompanyExecute { .. } => Act::CompanyExecute,
             Signing::Resend { .. } => Act::Resend,
+            Signing::Bridge { .. } => Act::Withdraw,
         }
     }
 }
@@ -275,6 +277,7 @@ pub enum Signing {
     ComplaintAnchor { wire: crate::publish::Wire, id: String },
     ReportSend { wire: crate::publish::Wire, file: String },
     Resend { wire: crate::publish::Wire, tx: String, cap: u128 },
+    Bridge { wire: crate::publish::Wire, amount: crate::bridge::Amount, now: u64 },
 }
 }
 
@@ -362,6 +365,7 @@ pub enum SignedKind {
     Register,
     DocRepublish,
     Resend,
+    Bridge,
 }
 
 pub type Apply = Box<dyn FnOnce(&mut crate::state::Shell) + Send>;
@@ -759,7 +763,7 @@ pub enum DeskJob {
     ServicePublish { wire: crate::publish::Wire, change: crate::served::Change, at: u64 },
     ServiceMigrate { wire: crate::publish::Wire, to: crate::moves::NewKey, at: u64, out: Option<std::path::PathBuf>, steps: Option<Steps> },
     AlignFix { role: crate::roles::Role, only: Option<u64>, at: u64 },
-    Carry { role: crate::roles::Role, record: galeed_seal::ground::Chain, at: u64, given: Option<crate::align::Given>, legs: Option<Legs> },
+    Carry { role: crate::roles::Role, record: galeed_seal::ground::Chain, at: u64, given: Option<crate::align::Given>, legs: Option<Legs>, find: bool },
 }
 }
 
@@ -907,14 +911,14 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
             let failed = shown.sent.iter().find(|(_, _, s)| !s.ok).map(|(_, _, s)| s.says.clone()).or_else(|| (left > 0).then(|| crate::lang::with_detail(crate::align::R_LEFT, left.to_string())));
             DeskDone { what: DeskWhat::Align, ok: failed.is_none(), says: failed.unwrap_or_default(), gate: Some(shown.face()), files: Vec::new(), note: None, reread: None }
         }
-        DeskJob::Carry { role, record, at, given, legs } => {
+        DeskJob::Carry { role, record, at, given, legs, find } => {
             let seat = crate::align::Seat::of(data, signer.key(), role);
             let tell = |now: &[(crate::align::Leg, crate::align::LegState)]| {
                 if let Some(l) = &legs {
                     l.put(now);
                 }
             };
-            let (ok, says, gate) = crate::align::carry_job(&seat, signer, &record, at, given.as_ref(), &tell);
+            let (ok, says, gate) = crate::align::carry_job(&seat, signer, &record, at, given.as_ref(), find, &tell);
             DeskDone { what: DeskWhat::Carry, ok, says, gate: Some(gate), files: Vec::new(), note: None, reread: None }
         }
     };
@@ -1021,6 +1025,11 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             },
         },
         Signing::SetStatus { wire, open } => Outcome::Signed { what: SignedKind::SetStatus, step: crate::publish::set_status(data, signer, &wire, open), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() },
+        Signing::Bridge { wire, amount, now } => {
+            let step = crate::bridge::send(data, signer, &wire, amount, now);
+            let hash = if step.ok { step.says.clone() } else { String::new() };
+            Outcome::Signed { what: SignedKind::Bridge, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
+        }
         Signing::Resend { wire, tx, cap } => Outcome::Signed { what: SignedKind::Resend, step: crate::publish::resend(data, signer, &wire, &tx, cap), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() },
         Signing::ResignSeat { wire, contract, case_id, seat, leaving } => {
             let (minted, sent, state) = crate::publish::resign_on(data, signer, &crate::exit::of(&wire), &contract, &case_id, seat, &leaving);

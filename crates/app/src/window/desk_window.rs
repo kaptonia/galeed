@@ -645,7 +645,7 @@ pub(super) fn sync_nav(desk: &mut crate::state::Shell, nav: &mut super::skeleton
 
 pub fn page_at(place: crate::nav::Place) -> Option<crate::state::Page> {
     use crate::state::Page as D;
-    const PAGES: [D; 17] = [D::Home, D::Settings, D::Ledger, D::Alerts, D::Cases, D::Verdicts, D::Studio, D::Guild, D::Tools, D::Wallet, D::Review, D::Stats, D::Tasks, D::Pass, D::Report, D::Subs, D::Wizard];
+    const PAGES: [D; 18] = [D::Home, D::Settings, D::Ledger, D::Alerts, D::Cases, D::Verdicts, D::Studio, D::Guild, D::Tools, D::Wallet, D::Review, D::Stats, D::Tasks, D::Pass, D::Report, D::Subs, D::Book, D::Wizard];
     let same = |a: crate::nav::Place, b: crate::nav::Place| match (a, b) {
         (crate::nav::Place::View(x, _), crate::nav::Place::View(y, _)) => x == y,
         (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
@@ -687,6 +687,7 @@ fn page_place(page: crate::state::Page) -> crate::nav::Place {
         D::Pass => V::Pass,
         D::Report => V::Report,
         D::Subs => V::Subs,
+        D::Book => V::Book,
     };
     crate::nav::Place::View(view, 0)
 }

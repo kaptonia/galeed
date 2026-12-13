@@ -625,6 +625,8 @@ fn pieces(chain: &mut Chain, filter: &LogFilter, from: u64, to: u64, width: u64,
     Ok(out)
 }
 
+mod anchored;
+pub use anchored::{anchored_log, ANCHORED_SIGNATURE, ask_core_about_basis, basis_of_chains, candidates_in, dedupe, fragment, joined, no_label, read_basis, record_key, run_picked, served_single_chains, window_admits, AnchorRec, Basis, Claim, Emitters, Fact, FactKey, Known, LogFacts, Pick, RecordKey, Scanned, Sightings};
 
 #[cfg(test)]
 mod ahead_logs_tests;

@@ -33,9 +33,25 @@ fn closure(of: &str) -> BTreeSet<String> {
     seen
 }
 
+fn listed(manifest: &str, table: &str) -> Vec<String> {
+    manifest.split(table).nth(1).unwrap_or_default().lines().map(str::trim).take_while(|l| !l.starts_with('[')).filter_map(|l| l.split_once('=').map(|(k, _)| k.trim().to_string())).collect()
+}
+
+fn shipped(of: &str) -> BTreeSet<String> {
+    let manifest = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")).expect("the manifest");
+    let (deps, dev) = (listed(&manifest, "[dependencies]"), listed(&manifest, "[dev-dependencies]"));
+    let mut seen: BTreeSet<String> = BTreeSet::from([of.to_string()]);
+    for d in lock().get(of).cloned().unwrap_or_default() {
+        if deps.contains(&d) || !dev.contains(&d) {
+            seen.extend(closure(&d));
+        }
+    }
+    seen
+}
+
 #[test]
 fn the_senders_closure_is_the_anchoring_crates_and_the_sealed_layers() {
-    let sender = closure("galeed-send");
+    let sender = shipped("galeed-send");
     let mut under: BTreeSet<String> = closure("galeed-chain").union(&closure("galeed-seal")).cloned().collect::<BTreeSet<String>>().union(&closure("galeed-scan")).cloned().collect();
     under.insert("galeed-send".into());
     assert_eq!(sender, under, "the sender reaches only what the anchoring crate and the sealed layer reach");

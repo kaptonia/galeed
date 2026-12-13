@@ -372,12 +372,12 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
     crate::window::desk::common::section(ui, t(Key::StudioTabReconcile), "", |ui| crate::window::desk::common::results(ui, &recon));
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     crate::window::desk::common::section(ui, t(Key::VerdictThisSubmission), "", |ui| {
-        galeed_ui::card::card(ui, |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::VerdictColClass), galeed_ui::kv::Val::text(t(class_key(&c))))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::VerdictColBy), galeed_ui::kv::Val::text(&who))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&case))]);
+        galeed_ui::card::form(ui, |ui, fm| {
+            let _ = fm.info(ui, t(Key::VerdictColClass), galeed_ui::card::Show::Text(t(class_key(&c))));
+            let _ = fm.info(ui, t(Key::VerdictColBy), galeed_ui::card::Show::Text(&who));
+            let _ = fm.info(ui, t(Key::ColCase), galeed_ui::card::Show::Text(&case));
             if let Some(v) = &c.verifier {
-                galeed_ui::kv::kv(ui, &[(t(Key::IdSeatVerifier), galeed_ui::kv::Val::text(&crate::window::desk::cases::party_name(&labels, v)))]);
+                crate::window::addrbook_own::party_line(ui, fm, s, t(Key::IdSeatVerifier), v);
             }
         });
     });

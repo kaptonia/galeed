@@ -1012,6 +1012,7 @@ fn decl_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[(String, Decl)], w
     }
     cols.extend([Col::new(t(Key::ToolsReferral)), Col::new(t(Key::RefShare)), Col::new(t(Key::WalletPayoutCol)), Col::new(t(Key::RefTerm)), Col::new(t(Key::RefClientDays)), Col::new(t(Key::ColState)), Col::new(t(Key::RefColClients)), Col::new(t(Key::QualityColSeats))]);
     let cases = s.desk.referral.cases.as_ref().and_then(|c| c.as_ref().ok());
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let table: Vec<Vec<Cell>> = rows
         .iter()
         .map(|(g, d)| {
@@ -1021,7 +1022,7 @@ fn decl_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[(String, Decl)], w
             if with_guild {
                 row.push(Cell::Text(g.clone()));
             }
-            row.extend([Cell::Mono(short(&d.broker)), Cell::Text(pct(d.bps)), Cell::Mono(short(&d.payout)), Cell::Mono(term(s, d.from, d.until)), Cell::Text(crate::clock::days_say(d.days)), Cell::Pill(tone, word), Cell::Text(d.live.to_string()), Cell::Text(n_cases)]);
+            row.extend([crate::window::desk::cases::party_cell(&labels, &d.broker), Cell::Text(pct(d.bps)), Cell::Mono(short(&d.payout)), Cell::Mono(term(s, d.from, d.until)), Cell::Text(crate::clock::days_say(d.days)), Cell::Pill(tone, word), Cell::Text(d.live.to_string()), Cell::Text(n_cases)]);
             row
         })
         .collect();
@@ -1057,7 +1058,7 @@ fn guild_groups(ui: &mut egui::Ui, s: &mut Shell) {
 fn detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: bool) {
     let now = page_now(s);
     let (tone, word) = status_words(&d.status, now, s.zone());
-    galeed_ui::card::hero(ui, t(Key::RefDetailTitle), &fill2(Key::RefDetailSub, &short(&d.broker), &pct(d.bps)), false, &[galeed_ui::card::HeroPill { words: word, tone, live: false }]);
+    galeed_ui::card::hero(ui, t(Key::RefDetailTitle), &fill2(Key::RefDetailSub, &crate::window::addrbook_own::book_name(s, &d.broker), &pct(d.bps)), false, &[galeed_ui::card::HeroPill { words: word, tone, live: false }]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let code = s.desk.referral.code.iter().find(|(a, _)| a.eq_ignore_ascii_case(&d.payout)).map(|(_, r)| r.clone());
     if code.is_none() {
@@ -1081,7 +1082,6 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: bool) {
         if let Some(b) = &d.replaced_by {
             rows.push(mono(Key::RefReplacedBy, b));
         }
-        rows.push(mono(Key::RefBroker, &shown(&d.broker)));
         rows.push(text(Key::RefShare, pct(d.bps)));
         let code_words = match &code {
             Some(Ok(Some(h))) => fill1(Key::RefCodeHash, &crate::window::desk::rail::short(h)),
@@ -1095,6 +1095,8 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: bool) {
         if !d.note.is_empty() {
             rows.push(text(Key::RefNote, d.note.clone()));
         }
+        galeed_ui::card::form(ui, |ui, fm| crate::window::addrbook_own::party_line(ui, fm, s, t(Key::RefBroker), &d.broker));
+        ui.add_space(galeed_ui::tokens::S2);
         galeed_ui::own::formrow::kv_card(ui, &rows);
         let can_replace = mine && d.block != 0 && d.replaced_by.is_none() && d.status != "sent" && company_line(s).is_none();
         can_replace && crate::window::desk::common::row_keys(ui, |_| {}, &[(Role::Secondary, t(Key::RefReplace))], &[]).is_some()
@@ -1114,10 +1116,11 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: bool) {
     crate::window::desk::common::section(ui, &format!("{} {}", t(Key::RefColClients), if d.clients.is_empty() { String::new() } else { d.clients.len().to_string() }), "", |ui| {
         let cols = [Col::new(t(Key::Address)), Col::new(t(Key::RefColAdded)), Col::new(t(Key::RefColUntil)), Col::new(t(Key::SendTx)), Col::new(t(Key::ColState)), Col::new(t(Key::QualityColSeats))];
         let cases = s.desk.referral.cases.as_ref().and_then(|c| c.as_ref().ok());
+        let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
         let rows: Vec<Vec<Cell>> = d.clients.iter().map(|c| {
             let (tone, word) = if c.status == "ended" { (Tone::Grey, t(Key::RefExpired).to_string()) } else { status_words(&c.status, now, s.zone()) };
             let n_cases = cases.map_or(0, |cs| cs.iter().filter(|x| x.client.eq_ignore_ascii_case(&c.addr) && d.line.iter().any(|v| v.eq_ignore_ascii_case(&x.declaration))).count());
-            vec![Cell::Mono(shown(&c.addr)), Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Mono(day_of(s, c.until)), Cell::Mono(c.tx.as_deref().map(crate::window::desk::rail::short).unwrap_or_default()), Cell::Pill(tone, word), Cell::Mono(n_cases.to_string())]
+            vec![crate::window::desk::cases::party_cell(&labels, &c.addr), Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Mono(day_of(s, c.until)), Cell::Mono(c.tx.as_deref().map(crate::window::desk::rail::short).unwrap_or_default()), Cell::Pill(tone, word), Cell::Mono(n_cases.to_string())]
         }).collect();
         galeed_ui::own::table::stacked_wide(ui, "referral.clients", &cols, &rows, true, false, t(Key::RefNoClients));
     });
@@ -1156,6 +1159,7 @@ pub fn cases_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[CaseRow], wit
         cols.push(Col::new(t(Key::RefColClients)));
     }
     cols.extend([Col::new(t(Key::GcasesSeatedAt)), Col::new(t(Key::RefColFees)), Col::new(t(if dues { Key::DuesColDue } else { Key::RefColBrokerDue })), Col::new(t(Key::RefColVerdict))]);
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let table: Vec<Vec<Cell>> = rows
         .iter()
         .map(|c| {
@@ -1163,14 +1167,14 @@ pub fn cases_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[CaseRow], wit
             let case = if several(c) { format!("{} · {} · {}", short(&c.contract), crate::window::desk::rail::short(&c.case), c.seat) } else { short(&c.contract) };
             let mut row = Vec::new();
             if dues {
-                row.push(Cell::Mono(short(&c.judge)));
+                row.push(crate::window::desk::cases::party_cell(&labels, &c.judge));
             }
             row.push(Cell::Mono(case));
             if with_judge && !dues {
-                row.push(Cell::Mono(short(&c.judge)));
+                row.push(crate::window::desk::cases::party_cell(&labels, &c.judge));
             }
             if !dues {
-                row.push(Cell::Mono(short(&c.client)));
+                row.push(crate::window::desk::cases::party_cell(&labels, &c.client));
             }
             let verdict = if c.verdict == "undetermined" { Cell::Two(word.to_string(), why_words(&c.why)) } else { Cell::Pill(tone, word.to_string()) };
             row.extend([Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Text(money_or_unread(s, &c.token, c.credited)), Cell::Text(money_or_unread(s, &c.token, c.due)), verdict]);

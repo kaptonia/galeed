@@ -1,0 +1,52 @@
+zikaron-kit-file/1
+manifest.json
+1703
+{"anchoredOn":{"chainId":1,"fromBlock":26571869,"registry":"0x36ea8a857a5fe813429d4d9947000c644a88809a"},"anchors":[{"chainId":1,"entry_id":"0x3d0843016483906f3fb0a35e5da7bf58800885407ba32112003bb9ede768a9e5","tx":"0xa286ad0a6a9ed44e9a78029917fad2053233ea8b8540e0814ca50ad4fcb2b654"},{"chainId":1,"entry_id":"0x91d64580b37154dce7503b80f819d906dc18c3f1afca744e05db2feaf8c4aa10","tx":"0xa286ad0a6a9ed44e9a78029917fad2053233ea8b8540e0814ca50ad4fcb2b654"},{"chainId":1,"entry_id":"0xd38e7da2673bd729cccf17f9e25d4ed5840088eb83e937cd89c28d6a7cc849ad","tx":"0xa286ad0a6a9ed44e9a78029917fad2053233ea8b8540e0814ca50ad4fcb2b654"},{"chainId":1,"entry_id":"0xd9b011f1c02203c383edf66573bc127bd1ca52409d37d89865075d9f5b03ef9f","tx":"0xa286ad0a6a9ed44e9a78029917fad2053233ea8b8540e0814ca50ad4fcb2b654"},{"chainId":1,"entry_id":"0xf28a8f3d904d6325ac58035fececbcba786842d8afe18320b3a6aa077fd56430","tx":"0xa286ad0a6a9ed44e9a78029917fad2053233ea8b8540e0814ca50ad4fcb2b654"}],"contents":[],"entries":["0x097f93eab9350222920cfa945a6ec9be09e77e165986ede428eb426ce358b765","0x3d0843016483906f3fb0a35e5da7bf58800885407ba32112003bb9ede768a9e5","0x91d64580b37154dce7503b80f819d906dc18c3f1afca744e05db2feaf8c4aa10","0xaa5a13ddcd4fe1c3d2a95d53d85cb253664fb186725054bece8a1eac3415375e","0xcbe4db82203f49373af2801273513046e347c75d3485beaa468ff16e147121f0","0xd38e7da2673bd729cccf17f9e25d4ed5840088eb83e937cd89c28d6a7cc849ad","0xd9b011f1c02203c383edf66573bc127bd1ca52409d37d89865075d9f5b03ef9f","0xf28a8f3d904d6325ac58035fececbcba786842d8afe18320b3a6aa077fd56430"],"files":[{"path":"verify.md","sha256":"0x56ee15258ad0372e1ba3b3344658a0a9bfd00b6228cd2e7e84d282127d82037d","size":930}],"note_md":"","root":null,"spec":"zikaron.kit/2"}
+entries/097f93eab9350222920cfa945a6ec9be09e77e165986ede428eb426ce358b765.zk1
+443
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"effective":1,"kind":"migration","statement_md":"migration","to":"0xa267e4f15c979289993a95e22ca9cdf077b708ba"},"entryType":"succession","prev":"0xaa5a13ddcd4fe1c3d2a95d53d85cb253664fb186725054bece8a1eac3415375e","seq":1,"sig":"0xd235c4bf81f60bd4124b87f9cff09df844dfba57486573b83d197f46737593d07c994319f347cfdd419d81dde58b4ab9533034ec1e41b900a3765821b34f18b41c","spec":"zikaron/1"}
+entries/3d0843016483906f3fb0a35e5da7bf58800885407ba32112003bb9ede768a9e5.zk1
+564
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"content":"0xc047f1238901869641b304c4e70faef5a79ae6a914f2467d67e8162a7af91a89","mode":{"mark":"bytes-sha256/1","toolchain":"0x7070707070707070707070707070707070707070707070707070707070707070"},"note_md":"GALEED-0.1.4-macos-arm64.dmg"},"entryType":"history","prev":"0xcbe4db82203f49373af2801273513046e347c75d3485beaa468ff16e147121f0","seq":1,"sig":"0x8d5fc5f0c242992f05fe68e51ab91c64b39004d9112a71d1a03a4f9fbd0546656f202c603cbaccc969e360d119326635cb01c58d4218ea595f973f30a16a5b581c","spec":"zikaron/2"}
+entries/91d64580b37154dce7503b80f819d906dc18c3f1afca744e05db2feaf8c4aa10.zk1
+564
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"content":"0xc047f1238901869641b304c4e70faef5a79ae6a914f2467d67e8162a7af91a89","mode":{"mark":"bytes-sha256/1","toolchain":"0x7070707070707070707070707070707070707070707070707070707070707070"},"note_md":"GALEED-0.1.4-x86_64.AppImage"},"entryType":"history","prev":"0xd38e7da2673bd729cccf17f9e25d4ed5840088eb83e937cd89c28d6a7cc849ad","seq":3,"sig":"0x7f2f0906cc6ffd1003724d459318f85b76a26b8df4acbff110a8b9df9666506d736e6595d4102d4ebf8bc91573288c9af38c637b409b85fd8c53b2adfd18a9271b","spec":"zikaron/2"}
+entries/aa5a13ddcd4fe1c3d2a95d53d85cb253664fb186725054bece8a1eac3415375e.zk1
+292
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"statement_md":"Registry"},"entryType":"genesis","prev":null,"seq":0,"sig":"0xe1a7e2c977ef799f7f2f75585183c70f6c430c0cace547abaf3c7e266eb2eb961f2f8d94d372ed0597bf554158885d121f7c86e2f416be8c871de09a3799c6561b","spec":"zikaron/1"}
+entries/cbe4db82203f49373af2801273513046e347c75d3485beaa468ff16e147121f0.zk1
+438
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"continues":{"entry_id":"0x097f93eab9350222920cfa945a6ec9be09e77e165986ede428eb426ce358b765","root":"0xa267e4f15c979289993a95e22ca9cdf077b708ba"},"statement_md":"Registry"},"entryType":"genesis","prev":null,"seq":0,"sig":"0xb186a8bd00daa55313775568d6ce94e1a3c419b0cb55a10985336f7f266fa1bd12ae3a644b6edd108695313778f62931c25a6906effb2c79dc2577b83b59828d1c","spec":"zikaron/2"}
+entries/d38e7da2673bd729cccf17f9e25d4ed5840088eb83e937cd89c28d6a7cc849ad.zk1
+563
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"content":"0xc047f1238901869641b304c4e70faef5a79ae6a914f2467d67e8162a7af91a89","mode":{"mark":"bytes-sha256/1","toolchain":"0x7070707070707070707070707070707070707070707070707070707070707070"},"note_md":"galeed-desk_0.1.4_amd64.deb"},"entryType":"history","prev":"0x3d0843016483906f3fb0a35e5da7bf58800885407ba32112003bb9ede768a9e5","seq":2,"sig":"0x0cf43a45b58ea6e0ebde0427d463381412cc4bec7c08abe2b366c4d66a8c5af232faa3235e74605985515936eb04b51601558a8d1046d47c9b42231b67f9efdb1b","spec":"zikaron/2"}
+entries/d9b011f1c02203c383edf66573bc127bd1ca52409d37d89865075d9f5b03ef9f.zk1
+567
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"content":"0xc047f1238901869641b304c4e70faef5a79ae6a914f2467d67e8162a7af91a89","mode":{"mark":"bytes-sha256/1","toolchain":"0x7070707070707070707070707070707070707070707070707070707070707070"},"note_md":"GALEED-0.1.4-windows-x86_64.zip"},"entryType":"history","prev":"0x91d64580b37154dce7503b80f819d906dc18c3f1afca744e05db2feaf8c4aa10","seq":4,"sig":"0x0717144311b54714ca0fbcdddf86ca7d5139ab03fb180035e92231f42d2dc5ec1911f10b9a2819db9c8fbf8d729914483737178cfc075333756a3298178d6aa61c","spec":"zikaron/2"}
+entries/f28a8f3d904d6325ac58035fececbcba786842d8afe18320b3a6aa077fd56430.zk1
+567
+{"author":"0xa267e4f15c979289993a95e22ca9cdf077b708ba","body":{"content":"0xc047f1238901869641b304c4e70faef5a79ae6a914f2467d67e8162a7af91a89","mode":{"mark":"bytes-sha256/1","toolchain":"0x7070707070707070707070707070707070707070707070707070707070707070"},"note_md":"GALEED-0.1.4-windows-x86_64.msi"},"entryType":"history","prev":"0xd9b011f1c02203c383edf66573bc127bd1ca52409d37d89865075d9f5b03ef9f","seq":5,"sig":"0x5a4e751a2c6788a0f3befc6e7cc5eb3c6e8a09ddc4d472021021243105cc172c7605d8f64b3c6cfddaff51b27520304cc5b06d004fb22a792b3fb3aa5786b1181c","spec":"zikaron/2"}
+files/verify.md
+930
+# 怎么核这一包
+
+1. 逐档算 sha256,对 `manifest.json` 里 `files` 各行的 `sha256`;
+2. `entries/` 下每一档的 sha256 即它的档名(去 `.zk1`),也即 `entries` 表里那一行;
+3. 每一枚条目按它的 `spec` 所名的法(zikaron/1 或 zikaron/2)判;
+4. 清单外的档一件也不该有。
+
+本束:条目 8 枚 · 档 1 件。
+
+出包时已照 zikaron.kit/2 §4.4 自验,KIT_OK 才落盘。
+
+# How to verify this kit
+
+1. Compute each file's sha256 and compare it with the `sha256` of its row under `files` in `manifest.json`;
+2. Each file under `entries/` is named by its own sha256 (less `.zk1`), which is also its row in the `entries` table;
+3. Judge each entry by the law its `spec` names (zikaron/1 or zikaron/2);
+4. There should be no file outside the manifest.
+
+This kit: 8 entries · 1 files.
+
+Before it was written, the kit verified itself under zikaron.kit/2 §4.4, and it was written only on KIT_OK.
+

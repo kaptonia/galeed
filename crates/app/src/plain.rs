@@ -19,7 +19,7 @@ fn pending_suffix() -> String {
     format!("{}{}", store_places::PENDING_SUFFIX, store_places::ENTRY_EXT)
 }
 
-pub const LEFT_PLAIN: [Plain; 20] = [
+pub const LEFT_PLAIN: [Plain; 25] = [
     Plain { name: Name::Exact(crate::home::POINTER), why: "the home pointer: read before any vault is opened" },
     Plain { name: Name::Exact(crate::home::PICKED), why: "the chosen-home record: read before any vault is opened" },
     Plain { name: Name::Account(seal_places::keybox_file_for), why: "the vault file: its keys are already encrypted under the passcode" },
@@ -40,6 +40,11 @@ pub const LEFT_PLAIN: [Plain; 20] = [
     Plain { name: Name::Exact(galeed_cli::ledger::checked::FILE), why: "the bare roads' record of what was already checked (`cli-read/checked.json`): chain facts anyone can read, kept in the clear for the door's check and the runs with no key" },
     Plain { name: Name::Shape(crate::sendx::record::is_logs), why: "the bare roads' settled log reads (`cli-read/logs-*.json`): what the chain answered anyone, kept in the clear beside their record (the sealed room's parts of the same name are sealed)" },
     Plain { name: Name::Shape(room_lock), why: "a record room's lock beside its file (`checked/<file>.lock`, `cli-read/<file>.lock`): only locked, never read" },
+    Plain { name: Name::Exact(crate::update::FILE), why: "the update room's record (`updates/update.json`): which release was checked and downloaded, facts of a public release" },
+    Plain { name: Name::Exact(crate::update::SUMS), why: "a release's checksum list (`updates/SHA256SUMS.txt`): published on the release page, kept as downloaded" },
+    Plain { name: Name::Shape(update_kit), why: "a release's record kit (`updates/<name>.zkit`): published on the release page, kept as downloaded" },
+    Plain { name: Name::Shape(update_package), why: "a release package (`updates/GALEED-<version>-…`): published on the release page, kept as downloaded until it is opened" },
+    Plain { name: Name::Shape(update_part), why: "an update file still being written (`updates/<name>.part`): renamed to its name once whole" },
 ];
 
 pub fn left_plain(name: &str) -> Option<&'static str> {
@@ -86,6 +91,39 @@ mod tests {
         assert_eq!(left_plain(&galeed_cli::ledger::work_lock_file(&"AB".repeat(32))), None);
         assert!(super::room_lock("logs.lock") && !super::room_lock("logs.json"));
     }
+
+    #[test]
+    fn each_file_the_update_room_writes_is_named_plain_and_a_near_name_is_not() {
+        use crate::update::{shown, AT_VERSION, FILE, PART, SUMS};
+        let v = shown((0, 1, 4));
+        for p in crate::own::UPDATE_PACKAGES.iter() {
+            let name = p.name.replace(AT_VERSION, &v);
+            assert!(left_plain(&name).is_some(), "victim: a home holding a downloaded update read as a stray plain file: {name}");
+            assert!(left_plain(&format!("{name}{PART}")).is_some(), "a download cut short: {name}{PART}");
+        }
+        for name in [FILE.to_string(), format!("{FILE}{PART}"), SUMS.to_string(), format!("GALEED-{v}.{}", galeed_glue::container::EXT_KIT)] {
+            assert!(left_plain(&name).is_some(), "{name}");
+        }
+        for name in ["GALEED-0.1-macos-arm64.dmg", "GALEED-x.y.z-macos-arm64.dmg", "GALEED-0.1.4-macos-arm64.dmg.bak", "notes.txt.part", "SHA256SUMS.txt.part", "GALEED-0.1.4.zkit.part"] {
+            assert_eq!(left_plain(name), None, "a name the update room never writes stays outside the table: {name}");
+        }
+    }
+}
+
+fn update_kit(name: &str) -> bool {
+    std::path::Path::new(name).extension().is_some_and(|e| e == galeed_glue::container::EXT_KIT)
+}
+
+fn update_package(name: &str) -> bool {
+    crate::own::UPDATE_PACKAGES.iter().any(|p| {
+        let Some((head, tail)) = p.name.split_once(crate::update::AT_VERSION) else { return p.name == name };
+        let mid = name.strip_prefix(head).and_then(|m| m.strip_suffix(tail));
+        mid.and_then(crate::update::version_of).is_some_and(|v| p.name.replace(crate::update::AT_VERSION, &crate::update::shown(v)) == name)
+    })
+}
+
+fn update_part(name: &str) -> bool {
+    name.strip_suffix(crate::update::PART).is_some_and(|f| f == crate::update::FILE || update_package(f))
 }
 
 fn room_lock(name: &str) -> bool {

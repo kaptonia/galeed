@@ -205,7 +205,7 @@ pub enum Why {
     GasNotQty(String),
     NoAddress,
     Funds { need: u128, have: u128 },
-    OnChain { names: Vec<String>, tx: String, block: u64 },
+    OnChain { names: Vec<String>, agreed: Vec<String>, tx: String, block: u64 },
     TooEarly { chain: u64, head_time: u64, after: u64 },
     NoNodes,
     NonceUnread { node: String },
@@ -271,6 +271,55 @@ pub trait End {
     }
 }
 
+pub trait Facts {
+    fn known(&self) -> galeed_chain::scan::Known;
+    fn known_single(&self) -> galeed_chain::scan::Known {
+        self.known()
+    }
+    fn add(&self, runs: &[(Vec<u64>, galeed_chain::scan::Sightings)], thin: &[u64]);
+}
+
+type Added = (Vec<(Vec<u64>, galeed_chain::scan::Sightings)>, Vec<u64>);
+
+pub struct Collected {
+    known: galeed_chain::scan::Known,
+    single: galeed_chain::scan::Known,
+    added: std::sync::Mutex<Vec<Added>>,
+}
+
+impl Collected {
+    pub fn of(f: &dyn Facts) -> Collected {
+        Collected { known: f.known(), single: f.known_single(), added: std::sync::Mutex::new(Vec::new()) }
+    }
+
+    pub fn replay(&self, f: &dyn Facts) {
+        let added = std::mem::take(&mut *self.added.lock().unwrap_or_else(|e| e.into_inner()));
+        for (runs, thin) in added {
+            f.add(&runs, &thin);
+        }
+    }
+}
+
+impl Facts for Collected {
+    fn known(&self) -> galeed_chain::scan::Known {
+        self.known.clone()
+    }
+    fn known_single(&self) -> galeed_chain::scan::Known {
+        self.single.clone()
+    }
+    fn add(&self, runs: &[(Vec<u64>, galeed_chain::scan::Sightings)], thin: &[u64]) {
+        self.added.lock().unwrap_or_else(|e| e.into_inner()).push((runs.to_vec(), thin.to_vec()));
+    }
+}
+
+pub struct Bare;
+
+impl Facts for Bare {
+    fn known(&self) -> galeed_chain::scan::Known {
+        galeed_chain::scan::Known::default()
+    }
+    fn add(&self, _runs: &[(Vec<u64>, galeed_chain::scan::Sightings)], _thin: &[u64]) {}
+}
 pub fn node_said(t: &galeed_chain::rpc::Trouble) -> Option<&str> {
     match t {
         galeed_chain::rpc::Trouble::Node(e) => Some(e.as_str()),
@@ -303,7 +352,7 @@ pub fn said(w: &Why) -> String {
         Why::GasNotText(x) | Why::GasNotQty(x) => format!("eth_estimateGas: {x}"),
         Why::NoAddress => "no address".to_string(),
         Why::Funds { need, have } => format!("need {need} wei, have {have} wei"),
-        Why::OnChain { names, tx, block } => format!("{} {tx} {block}", names.join(" ")),
+        Why::OnChain { names, tx, block, .. } => format!("{} {tx} {block}", names.join(" ")),
         Why::TooEarly { chain, head_time, after } => format!("chainId={chain} headTime={head_time} after={after}"),
         Why::NoNodes => "no nodes".to_string(),
         Why::NonceUnread { node } => format!("{node}: nonce unreadable"),

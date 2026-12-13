@@ -19,7 +19,7 @@ fn address(typed: &str) -> Result<[u8; 20], Fault> {
 
 pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
     let chain_id = crate::fault::whole_within_ceiling(c.chain, crate::lang::Key::Tail024)?;
-    let from_block = crate::fault::whole_within_ceiling(c.from_block, crate::lang::Key::Tail025)?;
+    let from_block = if crate::own::finds_start(c.from_block) { 0 } else { crate::fault::whole_within_ceiling(c.from_block, crate::lang::Key::Tail025)? };
     let registry = address(c.registry)?;
     let book = address(c.book)?;
     let mut nodes: Vec<String> = Vec::new();
@@ -39,6 +39,20 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
         None => Some(c.name.trim().to_string()).filter(|n| !n.is_empty()),
     };
     Ok(Chain { name, nodes, book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) })
+}
+
+static UNFOUND: std::sync::Mutex<Vec<(Vec<String>, galeed_venue::deployment::NoFirst)>> = std::sync::Mutex::new(Vec::new());
+
+fn unfound_put(cells: &[String], e: galeed_venue::deployment::NoFirst) {
+    let mut all = UNFOUND.lock().unwrap_or_else(|p| p.into_inner());
+    all.retain(|(c, _)| c != cells);
+    all.push((cells.to_vec(), e));
+}
+
+fn unfound_take(cells: &[String]) -> Option<galeed_venue::deployment::NoFirst> {
+    let mut all = UNFOUND.lock().unwrap_or_else(|p| p.into_inner());
+    let at = all.iter().position(|(c, _)| c == cells)?;
+    Some(all.remove(at).1)
 }
 
 pub fn cells_of(c: &Chain) -> Vec<String> {
@@ -116,10 +130,19 @@ fn may_add(shell: &Shell, chain: u64) -> Result<(), Fault> {
 fn spawn_check(shell: &mut Shell, cells: &Cells, record: Chain, then: Then) -> Spawned {
     let nodes = check_nodes(shell, &record);
     let table = cells.table();
+    let find = then != Then::Test && crate::own::finds_start(cells.from_block);
     shell.chain_check = None;
+    shell.desk.start_unfound = None;
     shell.tasks.spawn(Kind::ChainCheck, move || {
         crate::task::stage_at(Kind::ChainCheck, 0);
         let verdicts = crate::own::check_contracts(&record, &nodes);
+        let mut record = record;
+        if find && crate::own::check_said(&verdicts).is_none() {
+            match crate::own::registry_start(&record) {
+                Ok(n) => record.from_block = n,
+                Err(e) => unfound_put(&table, e),
+            }
+        }
         Ok(Done::ChainChecked { cells: table, record, verdicts, then })
     })
 }
@@ -149,6 +172,12 @@ pub fn chain_checked(shell: &mut Shell, cells: &[String], record: &Chain, verdic
         return true;
     }
     if then == Then::Test {
+        return true;
+    }
+    if let Some(e) = unfound_take(cells) {
+        let said = crate::own::start_said(&e);
+        shell.desk.start_unfound = Some((cells.to_vec(), said));
+        shell.faults.push(Fault::known(Known::FieldMissing, crate::lang::both_of(|| crate::own::start_said(&e))));
         return true;
     }
     if then == Then::Watch && crate::own::chain_before_add(shell, record.chain_id) == crate::chainpages::Next::Hold {
@@ -219,6 +248,21 @@ mod tests {
 
     fn cells<'a>(chain: &'a str, from: &'a str, nodes: &'a str, registry: &'a str, book: &'a str) -> Cells<'a> {
         Cells { name: "x", chain, from_block: from, nodes, rest: "", registry, revocations: "", book }
+    }
+
+    #[test]
+    fn an_empty_start_block_is_left_to_be_found_and_a_typed_one_is_taken_as_typed() {
+        let reg = "0x5da2894fc5260832330305f50f948401b3c904d8";
+        let book = "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c";
+        assert_eq!(record_of(&cells("424242", " ", "https://a.example", reg, book)).unwrap().from_block, 0);
+        assert!(crate::own::finds_start(" "));
+        assert_eq!(record_of(&cells("424242", "0", "https://a.example", reg, book)).unwrap().from_block, 0, "a typed 0 stands as typed");
+        assert!(!crate::own::finds_start("0"));
+        let table = cells("424242", "", "https://a.example", reg, book).table();
+        unfound_put(&table, galeed_venue::deployment::NoFirst::OneNode);
+        assert_eq!(unfound_take(&cells("424242", "", "https://b.example", reg, book).table()), None, "kept for the cells it was asked for only");
+        assert_eq!(unfound_take(&table), Some(galeed_venue::deployment::NoFirst::OneNode));
+        assert_eq!(unfound_take(&table), None, "taken once");
     }
 
     #[test]

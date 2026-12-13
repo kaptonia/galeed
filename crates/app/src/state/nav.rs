@@ -179,6 +179,7 @@ impl Shell {
             self.read_templates();
         }
         if page == Page::Wallet {
+            self.wallet_run_after();
             if !self.cases_read {
                 crate::window::desk::cases::read_chain_then(self, None, false, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
             } else if !self.wallet_landed || self.wallet_chain_at < self.chain_now {

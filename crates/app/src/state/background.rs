@@ -8,6 +8,8 @@ impl Shell {
         self.wallet_rows.clear();
         self.wallet_gas.clear();
         self.wallet_pushed.clear();
+        self.wallet_sent.clear();
+        self.wallet_run = crate::state::WalletRun::Idle;
         self.wallet_says = None;
         (self.audit.report, self.audit.says, self.audit.last) = (None, None, 0);
         self.duty_extra = crate::duty::Extra::default();

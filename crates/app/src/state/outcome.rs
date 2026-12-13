@@ -244,6 +244,18 @@ impl Shell {
                 self.sweeps = crate::moves::sweeps_due(&self.data, self.seat_chain().unwrap_or(0));
                 return;
             }
+            SignedKind::Bridge => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::BridgeArriving));
+                    self.bridge_sheet = None;
+                } else if let Some(sh) = self.bridge_sheet.as_mut() {
+                    sh.said = Some(step.says.clone());
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                self.bridge = None;
+                return;
+            }
             SignedKind::RouterDeploy => {
                 if step.ok {
                     self.toast.say(crate::lang::with_detail(crate::lang::t(Key::RouterDeployed), &step.says));
@@ -304,9 +316,14 @@ impl Shell {
                     return;
                 }
                 if step.ok {
-                    self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(Key::WalletSent), crate::window::desk::rail::short(&step.says)));
+                    if self.wallet_run == crate::state::WalletRun::Running {
+                        self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(Key::WalletSent), crate::window::desk::rail::short(&step.says)));
+                    }
                     self.toast.say(crate::lang::t(if what == SignedKind::SetPayout { Key::WalletRegistered } else { Key::WalletWithdrawn }));
                 } else {
+                    if what == SignedKind::Withdraw && self.wallet_run == crate::state::WalletRun::Running {
+                        self.wallet_sent.push(format!("{} · {}", crate::lang::t(Key::WalletFailed), crate::desk_fault::Fault::of(step.says.split_once(crate::lang::DETAIL_JOIN).map_or(step.says.as_str(), |(h, _)| h).to_string()).human()));
+                    }
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
                 }
                 return;
@@ -549,7 +566,7 @@ impl Shell {
                 return;
             }
             SignedKind::AcceptSeat => {}
-                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend => {}
+                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge => {}
                 SignedKind::MintAmanah => {
                     self.pipeline.entry_id = step.entry_id.clone();
                     self.read_ledger();

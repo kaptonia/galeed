@@ -26,6 +26,7 @@ pub mod tx;
 pub mod wire;
 
 pub mod body;
+pub mod book;
 pub mod chaintime;
 pub mod consensus;
 pub mod delegation;

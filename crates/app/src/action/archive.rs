@@ -147,7 +147,7 @@ pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network, testin
 pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::Network) {
     match n {
         crate::deploy::Network::Known(d) => {
-            let specs: Vec<String> = crate::own::preset_specs(d).iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).map(|e| e.spec()).collect();
+            let specs: Vec<String> = d.endpoint_specs().iter().filter_map(|x| crate::chainx::Endpoint::parse(x)).map(|e| e.spec()).collect();
             s.put_write_specs(d.chain_id, d.registry_address(), d.from_block, &specs);
             s.network = Some(d.name.to_string());
         }

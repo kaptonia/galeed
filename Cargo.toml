@@ -21,10 +21,14 @@ members = [
   "crates/galeed-cli",
   "crates/galeed-ui",
   "crates/app",
+  "crates/galeed-record",
+  "crates/galeed-recordkit",
+  "crates/galeed-ethbridge",
+  "crates/galeed-addrbook",
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 publish = false
 license = "MIT"

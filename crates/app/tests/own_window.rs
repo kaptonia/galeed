@@ -414,3 +414,46 @@ fn a_fee_or_a_balance_is_said_in_eth_only_on_a_chain_whose_coin_is_eth() {
         assert_eq!(app::own::gas_said(Some(chain), "1.5").contains("ETH"), eth);
     }
 }
+
+#[test]
+fn a_send_through_the_homes_funnel_that_lands_voids_that_chains_gas_and_the_window_reads_it_again() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    use galeed_seal::ground::{Chain, Standing};
+    struct Landed;
+    impl galeed_chain::rpc::Endpoint for Landed {
+        fn call(&mut self, m: &str, _: &galeed::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
+            let t: &[u8] = match m {
+                "eth_getTransactionReceipt" => br#"{"status":"0x1","blockNumber":"0x20"}"#,
+                _ => b"\"0x20\"",
+            };
+            Ok(galeed_chain::wire::parse(t).unwrap())
+        }
+        fn name(&self) -> String {
+            "landed".into()
+        }
+        fn place(&self) -> String {
+            "landed".into()
+        }
+    }
+    let mut shell = opened("gas-spent");
+    shell.settings.put_write(777_011, app::key::Address([0x11; 20]), 0, Vec::new());
+    shell.settings.put_chain(Chain::new(777_012, Standing::Earlier, [0x22; 20], 0));
+    let who = shell.anchor.expect("a signing key");
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let place = app::nav::Place::Settings(app::nav::Section::Network);
+    let (mut shell, _) = app::window::probe_face(&ctx, shell, place, 1180.0, 4000.0);
+    settle(&mut shell);
+    shell.chain_gas.landed(who, 777_012, app::chainpages::Gas::Held(5));
+    let before = shell.tasks.starts(app::task::Kind::ChainGas);
+    let _ = galeed_chain::settle::spent();
+    galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let nodes = galeed_chain::endpoints::Nodes::new(|name| (name.to_string(), Ok(Box::new(Landed) as Box<dyn galeed_chain::rpc::Endpoint + Send>)));
+    let eps = galeed_chain::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":777012,"endpoints":["a","b"]}]}"#).unwrap();
+    let landed = galeed_chain::settle::confirm(&nodes, &eps, 777_012, &[format!("0x{}", "ab".repeat(32))], std::time::Duration::ZERO, &[], None);
+    assert!(matches!(landed.0, galeed_chain::send::Confirm::Included { .. }), "{landed:?}");
+    let (mut shell, _) = app::window::probe_face(&ctx, shell, place, 1180.0, 4000.0);
+    assert_eq!(shell.tasks.starts(app::task::Kind::ChainGas), before + 1, "one read of the gas once the send landed");
+    settle(&mut shell);
+    assert!(shell.chain_gas.of(777_012, &who).is_some_and(|g| *g != app::chainpages::Gas::Held(5)), "read again: {:?}", shell.chain_gas.of(777_012, &who));
+}

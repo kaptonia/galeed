@@ -109,6 +109,72 @@ fn recognise_one(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, wan
 }
 
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoFirst {
+    Head,
+    NoCode,
+    OtherCode,
+    OneNode,
+    Disagree(u64),
+    NoHistory(u64),
+}
+
+impl NoFirst {
+    pub fn code(&self) -> String {
+        match self {
+            NoFirst::Head => "head".to_string(),
+            NoFirst::NoCode => "no-code".to_string(),
+            NoFirst::OtherCode => "other-code".to_string(),
+            NoFirst::OneNode => "one-node".to_string(),
+            NoFirst::Disagree(b) => format!("disagree:{b}"),
+            NoFirst::NoHistory(b) => format!("no-history:{b}"),
+        }
+    }
+
+    pub fn absent(&self) -> bool {
+        matches!(self, NoFirst::NoCode | NoFirst::OtherCode)
+    }
+}
+
+fn code_then(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, block: u64) -> Result<Vec<u8>, NoFirst> {
+    let params = Value::Arr(vec![Value::Str(address.to_string()), galeed_chain::consensus::block_tag(block)]);
+    let reading = galeed_chain::consensus::load_bearing(rpc, eps, chain_id, CODE_METHOD, &params);
+    match reading {
+        galeed_chain::consensus::Reading::Agreed { value, .. } => value.as_str().and_then(code_bytes).ok_or(NoFirst::NoHistory(block)),
+        galeed_chain::consensus::Reading::SingleSource { .. } => Err(NoFirst::OneNode),
+        galeed_chain::consensus::Reading::Disagreed { .. } => Err(NoFirst::Disagree(block)),
+        galeed_chain::consensus::Reading::Unavailable { .. } => Err(NoFirst::NoHistory(block)),
+    }
+}
+
+pub fn first_code(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, want: Option<&str>) -> Result<u64, NoFirst> {
+    let head = match galeed_chain::consensus::head_block(rpc, eps, chain_id) {
+        Ok((n, r)) if r.green() => n,
+        Ok((_, galeed_chain::consensus::Reading::SingleSource { .. })) => return Err(NoFirst::OneNode),
+        _ => return Err(NoFirst::Head),
+    };
+    let now = match code_then(rpc, eps, chain_id, address, head) {
+        Err(NoFirst::NoHistory(_)) => return Err(NoFirst::Head),
+        other => other?,
+    };
+    if now.is_empty() {
+        return Err(NoFirst::NoCode);
+    }
+    if want.is_some_and(|w| !hexform::encode(&cryptox::keccak256(&now)).eq_ignore_ascii_case(w.trim())) {
+        return Err(NoFirst::OtherCode);
+    }
+    let (mut none, mut some) = (0u64, head);
+    while some - none > 1 {
+        let mid = none + (some - none) / 2;
+        if code_then(rpc, eps, chain_id, address, mid)?.is_empty() {
+            none = mid;
+        } else {
+            some = mid;
+        }
+    }
+    Ok(some.max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,5 +225,44 @@ mod tests {
         let yes = recognise(&r, &e, 1, ADDR, &want);
         assert!(yes.green(), "两个端点一致才绿");
         assert_eq!(yes.sourcing(), SOURCING_AGREED);
+    }
+
+    fn chain_of(nodes: &[(&str, u64, u64, Option<u64>)]) -> (Nodes, Endpoints) {
+        let per: Vec<(&str, Vec<(&str, Value, Result<Value, Value>)>)> = nodes
+            .iter()
+            .map(|(name, head, first, pruned_below)| {
+                let mut ex: Vec<(&str, Value, Result<Value, Value>)> = vec![("eth_blockNumber", Value::Arr(vec![]), Ok(Value::Str(format!("0x{head:x}"))))];
+                for b in 1..=*head {
+                    let q = Value::Arr(vec![Value::Str(ADDR.into()), Value::Str(format!("0x{b:x}"))]);
+                    let a = if pruned_below.is_some_and(|p| b < p) { Err(Value::Str("missing trie node".into())) } else { Ok(Value::Str(if b >= *first { "0x6080".into() } else { "0x".into() })) };
+                    ex.push((CODE_METHOD, q, a));
+                }
+                (*name, ex)
+            })
+            .collect();
+        let list = nodes.iter().map(|(n, ..)| format!(r#""{n}""#)).collect::<Vec<_>>().join(",");
+        (Nodes::answering("first-code", &per), Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":1,"endpoints":[{list}]}}]}}"#).as_bytes()).unwrap())
+    }
+
+    #[test]
+    fn the_first_block_with_code_is_found_only_where_every_read_is_agreed_and_each_failure_is_named() {
+        let code = hexform::encode(&cryptox::keccak256(&[0x60u8, 0x80]));
+        let (r, e) = chain_of(&[("a", 40, 11, None), ("b", 40, 11, None)]);
+        assert_eq!(first_code(&r, &e, 1, ADDR, None), Ok(11));
+        assert_eq!(first_code(&r, &e, 1, ADDR, Some(&code)), Ok(11), "the code there is the one asked for");
+        assert_eq!(first_code(&r, &e, 1, ADDR, Some(&hexform::encode(&[9u8; 32]))), Err(NoFirst::OtherCode), "other code at the address: not searched");
+        let (r, e) = chain_of(&[("a", 40, 1, None), ("b", 40, 1, None)]);
+        assert_eq!(first_code(&r, &e, 1, ADDR, None), Ok(1), "code from the first block");
+        let (r, e) = chain_of(&[("a", 40, 41, None), ("b", 40, 41, None)]);
+        assert_eq!(first_code(&r, &e, 1, ADDR, None), Err(NoFirst::NoCode), "no code at the head");
+        let (r, e) = chain_of(&[("a", 40, 11, None)]);
+        assert_eq!(first_code(&r, &e, 1, ADDR, None), Err(NoFirst::OneNode), "one node alone is not agreement");
+        let (r, e) = chain_of(&[("a", 40, 11, None), ("b", 40, 13, None)]);
+        assert!(matches!(first_code(&r, &e, 1, ADDR, None), Err(NoFirst::Disagree(b)) if (11..13).contains(&b)), "nodes apart at a block: named with the block");
+        let (r, e) = chain_of(&[("a", 40, 11, Some(30)), ("b", 40, 11, Some(30))]);
+        assert_eq!(first_code(&r, &e, 1, ADDR, None), Err(NoFirst::NoHistory(20)), "no node keeps the state of an older block");
+        let (r, e) = chain_of(&[("a", 40, 11, None), ("b", 40, 11, Some(30))]);
+        assert_eq!(first_code(&r, &e, 1, ADDR, None), Err(NoFirst::OneNode), "one node keeps history, the other not: one answer alone");
+        assert_eq!(NoFirst::NoHistory(20).code(), "no-history:20");
     }
 }

@@ -44,9 +44,15 @@ pub fn read(ask: &Ask) -> Result<Reading, Fault> {
 }
 
 pub fn tail(ask: &Ask) -> Result<crate::restorex::Tail, Fault> {
-    let (lacks, anchors) = galeed_send::gate::tail(ask, &crate::sendx::Desk::open(&ask.root)?)?;
-    let missing = lacks.len();
-    Ok(if missing == 0 { crate::restorex::Tail::Pass { anchors } } else { crate::restorex::Tail::NewerElsewhere { missing, anchors, lacks } })
+    let r = read(ask)?;
+    let (missing, anchors) = (r.missing.len(), r.anchored.len());
+    if missing > 0 {
+        return Ok(crate::restorex::Tail::NewerElsewhere { missing, anchors, lacks: r.missing });
+    }
+    match r.unread_codes.first() {
+        Some(code) => Err(galeed_send::Trouble::new(*code, galeed_send::Why::Each(r.unread)).into()),
+        None => Ok(crate::restorex::Tail::Pass { anchors }),
+    }
 }
 
 pub use galeed_send::gate::Touches;
@@ -76,5 +82,16 @@ mod t4_tests {
         assert_eq!(super::window_root(&[], Some("0xown")).expect("no root yet"), "0xown", "no genesis: the identity's own key");
         let two = super::window_root(&[ga, gb], Some("0xown")).expect_err("two roots");
         assert_eq!(two.which(), Some(crate::fault::Known::ForkedRoot), "two roots: refused by name");
+    }
+
+    #[test]
+    fn a_chains_own_reading_takes_in_what_the_documents_list_on_it_and_nothing_of_another_chain() {
+        let v = |t: &str| galeed::json::read(t.as_bytes()).expect("json");
+        let own = v(r#"{"chains":[{"chainId":10,"fromBlock":7,"registries":["0xb0"],"senders":["0x02"],"toBlock":9}]}"#);
+        let listed = v(r#"{"chains":[{"chainId":1,"fromBlock":0,"registries":["0xa1"],"senders":["0x03"],"toBlock":5},{"chainId":10,"fromBlock":0,"registries":["0xA0","0xB0",{"codeHash":"0xcc"}],"senders":["0x01"],"toBlock":3}]}"#);
+        let got = galeed_send::scanx::widened(&own, &listed);
+        assert_eq!(galeed::json::canonical_text(&got), r#"{"chains":[{"chainId":10,"fromBlock":7,"registries":["0xA0","0xb0",{"codeHash":"0xcc"}],"senders":["0x01","0x02"],"toBlock":9}]}"#, "victim: a judge whose ruling a venue on the added chain anchored, not seen as on chain");
+        assert_eq!(galeed_send::scanx::chains_in(&listed), vec![1, 10]);
+        assert_eq!(galeed_send::scanx::chains_in(&super::super::exit::basis_on(&listed, &[1])), vec![1]);
     }
 }

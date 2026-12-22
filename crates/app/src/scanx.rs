@@ -1,6 +1,6 @@
 use crate::fault::Fault;
 use galeed::json::Value;
-pub use galeed_send::scanx::signed_after_hand_off;
+pub use galeed_send::scanx::{basis_on, signed_after_hand_off};
 
 pub struct Scanned {
     pub fragment: Value,

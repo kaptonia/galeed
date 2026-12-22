@@ -1646,6 +1646,22 @@ pub fn keep_owed_kits(data: &Path, address: &str, w: &Wire, owed: &[crate::oncha
     Ok((kept, first))
 }
 
+fn keep_landed_kits(data: &Path, address: &str) {
+    let (Some(queue), Some(home)) = (crate::ledger::family_queue(data, address), crate::endpoints::family_home(data, address)) else { return };
+    let Ok(ground) = crate::settings::Settings::read(&home).map(|s| s.ground()) else { return };
+    let read = crate::ledger::read(data, address);
+    for r in read.rows().unwrap_or_default().iter().filter(|r| !r.proven) {
+        for b in queue.blocks.iter().filter(|b| b.id.trim_start_matches("0x").eq_ignore_ascii_case(r.entry_id.trim_start_matches("0x"))) {
+            let Some((registry, _)) = ground.window_of(b.chain) else { continue };
+            let line = crate::endpoints::read_line(data, address, b.chain);
+            let Ok((net, eps)) = net_of(&line) else { continue };
+            if keep_venue_kit(data, address, &net, &eps, b.chain, &b.tx, &galeed::hexform::encode(&registry), false, &r.bytes).is_ok() {
+                break;
+            }
+        }
+    }
+}
+
 pub struct KitsKept {
     pub kept: usize,
     pub owed: usize,
@@ -2399,6 +2415,7 @@ pub fn write_succession(data: &Path, who: &crate::account::Signer, to: &str, rea
     if galeed_cli::succession::to_itself(&from, &to) {
         return refused(crate::tenure::R_CYCLE.into());
     }
+    keep_landed_kits(data, address);
     let net = net_of(w).ok();
     let chain = net.as_ref().filter(|_| !w.registry.trim().is_empty()).map(|(n, _)| (n, w.chain_id, w.registry.as_str()));
     match galeed_cli::succession::to_check(&dir, &root, &from, &to, Some(data), chain, None) {
@@ -2467,6 +2484,7 @@ pub fn rotate_judge(data: &Path, who: &crate::account::Signer, new: &crate::move
         } else {
             w.registry.clone()
         };
+        keep_landed_kits(data, address);
         let stop = galeed_cli::succession::to_check(&dir, &root, &from, &to, Some(data), Some((&net, w.chain_id, &crate::amanah::canon_addr(&registry_text))), carried.map(|r| r.entry_id.as_str()));
         match stop {
             Ok(None) => {}

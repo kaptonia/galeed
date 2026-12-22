@@ -128,7 +128,7 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     let senders = lineage(&pile, ask.own.as_deref(), None);
     let lane = ask.anchoring();
     let basis = match &ask.basis {
-        Some(b) => crate::scanx::to_heads(&lane.eps, b)?,
+        Some(b) => crate::scanx::to_heads(&lane.eps, &crate::scanx::basis_on(b, &[lane.chain]))?,
         None => {
             let (head, _) = crate::node::head_block(&lane.eps, lane.chain)?;
             let registry = galeed::hexform::encode(&lane.registry);
@@ -139,13 +139,15 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     end.checked(&mut |record| got = Some(crate::scanx::scan_kept(&lane.eps, &basis, record)));
     let scanned = got.unwrap_or_else(|| crate::scanx::scan(&lane.eps, &basis))?;
     let others: Vec<galeed_chain::endpoints::Each<Lane>> = ask.lanes.iter().skip(1).map(|l| galeed_chain::endpoints::Each::new(l.chain, l.clone(), None)).collect();
-    let given = senders.clone();
-    let others = if others.is_empty() { Vec::new() } else { galeed_chain::endpoints::each_chain(others, move |_, l: Lane| read_lane(&l, &given), |_, _| {}) };
+    let (given, listed) = (senders.clone(), ask.basis.clone());
+    let others = if others.is_empty() { Vec::new() } else { galeed_chain::endpoints::each_chain(others, move |_, l: Lane| read_lane(&l, &given, listed.as_ref()), |_, _| {}) };
     let several = crate::node::places(&lane.eps) >= 2;
     let mut single_source = several && scanned.sourcing != galeed_scan::scan::SOURCING_AGREED;
     let mut fragments = vec![scanned.fragment];
     let (mut unread, mut unread_chains) = (Vec::new(), Vec::new());
     let mut unread_codes: Vec<Code> = Vec::new();
+    let unlisted = ask.basis.as_ref().map(crate::scanx::chains_in).unwrap_or_default().into_iter().filter(|c| ask.lanes.iter().all(|l| l.chain != *c));
+    let others = others.into_iter().chain(unlisted.map(|c| (c, galeed_chain::endpoints::Got::Failed(Trouble::text(Code::NoEndpoint, c.to_string())))));
     for (chain, got) in others {
         let got = match got {
             galeed_chain::endpoints::Got::Read(r) => Ok(r),
@@ -183,13 +185,14 @@ pub fn read<E: End>(ask: &Ask, end: &E) -> Result<Reading, E::Fail> {
     Ok(Reading { senders, anchored, on_chain, verified, missing, unread, unread_codes, on_unread, single_source })
 }
 
-fn read_lane(lane: &Lane, senders: &[String]) -> Result<(galeed::json::Value, bool), Trouble> {
+fn read_lane(lane: &Lane, senders: &[String], listed: Option<&galeed::json::Value>) -> Result<(galeed::json::Value, bool), Trouble> {
     if lane.eps.is_empty() {
         return Err(Trouble::text(Code::NoEndpoint, lane.chain.to_string()));
     }
     let (head, _) = crate::node::head_block(&lane.eps, lane.chain)?;
     let registry = galeed::hexform::encode(&lane.registry);
     let basis = crate::scanx::basis_of(lane.chain, &registry, lane.from_block, head.max(lane.from_block), senders);
+    let basis = listed.map_or_else(|| basis.clone(), |l| crate::scanx::widened(&basis, l));
     let scanned = crate::scanx::scan(&lane.eps, &basis)?;
     let single = crate::node::places(&lane.eps) >= 2 && scanned.sourcing != galeed_scan::scan::SOURCING_AGREED;
     Ok((scanned.fragment, single))

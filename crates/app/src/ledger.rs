@@ -254,7 +254,7 @@ pub fn landed(data: &Path, addr: &str) -> Option<std::collections::BTreeSet<Stri
     Some(ids)
 }
 
-fn family_queue(data: &Path, addr: &str) -> Option<crate::queue::Queue> {
+pub(crate) fn family_queue(data: &Path, addr: &str) -> Option<crate::queue::Queue> {
     let dir = galeed_store::local::seat_dir(data, addr)??;
     crate::queue::Queue::read(&crate::home::Home::open(dir).ok()?).ok()
 }

@@ -173,6 +173,55 @@ pub fn basis_of(chain: u64, registry: &str, from_block: u64, to_block: u64, send
     Value::Obj(vec![("chains".to_string(), Value::Arr(vec![window]))])
 }
 
+pub fn basis_on(basis: &Value, keep: &[u64]) -> Value {
+    let Value::Obj(m) = basis else { return basis.clone() };
+    let at = |w: &Value| match w.get("chainId") {
+        Some(Value::Int(c)) => Some(*c),
+        _ => None,
+    };
+    Value::Obj(m.iter().map(|(k, v)| match (k.as_str(), v) {
+        ("chains", Value::Arr(ws)) => (k.clone(), Value::Arr(ws.iter().filter(|w| at(w).is_none_or(|c| keep.contains(&c))).cloned().collect())),
+        _ => (k.clone(), v.clone()),
+    }).collect())
+}
+
+pub fn chains_in(basis: &Value) -> Vec<u64> {
+    let Some(Value::Arr(ws)) = basis.get("chains") else { return Vec::new() };
+    let mut out: Vec<u64> = ws.iter().filter_map(|w| w.get("chainId").and_then(Value::as_int)).collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+pub fn widened(own: &Value, also: &Value) -> Value {
+    let list = |v: &Value, k: &str| match v.get(k) {
+        Some(Value::Arr(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let same = |a: &Value, b: &Value| match (a.as_str(), b.as_str()) {
+        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+        _ => a == b,
+    };
+    let windows = list(own, "chains").into_iter().map(|w| {
+        let theirs = w.get("chainId").and_then(Value::as_int).map(|c| list(&basis_on(also, &[c]), "chains")).unwrap_or_default();
+        let Value::Obj(m) = &w else { return w };
+        Value::Obj(m.iter().map(|(k, v)| {
+            if !matches!(k.as_str(), "registries" | "senders") {
+                return (k.clone(), v.clone());
+            }
+            let mut all = list(&w, k);
+            for x in theirs.iter().flat_map(|t| list(t, k)) {
+                if !all.iter().any(|y| same(y, &x)) {
+                    all.push(x);
+                }
+            }
+            all.sort_by_key(|x| (x.as_str().is_none(), galeed::json::canon_bytes(x)));
+            (k.clone(), Value::Arr(all))
+        }).collect())
+    });
+    Value::Obj(vec![("chains".to_string(), Value::Arr(windows.collect()))])
+}
+
 pub fn scan(eps: &[Endpoint], basis: &Value) -> Result<galeed_scan::scan::Scanned, Trouble> {
     scan_from(eps, basis, &[])
 }

@@ -56,9 +56,9 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let put = |name: &str, bytes: &[u8]| {
             let p = d.join(name);
-            std::fs::write(&p, bytes).unwrap();
-            #[cfg(unix)]
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+            let mut o = galeed_os::Options::new();
+            o.write(true).create_new(true);
+            std::io::Write::write_all(&mut galeed_os::owner_only(&mut o).open(&p).unwrap(), bytes).unwrap();
             p.display().to_string()
         };
         assert_eq!(super::read(std::path::Path::new(&put("one", b"49285037\n"))).unwrap().expose(), "49285037", "one line end off");

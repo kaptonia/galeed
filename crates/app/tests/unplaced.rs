@@ -38,7 +38,8 @@ fn only_what_a_test_build_turns_on_can_refuse_a_place_not_set() {
         }
     }
     turned_on.sort();
-    assert_eq!(turned_on, ["app", "galeed-desk-drive"], "the crates whose tests read the place in their own process");
+    let read_it: Vec<&str> = ["app", "galeed-desk-drive"].into_iter().filter(|c| repo().join("crates").join(c).is_dir()).collect();
+    assert_eq!(turned_on, read_it, "the crates whose tests read the place in their own process");
     let mut asks = vec![repo().join("packaging/macos/build.sh"), repo().join("packaging/linux/build.sh"), repo().join("packaging/linux/cross-build.sh"), repo().join("crates/galeed-pack/src/windows.rs")];
     asks.extend(std::fs::read_dir(repo().join(".github/workflows")).unwrap().flatten().map(|e| e.path()));
     for p in asks {

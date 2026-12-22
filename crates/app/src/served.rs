@@ -866,7 +866,7 @@ mod tests {
 
     #[test]
     fn inviting_the_same_verifier_again_lands_beside_the_last_invitation() {
-        let dir = std::env::temp_dir().join(format!("gl-t115-invite-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t116-invite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let v = "0x2222222222222222222222222222222222222222";

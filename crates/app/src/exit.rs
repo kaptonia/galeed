@@ -198,17 +198,7 @@ fn adding(data: &Path, addr: &str, mut set: Vec<u64>, chain: u64) -> Vec<u64> {
     set
 }
 
-pub fn basis_on(basis: &Value, keep: &[u64]) -> Value {
-    let Value::Obj(m) = basis else { return basis.clone() };
-    let at = |w: &Value| match w.get("chainId") {
-        Some(Value::Int(c)) => Some(*c),
-        _ => None,
-    };
-    Value::Obj(m.iter().map(|(k, v)| match (k.as_str(), v) {
-        ("chains", Value::Arr(ws)) => (k.clone(), Value::Arr(ws.iter().filter(|w| at(w).is_none_or(|c| keep.contains(&c))).cloned().collect())),
-        _ => (k.clone(), v.clone()),
-    }).collect())
-}
+pub use crate::scanx::basis_on;
 
 pub fn doc_on(doc: &Value, keep: &[u64]) -> Value {
     let Value::Obj(m) = doc else { return doc.clone() };

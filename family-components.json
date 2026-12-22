@@ -2137,6 +2137,10 @@
      "name": "a_ledger_with_two_roots_is_refused_by_name_and_none_is_the_own_key"
     },
     {
+     "path": "crates/app/src/exitgate.rs",
+     "name": "b1474_a_chains_own_reading_takes_in_what_the_documents_list_on_it_and_nothing_of_another_chain"
+    },
+    {
      "path": "crates/app/src/window/ledger.rs",
      "name": "every_reason_a_batch_is_offered_no_price_is_said"
     },

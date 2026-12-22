@@ -846,6 +846,10 @@ mod office_tests {
         let began = std::time::Instant::now();
         let ask = Ask { verb: n::A_AUDIT_BASIS.to_string(), args: vec![(n::O_CHAIN.to_string(), AWAY.to_string()), (n::O_REGISTRY.to_string(), format!("0x{}", "78".repeat(20))), (n::O_START_BLOCK.to_string(), "0".to_string())] };
         let got = apply(&mut sh, ask);
+        if galeed_cli::chain::FIXED {
+            assert!(matches!(&got, Applied::Desk(Reply::Answer { body }) if body.get(n::K_TOKEN).and_then(Value::as_str) == Some(galeed_cli::chain::R_NETWORK_FIXED)), "a product whose network is fixed changes no registry: {got:?}");
+            return;
+        }
         let id = later_of(got, began);
         let (reply, worst) = answered(&mut sh, id);
         assert!(matches!(&reply, Reply::Answer { body } if body.get(n::K_OK) == Some(&Value::Bool(false))), "a registry no node vouched for is not kept: {reply:?}");

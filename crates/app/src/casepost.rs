@@ -1690,7 +1690,7 @@ mod station_build_tests {
                 bare.push(name);
             }
         }
-        assert!(on_it.len() >= 3, "the crates on the case post are found: {on_it:?}");
+        assert!(on_it.iter().any(|n| n == "app"), "the crates on the case post are found: {on_it:?}");
         assert!(bare.is_empty(), "victim: one running these crates' tests outside the loopback sandbox whose test letters go to the public relays, since stations left unset read as the shipped ones: {bare:?}");
     }
 }

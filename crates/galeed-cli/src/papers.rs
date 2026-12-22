@@ -215,11 +215,12 @@ pub struct DoorRead {
     pub held: Option<DoorHeld>,
     pub single: bool,
     pub undecided: Option<&'static str>,
+    pub unread: Option<crate::v4::ReaderChains>,
 }
 
 impl DoorRead {
     pub fn absent(missing: &'static str) -> DoorRead {
-        DoorRead { ledger: Ledger::Absent, notes: Vec::new(), missing: Some(missing), root: None, registry_sourcing: None, held: None, single: false, undecided: None }
+        DoorRead { ledger: Ledger::Absent, notes: Vec::new(), missing: Some(missing), root: None, registry_sourcing: None, held: None, single: false, undecided: None, unread: None }
     }
 }
 
@@ -261,8 +262,8 @@ pub fn door_read(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64
     let id = ro::resolve_identity(&logs, &judge);
     let first = producer_basis(&logs, chain, &registry, &judge);
     let once = || -> Result<Scanned1, DoorRead> {
-        let (asked_root, scanned) = match crate::v4::reader_scan_from(net, &logs, chain, &registry, &judge, &id, first.clone()) {
-            Ok(Ok((root, _, scanned))) => (root, scanned),
+        let (asked_root, scanned, seen) = match crate::v4::reader_scan_seen(net, &logs, chain, &registry, &judge, &id, first.clone()) {
+            Ok(Ok((root, _, scanned, seen))) => (root, scanned, seen),
             Ok(Err(_)) => return Err(sourced(MISSING_BASIS)),
             Err(_) => return Err(sourced(MISSING_SCAN)),
         };
@@ -281,11 +282,11 @@ pub fn door_read(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64
                     let root = input.root.clone();
                     (Ledger::Given(input), root)
                 }
-                None => return Err(sourced(MISSING_LEDGER_BYTES)),
+                None => return Err(door_missed(MISSING_LEDGER_BYTES, seen, |m| sourced(m))),
             },
             other => (other, asked_root),
         };
-        Ok(Scanned1 { ledger, notes, single, pile, failed, root })
+        Ok(Scanned1 { ledger, notes, single, pile, failed, root, seen })
     };
     let read = match ask {
         None => once(),
@@ -297,17 +298,17 @@ pub fn door_read(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64
             crate::door_fast::Fast::Undecided(why) => return DoorRead { undecided: Some(why), ..sourced(MISSING_SCAN) },
         },
     };
-    let Scanned1 { ledger, notes, single, pile, failed, root } = match read {
+    let Scanned1 { ledger, notes, single, pile, failed, root, seen } = match read {
         Ok(r) => r,
         Err(absent) => return absent,
     };
     if let Ledger::Given(input) = &ledger {
         if !lineage(input, &pile.entries).contains(&judge) {
-            return DoorRead { root: Some(root), ..sourced(MISSING_FOREIGN) };
+            return door_missed(MISSING_FOREIGN, seen, |m| DoorRead { root: Some(root.clone()), ..sourced(m) });
         }
     }
     let missing = failed.then_some(MISSING_SCAN);
-    DoorRead { ledger, notes, missing, root: Some(root), registry_sourcing: Some(sourcing), held: Some(DoorHeld { pile, docs }), single, undecided: None }
+    DoorRead { ledger, notes, missing, root: Some(root), registry_sourcing: Some(sourcing), held: Some(DoorHeld { pile, docs }), single, undecided: None, unread: None }
 }
 
 struct Scanned1 {
@@ -317,6 +318,14 @@ struct Scanned1 {
     pile: ledger::Pile,
     failed: bool,
     root: String,
+    seen: crate::v4::ReaderChains,
+}
+
+pub fn door_missed(missing: &'static str, seen: crate::v4::ReaderChains, said: impl Fn(&'static str) -> DoorRead) -> DoorRead {
+    if crate::v4::all_read(&seen) {
+        return said(missing);
+    }
+    DoorRead { undecided: Some(N_CHAINS_UNREAD), unread: Some(seen), ..said(MISSING_SCAN) }
 }
 
 pub type Lineage = fn(&audit::Input, &[Vec<u8>]) -> std::collections::BTreeSet<String>;
@@ -708,10 +717,53 @@ pub fn report_bytes(raw: Vec<u8>) -> Vec<u8> {
     }
 }
 
+mod refusal_parts {
+    pub const NOTE: &str = "note";
+    pub const PASS: &str = "pass";
+    pub const REFUSAL: &str = "refusal";
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RefusalFile {
+    Alone(Vec<u8>),
+    Bundle { note: Vec<u8>, pass: Vec<u8>, refusal: Vec<u8> },
+}
+
+impl RefusalFile {
+    pub fn of(raw: &[u8]) -> Option<RefusalFile> {
+        use refusal_parts::{NOTE, PASS, REFUSAL};
+        let v = match json::read_open(raw) {
+            Some(v) if v.get(PASS).is_some() || v.get(REFUSAL).is_some() => v,
+            _ => return Some(RefusalFile::Alone(raw.to_vec())),
+        };
+        let part = |k: &str| v.get(k).and_then(Value::as_str).and_then(hexform::decode).filter(|b| !b.is_empty());
+        Some(RefusalFile::Bundle { note: part(NOTE)?, pass: part(PASS)?, refusal: part(REFUSAL)? })
+    }
+
+    pub fn refusal(&self) -> &[u8] {
+        match self {
+            RefusalFile::Alone(b) | RefusalFile::Bundle { refusal: b, .. } => b,
+        }
+    }
+}
+
+pub fn refusal_bundle(note: &[u8], pass: &[u8], refusal: &[u8]) -> Result<Vec<u8>, String> {
+    let part = |k: &str, b: &[u8]| (k.to_string(), Value::Str(hexform::encode(b)));
+    json::canonical(&Value::Obj(vec![part(refusal_parts::NOTE, note), part(refusal_parts::PASS, pass), part(refusal_parts::REFUSAL, refusal)])).map_err(|t| t.name().to_string())
+}
+
+fn refusal_bytes(raw: Vec<u8>) -> Vec<u8> {
+    RefusalFile::of(&raw).map_or(raw, |f| f.refusal().to_vec())
+}
+
 fn check(verb: &str, o: &Opts) -> Verb {
     let (kind, opt, _) = check_table(verb);
     let b = cmd::read(o.req(opt)?)?;
-    let b = if verb == n::P_REPORT_CHECK { report_bytes(b) } else { b };
+    let b = match verb {
+        n::P_REPORT_CHECK => report_bytes(b),
+        n::P_REFUSAL_CHECK => refusal_bytes(b),
+        _ => b,
+    };
     Ok(match doc::check(kind, &b) {
         Ok(id) => face::accepted(&id),
         Err(r) => cmd::refusing(face::rejected(&r), crate::codes::Reason::Doc, None),
@@ -742,7 +794,17 @@ pub(crate) fn pair_cmd(o: &Opts) -> Verb {
 }
 
 pub(crate) fn pair_refusal_cmd(o: &Opts) -> Verb {
-    let (note, pass, refusal) = (cmd::read(o.req(n::O_NOTE)?)?, cmd::read(o.req(n::O_PASS)?)?, cmd::read(o.req(n::O_REFUSAL)?)?);
+    let given = cmd::read(o.req(n::O_REFUSAL)?)?;
+    let (refusal, bundled) = match RefusalFile::of(&given) {
+        Some(RefusalFile::Bundle { note, pass, refusal }) => (refusal, Some((note, pass))),
+        _ => (given, None),
+    };
+    let own = |flag: &'static str, held: Option<Vec<u8>>| match (o.get(flag), held) {
+        (None, Some(b)) => Ok(b),
+        _ => cmd::read(o.req(flag)?),
+    };
+    let (note, pass) = bundled.unzip();
+    let (note, pass) = (own(n::O_NOTE, note)?, own(n::O_PASS, pass)?);
     let current = current_flag(o)?.ok_or_else(|| Misuse::flag(n::O_CURRENT, crate::out::Said::Missing))?;
     Ok(face::verdict(&refusal_pairing(&note, &pass, &refusal, &current)))
 }
@@ -833,8 +895,8 @@ pub(crate) fn door_cmd(o: &Opts) -> Verb {
                 Some((net, eps)) => door_read(net, eps, chain, &registry, judge, door_lineage, Some(&crate::door_fast::Ask::of(&note, seat.clone()))),
                 None => DoorRead::absent(MISSING_CHAIN),
             };
-            if let Some(why) = read.undecided {
-                return Ok(undecided(why));
+            if let Some(face) = undecided_read(&read) {
+                return Ok(face);
             }
             let mut notes = read.notes;
             if notes.is_empty() {
@@ -952,6 +1014,16 @@ pub fn kits_note(net: &Net, notes: &mut Vec<(&'static str, Value)>) {
 
 pub fn undecided(why: &'static str) -> Value {
     cmd::refused_by(crate::codes::Reason::DeskRule, crate::door_fast::R_DOOR_UNDECIDED, vec![(n::K_DETAIL, cmd::s(why))])
+}
+
+pub const N_CHAINS_UNREAD: &str = "chains-unread";
+
+pub fn undecided_read(read: &DoorRead) -> Option<Value> {
+    let why = read.undecided?;
+    Some(match &read.unread {
+        Some(seen) => cmd::with(undecided(why), n::K_READER_CHAINS, seen.face()),
+        None => undecided(why),
+    })
 }
 
 fn door_basis(given: Value) -> Value {
@@ -1085,7 +1157,7 @@ mod conflict_tests {
 }
 
 #[cfg(test)]
-mod t69_tests {
+mod t110_tests {
     use super::*;
 
     fn key(k: u8) -> galeed::cryptox::Privkey {
@@ -1170,5 +1242,28 @@ mod t69_tests {
     fn a_ledger_root_is_its_one_genesis_signer() {
         assert_eq!(genesis_root(std::iter::empty::<&[u8]>()), None);
         assert_eq!(genesis_root([b"{}".as_slice()]), None, "bytes the core refuses root nothing");
+    }
+}
+
+#[cfg(test)]
+mod door_missed_tests {
+    use super::*;
+
+    fn seen(read: &[u64], unread: &[u64]) -> crate::v4::ReaderChains {
+        crate::v4::ReaderChains { read: read.iter().copied().collect(), unread: unread.iter().map(|c| (*c, galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string())).collect() }
+    }
+
+    #[test]
+    fn a_door_says_no_ledger_or_a_stranger_s_only_when_every_chain_asked_was_read() {
+        let all = seen(&[1, 10], &[]);
+        let bytes = door_missed(MISSING_LEDGER_BYTES, all.clone(), DoorRead::absent);
+        assert_eq!((bytes.missing, bytes.undecided), (Some(MISSING_LEDGER_BYTES), None), "各链都读成而没有创世条:缺账本字节");
+        let foreign = door_missed(MISSING_FOREIGN, all, DoorRead::absent);
+        assert_eq!((foreign.missing, foreign.undecided), (Some(MISSING_FOREIGN), None), "各链都读成而世系里没有这位判官:外账");
+        for missing in [MISSING_LEDGER_BYTES, MISSING_FOREIGN] {
+            let short = door_missed(missing, seen(&[10], &[1]), DoorRead::absent);
+            assert_eq!((short.missing, short.undecided), (Some(MISSING_SCAN), Some(N_CHAINS_UNREAD)), "{missing}:有一条链没读到,答未读全");
+            assert_eq!(short.unread.map(|u| u.unread.keys().copied().collect::<Vec<_>>()), Some(vec![1]), "点名没读到的链");
+        }
     }
 }

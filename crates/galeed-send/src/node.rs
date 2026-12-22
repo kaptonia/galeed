@@ -96,6 +96,74 @@ pub fn nodes_of(g: &galeed_seal::ground::Ground, chain: u64) -> Vec<Endpoint> {
     out
 }
 
+pub fn log_index_in_use(c: &galeed_seal::ground::Chain, url: &str) -> bool {
+    !c.log_indexes_seeded.iter().any(|s| s == url) || galeed_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes)
+}
+
+pub fn log_indexes_of(g: &galeed_seal::ground::Ground) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    for c in g.all() {
+        for u in &c.log_indexes {
+            if log_index_in_use(c, u) && galeed_net::parse(u).is_some() && !out.iter().any(|(x, y)| *x == c.chain_id && y == u) {
+                out.push((c.chain_id, u.clone()));
+            }
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexTable {
+    pub nodes: Vec<(u64, String)>,
+    pub seeded: Vec<(u64, String)>,
+}
+
+pub fn index_table(g: &galeed_seal::ground::Ground) -> IndexTable {
+    let mut t = IndexTable::default();
+    for c in g.all() {
+        for u in &c.log_indexes {
+            if galeed_net::parse(u).is_none() || t.nodes.iter().any(|(x, y)| *x == c.chain_id && y == u) {
+                continue;
+            }
+            let seeded = c.log_indexes_seeded.iter().any(|s| s == u);
+            if seeded && !galeed_chain::deploy::preset_registry(c.chain_id, &c.registry) {
+                continue;
+            }
+            t.nodes.push((c.chain_id, u.clone()));
+            if seeded {
+                t.seeded.push((c.chain_id, u.clone()));
+            }
+        }
+    }
+    t
+}
+
+pub fn read_index_table(t: IndexTable) {
+    galeed_chain::action::read_logs_at(galeed_chain::action::LogIndexes { nodes: t.nodes, seeded: t.seeded, open: std::sync::Arc::new(index_at) });
+}
+
+pub fn read_index_table_by_default(t: IndexTable) {
+    galeed_chain::action::read_logs_by_default(galeed_chain::action::LogIndexes { nodes: t.nodes, seeded: t.seeded, open: std::sync::Arc::new(index_at) });
+}
+
+pub fn index_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
+    if galeed_chain::rest::of_lane(url).is_some() {
+        return None;
+    }
+    if let Some(taped) = galeed_chain::nodes::on_call_tape(&endpoints::place_of(url), || opened_at(url).ok_or_else(|| galeed_chain::nodes::address_trouble(url))) {
+        return taped.ok();
+    }
+    opened_at(url)
+}
+
+pub fn read_logs_at(indexes: Vec<(u64, String)>) {
+    read_index_table(IndexTable { nodes: indexes, seeded: Vec::new() });
+}
+
+pub fn index_said(chain: u64) -> Vec<Why> {
+    galeed_chain::action::index_misses(chain).iter().map(|m| Why::AtChain { chain, why: Box::new(Why::Text(m.evidence())) }).collect()
+}
+
 pub fn written_of(g: &galeed_seal::ground::Ground, chain: u64) -> Vec<String> {
     nodes_of(g, chain).into_iter().map(|e| e.url.for_transport().to_string()).collect()
 }
@@ -363,7 +431,7 @@ impl Https {
     fn ask(&mut self, method: &str, params: &Value, limits: rpc::Limits) -> Result<wire::W, rpc::Trouble> {
         let id = self.next_id;
         self.next_id += 1;
-        rpc::ask_node(&self.url, &self.target, &limits, id, method, params, &|f| self.said(f))
+        rpc::ask_node(&self.url, None, &self.target, &limits, id, method, params, &|f| self.said(f))
     }
 }
 
@@ -428,6 +496,36 @@ pub fn ask(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, Tr
 pub fn ask_call(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, (Trouble, bool)> {
     let _read = OneRead::open();
     ask_with(eps, method, params, true)
+}
+
+pub fn ask_named(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str]) -> Result<Reading, Trouble> {
+    use galeed_chain::judge::{self, NoReading};
+    let _read = OneRead::open();
+    if eps.is_empty() {
+        return Err(Trouble::text(Code::NoEndpoint, method));
+    }
+    let (answers, unread) = ask_all(eps, method, params);
+    let asked = answers.len() + unread.len();
+    match judge::judge_named(facts, answers) {
+        Ok(r) => {
+            let unanswered: Vec<Why> = unread.iter().cloned().chain(r.missing.iter().map(|(u, m)| missing_said(u, m))).collect();
+            let differed: Vec<Why> = r.differed.iter().map(|u| Why::Differs { node: galeed_net::sayable(u) }).collect();
+            Ok(Reading { value: r.value, sources: r.sources.len(), single_source: r.single_source, unanswered, differed })
+        }
+        Err(NoReading::Differ(d)) => Err(Trouble::new(Code::Disagree, Why::Differ { count: d.sources.len(), sources: sayable_all(&d.sources) })),
+        Err(NoReading::NotYet { has, not_yet }) => Err(Trouble::new(Code::Disagree, Why::NotYetAt { has: sayable_all(&has), not_yet: sayable_all(&not_yet) })),
+        Err(NoReading::NoneAnswered(missing)) => {
+            let first = missing.iter().find_map(|(u, m)| match m {
+                judge::Missing::Trouble(t) => Some((u, t)),
+                _ => None,
+            });
+            let refused: Vec<Why> = unread.iter().cloned().chain(missing.iter().map(|(u, m)| missing_said(u, m))).collect();
+            if unread.len() == asked {
+                return Err(no_address_reads(refused));
+            }
+            Err(none_answered(first.map(|(u, t)| said_trouble(u, t)), missing.iter().any(|(_, m)| shapeless(m, false)), refused))
+        }
+    }
 }
 
 pub const TX_FACTS: [&str; 3] = galeed_chain::judge::TX_FACTS;
@@ -505,10 +603,7 @@ fn ask_all_with(eps: &[Endpoint], method: &str, params: &Value, open: &Open<'_>,
     let had_enough = enough(&viewed(&got));
     let again: Vec<usize> = if had_enough { Vec::new() } else { got.iter().enumerate().filter(|(_, (_, a))| matches!(a, Some(Err(t)) if asked_again(method, t))).map(|(i, _)| i).collect() };
     if !again.is_empty() && method != rpc::BROADCAST {
-        let pause = galeed_chain::patience::waited(AGAIN_AFTER);
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
-        }
+        galeed_chain::action::step_aside(galeed_chain::patience::waited(AGAIN_AFTER));
         let reopened: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = again.iter().filter_map(|i| open(&got[*i].0).map(|h| (got[*i].0.clone(), one_ask(h)))).collect();
         let before: Vec<(String, Result<wire::W, rpc::Trouble>)> = got.iter().filter(|(n, _)| !reopened.iter().any(|(r, _)| r == n)).filter_map(|(n, a)| a.clone().map(|a| (n.clone(), a))).collect();
         let more = |view: &[(String, Option<&Result<wire::W, rpc::Trouble>>)]| {
@@ -586,7 +681,7 @@ fn ask_with_open(eps: &[Endpoint], method: &str, params: &Value, call_asked: boo
             if !judge::NOT_YET_METHODS.contains(&method) {
                 if last || round >= pauses.len() {
                     judged = judge::judge_settled(method, params, answers);
-                } else if not_yet.iter().all(|u| open(u).is_some_and(|mut ep| galeed_chain::patience::past_it(&mut *ep, method, params))) {
+                } else if not_yet.iter().all(|u| !behind_of(&answers, u) && open(u).is_some_and(|mut ep| galeed_chain::patience::past_it(&mut *ep, method, params))) {
                     last = true;
                     continue;
                 }
@@ -601,9 +696,7 @@ fn ask_with_open(eps: &[Endpoint], method: &str, params: &Value, call_asked: boo
             Err(NoReading::NotYet { has, not_yet }) => match pauses.get(round) {
                 Some(p) => {
                     round += 1;
-                    if !p.is_zero() {
-                        std::thread::sleep(*p);
-                    }
+                    galeed_chain::action::after_a_beat(*p, || ());
                 }
                 None => return Err((Trouble::new(Code::Disagree, Why::NotYetAt { has: sayable_all(&has), not_yet: sayable_all(&not_yet) }), false)),
             },
@@ -624,6 +717,10 @@ fn ask_with_open(eps: &[Endpoint], method: &str, params: &Value, call_asked: boo
             }
         }
     }
+}
+
+fn behind_of(answers: &[(String, Result<wire::W, galeed_chain::judge::Missing>)], url: &str) -> bool {
+    answers.iter().any(|(u, a)| u == url && matches!(a, Err(galeed_chain::judge::Missing::Trouble(t)) if galeed_chain::said::block_not_there(t)))
 }
 
 pub struct Table {
@@ -655,6 +752,14 @@ impl Table {
     }
 }
 
+thread_local! {
+    static BROADCAST_HEARD: std::cell::RefCell<Vec<(String, rpc::Trouble)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub fn broadcast_heard() -> Vec<(String, rpc::Trouble)> {
+    BROADCAST_HEARD.with(|h| std::mem::take(&mut *h.borrow_mut()))
+}
+
 impl Table {
     fn ask_through(&mut self, method: &str, params: &Value, open: &Open<'_>) -> Result<wire::W, rpc::Trouble> {
         use galeed_chain::judge::{self, Missing, NoReading};
@@ -670,6 +775,12 @@ impl Table {
                 return Ok(w.clone());
             }
             missing.extend(answers.into_iter().filter_map(|(u, a)| a.err().map(|m| (u, m))));
+            let heard: Vec<(String, rpc::Trouble)> = missing.iter().filter_map(|(u, m)| match m {
+                galeed_chain::judge::Missing::Trouble(t) => Some((u.clone(), t.clone())),
+                galeed_chain::judge::Missing::Unreadable(_) => None,
+            }).collect();
+            let all = heard.len() == missing.len();
+            BROADCAST_HEARD.with(|h| *h.borrow_mut() = if all { heard } else { Vec::new() });
             return Err(Table::telling(method, &missing));
         }
         let found = |a: &Result<wire::W, Missing>| matches!(a, Ok(w) if !w.is_null());
@@ -755,6 +866,12 @@ impl rpc::Endpoint for Table {
 }
 
 pub const MAX_HEAD_LAG: u64 = 64;
+
+pub const HEAD_LAG_MS: u64 = 128_000;
+
+pub fn head_lag(chain: u64) -> u64 {
+    MAX_HEAD_LAG.max(galeed_chain::deploy::blocks_in(chain, HEAD_LAG_MS))
+}
 
 pub fn head_block(eps: &[Endpoint], chain: u64) -> Result<(u64, usize), Trouble> {
     let _read = OneRead::open();
@@ -842,7 +959,7 @@ fn lowest_head(eps: &[Endpoint], chain: u64, floor: Option<u64>) -> Result<Heads
                 return Err(none_answered(first, !wide.is_empty() || j.missing.iter().any(|(_, m)| shapeless(m, false)), refused));
             };
             let high = heights.iter().map(|(_, h)| *h).max().unwrap_or(low);
-            if high - low > MAX_HEAD_LAG {
+            if high - low > head_lag(chain) {
                 return Err(Trouble::new(Code::Disagree, Why::Behind { node: galeed_net::sayable(low_at), lag: high - low, high }));
             }
             Ok(Heads { low, n: heights.len(), low_at: low_at.clone(), high, heights: heights.clone() })
@@ -1156,6 +1273,25 @@ pub fn balance(eps: &[Endpoint], chain: u64, who: &[u8; 20]) -> Result<(u128, Re
     Ok((n, r))
 }
 
+pub fn caught_up(eps: &[Endpoint], chain: u64, who: &[u8; 20], have: u128, need: u128) -> u128 {
+    if have >= need {
+        return have;
+    }
+    let again = || -> Result<u128, Trouble> {
+        let _read = OneRead::open();
+        let eps: Vec<Endpoint> = eps.iter().filter(|e| e.chain == chain).cloned().collect();
+        let (eps, _) = serving(&eps, chain)?;
+        let floor = floor_of(&eps, chain);
+        let heads = lowest_head(&eps, chain, floor)?;
+        let to = floor.map_or(heads.high, |f| f.max(heads.high));
+        let (height, _) = reach(&eps, chain, heads, to)?;
+        let params = Value::Arr(vec![Value::Str(galeed::hexform::encode(who)), Value::Str(format!("0x{height:x}"))]);
+        let r = ask(&eps, "eth_getBalance", &params)?;
+        r.value.as_str().and_then(wei).ok_or_else(|| Trouble::new(Code::ChainShape, Why::BalanceNotQty(format!("{:?}", r.value))))
+    };
+    again().unwrap_or(have)
+}
+
 pub fn wei(hex: &str) -> Option<u128> {
     let bare = hex.strip_prefix("0x")?;
     if bare.is_empty() || bare.len() > 32 || !bare.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -1195,10 +1331,83 @@ pub fn fee_reading(eps: &[Endpoint], chain: u64) -> FeeReading {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::sync::Arc;
+
+    #[test]
+    fn a_seeded_log_index_node_is_read_while_the_chain_reads_a_public_node_and_one_added_by_hand_always() {
+        use galeed_seal::ground::{Chain, Ground, Standing};
+        let row = galeed_chain::deploy::ROWS.iter().find(|r| r.name == "sepolia").expect("the row");
+        let registry: [u8; 20] = galeed::hexform::decode(row.registry).and_then(|b| b.try_into().ok()).expect("an address");
+        let (seeded, own) = (row.log_indexes[0].to_string(), "http://127.0.0.1:9/logs".to_string());
+        let chain = |nodes: Vec<String>| Chain { nodes, log_indexes: vec![seeded.clone(), own.clone()], log_indexes_seeded: vec![seeded.clone()], ..Chain::new(row.chain_id, Standing::Write, registry, row.from_block) };
+        let read = |c: &Chain| log_indexes_of(&Ground { list: vec![c.clone()], ..Ground::default() }).into_iter().map(|(_, u)| u).collect::<Vec<_>>();
+        let preset: Vec<String> = row.nodes.iter().map(|u| u.to_string()).collect();
+        let forms = [
+            ("every node a preset one", preset.clone(), vec![seeded.clone(), own.clone()]),
+            ("one preset node beside one on this machine", vec![preset[1].clone(), "http://127.0.0.1:8545".into()], vec![seeded.clone(), own.clone()]),
+            ("the owner's own public node alone", vec!["https://own.example/v1".into()], vec![seeded.clone(), own.clone()]),
+            ("the owner's own public node beside one on this machine", vec!["http://127.0.0.1:8545".into(), "https://own.example".into()], vec![seeded.clone(), own.clone()]),
+            ("a node on this machine alone", vec!["http://127.0.0.1:8545".into()], vec![own.clone()]),
+            ("a node on this machine by name", vec!["http://localhost:8545".into()], vec![own.clone()]),
+            ("nodes on a private network", vec!["http://192.168.1.7:8545".into(), "http://10.0.0.3:8545".into()], vec![own.clone()]),
+            ("a node in a container of this machine", vec!["http://anvil:8545".into()], vec![own.clone()]),
+            ("the nodes put back to the preset ones", preset.clone(), vec![seeded.clone(), own.clone()]),
+        ];
+        for (form, nodes, want) in forms {
+            let c = chain(nodes);
+            assert_eq!(read(&c), want, "{form}; victim: one with a public node of their own whose wide log reads that node refuses, and one on a fork or a private network at the preset chain id whose own anchors would read as not on chain");
+            assert_eq!(log_index_in_use(&c, &own), true, "{form}: one added by hand is the owner's own");
+            assert_eq!(c.log_indexes.len(), 2, "{form}: the list keeps both");
+        }
+        let other = Chain { registry: [0x77; 20], ..chain(preset) };
+        assert_eq!(read(&other), vec![own.clone()], "a custom registry on the preset chain id is no chain this build knows");
+    }
+
+    #[test]
+    fn a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node() {
+        use galeed_seal::ground::{Chain, Ground, Standing};
+        let row = galeed_chain::deploy::ROWS.iter().find(|r| r.name == "sepolia").expect("the row");
+        let registry: [u8; 20] = galeed::hexform::decode(row.registry).and_then(|b| b.try_into().ok()).expect("an address");
+        let (seeded, own) = (row.log_indexes[0].to_string(), "http://127.0.0.1:9/logs".to_string());
+        let kept = Chain { nodes: row.nodes.iter().map(|u| u.to_string()).collect(), log_indexes: vec![seeded.clone(), own.clone()], log_indexes_seeded: vec![seeded.clone()], ..Chain::new(row.chain_id, Standing::Write, registry, row.from_block) };
+        let table = |urls: &[&str]| galeed_chain::settled::nodes_of(urls.iter().map(|u| galeed_chain::endpoints::place_of(u)).collect::<Vec<_>>().iter().map(String::as_str));
+        let _a = galeed_chain::action::open(None);
+        read_index_table(index_table(&Ground { list: vec![kept.clone()], ..Ground::default() }));
+        let forms = [
+            ("a read on the preset nodes the settings keep", table(&[row.nodes[0], row.nodes[1]]), vec![seeded.clone(), own.clone()]),
+            ("a read on one preset node beside one on this machine", table(&[row.nodes[1], "http://127.0.0.1:8545"]), vec![seeded.clone(), own.clone()]),
+            ("a read on an inline public node of the owner's", table(&["https://own.example/v1"]), vec![seeded.clone(), own.clone()]),
+            ("a read on inline nodes of this machine while the settings keep the preset ones", table(&["http://127.0.0.1:8545", "http://127.0.0.1:8546"]), vec![own.clone()]),
+            ("a read on an inline node of a private network", table(&["http://192.168.1.7:8545"]), vec![own.clone()]),
+        ];
+        for (form, t, want) in forms {
+            assert_eq!(galeed_chain::action::log_indexes_of(row.chain_id, &t), want, "{form}; victim: one on a fork, a private network or a local stand-in at the preset chain id whose logs would come from the real chain");
+        }
+        let other = Chain { registry: [0x77; 20], ..kept };
+        let t = index_table(&Ground { list: vec![other], ..Ground::default() });
+        assert_eq!(t.nodes, vec![(row.chain_id, own.clone())], "a custom registry on the preset chain id takes no preset log index node");
+    }
+
+    #[test]
+    fn heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks() {
+        fn low(_: &str, _: usize) -> String {
+            r#""result":"0x1000""#.into()
+        }
+        fn high(_: &str, _: usize) -> String {
+            r#""result":"0x1064""#.into()
+        }
+        let (a, _) = node(low);
+        let (b, _) = node(high);
+        for (chain, apart) in [(10u64, true), (1, true), (31_337, true)] {
+            let eps = vec![Endpoint::at(chain, NodeAddr::new(a.clone())), Endpoint::at(chain, NodeAddr::new(b.clone()))];
+            let _action = galeed_chain::action::open(None);
+            let got = head_block(&eps, chain);
+            assert_eq!(got.is_err(), apart, "chain {chain}: two heads 100 blocks apart: {got:?}; victim: one on a chain of short blocks whose every read is called nodes apart");
+        }
+    }
 
     #[test]
     fn a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for() {
@@ -1222,7 +1431,7 @@ mod tests {
         assert!(rpc::Endpoint::asks_a_node(&table), "one node not passed over: asked as ever");
     }
 
-    fn node(answer: fn(&str, usize) -> String) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    pub(crate) fn node(answer: fn(&str, usize) -> String) -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", l.local_addr().expect("addr"));
         let asked = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
@@ -1263,7 +1472,7 @@ mod tests {
         (url, asked)
     }
 
-    fn times(asked: &Arc<std::sync::Mutex<Vec<String>>>, method: &str) -> usize {
+    pub(crate) fn times(asked: &Arc<std::sync::Mutex<Vec<String>>>, method: &str) -> usize {
         asked.lock().unwrap().iter().filter(|m| *m == method).count()
     }
 
@@ -1542,6 +1751,99 @@ mod tests {
         let urls: Vec<NodeAddr> = eps.iter().map(|e| e.url.clone()).collect();
         let handed: Vec<String> = each_node(&urls, &*open, |u, ep| format!("{} {}", u.for_transport(), ep.is_some()), |_| false, |_: &String| false).into_iter().flatten().collect();
         assert_eq!(handed, ["up-e true", format!("{row} true").as_str(), "up-f true"], "every node, in the table's order");
+    }
+
+    #[test]
+    fn only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there() {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        fn has(m: &str, _: usize) -> String {
+            match m {
+                "eth_getStorageAt" => format!(r#""result":"0x{}""#, "00".repeat(32)),
+                _ => r#""result":"0x40""#.into(),
+            }
+        }
+        fn not_there(m: &str, _: usize) -> String {
+            match m {
+                "eth_getStorageAt" => r#""error":{"code":-32000,"message":"header not found"}"#.into(),
+                _ => r#""result":"0x40""#.into(),
+            }
+        }
+        for (block, waits) in [("latest", false), ("0x40", true)] {
+            let (a, _) = node(has);
+            let (b, asked_b) = node(not_there);
+            let eps = vec![Endpoint::at(31337, NodeAddr::new(a)), Endpoint::at(31337, NodeAddr::new(b))];
+            let params = Value::Arr(vec![Value::Str(format!("0x{}", "22".repeat(20))), Value::Str("0x0".into()), Value::Str(block.into())]);
+            let r = ask(&eps, "eth_getStorageAt", &params).unwrap_or_else(|t| panic!("{block}: read from the node that has it: {t:?}"));
+            assert!(r.single_source && r.unanswered.len() == 1, "{block}: that node not counted, named: {:?}", r.unanswered);
+            let asked = times(&asked_b, "eth_getStorageAt");
+            assert_eq!(asked > 2, waits, "{block}: the slot 0x0 is no block; only a numbered block slot waits; victim: a reader held through every pause for a read that names no block: asked {asked}");
+        }
+    }
+
+    #[test]
+    fn a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait() {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        fn has(m: &str, _: usize) -> String {
+            match m {
+                "eth_getBlockByNumber" => format!(r#""result":{{"hash":"0x{}","number":"0x40","parentHash":"0x{}"}}"#, "40".repeat(32), "3f".repeat(32)),
+                _ => r#""result":"0x40""#.into(),
+            }
+        }
+        fn passes(m: &str, n: usize) -> String {
+            match m {
+                "eth_getBlockByNumber" => r#""result":null"#.into(),
+                "eth_blockNumber" if n == 0 => r#""result":"0x3f""#.into(),
+                _ => r#""result":"0x41""#.into(),
+            }
+        }
+        let (a, _) = node(has);
+        let (b, asked_b) = node(passes);
+        let eps = vec![Endpoint::at(31337, NodeAddr::new(a)), Endpoint::at(31337, NodeAddr::new(b))];
+        let params = Value::Arr(vec![Value::Str("0x40".into()), Value::Bool(false)]);
+        let _action = galeed_chain::action::open(None);
+        let r = ask(&eps, "eth_getBlockByNumber", &params).unwrap_or_else(|t| panic!("read from the node that has it: {t:?}"));
+        assert!(r.single_source, "the node with nothing at a block it passed is not counted: {:?}", r.unanswered);
+        let heads = times(&asked_b, "eth_blockNumber");
+        let reads = times(&asked_b, "eth_getBlockByNumber");
+        assert!(heads >= 2 && reads < galeed_chain::judge::not_yet_pauses().len() + 1, "the head asked again after the wait, and the wait ended once the node had passed the block; victim: a reader held through every pause on the head the node gave before it: heads {heads}, reads {reads}");
+    }
+
+    #[test]
+    fn a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once() {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        fn has(m: &str, _: usize) -> String {
+            match m {
+                "eth_getTransactionReceipt" => r#""result":{"blockHash":"0xaa","blockNumber":"0x12","status":"0x1","transactionHash":"0x01"}"#.into(),
+                "eth_getTransactionByHash" => r#""result":{"blockHash":"0xaa","blockNumber":"0x12","hash":"0x01","nonce":"0x0"}"#.into(),
+                _ => r#""result":"0x12""#.into(),
+            }
+        }
+        fn not_there(m: &str, _: usize) -> String {
+            match m {
+                "eth_getTransactionReceipt" | "eth_getTransactionByHash" => r#""error":{"code":-32000,"message":"header not found"}"#.into(),
+                _ => r#""result":"0x12""#.into(),
+            }
+        }
+        fn empty(m: &str, _: usize) -> String {
+            match m {
+                "eth_getTransactionReceipt" | "eth_getTransactionByHash" => r#""result":null"#.into(),
+                _ => r#""result":"0x12""#.into(),
+            }
+        }
+        let hash = Value::Arr(vec![Value::Str(format!("0x{}", "01".repeat(32)))]);
+        for method in ["eth_getTransactionReceipt", "eth_getTransactionByHash"] {
+            let (a, _) = node(has);
+            let (b, asked_b) = node(not_there);
+            let eps = vec![Endpoint::at(31337, NodeAddr::new(a.clone())), Endpoint::at(31337, NodeAddr::new(b))];
+            let r = ask(&eps, method, &hash).unwrap_or_else(|t| panic!("{method}: read from the node that has it, victim: a reader one of whose nodes says so of every receipt: {t:?}"));
+            assert!(r.single_source && r.unanswered.len() == 1, "{method}: single source, that node named: {:?}", r.unanswered);
+            let asked = times(&asked_b, method);
+            assert!(asked <= 2, "{method}: asked as any node error is, not again through the waits: {asked}");
+            let (c, asked_c) = node(empty);
+            let eps = vec![Endpoint::at(31337, NodeAddr::new(a)), Endpoint::at(31337, NodeAddr::new(c))];
+            let _ = ask(&eps, method, &hash);
+            assert!(times(&asked_c, method) > 1, "{method}: an empty answer is still waited for");
+        }
     }
 
     #[test]

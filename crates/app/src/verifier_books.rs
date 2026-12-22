@@ -49,7 +49,6 @@ pub struct Desk {
     pub passes: Arc<Result<Vec<(String, crate::passes::Issued, String)>, String>>,
     pub listed: Arc<Option<crate::served::Listed>>,
     pub rows: Arc<Result<Vec<crate::served::Row>, String>>,
-    pub owed: Arc<Option<Vec<String>>>,
     pub cited: Arc<Result<(Vec<String>, Vec<crate::served::Cited>), String>>,
     pub library: Arc<Result<Vec<(crate::protocols::Row, bool)>, String>>,
     pub zikaron: Arc<Option<String>>,
@@ -74,7 +73,6 @@ impl Default for Desk {
             passes: Arc::new(Ok(Vec::new())),
             listed: Arc::new(None),
             rows: Arc::new(Ok(Vec::new())),
-            owed: Arc::new(None),
             cited: Arc::new(Ok((Vec::new(), Vec::new()))),
             library: Arc::new(Ok(Vec::new())),
             zikaron: Arc::new(None),
@@ -97,7 +95,7 @@ pub struct Fetched {
     inbox: Option<Result<crate::inbox::Read, String>>,
     reports: Option<Result<Vec<(String, String, u64)>, String>>,
     passes: Option<Result<Vec<(String, crate::passes::Issued, String)>, String>>,
-    served: Option<(Option<crate::served::Listed>, Result<Vec<crate::served::Row>, String>, Option<Vec<String>>)>,
+    served: Option<(Option<crate::served::Listed>, Result<Vec<crate::served::Row>, String>)>,
     library: Option<Result<Vec<crate::protocols::Row>, String>>,
     zikaron: Option<Option<String>>,
 }
@@ -119,7 +117,7 @@ impl Desk {
             inbox: has(Book::Inbox).then(|| crate::inbox::read(data, me)),
             reports: has(Book::Reports).then(|| crate::reports::signed(data, me)),
             passes: has(Book::Passes).then(|| crate::passes::all(data, me)),
-            served: has(Book::Subscriptions).then(|| (crate::served::listed(data, me), crate::served::rows(data, me), crate::served::owed(data, me))),
+            served: has(Book::Subscriptions).then(|| (crate::served::listed(data, me), crate::served::rows(data, me))),
             library: has(Book::Protocols).then(|| crate::protocols::library(data, me)),
             zikaron: has(Book::Settings).then(|| crate::zikaron::settings_dir(data, me)),
         }
@@ -148,10 +146,9 @@ impl Desk {
         if let Some(x) = f.passes {
             self.passes = Arc::new(x);
         }
-        if let Some((listed, rows, owed)) = f.served {
+        if let Some((listed, rows)) = f.served {
             self.listed = Arc::new(listed);
             self.rows = Arc::new(rows);
-            self.owed = Arc::new(owed);
         }
         if let Some(x) = f.library {
             self.library_read = x;

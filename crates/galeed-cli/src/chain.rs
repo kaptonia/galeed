@@ -67,6 +67,10 @@ pub fn declare() {
 
 fn declare_profile(p: &Profile) {
     galeed_chain::nodes::build_starts(p.id, p.from_block);
+    galeed_chain::nodes::build_floor(p.id, REGISTRY, p.from_block);
+    if let Some(book) = p.book() {
+        galeed_chain::nodes::build_floor(p.id, &book, p.book_from_block);
+    }
     if p.multicall3 {
         galeed_venue::multi::build_has(p.id);
     }
@@ -81,24 +85,24 @@ impl Profile {
     }
 }
 
-pub const REGISTRY: &str = "0x5dA2894FC5260832330305f50F948401b3C904d8";
+pub const REGISTRY: &str = galeed_chain::deploy::REGISTRY;
 
-pub const MAINNET_FROM_BLOCK: u64 = 26_496_122;
+pub const MAINNET_FROM_BLOCK: u64 = galeed_chain::deploy::ROWS[0].from_block;
 
-pub const SEPOLIA_FROM_BLOCK: u64 = 11_936_067;
+pub const SEPOLIA_FROM_BLOCK: u64 = galeed_chain::deploy::ROWS[1].from_block;
 
 pub const MAINNET_BOOK_FROM_BLOCK: u64 = 26_387_027;
 
 pub const SEPOLIA_BOOK_FROM_BLOCK: u64 = 11_998_635;
 
-pub const OP_MAINNET_FROM_BLOCK: u64 = 160_086_536;
+pub const OP_MAINNET_FROM_BLOCK: u64 = galeed_chain::deploy::ROWS[2].from_block;
 
 pub const OP_MAINNET_BOOK_FROM_BLOCK: u64 = 159_372_716;
 
 pub const MAINNET_ROW: Profile = Profile {
-    id: crate::names::MAINNET,
+    id: galeed_chain::deploy::ROWS[0].chain_id,
     name: ("以太坊主网", "Ethereum mainnet"),
-    slot_secs: 12,
+    slot_secs: galeed_chain::deploy::ROWS[0].block_ms / 1000,
     registry_deployed: true,
     from_block: MAINNET_FROM_BLOCK,
     book_from_block: MAINNET_BOOK_FROM_BLOCK,
@@ -106,9 +110,9 @@ pub const MAINNET_ROW: Profile = Profile {
 };
 
 pub const SEPOLIA_ROW: Profile = Profile {
-    id: crate::names::SEPOLIA,
+    id: galeed_chain::deploy::ROWS[1].chain_id,
     name: ("Sepolia", "Sepolia"),
-    slot_secs: 12,
+    slot_secs: galeed_chain::deploy::ROWS[1].block_ms / 1000,
     registry_deployed: true,
     from_block: SEPOLIA_FROM_BLOCK,
     book_from_block: SEPOLIA_BOOK_FROM_BLOCK,
@@ -116,9 +120,9 @@ pub const SEPOLIA_ROW: Profile = Profile {
 };
 
 pub const OP_MAINNET_ROW: Profile = Profile {
-    id: crate::names::OP_MAINNET,
+    id: galeed_chain::deploy::ROWS[2].chain_id,
     name: ("OP Mainnet", "OP Mainnet"),
-    slot_secs: 2,
+    slot_secs: galeed_chain::deploy::ROWS[2].block_ms / 1000,
     registry_deployed: true,
     from_block: OP_MAINNET_FROM_BLOCK,
     book_from_block: OP_MAINNET_BOOK_FROM_BLOCK,
@@ -290,6 +294,7 @@ mod tests {
     #[test]
     fn the_chains_are_one_table_with_mainnet_first() {
         assert_eq!(ROWS.iter().map(|p| p.id).collect::<Vec<_>>(), vec![crate::names::MAINNET, crate::names::SEPOLIA, crate::names::OP_MAINNET]);
+        assert_eq!(ROWS.iter().map(|p| (p.id, p.from_block, p.slot_secs * 1000)).collect::<Vec<_>>(), galeed_chain::deploy::ROWS.iter().map(|r| (r.chain_id, r.from_block, r.block_ms)).collect::<Vec<_>>(), "the chains are the deploy table's rows, one by one; victim: one whose chain is read by two tables that drifted apart");
         assert_eq!(first().id, crate::names::MAINNET);
         for p in &ROWS {
             assert_eq!(row(p.id).map(|r| r.id), Some(p.id));
@@ -440,5 +445,25 @@ mod kept_tests {
         assert_eq!(other_network_kept(31_337, None, Some("8"), &kept).ok(), Some(FIXED), "another start on the kept chain");
         assert!(!FIXED || other_network_kept(31_337, Some("0xa1"), None, &kept).is_err(), "a registry not in form is misuse");
         assert_eq!(other_network_kept(first().id, Some(&mine), None, &kept).ok(), other_network(first().id, Some(&mine), None).ok(), "a chain the home does not keep: the table's judgment");
+    }
+
+    #[test]
+    fn every_preset_chain_reads_each_kind_of_log_from_its_contracts_first_block_and_never_from_block_zero() {
+        if !FIXED {
+            return;
+        }
+        declare();
+        let eps = galeed_chain::endpoints::Endpoints::empty();
+        let reg: [u8; 20] = galeed::hexform::decode(REGISTRY).unwrap().try_into().unwrap();
+        let index_start = [(1u64, 26_087_229u64), (11_155_111, 11_715_660), (10, 157_735_914)];
+        for p in &ROWS {
+            let book: [u8; 20] = galeed::hexform::decode(&p.book().expect("each preset chain has a succession book")).unwrap().try_into().unwrap();
+            let (at_registry, at_book, by_event) = (galeed_chain::logs::read_floor(&eps, p.id, &[reg]), galeed_chain::logs::read_floor(&eps, p.id, &[book]), galeed_chain::logs::read_floor(&eps, p.id, &[]));
+            assert_eq!((at_registry, at_book, by_event), (p.from_block, p.book_from_block, p.from_block), "chain {}: registry, book and by-event reads", p.id);
+            assert!(at_registry > 0 && at_book > 0 && by_event > 0, "victim: a read from block 0 on chain {} refused whole by a log index node", p.id);
+            let (_, start) = index_start.iter().find(|(c, _)| *c == p.id).copied().unwrap();
+            assert!(by_event >= start, "chain {}: a read by event alone starts inside the log index", p.id);
+        }
+        assert!(MAINNET_BOOK_FROM_BLOCK < MAINNET_FROM_BLOCK && OP_MAINNET_BOOK_FROM_BLOCK < OP_MAINNET_FROM_BLOCK, "the book is older than the registry on mainnet and OP: its reads start at its own block");
     }
 }

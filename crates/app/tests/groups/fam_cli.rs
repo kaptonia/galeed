@@ -34,6 +34,13 @@ mod ten_block_node_cli;
 mod width_back_cli;
 #[path = "../publish_asks_cli.rs"]
 mod publish_asks_cli;
+#[path = "../unread_nodes_cli.rs"]
+mod unread_nodes_cli;
+#[path = "../registry_code_unread_cli.rs"]
+mod registry_code_unread_cli;
+#[cfg(unix)]
+#[path = "../passcode_file_cli.rs"]
+mod passcode_file_cli;
 #[path = "../data_folder.rs"]
 mod data_folder;
 #[path = "../data_var_cli.rs"]

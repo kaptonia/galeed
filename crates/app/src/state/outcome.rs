@@ -13,6 +13,9 @@ impl Shell {
         if !matches!(o, Outcome::Signed { .. }) {
             self.carried = None;
         }
+        if crate::amanah::doc_kept_moved(&mut self.doc_kept_seen) {
+            self.read_studio();
+        }
     }
 
     fn after_landed(&mut self, o: &crate::work::Outcome) {
@@ -30,12 +33,17 @@ impl Shell {
             Outcome::Read(r) => self.took(r),
             Outcome::Desk(d) => {
                 if d.what == crate::work::DeskWhat::Migrate && d.ok {
-                    self.becomes_current(&d.says);
+                    let here = crate::moves::held_here(&d.says);
+                    if here {
+                        self.becomes_current(&d.says);
+                    }
                     crate::desk_trace::mark(galeed::marks::Feature::H2);
                     if let Some(why) = d.gate.as_ref().and_then(|g| g.get(galeed::answer::REFUSED).or_else(|| g.get("move").and_then(|m| m.get(galeed::answer::REFUSED)))).and_then(galeed::json::Value::as_str) {
                         self.fail(crate::actions::Refusal::named(why.to_string()));
                     } else if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !o.is_empty()) {
                         self.toast.say(crate::lang::fill1(crate::lang::Key::RotateOwedOn, &crate::moves::chain_names(&owed)));
+                    } else if !here {
+                        self.toast.say(crate::lang::t(Key::SettingsRotateDone));
                     }
                 }
                 if d.what == crate::work::DeskWhat::Service {
@@ -98,7 +106,7 @@ impl Shell {
         }
         if matches!(what, SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::CompanyExecute) {
             let face = if step.ok { crate::roster::sent_of_line(&hash).map(|x| x.face) } else { galeed::json::read_open(hash.as_bytes()) };
-            if face.as_ref().is_some_and(|f| crate::window::desk::company::landed(self, step.ok, f)) {
+            if face.as_ref().is_some_and(|f| crate::deskcore::company::landed(self, step.ok, f)) {
                 return;
             }
         }
@@ -114,7 +122,7 @@ impl Shell {
             SignedKind::CompanyExecute => {
                 if step.ok {
                     self.toast.say(crate::lang::t(Key::CompanyExecuted));
-                    crate::window::desk::company::refresh(None, self, false);
+                    crate::deskcore::company::refresh(None, self, false);
                 } else {
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
                 }
@@ -244,9 +252,9 @@ impl Shell {
                 self.sweeps = crate::moves::sweeps_due(&self.data, self.seat_chain().unwrap_or(0));
                 return;
             }
-            SignedKind::Bridge => {
+            SignedKind::Bridge | SignedKind::BridgeBack => {
                 if step.ok {
-                    self.toast.say(crate::lang::t(Key::BridgeArriving));
+                    self.toast.say(crate::lang::t(if what == SignedKind::Bridge { Key::BridgeArriving } else { Key::BridgeSent }));
                     self.bridge_sheet = None;
                 } else if let Some(sh) = self.bridge_sheet.as_mut() {
                     sh.said = Some(step.says.clone());
@@ -290,19 +298,27 @@ impl Shell {
                 if step.ok {
                     self.toast.say(crate::lang::t(Key::LampAnchored));
                 } else {
-                    crate::window::desk::referral::refused(self, crate::actions::Refusal::named(step.says.clone()));
+                    crate::deskcore::referral::refused(self, crate::actions::Refusal::named(step.says.clone()));
                 }
                 if !step.entry_id.is_empty() && matches!(what, SignedKind::ReferralDeclare | SignedKind::ReferralClient) {
                     self.read_ledger();
                 }
-                crate::window::desk::referral::landed(self, &step.entry_id, step.ok);
+                crate::deskcore::referral::landed(self, &step.entry_id, step.ok);
                 return;
             }
             SignedKind::JoinGuild | SignedKind::LeaveGuild => {
                 if step.ok {
-                    self.toast.say(crate::lang::t(if what == SignedKind::JoinGuild { Key::GuildJoined } else { Key::GuildLeft }));
+                    match crate::publish::join_doc_owed(&doc) {
+                        Some((chains, why)) if what == SignedKind::JoinGuild => {
+                            let multi = self.account().and_then(|a| crate::endpoints::home_chains(&self.data, &a)).is_some_and(|c| c.len() > 1);
+                            let next = crate::lang::t(if multi { Key::GuildDocOwedAlign } else { Key::GuildDocOwedRepublish });
+                            self.toast.say_wait(crate::lang_own::fill_chain(Key::GuildJoinedDocOwed, &crate::moves::chain_names(&chains)), next, crate::deskcore::said(&why));
+                        }
+                        _ => self.toast.say(crate::lang::t(if what == SignedKind::JoinGuild { Key::GuildJoined } else { Key::GuildLeft })),
+                    }
                     self.guild_leaving = None;
                     self.read_ledger();
+                    self.read_studio();
                 } else {
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
                     if !step.entry_id.is_empty() {
@@ -317,7 +333,7 @@ impl Shell {
                 }
                 if step.ok {
                     if self.wallet_run == crate::state::WalletRun::Running {
-                        self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(Key::WalletSent), crate::window::desk::rail::short(&step.says)));
+                        self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(Key::WalletSent), crate::deskcore::rail::short(&step.says)));
                     }
                     self.toast.say(crate::lang::t(if what == SignedKind::SetPayout { Key::WalletRegistered } else { Key::WalletWithdrawn }));
                 } else {
@@ -342,7 +358,7 @@ impl Shell {
                     return;
                 }
                 if !crate::moves::landed(&face) {
-                    self.toast.say(crate::lang::fill1(Key::MovePending, &crate::window::desk::rail::short(&to)));
+                    self.toast.say(crate::lang::fill1(Key::MovePending, &crate::deskcore::rail::short(&to)));
                     return;
                 }
                 match crate::moves::owed_in(&face) {
@@ -487,6 +503,8 @@ impl Shell {
                     if let Some((case, seat)) = self.accepting.clone() {
                         self.accept_sent.push((case, seat, step.says.clone()));
                     }
+                } else if let Some((crate::publish::R_COVENANT_BEHIND, pointer)) = step.says.split_once(crate::lang::DETAIL_JOIN) {
+                    self.copy_behind = Some(pointer.to_string());
                 } else {
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
                 }
@@ -566,7 +584,7 @@ impl Shell {
                 return;
             }
             SignedKind::AcceptSeat => {}
-                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge => {}
+                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge | SignedKind::BridgeBack => {}
                 SignedKind::MintAmanah => {
                     self.pipeline.entry_id = step.entry_id.clone();
                     self.read_ledger();
@@ -682,7 +700,7 @@ impl Reread {
             Reread::Roster => crate::state::READ_ROSTER,
             Reread::Card => crate::desk_task::Read::GuildCard,
             Reread::Status => crate::desk_task::Read::SeatStatus,
-            Reread::Seats => crate::window::desk::cases::READ_CHAIN,
+            Reread::Seats => crate::deskcore::cases::READ_CHAIN,
             Reread::OwnRecord => crate::desk_task::Read::OwnRecord,
         }
     }
@@ -697,7 +715,7 @@ impl Shell {
             Reread::Seats => self.wallet_refresh(None, false),
             Reread::OwnRecord => {
                 if let Some(at) = self.guild_chain().or_else(|| self.account()) {
-                    crate::window::desk::tenure::read_own(self, &at, false);
+                    crate::deskcore::tenure::read_own(self, &at, false);
                 }
             }
         }

@@ -8,6 +8,7 @@ pub struct Cells<'a> {
     pub from_block: &'a str,
     pub nodes: &'a str,
     pub rest: &'a str,
+    pub log_indexes: &'a str,
     pub registry: &'a str,
     pub revocations: &'a str,
     pub book: &'a str,
@@ -34,11 +35,20 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
     if nodes.is_empty() {
         return Err(Fault::known(Known::FieldMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::TailReadNetNodes).to_string())));
     }
+    let mut log_indexes: Vec<String> = Vec::new();
+    for u in c.log_indexes.split_whitespace() {
+        let url = super::archive::log_index_url(chain_id, u)?;
+        if !log_indexes.contains(&url) {
+            log_indexes.push(url);
+        }
+    }
     let name = match galeed_cli::chain::row(chain_id) {
         Some(_) => None,
         None => Some(c.name.trim().to_string()).filter(|n| !n.is_empty()),
     };
-    Ok(Chain { name, nodes, book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) })
+    let mut record = Chain { name, nodes, log_indexes, book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) };
+    crate::own::index_offered(&mut record);
+    Ok(record)
 }
 
 static UNFOUND: std::sync::Mutex<Vec<(Vec<String>, galeed_venue::deployment::NoFirst)>> = std::sync::Mutex::new(Vec::new());
@@ -56,14 +66,14 @@ fn unfound_take(cells: &[String]) -> Option<galeed_venue::deployment::NoFirst> {
 }
 
 pub fn cells_of(c: &Chain) -> Vec<String> {
-    let mut cells = vec![c.name.clone().unwrap_or_default(), c.chain_id.to_string(), c.from_block.to_string(), c.nodes.join("\n"), String::new()];
+    let mut cells = vec![c.name.clone().unwrap_or_default(), c.chain_id.to_string(), c.from_block.to_string(), c.nodes.join("\n"), String::new(), c.log_indexes.join(" ")];
     cells.extend(crate::own::Contract::ALL.iter().map(|k| k.at(c).map(|a| galeed::hexform::encode(&a)).unwrap_or_default()));
     cells
 }
 
 impl Cells<'_> {
     pub fn table(&self) -> Vec<String> {
-        [self.name, self.chain, self.from_block, self.nodes, self.rest, self.registry, self.book].iter().map(|x| x.to_string()).collect()
+        [self.name, self.chain, self.from_block, self.nodes, self.rest, self.log_indexes, self.registry, self.book].iter().map(|x| x.to_string()).collect()
     }
 }
 
@@ -115,8 +125,8 @@ fn verdicts_of(got: &galeed_chain::endpoints::Got<crate::own::Verdicts, ()>) -> 
 
 fn may_add(shell: &Shell, chain: u64) -> Result<(), Fault> {
     shell.may_save_settings()?;
-    if shell.settings.test_mode() {
-        return Err(Fault::known(Known::TestModeFixed, String::new()));
+    if shell.settings.test_mode() && crate::deploy::listed(chain) {
+        return Err(Fault::known(Known::TestModeFixed, chain.to_string()).worded(Some(crate::lang::Key::FaultWhatTestModeListed), Some(crate::lang::Key::FaultNextTestModeListed)));
     }
     if shell.settings.chain(chain).is_some_and(|c| c.standing.anchors()) {
         return Err(Fault::known(Known::NetworkListed, chain.to_string()));
@@ -206,6 +216,7 @@ fn write_first(shell: &mut Shell, record: &Chain) -> Result<(), Fault> {
         revocations: None,
         book: record.book.map(crate::key::Address),
         rest: Vec::new(),
+        log_indexes: crate::own::said_log_indexes(record),
     };
     shell.machine = crate::machine::update(|m| m.network = Some(crate::deploy::CUSTOM.to_string()))?;
     shell.desk.custom_chain = Some(c);
@@ -234,6 +245,17 @@ fn chain_of(typed: &str) -> Result<u64, Fault> {
     crate::fault::whole_within_ceiling(typed, crate::lang::Key::Tail024)
 }
 
+pub(super) fn fill_log_indexes(shell: &mut Shell) {
+    if !shell.settings_writable() {
+        return;
+    }
+    let mut next = shell.settings.chains.clone();
+    if !next.iter_mut().fold(false, |any, c| crate::own::seed_log_indexes(c) | any) {
+        return;
+    }
+    let _ = shell.commit_settings(|s| s.chains = next);
+}
+
 pub(super) fn remove_chain(shell: &mut Shell, chain: &str) -> Result<u64, Fault> {
     let c = chain_of(chain)?;
     match shell.settings.chain(c) {
@@ -247,7 +269,26 @@ mod tests {
     use super::*;
 
     fn cells<'a>(chain: &'a str, from: &'a str, nodes: &'a str, registry: &'a str, book: &'a str) -> Cells<'a> {
-        Cells { name: "x", chain, from_block: from, nodes, rest: "", registry, revocations: "", book }
+        Cells { name: "x", chain, from_block: from, nodes, rest: "", log_indexes: "", registry, revocations: "", book }
+    }
+
+    #[test]
+    fn a_home_in_test_mode_adds_a_custom_chain_as_any_home_and_a_main_network_chain_is_named() {
+        let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x5du8; 16], "judge");
+        let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| {
+            s.put_write(galeed_cli::chain::ROWS[0].id, registry, 0, vec!["http://127.0.0.1:9/".to_string()]);
+            s.testing = true;
+        })
+        .expect("a home in test mode");
+        assert!(may_add(&sh, 424_263).is_ok(), "victim: one running several chains from a home in test mode, refused at the first step");
+        let main = crate::deploy::of_kind(crate::deploy::Kind::Preset).next().expect("the preset").chain_id;
+        let f = may_add(&sh, main).expect_err("a main network's chain in a home in test mode");
+        assert_eq!(f.which(), Some(Known::TestModeFixed));
+        sh.commit_settings(|s| s.testing = false).expect("out of test mode");
+        assert!(may_add(&sh, main).is_ok(), "a home not in test mode adds the preset as before");
     }
 
     #[test]

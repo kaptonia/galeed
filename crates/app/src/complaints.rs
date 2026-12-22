@@ -645,7 +645,7 @@ pub fn anchor(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &c
 
 #[derive(Clone, Debug, Default)]
 pub struct Desk {
-    pub file: String,
+    pub file: crate::deskcore::picked::Picked<String>,
     pub preview: Option<(String, Result<file::Filed, String>)>,
     pub from: String,
     pub to: String,

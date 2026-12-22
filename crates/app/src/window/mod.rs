@@ -28,6 +28,7 @@ struct Typed {
     migrate: String,
     adopt: String,
     node_new: std::collections::BTreeMap<u64, String>,
+    index_new: std::collections::BTreeMap<u64, String>,
     rest_new: std::collections::BTreeMap<u64, (String, crate::secret::Secret)>,
     chain_cells: Vec<String>,
     wiz_cells: Vec<String>,
@@ -504,6 +505,8 @@ impl Win {
             Applied::RestAdded { base } => (fill1(Key::SaidRestAdded, &galeed_net::sayable(&base)), Tone::Note),
             Applied::RestKeyed { base } => (fill1(Key::SaidRestKeyed, &galeed_net::sayable(&base)), Tone::Note),
             Applied::RestRemoved { .. } => (t(Key::SaidRestRemoved).to_string(), Tone::Note),
+            Applied::LogIndexAdded { url, .. } => (fill1(Key::SaidLogIndexAdded, &galeed_net::sayable(&url)), Tone::Note),
+            Applied::LogIndexRemoved { .. } => (t(Key::SaidLogIndexRemoved).to_string(), Tone::Note),
             Applied::ChainRemoved { .. } => (String::new(), Tone::Note),
             Applied::Genesised { .. } => {
                 self.shell.reread(crate::shell::Reread::Wrote);
@@ -539,7 +542,7 @@ impl Win {
             }
             Applied::Update(_) => (String::new(), Tone::Note),
             Applied::CliDesktopSet(on) => (t(if on { Key::SaidCliDesktopOn } else { Key::SaidCliDesktopOff }).to_string(), Tone::Note),
-            Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires)), Tone::Note),
+            Applied::CliAloneSet(Some(expires)) => (fill1(Key::SaidCliAloneOn, &settings::cli_expiry_said(expires, crate::when::zone())), Tone::Note),
             Applied::CliAloneSet(None) => (t(Key::SaidCliAloneOff).to_string(), Tone::Note),
             Applied::SendAsked { count } => {
                 self.shell.attention = true;
@@ -868,6 +871,11 @@ pub struct CellFit {
 
 #[derive(Default)]
 struct Ux {
+    #[allow(dead_code)]
+    bridge_sheet: Option<crate::bridge::Sheet>,
+    #[allow(dead_code)]
+    bridge_trying: Option<(crate::bridge::Amount, u64)>,
+    update_notice: Option<(u64, crate::update::Say)>,
     about_open: bool,
     about_icon: Option<egui::TextureHandle>,
     register_at: Option<String>,
@@ -902,7 +910,7 @@ struct Ux {
     vault_absent: Option<bool>,
     wizard_forced: bool,
     confirm_genesis: bool,
-    lang_applied: bool,
+    lang_for: Option<Option<std::path::PathBuf>>,
     page_seen: Option<Page>,
     page_drops: bool,
     now: f64,
@@ -911,13 +919,15 @@ struct Ux {
     dir_waiting: bool,
     cap_edit: fields::SavedEdit,
     asks_edit: fields::SavedEdit,
-    node_err: std::collections::BTreeMap<u64, String>,
-    rest_err: std::collections::BTreeMap<u64, (bool, String)>,
+    node_err: std::collections::BTreeMap<u64, crate::lang::Words>,
+    index_err: std::collections::BTreeMap<u64, crate::lang::Words>,
+    rest_err: std::collections::BTreeMap<u64, (bool, crate::lang::Words)>,
     chain_sheet: bool,
     chain_tab: usize,
     chain_asked: bool,
     chain_trouble: Option<crate::fault::Fault>,
     chain_empty: Vec<usize>,
+    chain_index_edited: bool,
     chain_move: Option<(u64, Option<usize>)>,
     move_trouble: Option<crate::fault::Fault>,
     wiz_own_page: bool,
@@ -925,6 +935,7 @@ struct Ux {
     wiz_asked: bool,
     wiz_trouble: Option<crate::fault::Fault>,
     wiz_empty: Vec<usize>,
+    wiz_index_edited: bool,
     proxy_manual: bool,
     proxy_seeded: bool,
     asked: Vec<Asked>,
@@ -1135,6 +1146,7 @@ mod about;
 mod addrbook;
 mod addrbook_own;
 mod backup;
+pub mod chatcard;
 mod chrome;
 mod common;
 mod bridge;
@@ -1169,6 +1181,7 @@ mod wizard_own;
 mod update;
 pub use self::faces::*;
 pub use self::drive::*;
+pub use self::own::probe_add_network;
 pub use self::probes::*;
 pub use self::chrome::{doing_now, Doing};
 use self::pages::*;

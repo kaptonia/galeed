@@ -26,12 +26,10 @@ fn state_of(c: &Complaint) -> (Lamp, String) {
 }
 
 fn receive(s: &mut Shell, guild: &str, ctx: &egui::Context) {
-    let bytes = match crate::desk_action::read_picked(&s.complaints.file) {
+    let turn = s.complaints.file.ask();
+    let bytes = match crate::desk_action::read_picked(s.complaints.file.path()) {
         Ok(b) => b,
-        Err(r) => {
-            s.complaints.says = Some(r.name());
-            return;
-        }
+        Err(r) => return s.complaints.file.land(turn, r.name()),
     };
     let w = crate::complaints::filed_line(&s.data, &s.account().unwrap_or_default(), &bytes, s.line_first());
     let draft = s.roster.draft.clone().unwrap_or_default();
@@ -45,7 +43,7 @@ fn receive(s: &mut Shell, guild: &str, ctx: &egui::Context) {
             Ok(r) => {
                 s.complaints.open = Some(r.id.clone());
                 s.complaints.says = None;
-                s.complaints.file.clear();
+                s.complaints.file.pick(String::new());
                 s.complaints.preview = None;
                 if r.check_added {
                     s.toast.say(t(Key::ComplaintsCheckAdded));
@@ -57,7 +55,7 @@ fn receive(s: &mut Shell, guild: &str, ctx: &egui::Context) {
                     s.toast.say(t(Key::ComplaintsReceived));
                 }
             }
-            Err(e) => s.complaints.says = Some(e),
+            Err(e) => s.complaints.file.land(turn, e),
         })
     });
 }
@@ -94,13 +92,13 @@ pub fn complaints_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         }
     };
     let mut take = false;
-    if s.complaints.preview.as_ref().map(|(p, _)| p.as_str()) != Some(s.complaints.file.as_str()) {
-        s.complaints.preview = (!s.complaints.file.trim().is_empty()).then(|| (s.complaints.file.clone(), crate::desk_action::read_picked(&s.complaints.file).map_err(|r| r.name()).and_then(|b| complaints::file::read(&b))));
+    if s.complaints.preview.as_ref().map(|(p, _)| p.as_str()) != Some(s.complaints.file.path()) {
+        s.complaints.preview = s.complaints.file.chosen().then(|| (s.complaints.file.path().to_string(), crate::desk_action::read_picked(s.complaints.file.path()).map_err(|r| r.name()).and_then(|b| complaints::file::read(&b))));
     }
     let preview = s.complaints.preview.clone();
     crate::window::desk::common::section(ui, t(Key::ComplaintsReceive), "", |ui| galeed_ui::card::form(ui, |ui, fm| {
         fm.row_with(ui, None, t(Key::ComplaintsFile), "", galeed_ui::card::Value::None, |ui| {
-            super::pick_inline(ui, &mut s.complaints.file, crate::platform::Pick::File, t(Key::PickNone));
+            super::pick_said(ui, &mut s.complaints.file, |ui, slot| super::pick_inline(ui, slot, crate::platform::Pick::File, t(Key::PickNone)));
         });
         match preview.as_ref().map(|(_, f)| f) {
             Some(Ok(f)) => {
@@ -111,7 +109,7 @@ pub fn complaints_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
             Some(Err(why)) => fm.note(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone()))),
             None => {}
         }
-        if let Some(why) = &s.complaints.says {
+        if let Some(why) = s.complaints.file.concluded().or(s.complaints.says.as_ref()) {
             fm.note(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())));
         }
     }));

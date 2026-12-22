@@ -1,7 +1,6 @@
 use crate::amanah;
 use crate::resolve;
 use galeed::json::Value;
-use galeed_venue::seat::field;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Item {
@@ -248,6 +247,8 @@ pub struct Seat {
     pub block: Option<u64>,
     pub judge: String,
     pub sourcing: Option<&'static str>,
+    pub read: galeed_venue::seat::Seat,
+    pub quote: Option<String>,
 }
 
 impl Seat {
@@ -255,40 +256,35 @@ impl Seat {
         if self.at.is_empty() { &item.contract } else { &self.at }
     }
 
-    pub fn of(face: &Value, case_id: &str) -> Seat {
-        let s = |k: &str| face.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-        let n = |k: &str| match face.get(k) {
-            Some(Value::Int(x)) => *x,
-            _ => 0,
-        };
+    pub fn of(read: &galeed_venue::seat::Seat, case_id: &str) -> Seat {
         Seat {
             case_id: case_id.to_string(),
             seat: 0,
             at: String::new(),
-            amanah_hash: s(field::AMANAH_HASH),
-            accepted: n(field::ACCEPTED),
-            state: n(field::STATE),
-            state_name: s(field::STATE_NAME),
-            rungs: n(field::RUNGS),
-            rung_min: n(field::RUNG_MIN),
-            rung_max: n(field::RUNG_MAX),
-            window_end: n(field::WINDOW_END),
-            window_start: match face.get(field::WINDOW_START) {
-                Some(Value::Int(x)) => Some(*x),
-                _ => None,
-            },
-            amount: crate::money::Raw::of(&s(field::AMOUNT)),
-            standby_credited: crate::money::Raw::of(&s(field::STANDBY_CREDITED)),
-            ruling_credited: crate::money::Raw::of(&s(field::RULING_CREDITED)),
-            token: s(field::TOKEN),
-            parties: match face.get(field::PARTIES) {
-                Some(Value::Arr(a)) => a.iter().filter_map(Value::as_str).map(str::to_ascii_lowercase).collect(),
-                _ => Vec::new(),
-            },
+            amanah_hash: read.amanah_hash.clone(),
+            accepted: read.accepted,
+            state: read.state,
+            state_name: read.state_name().unwrap_or_default().to_string(),
+            rungs: read.rungs,
+            rung_min: read.rung_min,
+            rung_max: read.rung_max,
+            window_end: read.window_end,
+            window_start: Some(read.window_start),
+            amount: crate::money::Raw::of(&read.amount),
+            standby_credited: crate::money::Raw::of(&read.standby_credited),
+            ruling_credited: crate::money::Raw::of(&read.ruling_credited),
+            token: read.token.clone(),
+            parties: read.parties.iter().map(|p| p.to_ascii_lowercase()).collect(),
             block: None,
-            judge: s(field::JUDGE).to_ascii_lowercase(),
+            judge: read.judge.to_ascii_lowercase(),
             sourcing: None,
+            read: read.clone(),
+            quote: None,
         }
+    }
+
+    pub fn terms_hash(&self) -> &str {
+        &self.read.terms_hash
     }
 
     pub fn disputed(&self) -> bool {
@@ -326,14 +322,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_cell_the_venue_reads_reaches_the_window_whole() {
+        let venue = galeed_venue::seat::Seat {
+            judge: "0xAB".into(), amanah_hash: "0x01".into(), terms_hash: "0x02".into(), quote_hash: "0x03".into(), window_start: 4, window_end: 5, accepted: 1, state: 1,
+            rungs: 3, rung_min: 1, rung_max: 2, token: "0xtok".into(), amount: "1000".into(),
+            standby_credited: "6".into(), ruling_credited: "7".into(), parties: vec!["0xAA".into()],
+        };
+        let seat = Seat::of(&venue, "c");
+        assert_eq!(seat.read, venue, "victim: a judge who cannot see the terms the seat was opened on; the window holds the venue's read whole");
+        assert_eq!(seat.terms_hash(), "0x02");
+    }
+
+    #[test]
     fn a_seats_window_start_comes_with_the_seat() {
         let venue = galeed_venue::seat::Seat {
             judge: "0xAB".into(), amanah_hash: String::new(), terms_hash: String::new(), quote_hash: String::new(), window_start: 1_700_000_123, window_end: 1_700_086_523, accepted: 1, state: 0,
             rungs: 0, rung_min: 0, rung_max: 0, token: "0xtok".into(), amount: "1000".into(),
             standby_credited: "0".into(), ruling_credited: "0".into(), parties: Vec::new(),
         };
-        assert_eq!(Seat::of(&venue.face(), "0xc").window_start, Some(1_700_000_123));
-        assert_eq!(Seat::of(&Value::Obj(Vec::new()), "0xc").window_start, None, "没有这一格即未读");
+        assert_eq!(Seat::of(&venue, "0xc").window_start, Some(1_700_000_123));
+        assert_eq!(Seat::default().window_start, None, "没有这一格即未读");
     }
 
     #[test]
@@ -343,9 +351,9 @@ mod tests {
             rungs: 0, rung_min: 0, rung_max: 0, token: "0xtok".into(), amount: "1000".into(),
             standby_credited: format!("0x{:064x}", 7u8), ruling_credited: "9".into(), parties: Vec::new(),
         };
-        let seat = Seat::of(&venue.face(), "c");
+        let seat = Seat::of(&venue, "c");
         assert_eq!((seat.amount.value(), seat.standby_credited.value(), seat.ruling_credited.value()), (Some(1000), Some(7), Some(9)));
-        let none = Seat::of(&Value::Obj(Vec::new()), "c");
+        let none = Seat::default();
         assert!(none.standby_credited.is_empty() && none.ruling_credited.is_empty(), "a face without the cells reads none, never zero");
     }
 
@@ -461,7 +469,7 @@ mod tests {
         let ok = resolve::Resolved {
             case_id: "0xc".into(),
             seat: 0,
-            not_offered: false, covenant: None, quote_type: None, extra_type: None, hit: Some(resolve::Hit { key: resolve::Key::Text, entry_id: "0xe".into(), version: 1, track: "personal".into() }),
+            not_offered: false, guild_copy: false, covenant: None, quote_type: None, extra_type: None, hit: Some(resolve::Hit { key: resolve::Key::Text, entry_id: "0xe".into(), version: 1, track: "personal".into() }),
             chain: Some(1),
             quote: resolve::Quote::Agrees,
             accept: resolve::Accept::Agrees,

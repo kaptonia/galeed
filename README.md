@@ -6,7 +6,9 @@
 
 Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一个应用里有三个席位：判官公布约法，接约法所声明场所上的案件，作出裁决，并把任务派遣给验证人；行会公布本会判官的名单，审查成员，为场所承接合议；验证人办判官派遣的任务，签出门凭证，写报告并签名。每个席位有自己的密钥和一本签名的、只增不改的账本，账本经一笔交易锚定到以太坊链上的登记合约；拿到约法、裁决、名单、凭证或报告的人，在任何一台机器上都能自己对着链核对。
 
-命令行 `galeed` 自己就能做窗口做的事：各席位的工作、密钥库里的身份与密钥、本机记录和读链，一个动作一个动词，每次运行在标准输出上答一个规范 JSON；只有建密钥库、改口令或找回口令、从整机备份恢复，以及自动锁定、刷新周期、语言和外观这几样窗口才有。带 `--home` 时，动词交给正在运行、已解锁的桌面经它的本地门去做，命令行不持密钥、不要口令，窗口随即显示做了什么；在应用的「设置 > 命令行与 AI 控制」里打开「经凭据操作」之后，命令行凭桌面写下的凭据与各程序自己的一把程序钥（环境变量 `GALEED_DESK_CLI_PASS`）直接读写桌面封存的数据，桌面开不开都行。`galeed mcp` 让 AI 应用经模型上下文协议（MCP）调用这些动词：每一次工具调用就是命令行的一个动词，走的是同样两条路，不另开权限，任何工具都不收私钥；接入配置在「设置 > 命令行与 AI 控制」的「接入 AI 应用」复制。
+命令行 `galeed` 自己就能做窗口做的事：各席位的工作、密钥库里的身份与密钥、本机记录和读链，一个动作一个动词，每次运行在标准输出上答一个规范 JSON；只有改口令或找回口令、从整机备份恢复，以及自动锁定、刷新周期、语言和外观这几样窗口才有；没有窗口的机器上，密钥库由 `vault-init` 建。带 `--home` 时，动词交给正在运行、已解锁的桌面经它的本地门去做，命令行不持密钥、不要口令，窗口随即显示做了什么；在应用的「设置 > 命令行与 AI 控制」里打开「经凭据操作」之后，命令行凭桌面写下的凭据与各程序自己的一把程序钥（环境变量 `GALEED_DESK_CLI_PASS`）直接读写桌面封存的数据，桌面开不开都行。`galeed mcp` 让 AI 应用经模型上下文协议（MCP）调用这些动词：每一次工具调用就是命令行的一个动词，走的是同样两条路，不另开权限，任何工具都不收私钥；接入配置在「设置 > 命令行与 AI 控制」的「接入 AI 应用」复制。
+
+> `main` 分支是开发中的版本，稳定版在 [`stable`](https://github.com/kaptonia/galeed/tree/stable) 分支与[发布页](https://github.com/kaptonia/galeed/releases)。
 
 ## 下载
 
@@ -18,6 +20,8 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 | Windows 10 / 11（x86_64） | [`GALEED-0.1.4-windows-x86_64.msi`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-windows-x86_64.msi) · [`zip`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-windows-x86_64.zip) |
 | Linux（x86_64，glibc 2.31 起） | [`galeed-desk_0.1.4_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-desk_0.1.4_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-x86_64.AppImage) |
 | 源码 | [`galeed-0.1.4-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-0.1.4-src.tar.gz) |
+
+最新预览版 [`0.1.4.1`](https://github.com/kaptonia/galeed/releases/tag/v0.1.4.1)（未锚定）。
 
 下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
@@ -39,12 +43,12 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 | 网络 | 链号 | 登记合约起始区块 | 换钥簿起始区块 | 出厂节点 |
 |---|---|---|---|---|
 | 以太坊主网 | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
-| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://ethereum-sepolia-rpc.publicnode.com` |
+| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io` |
 | OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
 
-每个家建立时定一条账本根链（首次启动向导的选席一步选「以太坊主网」或「自定义」，或打开「测试模式」钉在 Sepolia；「新建身份」「导入密钥」的单上同此；命令行不给 `--chain` 即以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了。之后可以在「设置 > 网络」「添加网络」添链（预置 OP Mainnet，或检测过两份合约的自定义链），这个家已有的约法、判官文件、名单与名片照搬过去（新链上自动找不到的场所与币，判官席在添加时补填，或添链后在约法页「添加到 …」补），此后各条链同读同发；添过的网络不能移除，测试模式的家不能添加网络。一台机器上可以有建在不同链上的家，各属自己的身份。
+每个家建立时定一条账本根链（首次启动向导的选席一步选「以太坊主网」或「自定义」，或打开「测试模式」钉在 Sepolia；「新建身份」「导入密钥」的单上同此；命令行不给 `--chain` 即以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了。之后可以在「设置 > 网络」「添加网络」添链（预置 OP Mainnet，或检测过两份合约的自定义链），这个家已有的约法、判官文件、名单与名片照搬过去（新链上自动找不到的场所与币，判官席在添加时补填，或添链后在约法页「添加到 …」补），此后各条链同读同发；添过的网络不能移除，测试模式的家只能添加自定义链。一台机器上可以有建在不同链上的家，各属自己的身份。
 
-每个预置网络配三个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。「设置 > 网络」里可以逐台增删 RPC 节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
+每个预置网络配三个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。以太坊主网、Sepolia 与 OP Mainnet 另各预置一个日志索引节点：读日志先问它，它给的每一条都要在节点的回执里查得到才算数。「设置 > 网络」里可以逐台增删 RPC 节点与日志索引节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
 
 在以太坊主网上发布与上链都花真实的 ETH 付 gas；想先试用，建家时打开「测试模式」（Sepolia）。要发交易的席位各需要一点 gas。
 
@@ -132,6 +136,7 @@ CI 以 release 构建跑测试（`cargo test --workspace --locked --release`）�
 | `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `Galeed.app` 和一个 `.pkg`（macOS；不给 `--identity` 即临时签名） |
 | `packaging/linux/build.sh` | 在 Linux 上本机构建：x86_64 出 `.deb` 和 AppImage；aarch64 只出 `.deb`（AppImage 一步因为没有这个架构的钉定运行时而报错停下）。另需 `dpkg-deb` 与 `mksquashfs` |
 | `packaging/linux/cross-build.sh` | 在别的主机上用 zig 和 `cargo-zigbuild` 交叉打出同样的 Linux x86_64 包（glibc 2.31 起） |
+| `packaging/linux/build-server.sh [x86_64\|aarch64]` | 服务器用的命令行：静态链接、不带窗口的 `galeed`，每个架构一个 `.tar.gz`，附 `SHA256SUMS-server-linux.txt`。需要 zig、`cargo-zigbuild` 与 python3 |
 | `cargo run --release --locked -p galeed-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可，以及由这个文件夹做出的安装包 `.msi`（在 Windows 上用 MSVC 工具链构建，运行库静态链接；做安装包要 WiX 5.0.2 与它的 UI 扩展，不装可加 `--no-msi` 只排文件夹；`.github/workflows/package-windows.yml` 即调这一条） |
 | `cargo run --release --locked -p galeed-pack -- windows-check --dist dist --out check` | 在这台 Windows 上装、重装、升级、拒降级、卸载安装包，分为整机与单用户两种，所见写进 `check/windows-check.json`（会改这台机器，打包工作流在一次性的机器上跑它） |
 
@@ -153,6 +158,9 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/galeed-scan` | 扫描：按依据扫锚、判词、重放、节点一致性 |
 | `crates/galeed-anchor` | 登记合约的客户端与锚、判决证明包、codeHash 核对 |
 | `crates/galeed-send` | 发件：出口闸、待上链批次、签发并等回执 |
+| `crates/galeed-ethbridge` | 经官方桥在以太坊主网与各条 L2 之间存入、提取 ETH |
+| `crates/galeed-casepost` | 一案之中当事人与判官之间签名的消息与文件，经收件站与文件站转送 |
+| `crates/galeed-addrbook` | 地址簿：地址与备注名的存法、读法与改动 |
 | `crates/galeed-together` | 各条链同时读、按链收答 |
 | `crates/galeed-seal` | 应用与命令行共用的封存层：本机文件的加封、密钥库、命令行的凭据、交接与写者锁 |
 | `crates/galeed-glue` | 应用与命令行共用的约定：本地门、单文件包、账本镜像 |

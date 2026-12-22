@@ -2,13 +2,13 @@ use crate::lang::{t, fill1, Key};
 use crate::state::{Shell, SEATS};
 use galeed_ui::own::table::{Cell, Col};
 
-pub const SECTIONS: [&str; 4] = ["tools.verifiers", "archive.title", "tools.referral", "tools.addrbook"];
+pub use crate::deskcore::tools::SECTIONS;
 pub const ARCHIVE_AT: usize = 1;
-pub const REFERRAL_AT: usize = 2;
-pub const DUES_AT: usize = 3;
-pub const BOOK_AT: usize = 3;
+pub use crate::deskcore::tools::REFERRAL_AT;
+pub use crate::deskcore::tools::DUES_AT;
+pub use crate::deskcore::tools::BOOK_AT;
 pub const GUILD_BOOK_AT: usize = 4;
-pub const GUILD_SECTIONS: [&str; 5] = ["tools.verifiers", "seatreport.title", SECTIONS[REFERRAL_AT], "tools.dues", SECTIONS[BOOK_AT]];
+pub use crate::deskcore::tools::GUILD_SECTIONS;
 
 pub fn book_at(s: &Shell) -> bool {
     let guild = s.seat == SEATS[1];
@@ -41,11 +41,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 
 fn report_check_card(ui: &mut egui::Ui, s: &mut Shell) {
     let mut go = false;
-    let rows = s.desk.report_check.as_ref().map(crate::window::desk::desk::paper_rows).unwrap_or_default();
+    let rows = s.desk.report_doc.concluded().map(crate::window::desk::desk::paper_rows).unwrap_or_default();
     crate::window::desk::common::section(ui, t(Key::ReportCheckTitle), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             fm.row_with(ui, None, t(Key::ReportCheckFile), "", galeed_ui::card::Value::None, |ui| {
-                super::pick_inline(ui, &mut s.desk.report_file, crate::platform::Pick::File, t(Key::PickNone));
+                super::pick_said(ui, &mut s.desk.report_doc, |ui, slot| super::pick_inline(ui, slot, crate::platform::Pick::File, t(Key::PickNone)));
             });
             for (k, v) in &rows {
                 fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
@@ -53,14 +53,15 @@ fn report_check_card(ui: &mut egui::Ui, s: &mut Shell) {
         });
     });
     crate::window::desk::common::keys_row(ui, |ui| {
-        if crate::window::desk::keys::key(ui, t(Key::DoorCheck), galeed_ui::button::Role::Secondary, !s.desk.report_file.trim().is_empty() && !s.worker.busy()).clicked() {
+        if crate::window::desk::keys::key(ui, t(Key::DoorCheck), galeed_ui::button::Role::Secondary, s.desk.report_doc.chosen() && !s.worker.busy()).clicked() {
             go = true;
         }
     });
     if !go {
         return;
     }
-    let raw = match crate::desk_action::read_picked(&s.desk.report_file) {
+    let turn = s.desk.report_doc.ask();
+    let raw = match crate::desk_action::read_picked(s.desk.report_doc.path()) {
         Ok(b) => b,
         Err(r) => return s.fail(r),
     };
@@ -70,7 +71,7 @@ fn report_check_card(ui: &mut egui::Ui, s: &mut Shell) {
         let eps = net.as_ref().and_then(|n| n.endpoints(&[wire.chain_id]).ok());
         let line = net.as_ref().zip(eps.as_ref());
         let got = crate::dispatching::report_check(&data, &me, raw, |note| galeed_cli::papers::door_current(line, wire.chain_id, note));
-        Box::new(move |s: &mut Shell| s.desk.report_check = Some(got))
+        Box::new(move |s: &mut Shell| s.desk.report_doc.land(turn, got))
     });
 }
 

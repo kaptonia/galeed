@@ -27,3 +27,13 @@ pub fn kind(verb: &str, flag: &str) -> Option<Flag> {
 pub fn takes_address(_verb: &str, _flag: &str, _value: &str) -> bool {
     false
 }
+
+pub fn is_address(typed: &str) -> bool {
+    match typed.trim().split_once("://") {
+        Some((scheme, _)) => {
+            let mut c = scheme.chars();
+            c.next().is_some_and(|f| f.is_ascii_alphabetic()) && c.all(|x| x.is_ascii_alphanumeric() || matches!(x, '+' | '-' | '.'))
+        }
+        None => false,
+    }
+}

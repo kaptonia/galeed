@@ -495,7 +495,7 @@ fn a_ledger_outside_the_layouts_is_written_as_before() {
 }
 
 #[test]
-fn a_home_another_machine_writes_is_written_after_take_writer() {
+fn a_home_another_machine_writes_is_this_ones_after_take_writer_and_waits_for_its_check() {
     let b = Bench::new("pen-home");
     let v = b.at("v");
     let me = b.vault(&v, "judge");
@@ -511,9 +511,9 @@ fn a_home_another_machine_writes_is_written_after_take_writer() {
     let got = signed(&["annotation", "--root", &me, "--note-md", "note.md"]);
     assert!(refused(&got, "E_DESK_RULE") && s(&got.1, "token") == "pen-elsewhere", "{got:?}");
     let took = b.run(&["take-writer", "--data", &v, "--vault", &v]);
-    assert!(ok(&took), "{took:?}");
+    assert!(ok(&took) && s(&took.1, "state") == "awaitsTailCheck", "taken over; no node of its chain answers here: {took:?}");
     let got = signed(&["annotation", "--root", &me, "--note-md", "note.md"]);
-    assert!(ok(&got), "{got:?}");
+    assert!(refused(&got, "E_READ_ONLY") && s(&got.1, "token") == "LEDGER_NOT_FETCHED", "this computer's now, and written once its tail is checked: {got:?}");
 }
 
 #[test]
@@ -535,6 +535,7 @@ fn a_home_waiting_to_be_received_is_not_handed_from_the_command_line() {
 
 #[test]
 fn a_home_taken_over_from_the_command_line_is_received_here() {
+    let _ = app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(std::env::temp_dir().join(format!("gl-place-{}", std::process::id()))), user_home: None });
     let b = Bench::new("take-pending");
     let v = galeed_os::machine::of(&galeed_os::machine::pointer_dir(&b.root)).expect("the machine folder").0.display().to_string();
     let me = b.vault(&v, "judge");
@@ -558,7 +559,7 @@ fn a_home_taken_over_from_the_command_line_is_received_here() {
     assert!(!pending.exists(), "waiting no more");
     assert!(app::pen::here(Path::new(&v), &acct).is_ok(), "the pen door passes");
     let note = b.run(&["annotation", "--data", &v, "--vault", &v, "--as", &me, "--root", &me, "--note-md", "note.md"]);
-    assert!(ok(&note), "the next write is this machine's: {note:?}");
+    assert!(refused(&note, "E_READ_ONLY") && s(&note.1, "token") == "LEDGER_NOT_FETCHED", "this machine's to write, once its tail is checked: {note:?}");
 }
 
 fn only_home(data: &Path) -> PathBuf {
@@ -636,7 +637,7 @@ fn a_ledger_that_is_not_there_is_never_read_as_empty() {
     assert!(file.0 != 0 && file.1.get("ok") == Some(&Value::Bool(false)), "a file in its place: refused: {file:?}");
 }
 
-fn t69_note(verifier: &str) -> Vec<u8> {
+fn t110_note(verifier: &str) -> Vec<u8> {
     use galeed_cli::names as n;
     let mut b = [0u8; 32];
     b[31] = 9;
@@ -657,7 +658,7 @@ fn t69_note(verifier: &str) -> Vec<u8> {
 #[test]
 fn a_refusal_record_is_signed_only_on_a_pass_under_the_current_key() {
     let b = Bench::new("refusal-current");
-    std::fs::write(b.at("note.json"), t69_note(KEY_ADDRESS)).unwrap();
+    std::fs::write(b.at("note.json"), t110_note(KEY_ADDRESS)).unwrap();
     assert!(ok(&b.run(&["papers-pass-sign", "--key-file", &b.at("key.txt"), "--note", &b.at("note.json"), "--from", "1", "--to", "2", "--out", &b.at("pass.json")])));
     let sign = |current: Option<&str>, out: &str| {
         let mut a = vec!["papers-refusal-sign", "--key-file", &b.at("key.txt"), "--note", &b.at("note.json"), "--pass", &b.at("pass.json"), "--at", "5"].iter().map(|x| x.to_string()).collect::<Vec<_>>();
@@ -679,7 +680,7 @@ fn a_refusal_record_is_signed_only_on_a_pass_under_the_current_key() {
 #[test]
 fn the_door_takes_the_judge_one_way_and_reads_it_off_the_chain() {
     let b = Bench::new("door-judge");
-    std::fs::write(b.at("note.json"), t69_note(KEY_ADDRESS)).unwrap();
+    std::fs::write(b.at("note.json"), t110_note(KEY_ADDRESS)).unwrap();
     std::fs::write(b.at("audit.json"), "{}").unwrap();
     let judge = "0x00000000000000000000000000000000000000d4";
     std::fs::write(b.at("one.txt"), format!("判官:{judge}。")).unwrap();
@@ -708,7 +709,7 @@ fn the_door_takes_the_judge_one_way_and_reads_it_off_the_chain() {
 fn an_arrival_reading_with_no_line_is_refused_by_name() {
     let b = Bench::new("arrival-line");
     let d = b.at("d");
-    std::fs::write(b.at("note.json"), t69_note(KEY_ADDRESS)).unwrap();
+    std::fs::write(b.at("note.json"), t110_note(KEY_ADDRESS)).unwrap();
     let before = files(Path::new(&b.root));
     let got = b.run(&["complaint-receive", "--data", &d, "--guild", KEY_ADDRESS, "--file", &b.at("note.json")]);
     assert!(refused(&got, "E_DESK_RULE") && s(&got.1, "token") == "endpoints-none", "{got:?}");

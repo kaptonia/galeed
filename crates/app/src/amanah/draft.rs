@@ -106,19 +106,21 @@ pub struct Draft {
 }
 
 impl Draft {
-    pub fn align_accept(&mut self) -> usize {
-        let family = [field::AUTO_ACCEPT];
-        let wants: Vec<(String, String)> = self.items.iter().map(|it| (canon_addr(&it.contract), (it.acceptance.mode == galeed_cli::names::MODE_VENUE).to_string())).collect();
-        let mut fixed = 0;
-        for q in self.quotes.iter_mut() {
-            let Some(venue) = q.key.split(KEY_SEP).nth(1).map(canon_addr) else { continue };
-            let Some((_, want)) = wants.iter().find(|(v, _)| *v == venue) else { continue };
-            if q.cell(&family).is_some_and(|c| c != want) {
-                q.set(&family, want);
-                fixed += 1;
+    pub fn item_of_quote(&self, key: &str) -> Option<&Item> {
+        let mut parts = key.split(KEY_SEP);
+        let chain = parts.next()?.trim().parse::<u64>().ok()?;
+        let part = canon_addr(parts.next()?);
+        self.items.iter().find(|it| it.chain_id == chain && canon_addr(it.key_part()) == part)
+    }
+
+    pub fn by_acceptance(mut self) -> Draft {
+        let wants: Vec<Option<bool>> = self.quotes.iter().map(|q| self.item_of_quote(&q.key).map(|it| it.acceptance.mode == galeed_cli::names::MODE_VENUE)).collect();
+        for (q, want) in self.quotes.iter_mut().zip(wants) {
+            if let Some(on) = want.filter(|on| q.accepts().is_some_and(|c| c != *on)) {
+                q.set_accepts(on);
             }
         }
-        fixed
+        self
     }
 
     pub fn path(data: &Path, addr: &str) -> Option<PathBuf> {
@@ -142,7 +144,7 @@ impl Draft {
         if v.get(galeed_store::places::KEY_FORMAT_VERSION) != Some(&Value::Int(FORMAT_VERSION)) {
             return Err(Unread::Format);
         }
-        Ok(Draft::defaulted(Draft::of(&v), data, addr))
+        Ok(Draft::defaulted(Draft::of(&v).by_acceptance(), data, addr))
     }
 
     fn defaulted(mut d: Draft, data: &Path, addr: &str) -> Draft {
@@ -160,7 +162,7 @@ impl Draft {
         if let Some(parent) = path.parent() {
             galeed_store::local::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        galeed_store::local::write(&path, &json::canonical(&self.value()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
+        galeed_store::local::write(&path, &json::canonical(&self.clone().by_acceptance().value()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
     }
 
     pub fn settle_amounts(&mut self, decimals: &mut dyn FnMut(u64, &str) -> Result<u8, &'static str>) -> Result<(), (&'static str, crate::lang::Key)> {
@@ -250,10 +252,7 @@ impl Draft {
             m.push((member::STANDARDS.to_string(), Value::Arr(standards.iter().map(|i| i.value()).collect())));
         }
         if !self.quotes.is_empty() {
-            let mut rows: Vec<(String, Value)> =
-                self.quotes.iter().map(|q| (q.key.clone(), Value::Str(q.encode().map(|b| galeed::hexform::encode(&b)).unwrap_or_default()))).collect();
-            rows.sort_by(|a, b| a.0.cmp(&b.0));
-            m.push((member::QUOTES.to_string(), Value::Obj(rows)));
+            m.push((member::QUOTES.to_string(), Value::Obj(quote_rows(&self.clone().by_acceptance().quotes))));
         }
         if !self.bench.trim().is_empty() {
             m.push((member::BENCH.to_string(), Value::Str(self.bench.clone())));
@@ -312,6 +311,34 @@ pub(super) fn collect_member(body: &Value, k: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+pub fn quote_rows(quotes: &[Quote]) -> Vec<(String, Value)> {
+    let mut rows: Vec<(String, Value)> = quotes.iter().map(|q| (q.key.clone(), Value::Str(q.encode().map(|b| galeed::hexform::encode(&b)).unwrap_or_default()))).collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
+}
+
+pub fn accept_apart(body: &Value, type_of: &dyn Fn(&str) -> Option<String>) -> bool {
+    let list = |k: &str, standard: bool| match body.get(k) {
+        Some(Value::Arr(a)) => a.iter().map(|v| Item { standard, ..item_of(v) }).collect(),
+        _ => Vec::new(),
+    };
+    let quotes = match body.get(member::QUOTES) {
+        Some(Value::Obj(rows)) => rows
+            .iter()
+            .filter_map(|(key, v)| {
+                let bytes = galeed::hexform::decode_digits(v.as_str()?.strip_prefix("0x")?.as_bytes())?;
+                let type_string = type_of(key)?;
+                let cells = galeed_venue::quote::cells_of(&type_string, &bytes)?;
+                Some(Quote { key: key.clone(), type_string, cells })
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    let items: Vec<Item> = list(member::VENUES, false).into_iter().chain(list(member::STANDARDS, true)).collect();
+    let written = Draft { items, quotes, ..Draft::default() };
+    written.clone().by_acceptance() != written
 }
 
 pub(super) fn quote_draft_value(q: &Quote) -> Value {

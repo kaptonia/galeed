@@ -252,17 +252,15 @@ fn the_lockout_gate_answers_on_a_vault_apart() {
 }
 
 #[test]
-fn a_passcode_flag_is_no_flag_of_a_vault_apart() {
+fn a_passcode_file_opens_a_vault_apart_only_when_its_owner_alone_reads_it_and_init_takes_none() {
     let b = Bench::new("passfile");
     let (v, d) = (b.at("vault"), b.at("data"));
     let me = b.vault(&v, "judge");
     std::fs::write(b.root.join("pass.txt"), "49285037\n").unwrap();
-    for verb in [&["cases"][..], &["init", "--statement", "s.md"][..]] {
-        let mut a = verb.to_vec();
-        a.extend_from_slice(&["--data", &d, "--vault", &v, "--as", &me, "--passcode-file", "pass.txt"]);
-        let got = b.run(&a);
-        assert!(got.0 == 2 && got.2.contains("not among this verb's flags"), "{verb:?}: {got:?}");
-    }
+    let got = b.run(&["cases", "--data", &d, "--vault", &v, "--as", &me, "--passcode-file", "pass.txt"]);
+    assert!(got.0 == 2 && got.2.contains("other accounts can read"), "a passcode file others can read is refused before the vault opens; victim: a service whose passcode sits in a file any account reads: {got:?}");
+    let init = b.run(&["init", "--statement", "s.md", "--data", &d, "--vault", &v, "--as", &me, "--passcode-file", "pass.txt"]);
+    assert!(init.0 == 2 && init.2.contains("not among this verb's flags"), "init opens no vault: {init:?}");
 }
 
 #[test]

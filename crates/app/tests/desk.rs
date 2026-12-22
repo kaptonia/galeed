@@ -109,19 +109,19 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         ("anchor", vec![], Reply::Voided { tx: "0xt".into() }, 1, "E_TX_VOID"),
         ("anchor", vec![], Reply::Queued { count: 3 }, 3, "E_QUEUED"),
         ("key-export", vec![], Reply::OnDesktop, 1, "E_ON_DESKTOP"),
-        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None }, 1, "E_DESK_RULE"),
-        ("init", vec!["--statement", &note], Reply::Refused { code: "ALREADY_ROOTED".into(), tail: "1".into(), network: false, zh: "已有根".into(), en: "rooted".into(), own: None }, 1, "E_ALREADY_ROOTED"),
-        ("init", vec!["--statement", &note], Reply::Refused { code: "FORKED_ROOT".into(), tail: "2".into(), network: false, zh: "两根".into(), en: "forked".into(), own: None }, 1, "E_TIP_FORKED"),
-        ("init", vec!["--statement", &note], Reply::Refused { code: "OCCUPIED".into(), tail: "3".into(), network: false, zh: "非空".into(), en: "not empty".into(), own: None }, 1, "E_NOT_EMPTY"),
-        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "E_KEY_RETIRED".into(), tail: "key-retired".into(), network: false, zh: "钥已退".into(), en: "retired".into(), own: None }, 1, "E_KEY_RETIRED"),
-        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "ENTRY_REFUSED".into(), tail: "t".into(), network: false, zh: "拒".into(), en: "refused".into(), own: None }, 1, "E_ENTRY"),
-        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "LEDGER".into(), tail: "t".into(), network: false, zh: "账".into(), en: "ledger".into(), own: None }, 1, "E_LEDGER"),
-        ("identity-switch", vec!["--id", "0xab"], Reply::Refused { code: "NO_IDENTITY".into(), tail: "0xab".into(), network: false, zh: "无此身份".into(), en: "no identity".into(), own: None }, 1, "E_NO_KEY"),
-        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "IN_FLIGHT".into(), tail: "t".into(), network: false, zh: "在跑".into(), en: "in flight".into(), own: None }, 1, "E_IN_FLIGHT"),
-        ("anchor", vec![], Reply::Refused { code: "OUTCOME_LOST".into(), tail: "t".into(), network: false, zh: "丢了".into(), en: "lost".into(), own: None }, 4, "E_OUTCOME_LOST"),
-        ("anchor", vec![], Reply::Refused { code: "LOCKED".into(), tail: "t".into(), network: false, zh: "锁".into(), en: "locked".into(), own: None }, 4, "E_DESK_LOCKED"),
-        ("anchor", vec![], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None }, 4, "E_SEND_REFUSED"),
-        ("anchor", vec![], Reply::Refused { code: "QUEUE_EMPTY".into(), tail: "t".into(), network: false, zh: "队列空".into(), en: "queue empty".into(), own: None }, 1, "E_SEND_REFUSED"),
+        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None, landing: None, next: None }, 1, "E_DESK_RULE"),
+        ("init", vec!["--statement", &note], Reply::Refused { code: "ALREADY_ROOTED".into(), tail: "1".into(), network: false, zh: "已有根".into(), en: "rooted".into(), own: None, landing: None, next: None }, 1, "E_ALREADY_ROOTED"),
+        ("init", vec!["--statement", &note], Reply::Refused { code: "FORKED_ROOT".into(), tail: "2".into(), network: false, zh: "两根".into(), en: "forked".into(), own: None, landing: None, next: None }, 1, "E_TIP_FORKED"),
+        ("init", vec!["--statement", &note], Reply::Refused { code: "OCCUPIED".into(), tail: "3".into(), network: false, zh: "非空".into(), en: "not empty".into(), own: None, landing: None, next: None }, 1, "E_NOT_EMPTY"),
+        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "E_KEY_RETIRED".into(), tail: "key-retired".into(), network: false, zh: "钥已退".into(), en: "retired".into(), own: None, landing: None, next: None }, 1, "E_KEY_RETIRED"),
+        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "ENTRY_REFUSED".into(), tail: "t".into(), network: false, zh: "拒".into(), en: "refused".into(), own: None, landing: None, next: None }, 1, "E_ENTRY"),
+        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "LEDGER".into(), tail: "t".into(), network: false, zh: "账".into(), en: "ledger".into(), own: None, landing: None, next: None }, 1, "E_LEDGER"),
+        ("identity-switch", vec!["--id", "0xab"], Reply::Refused { code: "NO_IDENTITY".into(), tail: "0xab".into(), network: false, zh: "无此身份".into(), en: "no identity".into(), own: None, landing: None, next: None }, 1, "E_NO_KEY"),
+        ("annotation", vec!["--note-md", &note], Reply::Refused { code: "IN_FLIGHT".into(), tail: "t".into(), network: false, zh: "在跑".into(), en: "in flight".into(), own: None, landing: None, next: None }, 1, "E_IN_FLIGHT"),
+        ("anchor", vec![], Reply::Refused { code: "OUTCOME_LOST".into(), tail: "t".into(), network: false, zh: "丢了".into(), en: "lost".into(), own: None, landing: None, next: None }, 4, "E_OUTCOME_LOST"),
+        ("anchor", vec![], Reply::Refused { code: "LOCKED".into(), tail: "t".into(), network: false, zh: "锁".into(), en: "locked".into(), own: None, landing: None, next: None }, 4, "E_DESK_LOCKED"),
+        ("anchor", vec![], Reply::Refused { code: "UNREACHABLE".into(), tail: "t".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None, landing: None, next: None }, 4, "E_SEND_REFUSED"),
+        ("anchor", vec![], Reply::Refused { code: "QUEUE_EMPTY".into(), tail: "t".into(), network: false, zh: "队列空".into(), en: "queue empty".into(), own: None, landing: None, next: None }, 1, "E_SEND_REFUSED"),
         ("anchor", vec![], Reply::OnChain { names: vec!["0xh".into()], tx: "0xt".into(), block: 5 }, 1, "E_ON_CHAIN"),
         ("anchor", vec![], Reply::Closed, 4, "E_DESKTOP"),
     ];
@@ -160,7 +160,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
             Reply::Queued { .. } => assert_eq!(line, "Queued; waiting for the user to send it from the desktop"),
             Reply::OnDesktop => assert_eq!(line, "This action must be done on the desktop"),
             Reply::OnChain { .. } => assert_eq!(line, "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
-            Reply::Closed | Reply::Refused { .. } if reason == "E_DESKTOP" => assert_eq!(line, "The desktop locked, closed this data folder or quit before it answered"),
+            Reply::Closed | Reply::Refused { .. } if reason == "E_DESKTOP" => assert_eq!(line, "The desktop locked, closed this data folder or quit before it responded"),
             Reply::Refused { en, .. } | Reply::RuleRefused { en, .. } => assert_eq!(&line, en),
             _ => assert!(err.is_empty(), "{reply:?}: {err}"),
         }
@@ -171,8 +171,8 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
 fn the_output_through_the_desktop_is_the_same_in_either_language() {
     let b = Bench::new("tongue");
     let replies = [
-        ("anchor", Reply::Refused { code: "READ_ONLY".into(), tail: "read-only evidence".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None }),
-        ("anchor", Reply::Refused { code: "UNREACHABLE".into(), tail: "transport failed".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None }),
+        ("anchor", Reply::Refused { code: "READ_ONLY".into(), tail: "read-only evidence".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None, landing: None, next: None }),
+        ("anchor", Reply::Refused { code: "UNREACHABLE".into(), tail: "transport failed".into(), network: true, zh: "连不上".into(), en: "unreachable".into(), own: None, landing: None, next: None }),
         ("anchor", Reply::Unheard { tx: "0xt".into(), detail: "no node answered".into() }),
     ];
     for (verb, reply) in replies {
@@ -255,7 +255,7 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
         closer.close();
         let v = json(&out);
         assert_eq!((code, text(&v, "reason"), text(&v, "detail")), (4, "E_DESKTOP".into(), "BROKEN".into()), "{err}");
-        assert_eq!(err.lines().next(), Some("The desktop broke off, or answered in a form this version cannot read"));
+        assert_eq!(err.lines().next(), Some("The desktop broke off, or responded in a form this version cannot read"));
     }
     let pointer = galeed_os::machine::pointer_dir(&b.root).join(galeed_os::machine::POINTER);
     let deep = b.root.join("d".repeat(galeed_os::door::PLACE_MAX));
@@ -266,7 +266,7 @@ fn a_door_that_breaks_or_cannot_be_reached_is_named() {
     std::fs::write(&pointer, b"../relative\n").expect("pointer");
     let (code, out, err) = b.run(&["anchor", "--home", b.home()], ZH);
     assert_eq!((code, text(&json(&out), "detail")), (4, "NO_MACHINE".into()));
-    assert_eq!(err.lines().next(), Some("找不到本机数据所在的文件夹"));
+    assert_eq!(err.lines().next(), Some("未找到本机数据所在的文件夹"));
 }
 
 #[test]
@@ -320,4 +320,25 @@ fn every_desk_refusal_has_its_name_through_the_door() {
     assert_eq!(name("INSUFFICIENT_FUNDS"), Some("E_INSUFFICIENT_FUNDS"), "the command line's own name of the same spelling");
     assert_eq!(name("RATE_LIMITED"), Some("E_UNREACHABLE"), "a chain read that got no answer");
     assert_eq!(name("NOT_A_CODE_OF_ANY_DESK"), None, "a code this version does not know");
+}
+
+#[test]
+fn a_refusal_through_the_desktop_says_what_to_do_next_on_its_second_line() {
+    let b = Bench::new("next-line");
+    let note = b.root.join("n.md");
+    std::fs::write(&note, "a note").expect("note");
+    let note = note.display().to_string();
+    let refused = |next: Option<(String, String)>| Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "此家只读,未写入。".into(), en: "This home is read only; nothing was written.".into(), own: None, landing: None, next };
+    for (reply, lines) in [(refused(Some(("请在写入的那台机器上操作。".into(), "Do it on the machine that writes.".into()))), 2), (refused(None), 1)] {
+        let bytes = reply.to_bytes().expect("bytes");
+        let (closer, _rx) = desktop(&b.place(), move |_| Some(bytes.clone()));
+        let (code, out, err) = b.run(&["annotation", "--home", b.home(), "--subject", "0xs", "--note-md", &note], ZH);
+        closer.close();
+        let out = String::from_utf8_lossy(&out).into_owned();
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(err.lines().filter(|l| !l.trim().is_empty()).count(), lines, "victim: one told what went wrong and never what to do: {err}");
+        if lines == 2 {
+            assert!(err.lines().nth(1).is_some_and(|l| l.starts_with('请')), "what to do next: {err}");
+        }
+    }
 }

@@ -1,0 +1,221 @@
+pub mod alerts;
+pub mod bridge;
+pub mod cases;
+pub mod company;
+pub mod desk;
+pub mod deskshell;
+pub mod deskwin;
+pub mod doorcheck;
+pub mod picked;
+pub mod quality;
+pub mod rail;
+pub mod referral;
+pub mod roster;
+pub mod seats;
+pub mod settings;
+pub mod sheets;
+pub mod studio;
+pub mod subscriptions;
+pub mod tenure;
+pub mod toasts;
+pub mod tools;
+pub mod verdicts;
+pub mod wallet;
+
+use crate::actions::Refusal;
+use crate::lang::{t, Key};
+
+pub fn why_said(why: &str) -> String {
+    let (name, detail) = match why.split_once(crate::lang::DETAIL_JOIN) {
+        Some((h, d)) => (h, Some(d)),
+        None => (why, None),
+    };
+    let head = crate::desk_fault::Fault::of(name.to_string()).human();
+    match detail {
+        Some(d) if !d.is_empty() => format!("{head}:{d}"),
+        _ => head,
+    }
+}
+
+pub fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+pub fn said(name: &str) -> String {
+    Key::of_said(name).map_or_else(|| refusal_sentence(&Refusal::named(name.to_string())), |k| t(k).to_string())
+}
+
+pub fn refusal_sentence(r: &Refusal) -> String {
+    match refusal_parts(r) {
+        (head, Some(details)) => crate::lang::with_detail(&head, details),
+        (head, None) => head,
+    }
+}
+
+pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
+    if let Refusal::Fault(f) = r {
+        if f.is_family() {
+            let tail = f.tail().trim();
+            return (f.human(), (!tail.is_empty() && tail != f.human()).then(|| tail.to_string()));
+        }
+    }
+    if let Refusal::Fault(f) = r {
+        let w = f.tail();
+        let own = crate::actions::refusal_key(w);
+        if let (None, Some(said)) = (own, Key::of_said(w)) {
+            return (t(said).to_string(), None);
+        }
+        if own.is_none() && w.trim_start().starts_with('{') {
+            if let Some(face) = galeed::json::read_open(w.as_bytes()) {
+                let says = crate::publish::says_of(&face);
+                if says != *w && !says.trim_start().starts_with('{') {
+                    return refusal_parts(&Refusal::named(says));
+                }
+            }
+        }
+        if own.is_none() {
+            if let Some((head, tail)) = w.split_once(crate::lang::DETAIL_JOIN) {
+                let mut rest: Vec<&str> = tail.split(crate::lang::DETAIL_JOIN).collect();
+                let inner = WRAPPERS.contains(&head).then(|| rest.iter().position(|n| crate::actions::refusal_key(n).is_some())).flatten().map(|i| rest.remove(i));
+                let named = inner.unwrap_or(head);
+                let first = match crate::actions::refusal_key(named) {
+                    Some(k) if crate::lang::slots_of(t(k)).is_ok_and(|s| s == [0]) => match rest.iter().position(|d| d.parse::<u64>().is_ok()) {
+                        Some(i) => crate::lang::fill1(k, rest.remove(i)),
+                        None => refusal_sentence(&Refusal::named(named.to_string())),
+                    },
+                    _ => refusal_sentence(&Refusal::named(named.to_string())),
+                };
+                let chain = rest.iter().find_map(|d| d.split_once('=').filter(|(k, _)| k.trim() == galeed_cli::names::K_CHAIN).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
+                let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said_on(d, chain)).collect() };
+                return (first, (!words.is_empty()).then(|| words.join(t(Key::RefusalDetailJoin))));
+            }
+        }
+    }
+    if let Refusal::Fault(f) = r {
+        if let Some(k) = f.which().map(crate::desk_fault::Known::sentence).filter(|k| *k != Key::RefusalOther) {
+            let tail = f.tail().trim();
+            return (t(k).to_string(), (!tail.is_empty() && tail != f.name()).then(|| tail.to_string()));
+        }
+    }
+    let key = r.key();
+    match r.count() {
+        Some(n) => (crate::lang::fill1(key, &n.to_string()), None),
+        None => (t(key).to_string(), None),
+    }
+}
+
+pub fn refusal_details(r: &Refusal) -> String {
+    match refusal_parts(r).1 {
+        Some(words) if !words.is_empty() => crate::lang::two_lines(words, r.name()),
+        _ => r.name(),
+    }
+}
+
+pub const BROKEN_BAR: &str = "audit.broken-bar";
+
+pub const RECHECK_FAILED: &str = "exit.recheck-failed";
+
+pub const ABSENT_BODY: &str = "page.not-this-seat";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    Key { label: String, code: u8, kind: galeed_ui::button::Role },
+    Segment { labels: Vec<String>, counts: Vec<Option<usize>>, at: usize, code: u8 },
+    Menu { label: String, items: Vec<String>, code: u8 },
+}
+
+pub(crate) const HOLDER_DETAIL: [&str; 1] = [crate::state::GREY_OTHER_WINDOW];
+
+pub(crate) fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
+    if let Some(who) = crate::lang::who_of_detail(d) {
+        let n_said: Vec<String> = who.iter().map(|(n, said)| crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said])).collect();
+        return Some(n_said.join(t(Key::RefusalDetailJoin)));
+    }
+    if let Some((k, v)) = d.split_once('=') {
+        let wei = v.trim().parse::<u128>().ok()?;
+        return match k.trim() {
+            k if k == galeed_cli::names::K_NEED => Some(crate::lang::fill1(Key::RefusalDetailNeed, &crate::own::gas_said(chain, &eth_cap(wei)))),
+            k if k == galeed_cli::names::K_HAVE => Some(crate::lang::fill1(Key::RefusalDetailHave, &crate::own::gas_said(chain, &eth_held(wei)))),
+            _ => None,
+        };
+    }
+    let chain = || crate::desk_chainx::Known::of_key(d).map(|k| k.sentence());
+    if let Some(k) = Key::of_said(d).or_else(|| crate::actions::refusal_key(d)).or_else(chain).or_else(|| Key::of_name(d)) {
+        return Some(t(k).to_string());
+    }
+    let hex = d.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit()));
+    (hex || (!d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))).then(|| d.to_string())
+}
+
+pub const WRAPPERS: [&str; 4] = [galeed_cli::names::R_SUCCESSION_REFUSED, galeed_cli::names::R_PANEL, galeed_cli::names::R_CONFLICT, galeed_cli::names::R_NOT_DECLARED];
+
+pub fn elide(a: &str, over: usize, head: usize, tail: usize) -> String {
+    let n = a.chars().count();
+    if n <= over {
+        return a.to_string();
+    }
+    let first: String = a.chars().take(head).collect();
+    let last: String = a.chars().skip(n - tail.min(n)).collect();
+    format!("{first}…{last}")
+}
+pub(crate) fn eth_cap(wei: u128) -> String {
+    eth_digits(wei, true)
+}
+
+pub(crate) fn eth_held(wei: u128) -> String {
+    eth_digits(wei, false)
+}
+
+fn eth_digits(wei: u128, up: bool) -> String {
+    const WEI_DECIMALS: u32 = 18;
+    if wei == 0 {
+        return "0".to_string();
+    }
+    let digits = wei.ilog10() + 1;
+    let first = (WEI_DECIMALS + 1).saturating_sub(digits);
+    let places = 4.max(first + 2).min(WEI_DECIMALS);
+    let step = 10u128.pow(WEI_DECIMALS - places);
+    let mut scaled = wei / step;
+    if up && wei % step != 0 {
+        scaled += 1;
+    }
+    let scale = 10u128.pow(places);
+    let mut frac = format!("{:0width$}", scaled % scale, width = places as usize);
+    while frac.len() > 4 && frac.ends_with('0') {
+        frac.pop();
+    }
+    format!("{}.{}", scaled / scale, frac)
+}
+
+#[cfg(test)]
+mod cut {
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).expect("src").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    #[test]
+    fn no_module_outside_the_window_reaches_into_it() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&src, &mut files);
+        let window = src.join("window");
+        let app_bin = src.join("bin").join("app.rs");
+        let mut reached: Vec<String> = Vec::new();
+        for f in files.iter().filter(|f| !f.starts_with(&window) && **f != app_bin) {
+            let text = std::fs::read_to_string(f).expect("read");
+            let shipped = text.split("#[cfg(test)]\nmod").next().unwrap_or_default();
+            if shipped.contains("crate::window::") || shipped.contains("super::window::") || shipped.contains("app::window::") {
+                reached.push(f.strip_prefix(&src).unwrap_or(f).display().to_string());
+            }
+        }
+        assert!(reached.is_empty(), "the window is the view; the state and the command line stand without it, so the headless command line builds; victim: a server built with --no-default-features: {reached:?}");
+        assert!(files.len() > 100, "the scan reads the crate: {}", files.len());
+    }
+}

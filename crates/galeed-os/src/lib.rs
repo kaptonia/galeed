@@ -1,5 +1,7 @@
 #[cfg(unix)]
 mod unix;
+#[cfg(all(target_os = "linux", target_env = "musl"))]
+mod musl;
 #[cfg(unix)]
 use unix as imp;
 
@@ -11,8 +13,11 @@ use windows as imp;
 pub mod cli_path;
 pub mod door;
 pub mod machine;
+#[cfg(windows)]
+pub mod msi;
 mod own;
 pub mod proxy;
+pub mod version;
 pub use proxy::{from_env as proxies_from_env, from_windows as proxies_from_windows, place_of as proxy_place_of, Place as ProxyPlace, Proxies};
 
 pub use own::*;
@@ -37,10 +42,26 @@ fn named_two(what: &str, from: &Path, to: &Path, e: std::io::Error) -> std::io::
 
 pub const ENTROPY_SOURCE: &str = imp::ENTROPY_SOURCE;
 
+pub fn plain_path(p: std::path::PathBuf) -> std::path::PathBuf {
+    let Some(t) = p.to_str() else { return p };
+    if let Some(rest) = t.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{rest}"));
+    }
+    match t.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') && rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) => std::path::PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 pub fn random(n: usize) -> std::io::Result<Vec<u8>> {
     let mut b = vec![0u8; n];
     fill_random(&mut b)?;
     Ok(b)
+}
+
+#[cfg(unix)]
+pub fn is_null_device(fd: std::os::fd::BorrowedFd<'_>) -> bool {
+    imp::is_null_device(fd)
 }
 
 pub fn fill_random(buf: &mut [u8]) -> std::io::Result<()> {

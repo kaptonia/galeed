@@ -173,13 +173,13 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
     galeed_send::node::take_machine_route(cli.proxy.as_deref());
     let ground = home.ground()?;
     let queue = home.read_queue()?;
-    let queue = match ground.chain_id() {
+    let (queue, unread) = match ground.chain_id() {
         Some(chain) if cli.cli_anchor == galeed_seal::machine::CliAnchor::Send && batch::out_first(&queue).is_none() => {
             let at = Place::of(&ground, chain)?;
             let published: Vec<String> = home.last_anchored()?.map(|a| a.rows.into_iter().map(|(id, _)| id.to_ascii_lowercase()).collect()).unwrap_or_default();
             galeed_send::keep::caught_up(&Home(home), chain, &ground.other_chains(), now_secs(), &published, |pile| galeed_send::keep::owed_on(&at.eps, chain, &at.registry, ground.from_block(), pile))?
         }
-        _ => queue,
+        _ => (queue, None),
     };
     let places = galeed_seal::queue::Place::of_pile(&home.items);
     let place = |id: &str| places.get(&id.to_ascii_lowercase()).copied();
@@ -202,7 +202,7 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
                     None => Ok(answer_of(&l)),
                 }
             }
-            None => Err(Trouble::text(Code::QueueEmpty, "").into()),
+            None => nothing_queued(unread),
         },
         galeed_seal::machine::Turn::Send => {
             ground.chain_id().ok_or_else(|| Trouble::text(Code::NoChainId, ""))?;
@@ -416,6 +416,13 @@ fn refused(f: Fail) -> Answer {
     }
 }
 
+fn nothing_queued(unread: Option<Trouble>) -> Result<Answer, Fail> {
+    match unread {
+        Some(t) => Ok(send_refused(t.code.as_str(), &said(&t.why), true, Said::OwedUnread.text().to_string())),
+        None => Err(Trouble::text(Code::QueueEmpty, "").into()),
+    }
+}
+
 pub fn send_refused(code: &str, detail: &str, network: bool, line: String) -> Answer {
     if code == Code::TooEarly.as_str() {
         return verbs::too_early(detail);
@@ -429,4 +436,23 @@ pub use galeed_send::said;
 
 fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ledger_read_that_did_not_read_is_answered_by_its_reason_not_an_empty_queue() {
+        let t = Trouble::new(Code::ScanRefused, Why::Scan { unanswered: vec![Why::Text("http://127.0.0.1:9: history not available".into())], refused: Vec::new() });
+        let Ok(a) = nothing_queued(Some(t)) else { panic!("answered, not failed") };
+        let v = String::from_utf8_lossy(&galeed::json::canon_bytes(&a.value)).into_owned();
+        assert_eq!(a.exit.code(), 4, "a read that did not read: 4, as a network refusal; victim: one told the queue is empty while the ledger never reaches the chain: {v}");
+        assert!(v.contains("SEND_REFUSED") && v.contains("SCAN_REFUSED") && !v.contains("QUEUE_EMPTY"), "{v}");
+        assert!(v.contains("http://127.0.0.1:9: history not available"), "the node and its words as the read gave them: {v}");
+        let told = a.told.unwrap_or_default();
+        assert_eq!(told.matches(['。', '.']).count() >= 1 && (told.contains("请稍后重试") || told.contains("Try again later")), true, "two parts, the second how to go on: {told}");
+        let Err(Fail::Send(t)) = nothing_queued(None) else { panic!("nothing uncovered or nothing owed: the empty queue") };
+        assert_eq!(t.code, Code::QueueEmpty);
+    }
 }

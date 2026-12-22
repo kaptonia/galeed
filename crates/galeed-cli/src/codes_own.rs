@@ -70,6 +70,8 @@ pub enum Reason {
     Scan,
     NoBasis,
     NotAmanah,
+    NoDocVersion,
+    DocEntryChoice,
     CodeHash,
     Read,
     Send,
@@ -92,6 +94,7 @@ pub enum Reason {
     Version,
     PayoutSigningKey,
     DeskRule,
+    SomeUndone,
     NoPayout,
     CaseEnded,
     QuoteType,
@@ -132,6 +135,7 @@ pub enum Reason {
     HomeHeld,
     HomeOtherMachine,
     Adopted,
+    NoMachine,
     HandedOff,
     Handoff,
     OnChain,
@@ -140,7 +144,7 @@ pub enum Reason {
     ReadOnly,
 }
 
-pub const DESK: [(&str, &str, &str); 187] = [
+pub const DESK: [(&str, &str, &str); 188] = [
     ("FONT_MISSING", "E_FONT_MISSING", "font-missing"),
     ("FILE_MISSING", "E_FILE_MISSING", "file-missing"),
     ("DENIED", "E_DENIED", "denied"),
@@ -309,6 +313,7 @@ pub const DESK: [(&str, &str, &str); 187] = [
     ("WORDS_UNWRITTEN", "E_WORDS_UNWRITTEN", "words-unwritten"),
     ("NETWORK_OTHER_CHAIN", "E_NETWORK_OTHER_CHAIN", "network-other-chain"),
     ("CHAIN_NOT_ADDED", "E_CHAIN_NOT_ADDED", "chain-not-added"),
+    ("NOT_IN_LIST", "E_NOT_IN_LIST", "not-in-list"),
     ("TEST_MODE_FIXED", "E_TEST_MODE_FIXED", "test-mode-fixed"),
     ("TEST_MODE_WATCHING", "E_TEST_MODE_WATCHING", "test-mode-watching"),
     ("CHAIN_KEPT", "E_CHAIN_KEPT", "chain-kept"),
@@ -401,6 +406,8 @@ impl Reason {
             Reason::Scan => "E_SCAN",
             Reason::NoBasis => "E_NO_BASIS",
             Reason::NotAmanah => "E_NOT_AMANAH",
+            Reason::NoDocVersion => "E_NO_DOC_VERSION",
+            Reason::DocEntryChoice => "E_DOC_ENTRY_CHOICE",
             Reason::CodeHash => "E_CODE_HASH",
             Reason::Read => "E_UNREACHABLE",
             Reason::Send => "E_SEND",
@@ -423,6 +430,7 @@ impl Reason {
             Reason::Version => "E_VERSION_UNRESOLVED",
             Reason::PayoutSigningKey => "E_PAYOUT_IS_SIGNING_KEY",
             Reason::DeskRule => "E_DESK_RULE",
+            Reason::SomeUndone => "E_SOME_UNDONE",
             Reason::NoPayout => "E_NO_PAYOUT_REGISTERED",
             Reason::CaseEnded => "E_CASE_ENDED",
             Reason::QuoteType => "E_QUOTE_TYPE_UNENCODABLE",
@@ -463,6 +471,7 @@ impl Reason {
             Reason::HomeHeld => "E_HOME_HELD",
             Reason::HomeOtherMachine => "E_HOME_OTHER_MACHINE",
             Reason::Adopted => "E_ADOPTED",
+            Reason::NoMachine => "E_NO_MACHINE",
             Reason::HandedOff => "E_HANDED_OFF",
             Reason::Handoff => "E_HANDOFF",
             Reason::OnChain => "E_ON_CHAIN",
@@ -472,7 +481,7 @@ impl Reason {
         }
     }
 
-    const OWN: [Reason; 135] = [
+    const OWN: [Reason; 139] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -540,6 +549,8 @@ impl Reason {
         Reason::Scan,
         Reason::NoBasis,
         Reason::NotAmanah,
+        Reason::NoDocVersion,
+        Reason::DocEntryChoice,
         Reason::CodeHash,
         Reason::Read,
         Reason::Send,
@@ -562,6 +573,7 @@ impl Reason {
         Reason::Version,
         Reason::PayoutSigningKey,
         Reason::DeskRule,
+        Reason::SomeUndone,
         Reason::NoPayout,
         Reason::CaseEnded,
         Reason::QuoteType,
@@ -602,6 +614,7 @@ impl Reason {
         Reason::HomeHeld,
         Reason::HomeOtherMachine,
         Reason::Adopted,
+        Reason::NoMachine,
         Reason::HandedOff,
         Reason::Handoff,
         Reason::OnChain,
@@ -610,15 +623,15 @@ impl Reason {
         Reason::ReadOnly,
     ];
 
-    pub const ALL: [Reason; 135 + 187] = {
-        let mut all = [Reason::Args; 135 + 187];
+    pub const ALL: [Reason; 139 + 188] = {
+        let mut all = [Reason::Args; 139 + 188];
         let mut i = 0;
-        while i < 135 {
+        while i < 139 {
             all[i] = Reason::OWN[i];
             i += 1;
         }
-        while i < 135 + 187 {
-            all[i] = Reason::Desk((i - 135) as u16);
+        while i < 139 + 188 {
+            all[i] = Reason::Desk((i - 139) as u16);
             i += 1;
         }
         all
@@ -1322,6 +1335,8 @@ impl Reason {
             Reason::Scan => Exit::Unanswered,
             Reason::NoBasis => Exit::Denied,
             Reason::NotAmanah => Exit::Denied,
+            Reason::NoDocVersion => Exit::Denied,
+            Reason::DocEntryChoice => Exit::Denied,
             Reason::CodeHash => Exit::Denied,
             Reason::Read => Exit::Unanswered,
             Reason::Send => Exit::Denied,
@@ -1337,6 +1352,7 @@ impl Reason {
             Reason::HomeHeld => Exit::Denied,
             Reason::HomeOtherMachine => Exit::Denied,
             Reason::Adopted => Exit::Denied,
+            Reason::NoMachine => Exit::Denied,
             Reason::HandedOff => Exit::Denied,
             Reason::Handoff => Exit::Denied,
             Reason::OnChain => Exit::Denied,
@@ -1355,6 +1371,7 @@ impl Reason {
             Reason::Version => Exit::Denied,
             Reason::PayoutSigningKey => Exit::Denied,
             Reason::DeskRule => Exit::Denied,
+            Reason::SomeUndone => Exit::Denied,
             Reason::NoPayout => Exit::Denied,
             Reason::CaseEnded => Exit::Denied,
             Reason::QuoteType => Exit::Denied,
@@ -1461,6 +1478,8 @@ impl Reason {
             Reason::Scan => crate::names::R_SCAN,
             Reason::NoBasis => crate::names::R_NO_BASIS,
             Reason::NotAmanah => crate::names::R_NOT_AMANAH,
+            Reason::NoDocVersion => crate::names::R_NO_DOC_VERSION,
+            Reason::DocEntryChoice => crate::names::R_DOC_ENTRY_CHOICE,
             Reason::CodeHash => crate::names::R_CODE_HASH,
             Reason::Read => crate::names::R_READ,
             Reason::Send => crate::names::R_SEND,
@@ -1478,6 +1497,7 @@ impl Reason {
             Reason::HomeHeld => "home-held",
             Reason::HomeOtherMachine => "home-other-machine",
             Reason::Adopted => "adopted",
+            Reason::NoMachine => "no-machine",
             Reason::HandedOff => "handed-off",
             Reason::Handoff => "handoff",
             Reason::OnChain => crate::names::R_ON_CHAIN,
@@ -1496,6 +1516,7 @@ impl Reason {
             Reason::Version => crate::names::R_VERSION,
             Reason::PayoutSigningKey => crate::names::R_PAYOUT_SIGNING_KEY,
             Reason::DeskRule => crate::names::R_DESK_RULE,
+            Reason::SomeUndone => crate::names::R_SOME_UNDONE,
             Reason::NoPayout => crate::names::R_NO_PAYOUT,
             Reason::CaseEnded => crate::names::R_CASE_ENDED,
             Reason::QuoteType => crate::names::R_QUOTE_TYPE,
@@ -1555,7 +1576,43 @@ pub fn desk_names() -> Vec<&'static str> {
     out
 }
 
+pub fn undone(items: Vec<(String, galeed::json::Value)>, members: galeed::json::Value) -> galeed::json::Value {
+    use crate::names::{K_DETAIL, K_REASON, K_TOKEN};
+    use galeed::json::Value;
+    let name = |r: &Value| r.get(K_TOKEN).and_then(Value::as_str).filter(|t| !t.is_empty()).or_else(|| r.get(K_REASON).and_then(Value::as_str)).unwrap_or_default().to_string();
+    let detail = |r: &Value| match r.get(K_DETAIL) {
+        Some(Value::Str(d)) => d.clone(),
+        Some(Value::Int(i)) => i.to_string(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => galeed::json::canonical_text(other),
+    };
+    let each = |line: &dyn Fn(&str, &Value) -> String| items.iter().map(|(what, r)| line(what, r)).collect::<Vec<_>>().join(", ");
+    let refusal = match items.as_slice() {
+        [] => return members,
+        [(_, r)] => r.clone(),
+        [(_, first), ..] if items.iter().all(|(_, r)| name(r) == name(first)) => crate::cmd::with(first.clone(), K_DETAIL, crate::cmd::s(&each(&|what, r| match detail(r) {
+            d if d.is_empty() => what.to_string(),
+            d => format!("{what}{SAID_JOIN}{d}"),
+        }))),
+        _ => crate::cmd::refused(Reason::SomeUndone, vec![(K_DETAIL, crate::cmd::s(&each(&|what, r| format!("{what}{SAID_JOIN}{}", name(r)))))]),
+    };
+    let Value::Obj(mut out) = refusal else { return refusal };
+    if let Value::Obj(m) = members {
+        for (k, x) in m {
+            if !out.iter().any(|(o, _)| *o == k) {
+                out.push((k, x));
+            }
+        }
+    }
+    Value::Obj(out)
+}
+
 pub const UNKNOWN_CLASS: &str = "unknown";
+
+pub fn landing_reason(code: &str) -> Reason {
+    let name = if code == "E_OCCUPIED" { code } else { "E_LANDING" };
+    reason_of(name).unwrap_or(Reason::Args)
+}
 
 pub fn reason_of(code: &str) -> Option<Reason> {
     Reason::ALL.iter().copied().find(|r| r.as_str() == code)
@@ -1572,8 +1629,18 @@ pub fn word_of(code: &str) -> String {
 
 pub const SAID_JOIN: &str = ":";
 
+pub fn one_node(face: &galeed::json::Value) -> bool {
+    use galeed::json::Value;
+    let reading = |v: &Value| v.get(crate::names::K_READING).and_then(Value::as_str) == Some(galeed_chain::consensus::SOURCING_SINGLE);
+    let reason = face.get(crate::names::K_REASON).and_then(Value::as_str).and_then(reason_of);
+    matches!(reason, Some(Reason::Read | Reason::VenueRead | Reason::CompanyUnread)) && [Some(face), face.get(crate::names::K_ERROR), face.get(crate::names::K_CODE_HASH)].into_iter().flatten().any(reading)
+}
+
 pub fn said_by(face: &galeed::json::Value) -> Option<String> {
     use galeed::json::Value;
+    if one_node(face) {
+        return Some(crate::names::R_SINGLE_SOURCE.to_string());
+    }
     let name = galeed::answer::name_of(face)?;
     let word = word_of(&name);
     let Some(Value::Obj(members)) = Some(face).filter(|f| f.get(crate::names::K_OK) == Some(&Value::Bool(false))) else { return Some(word) };
@@ -1616,6 +1683,24 @@ mod said_tests {
     }
 
     #[test]
+    fn a_read_one_node_vouched_for_is_said_as_that_wherever_the_reading_lies_in_the_face() {
+        let single = || (crate::names::K_READING, s(galeed_chain::consensus::SOURCING_SINGLE));
+        let read = |m: Vec<(&str, Value)>| crate::cmd::refused(Reason::Read, m);
+        for face in [
+            read(vec![(crate::names::K_ERROR, crate::cmd::obj(vec![single()]))]),
+            read(vec![(crate::names::K_CODE_HASH, crate::cmd::obj(vec![single()]))]),
+            crate::cmd::refused(Reason::VenueRead, vec![(crate::names::K_ERROR, crate::cmd::obj(vec![single()]))]),
+            crate::cmd::refused(Reason::CompanyUnread, vec![single()]),
+        ] {
+            assert_eq!(said_by(&face).as_deref(), Some(crate::names::R_SINGLE_SOURCE), "victim: whoever is told the chain is out of reach while both nodes answered: {face:?}");
+        }
+        assert_eq!(said_by(&read(vec![])).as_deref(), Some(crate::names::R_READ), "nobody answered: out of reach, as before");
+        let split = read(vec![(crate::names::K_ERROR, crate::cmd::obj(vec![(crate::names::K_READING, s("disagreed"))]))]);
+        assert_eq!(said_by(&split).as_deref(), Some(crate::names::R_READ));
+        assert_ne!(said_by(&crate::cmd::refused(Reason::CodeHash, vec![(crate::names::K_CODE_HASH, crate::cmd::obj(vec![single()]))])).as_deref(), Some(crate::names::R_SINGLE_SOURCE), "another refusal keeps its own name");
+    }
+
+    #[test]
     fn a_refusal_line_carries_its_name_and_plain_values_only() {
         let face = Value::Obj(vec![
             ("ok".into(), Value::Bool(false)),
@@ -1650,5 +1735,29 @@ mod said_tests {
         assert_eq!(said_by(&bare), Some(format!("{}:x", word_of("E_DESK_RULE"))));
         let other = face(vec![("ok", Value::Bool(false)), ("reason", s("E_SEND_REFUSED")), ("token", s("QUEUE_EMPTY"))]);
         assert_eq!(said_by(&other), Some(format!("{}:QUEUE_EMPTY", word_of("E_SEND_REFUSED"))));
+    }
+}
+
+#[cfg(test)]
+mod undone_tests {
+    use super::*;
+    use crate::cmd::{obj, refused_by, s};
+    use crate::names::{K_DETAIL, K_OK, K_REASON, K_ROWS, K_TOKEN};
+    use galeed::json::Value;
+
+    #[test]
+    fn one_undone_answers_its_own_name_several_alike_that_name_and_several_unlike_some_undone() {
+        let rows = || obj(vec![(K_OK, Value::Bool(true)), (K_ROWS, Value::Arr(vec![s("a"), s("b")]))]);
+        let r = |name: &str, d: &str| refused_by(Reason::DeskRule, name, if d.is_empty() { vec![] } else { vec![(K_DETAIL, s(d))] });
+        let one = undone(vec![("a".into(), r("x", "why"))], rows());
+        assert_eq!((one.get(K_OK), one.get(K_TOKEN), one.get(K_DETAIL)), (Some(&Value::Bool(false)), Some(&s("x")), Some(&s("why"))), "{one:?}");
+        assert!(matches!(one.get(K_ROWS), Some(Value::Arr(a)) if a.len() == 2), "{one:?}");
+        let alike = undone(vec![("a".into(), r("x", "one")), ("b".into(), r("x", ""))], rows());
+        assert_eq!((alike.get(K_TOKEN), alike.get(K_DETAIL)), (Some(&s("x")), Some(&s("a:one, b"))), "{alike:?}");
+        let unlike = undone(vec![("a".into(), r("x", "one")), ("b".into(), crate::cmd::refused(Reason::Read, vec![]))], rows());
+        assert_eq!((unlike.get(K_OK), unlike.get(K_REASON), unlike.get(K_DETAIL)), (Some(&Value::Bool(false)), Some(&s("E_SOME_UNDONE")), Some(&s("a:x, b:E_UNREACHABLE"))), "victim: a script told one reason while each item failed for its own: {unlike:?}");
+        assert_eq!(crate::cmd::exit_of(&unlike), Exit::Denied);
+        assert!(matches!(unlike.get(K_ROWS), Some(Value::Arr(a)) if a.len() == 2), "{unlike:?}");
+        assert_eq!(undone(Vec::new(), rows()), rows());
     }
 }

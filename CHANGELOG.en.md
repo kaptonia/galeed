@@ -2,6 +2,112 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.4.1
+
+A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.4.
+
+In this version the case page sends and receives messages, checks and stores evidence, and reads the case file in the app; logs are asked of a log index node first; ETH can be withdrawn from OP Mainnet and Base to mainnet; and there is a command line without a window for servers. There are also fixes to changing a key to another device, restoring from a backup and reading the chain.
+
+### Upgrading from 0.1.4
+
+- Install over the old version; local data is used as it is. 0.1.4 does not announce this version; download it from the release page.
+- If you are a judge who chose "Automatic (venue)" under Acceptance and have already published your covenant, publish it again under Covenant > Publish after upgrading: the quotes 0.1.4 published may still say that cases are not taken automatically (see "Fixes"). The Covenant page and the to-do list on Home tell you when this is needed. Nothing else has to be done by hand.
+- Judges, verifiers and guilds need not upgrade together: the formats of entries, covenants, rosters, judge documents and verifiers' papers are unchanged, and 0.1.4 reads what this version publishes. Evidence cited in a ruling is written in a new way: 0.1.4 shows it as a plain link and does not take it for a citation; the evidence the ruling lists is not affected. 0.1.4 does not receive case messages.
+- Ethereum mainnet, Sepolia, OP Mainnet and OP Sepolia read logs through a built-in log index by default; an existing home has it added the first time it is opened after upgrading. To do without it, remove it in Settings > Network; it is not added again. A chain whose nodes are all on this machine or a private network gets none.
+- Data restored from a whole-machine backup, copied from another machine, or taken in from a handover or an archive is read-only at first: after you press "Write from this machine" or take it in, it can be written once its ledger has been checked against the chain; without a network connection it cannot be written yet.
+- Going back to 0.1.4: the data still opens. 0.1.4 does not read the two log index fields; once it has saved the home's settings, returning to this version adds the built-in log indexes again, including any you had removed. Records of case messages and evidence are not shown in 0.1.4 and are kept as they are. A withdrawal in flight has no "Prove" or "Collect" key in 0.1.4 and continues as usual once back on this version. Do not let both versions write the same data at the same time.
+
+### Case messages
+
+- The case page has three tabs: "Overview", "Evidence" and "Messages". Under "Messages", one line is shared by the parties and the judges, and each party has a private line with the judge. Text and files can be sent; a file is encrypted before it goes to a file server, and when fetched it is kept only if its hash matches.
+- Turn on "Receive case messages" in Settings > Messages and notifications, or press "Set up" on the "Messages" tab, to publish this seat's messaging address; until then nothing is received or sent. Relays and file servers can be added and removed.
+- A case can be muted, or its receiving closed. New messages are listed first on the "Notifications" page and shown as system notifications. Nothing is received while locked; it is fetched after unlocking.
+
+### Evidence
+
+- Evidence a party sends on the private line is checked in three ways: the files' hashes, the manifest opened with the receiving key, and that party's own record on chain. Only when all three match is it filed in the case and a receipt sent; otherwise the one that does not match is named.
+- The "Evidence" tab groups items by party, verifier and this seat, each with a number; items can be saved to a folder one by one or all together. A verifier's pack can be added, or this seat can choose files and put them on chain.
+- While writing a ruling, evidence can be inserted into the text by its number; when the ruling is issued, every item cited is checked to have been received.
+- Each seat's governing document is recognised by its terms digest, and the ruling and case pages say whether it matches or has not been received; "Check a file" on the case page compares a copy you have.
+- "Read case file" on the case page lists the files by pack: Markdown and plain text are shown, others are saved to a folder you choose. Each file's hash and length are checked before it opens.
+
+### Network and reading the chain
+
+- Each chain can have log index nodes: logs are asked of them first, and each log counts only once a reading node's receipt holds it; when a log index does not answer or gives something wrong, the nodes read the logs as before. When adding a network the app knows, the field is filled in, and can be changed or cleared.
+- A home in test mode can add custom networks; it still cannot add the networks the app comes with.
+- When a node says it does not have a block yet, the app waits and asks again instead of settling at once for a single node; a reading that is not used because only one node vouched for it says so.
+- When the window cannot open because `GALEED_DATA` is not a full path, macOS and Windows show a box saying why.
+
+### Bridging
+
+- ETH on OP Mainnet and Base can be withdrawn to Ethereum mainnet over the official bridge: after starting it, wait a few days, then "Prove" and "Collect" on mainnet in turn, each paying gas; the mainnet balance is checked before it starts.
+- Besides OP Mainnet, ETH can be deposited to Base and Arbitrum One when the home has them, and from Sepolia to OP Sepolia and Base Sepolia.
+
+### Changing a key
+
+- After a verifier's key is changed to one on another device, "Subscriptions" on the new device says a list is waiting to be published and offers "Publish the list under the new key"; the old device says on which device to do it. A change that succeeded is no longer reported as a key that cannot be found.
+- After a guild's key is changed to one on another device, the new device fetches the roster in force, and comparing and publishing again go by it instead of an empty one.
+- For a guild that has changed keys, the roster history and the covenant's past versions list what each key published.
+- A device that reads that it has already taken over a seat recognises the seat by itself; a key change that stops part-way names the step it stopped at.
+
+### Local data
+
+- Data restored from a backup becomes read-only at once. Before this machine takes over writing, the app checks the end of the ledger against the chain, whether the data was restored, copied from another machine, or taken in from a handover or an archive. When the chain holds records this machine lacks, their number is shown, and nothing can be written until the ledger is fetched.
+- "Reconcile now" reads the chain when a network is set, instead of checking this machine alone.
+
+### Guilds and covenants
+
+- A judge with no covenant of their own who joins a guild gets a judge document pointing to the guild's covenant, made and published by itself; if a chain did not take it, the chain and the place to send it again are named.
+- When a guild has updated its covenant and a judge takes a case at a new venue with the old copy, the app says "The guild covenant was updated" and offers "Update the copy".
+- Opening a ruling that has no proof kit yet fetches it once.
+
+### Updates
+
+- Settings > About has a new switch, "Receive preview releases": a preview release comes between two stable releases, has a four-part version number and no on-chain record; only its checksum is checked after download, and it is not downloaded automatically. It is on by default in this version; turned off, only stable releases are looked for.
+- Checking for updates also recognises packages whose file name has `-preview` or `-stable` in it.
+
+### Packages
+
+- New command line packages for Linux servers (x86_64 and aarch64, statically linked, without a window): `galeed vault-init` makes the key store, and the verbs after it open it with `--passcode-file`.
+- The Windows installer is shown in English or Simplified Chinese, by the system's language.
+- Every package now carries this app's own licences. The parts of `base/` whose copyright is Kaptonia's are dedicated to the public domain under CC0 1.0.
+
+### Interface
+
+- "Cancel", "Back", "Close" and similar keys of a sheet are all at its lower left, apart from the action keys on the right.
+- Search boxes match full case numbers and addresses; the search on the exit pass page also covers passes already issued.
+
+### Command line and AI apps
+
+- New verbs: `judge-message-*` and `judge-settings-*` (case messages), `judge-evidence-*` (evidence), `log-index-add`, `log-index-remove`, `chain-bridge-next` (a withdrawal's next step) and `vault-init`. All but `vault-init` also work through `--home` and MCP.
+- New flags: every verb that takes `--rpc` takes `--log-index <chain id>=<url>`, and every verb that opens the key store takes `--passcode-file`. `chain-bridge` also takes a withdrawal such as `--chain 10 --to-chain 1`. `audit` and `kit-fetch` can go without `--rpc` when the data folder keeps nodes.
+- An action done only in part now answers `ok:false` with a named `reason`, its details kept. These used to answer `ok:true`: anchored but the proof kit was not taken (`E_ANCHOR_UNCAPTURED`, exit 3), withdrawing everything, fetching missing proof kits, filling token decimals, signing over several chains, and others; when the reasons differ the answer is `E_SOME_UNDONE`.
+- `sourcing` has one more value, `log-index`: a read of logs alone that a log index node served. Answers that read the chain have `unread`, naming each node that gave no reading.
+- Renamed refusals: a reading only one node vouched for answers `cases.single-source` (was `chain-read`, `venue-read` or `cases.chain-unread`); `venue-accept` with an old copy of an updated guild covenant answers `covenant-behind` (was `venue-not-declared`); contract code that could not be read answers `E_UNREACHABLE` with `registry-check.unavailable`, exit 4 (was `E_CODE_HASH` or `registry-check`, exit 1); a local data folder that cannot be found answers `E_NO_MACHINE`; a row to remove that is not listed answers `E_NOT_IN_LIST`; a failed write through the desktop answers `E_LANDING` or `E_OCCUPIED`; `papers-door` and `panel-engage` with a chain not read answer `door-undecided` and `ledger-undecided`.
+- `judge-doc-publish` without `--entry` takes the latest covenant of the judge's own, or else the guild copy still followed; with neither it answers `E_NO_DOC_VERSION`, and with copies of several guilds `E_DOC_ENTRY_CHOICE`.
+- `take-writer`, `account-receive` and `account-take-over` first check the ledger against the chain, and add `state` when it cannot be written yet. The `publish` row of `duty` has one more `detail`, `studio.cross.accept`: the quotes in the published covenant do not follow its acceptance setting; publish it again with `amanah-publish`. `papers-subscriptions` adds `owed` when a list is waiting after a key change, and `owedUnread` when that could not be read. `init` answers `notAsked` when no chain was asked, the same through the desktop as when run directly. `chain-add` adds `gate.logIndexes`. `reconcile` answers `Audited` when a network is set.
+- `papers-service-migrate` to a key that is not on this machine answers `after.republish` in place of `again` and `resigned`. `papers-pair-refusal` takes the single file exported for the judge, and then `--note` and `--pass` may be left out.
+- The command line with a home and no `--proxy` uses the proxy saved in Settings > Network instead of following the system directly.
+- MCP's `serverInfo.version` answers `0.1.4.1`.
+
+### Fixes
+
+- With Acceptance set to "Automatic (venue)", a judge's published covenant still said in its ERAVON quotes that cases are not taken automatically, so they were not taken on opening; fixed: the quotes always follow Acceptance. A covenant already published does not change by itself; publish it again.
+- In a guild's covenant, when venues differed in how cases are taken, the Acceptance switch still showed the first venue's choice; fixed: neither side is then selected, and pressing one sets every venue to it.
+- While the window stayed open, a node that had once been rate-limited or cut off was no longer counted, so readings kept saying only one node vouched for them and some actions were refused; fixed, and nothing has to be done again.
+- On OP-stack chains such as OP Mainnet, a ruling's proof kit could not be taken from a block holding deposit transactions; fixed.
+- The window froze while the chain was read before a ledger is created; fixed: it reads in the background and shows its progress.
+- After a key was changed elsewhere, entries already anchored in the background were reported as failed; fixed.
+- When another address registered the same evidence manifest on chain first, the party's own submission was no longer recognised; fixed.
+- When a node refuses a log query as too wide, the range is halved and asked again, no longer relying on numbers in the refusal's words.
+- Seven refusals, among them a ruling the chain no longer accepts because its time has passed, said only "unknown cause"; fixed: each says why.
+
+### Known limitations
+
+- On Windows this version has not been tested by hand on a real machine; it has only passed the installer's own checks in the packaging workflow.
+- Bridging moves ETH only. A withdrawal takes a few days from start to collecting it and pays gas twice more on mainnet.
+- Case messages work only for cases at standard venues and go through public relays and file servers; when those cannot be reached, a message stays on this machine and can be sent again.
+
 ## 0.1.4
 
 This version adds checking for and downloading updates, a Windows installer, bridging ETH from the network page and an address book. On OP-stack chains such as OP Mainnet, a transaction's fee now includes its L1 data fee, and the start block may be left blank when adding a network. Also a set of fixes to waiting for transactions to land and to the wallet.

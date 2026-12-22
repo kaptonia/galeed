@@ -72,8 +72,9 @@ mod tests {
         crate::keep_owner_only(&d).expect("narrowed");
         assert_eq!(std::fs::metadata(&d).unwrap().mode() & 0o777, 0o700);
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o2775)).expect("group-shared, set-group-id");
+        let group_kept = std::fs::metadata(&d).unwrap().mode() & 0o7000;
         crate::keep_owner_only(&d).expect("narrowed");
-        assert_eq!(std::fs::metadata(&d).unwrap().mode() & 0o7777, 0o2700, "only the others' and group's bits go");
+        assert_eq!(std::fs::metadata(&d).unwrap().mode() & 0o7777, group_kept | 0o700, "only the others' and group's bits go");
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).expect("owner read-only");
         crate::keep_owner_only(&d).expect("left as it is");
         assert_eq!(std::fs::metadata(&d).unwrap().mode() & 0o777, 0o500);

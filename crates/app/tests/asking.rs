@@ -455,6 +455,7 @@ fn an_answer_the_reading_cannot_take_passes_the_node_over_in_the_read() {
 
 #[test]
 fn a_rest_row_with_no_key_here_is_asked_nothing_and_named_once_in_each_reading() {
+    let _ = app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(std::env::temp_dir().join(format!("gl-place-{}", std::process::id()))), user_home: None });
     quick();
     let good = rpc_node(node_at_256);
     let mut nodes = eps(&[&good]);

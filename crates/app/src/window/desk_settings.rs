@@ -8,28 +8,14 @@ use crate::ledger::Lamp;
 
 use super::field;
 
-pub const SECTIONS: [(&str, &[&str]); 6] = [
-    (SECTION_KEYS, &SEATS),
-    ("network", &SEATS),
-    ("tokens", &[SEATS[0], SEATS[1]]),
-    ("company", COMPANY_SEATS),
-    ("zikaron", &[SEATS[0], SEATS[2]]),
-    (SECTION_DATA, &SEATS),
-];
+pub use crate::deskcore::settings::SECTIONS;
 
 const MACHINE_SEATS: [&str; 2] = [SEATS[0], SEATS[2]];
 
-pub const SECTION_KEYS: &str = "keys";
-pub const SECTION_DATA: &str = "data";
+pub use crate::deskcore::settings::SECTION_KEYS;
+pub use crate::deskcore::settings::SECTION_DATA;
 
-const COMPANY_SEATS: &[&str] = &[];
-
-pub fn seat_has(name: &str, seat: &str) -> bool {
-    match SECTIONS.iter().find(|(n, _)| *n == name) {
-        Some((_, seats)) => seats.contains(&seat),
-        None => true,
-    }
-}
+pub use crate::deskcore::settings::seat_has;
 
 pub fn page(ui: &mut egui::Ui, s: &mut Shell, at: crate::nav::Section) {
     use crate::nav::Section as S;
@@ -129,13 +115,7 @@ pub fn decimals_words(r: &galeed_store::global::TokenRow) -> String {
 
 const READ_TOKEN_LIST: crate::desk_task::Read = crate::desk_task::Read::TokenList;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TokenSeen {
-    pub chain: u64,
-    pub address: String,
-    pub quotes: Vec<String>,
-    pub read: crate::tokens::Reading,
-}
+pub use crate::deskcore::settings::TokenSeen;
 
 fn chain_wire(s: &Shell, chain: u64) -> crate::publish::Wire {
     let acct = s.account().unwrap_or_default();
@@ -356,7 +336,7 @@ fn token_sheet(ui: &mut egui::Ui, s: &mut Shell) {
     if typed {
         keys.push((galeed_ui::button::Role::Secondary, t(Key::TokenDecimalsEdit), !editing));
     }
-    keys.push((galeed_ui::button::Role::Primary, t(Key::ToastClose), true));
+    keys.push((galeed_ui::button::Role::Secondary, t(Key::ToastClose), true));
     let id = "settings.token.detail";
     let (mut got, mut hit) = (None, None);
     crate::window::desk::sheet(ui.ctx(), id, crate::window::desk::dims::SHEET_WIDTHS[0], |ui| {
@@ -455,7 +435,8 @@ fn data_rows(ui: &mut egui::Ui, s: &mut Shell) {
         crate::window::desk::common::section(ui, t(Key::DoFetchLedger), "", |ui| {
             card::form(ui, |ui, f| {
                 if due {
-                    f.row_with(ui, Some(Mark::Warn), t(if behind { Key::GreyBehindChain } else { Key::RetrieveDueUnfetched }), "", Value::None, |_| ());
+                    let say = s.lacking.map_or_else(|| t(if behind { Key::GreyBehindChain } else { Key::RetrieveDueUnfetched }).to_string(), |n| crate::lang::fill1(Key::FetchNewerTitle, &n.to_string()));
+                    f.row_with(ui, Some(Mark::Warn), &say, "", Value::None, |_| ());
                     f.free(ui, |ui| {
                         crate::window::desk::common::field(ui, t(Key::CommonDirPath), None, |ui| super::pick_any(ui, &mut s.pen_path));
                         if s.pen_path.trim().ends_with(&format!(".{}", crate::backup::EXT)) {
@@ -781,11 +762,11 @@ pub(crate) fn rotate_key(s: &mut Shell) {
 
 pub const START_BLOCK_BAD: &str = "start-block-bad";
 
-pub const ROTATE_KEY: &str = "settings.rotate";
+pub use crate::deskcore::settings::ROTATE_KEY;
 
-pub const ADD_PATHS: [&str; 4] = ["settings.add.new", "settings.add.import", "settings.add.restore", "settings.add.derive"];
+pub use crate::deskcore::settings::ADD_PATHS;
 
-pub const WHERE_ROWS: [&str; 1] = ["common.dir-path"];
+pub use crate::deskcore::settings::WHERE_ROWS;
 
 
 

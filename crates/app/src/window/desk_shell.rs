@@ -119,7 +119,7 @@ fn publish_busy(ctx: &egui::Context, s: &Shell) {
     }
 }
 
-pub const NEXT_ANY: Key = Key::ToastNext;
+pub use crate::deskcore::deskshell::NEXT_ANY;
 
 struct Settle<'a> {
     s: &'a mut Shell,
@@ -274,15 +274,7 @@ fn framed(ui: &mut egui::Ui, s: &mut Shell, page: Page, body: impl FnOnce(&mut e
     }
 }
 
-pub fn reader_chains_line(rc: &galeed_cli::v4::ReaderChains) -> Option<String> {
-    if rc.unread.is_empty() {
-        return None;
-    }
-    let read: Vec<u64> = rc.read.iter().copied().collect();
-    let unread: Vec<u64> = rc.unread.keys().copied().collect();
-    let off = crate::lang::fill1(crate::lang::Key::AuditChainsOff, &crate::moves::chain_names(&unread));
-    Some(if read.is_empty() { off } else { format!("{} · {off}", crate::lang::fill1(crate::lang::Key::AuditChainsRead, &crate::moves::chain_names(&read))) })
-}
+pub use crate::deskcore::deskshell::reader_chains_line;
 
 fn paint(ui: &mut egui::Ui, s: &mut Shell, page: Page) {
     match page {
@@ -317,6 +309,7 @@ fn paint(ui: &mut egui::Ui, s: &mut Shell, page: Page) {
 pub fn overlays(ctx: &egui::Context, s: &mut Shell) {
     if !s.locked() {
         modals::show(ctx, s);
+        crate::window::desk::guild::copy_behind(ctx, s);
     }
     if s.door.open {
         crate::window::desk::doorcheck::show(ctx, s);

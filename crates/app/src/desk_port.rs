@@ -13,6 +13,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub fn install() {
+    galeed_cli::net::asks_out();
+    crate::casepost::asks_stations();
     static DESK: Desk = Desk;
     let _ = galeed_store::local::install(&DESK);
     let _ = vault_own::install(&DESK);
@@ -22,6 +24,7 @@ pub fn install() {
     galeed_cli::net::guild_chains_by(crate::panel::guild_chains);
     galeed_cli::net::home_chains_by(crate::endpoints::home_chains);
     galeed_cli::net::home_kept_by(crate::endpoints::kept);
+    galeed_cli::net::home_indexed_by(crate::endpoints::indexed);
     crate::bridge::wire_up();
 }
 
@@ -702,6 +705,10 @@ pub fn importing<T>(f: impl FnOnce() -> T) -> T {
 
 pub static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+pub fn marks_moved() {
+    MARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn marks() -> u64 {
     MARKS.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -900,6 +907,12 @@ fn no_key(address: &str) -> Value {
     galeed_cli::cmd::refused(Reason::NoKey, vec![(n::K_ADDRESS, galeed_cli::cmd::s(address))])
 }
 
+pub fn fresh_words_out(fresh: &crate::identity::Fresh, out: &Path) -> Result<Vec<(usize, crate::secret::Secret)>, Fault> {
+    let text = words_text(fresh.entropy()).ok_or_else(|| Fault::known(Known::Entropy, String::new()))?;
+    galeed_cli::cmd::write_secret(out.as_os_str(), format!("{text}\n").as_bytes()).map_err(|m| Fault::known(Known::Denied, m.said.text().to_string()))?;
+    Ok(text.split(' ').map(crate::secret::Secret::of).enumerate().collect())
+}
+
 fn words_text(entropy: &[u8]) -> Option<String> {
     let e: [u8; crate::family::ENTROPY_BYTES] = entropy.try_into().ok()?;
     Some(crate::cryptx::phrase_of(&e))
@@ -914,7 +927,17 @@ fn owner_only(data: &Path) {
     }
 }
 
+fn take_writer_command(data: &Path, account: &str) -> String {
+    let d = data.display();
+    let vault = if galeed_store::local::seat_dir(data, account).is_some() { format!(" --vault {d}") } else { String::new() };
+    format!("{} --data {d}{vault} --root {account}", n::A_TAKE_WRITER)
+}
+
 impl vault_own::Port for Desk {
+    fn machine_proxy(&self) -> galeed_net::Choice {
+        crate::machine::proxy_now()
+    }
+
     fn open_data(&self, data: &Path) -> Result<(), Value> {
         let want = crate::places::Places { key_account: crate::places::ACCOUNT.to_string(), machine_dir: Some(data.to_path_buf()), user_home: None };
         if crate::places::set(want) {
@@ -943,16 +966,19 @@ impl vault_own::Port for Desk {
             return Some(galeed_cli::cmd::refused_by(Reason::DeskRule, &r.name(), vec![(n::K_ADDRESS, galeed_cli::cmd::s(account))]));
         }
         if galeed_cli::exit::behind(&data, account) {
-            return Some(galeed_cli::cmd::refused_by(Reason::DeskRule, galeed_cli::exit::R_BEHIND, vec![(n::K_ADDRESS, galeed_cli::cmd::s(account))]));
-        }
-        if let Some(home) = crate::endpoints::family_home(&data, account) {
-            if let Err(f) = crate::sendx::write_gates(home.root()) {
-                if let Some(k) = f.which().filter(|k| matches!(k, crate::fault::Known::LedgerNotFetched | crate::fault::Known::NewerElsewhere)) {
-                    return Some(galeed_cli::named::of(galeed_glue::door::Own::ReadOnly, k.as_str(), f.tail(), false, "").value);
-                }
+            let mut more = vec![(n::K_ADDRESS, galeed_cli::cmd::s(account))];
+            if crate::exit::state(&data, account).unread.is_some() {
+                more.push((n::K_DETAIL, galeed_cli::cmd::s(n::A_TAKE_WRITER)));
+                more.push((n::K_COMMAND, galeed_cli::cmd::s(&take_writer_command(&data, account))));
             }
+            return Some(galeed_cli::cmd::refused_by(Reason::DeskRule, galeed_cli::exit::R_BEHIND, more));
         }
-        let refused = crate::pen::here(&data, account).err()?;
+        let Err(refused) = crate::pen::here(&data, account) else {
+            let home = crate::endpoints::family_home(&data, account)?;
+            let f = crate::sendx::write_gates(home.root()).err()?;
+            let k = f.which().filter(|k| matches!(k, crate::fault::Known::LedgerNotFetched | crate::fault::Known::NewerElsewhere))?;
+            return Some(galeed_cli::named::of(galeed_glue::door::Own::ReadOnly, k.as_str(), f.tail(), false, "").value);
+        };
         let name = refused.name();
         let next = if name == crate::pen::R_PENDING {
             Some(n::A_ACCOUNT_RECEIVE)
@@ -966,9 +992,7 @@ impl vault_own::Port for Desk {
         let mut more = vec![(n::K_ADDRESS, galeed_cli::cmd::s(account))];
         more.extend(next.map(|v| (n::K_DETAIL, galeed_cli::cmd::s(v))));
         if next == Some(n::A_TAKE_WRITER) {
-            let d = data.display();
-            let vault = if galeed_store::local::seat_dir(&data, account).is_some() { format!(" --vault {d}") } else { String::new() };
-            more.push((n::K_COMMAND, galeed_cli::cmd::s(&format!("{} --data {d}{vault} --root {account}", n::A_TAKE_WRITER))));
+            more.push((n::K_COMMAND, galeed_cli::cmd::s(&take_writer_command(&data, account))));
         }
         Some(galeed_cli::cmd::refused_by(Reason::DeskRule, &name, more))
     }
@@ -999,7 +1023,7 @@ impl vault_own::Port for Desk {
             },
         };
         if kept {
-            MARKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            marks_moved();
         }
     }
 
@@ -1307,6 +1331,24 @@ fn now_secs() -> u64 {
 #[path = "../tests/common/desk_bench.rs"]
 pub mod bench;
 
+#[cfg(feature = "tests-name-a-place")]
+fn a_test_program(exe: &std::path::Path) -> bool {
+    exe.parent().and_then(|d| d.file_name()).is_some_and(|d| d == "deps")
+}
+
+#[cfg(not(feature = "tests-name-a-place"))]
+pub fn unplaced() -> crate::places::Places {
+    crate::places::Places::product()
+}
+
+#[cfg(feature = "tests-name-a-place")]
+pub fn unplaced() -> crate::places::Places {
+    if galeed_os::data_named() == Ok(None) && std::env::current_exe().is_ok_and(|e| a_test_program(&e)) {
+        panic!("this test reads the data place and set none: the product's own place is this user's real home; call app::places::set with a folder of the test first");
+    }
+    crate::places::Places::product()
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1332,6 +1374,19 @@ mod tests {
             assert!(flag(), "the outer import still stands");
         });
         assert!(!flag());
+    }
+
+    #[cfg(feature = "tests-name-a-place")]
+    #[test]
+    fn only_a_test_program_is_told_apart_from_the_product() {
+        use std::path::Path;
+        assert!(a_test_program(&std::env::current_exe().unwrap()), "this one");
+        for p in ["/x/deps/app", "/x/deps/galeed-desk-app", "C:/deps/app.exe"] {
+            assert!(a_test_program(Path::new(p)), "{p}: a folder alone does not tell the product apart, so the product carries none of this");
+        }
+        for p in ["/Applications/Galeed.app/Contents/MacOS/app", "/usr/bin/galeed", "/x/target/release/galeed", "C:/Program Files/Galeed/app.exe"] {
+            assert!(!a_test_program(Path::new(p)), "{p}: a program a test starts reads the place it was given");
+        }
     }
 
     fn guild_key(byte: u8, backed: bool) -> String {
@@ -1969,7 +2024,9 @@ mod tests {
 fn took_over_at(data: &Path, account: &str) -> Result<(), Value> {
     let said = |r: crate::actions::Refusal| galeed_cli::cmd::refused_by(Reason::DeskRule, &r.name(), vec![(n::K_ADDRESS, galeed_cli::cmd::s(account))]);
     let machine = crate::pen::this_machine(data).map_err(said)?;
-    crate::pen::receive(crate::lock::Mode::Writer, data, account, &machine).map_err(said)
+    crate::pen::receive(crate::lock::Mode::Writer, data, account, &machine).map_err(said)?;
+    let _ = crate::pen::standing_after(data, account);
+    Ok(())
 }
 
 

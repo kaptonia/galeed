@@ -60,7 +60,20 @@ pub fn accepts(verb: &str, homed: bool) -> Option<Vec<&'static str>> {
     if let (true, Some(own)) = (homed, crate::desk_own::home_flags(verb)) {
         return Some(std::iter::once(HOME_FLAG).chain(own).collect());
     }
-    ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, shared, own, _)| listed(verb, shared, own).into_iter().filter(|f| !(homed && *f == crate::verbs_own::DATA)).collect())
+    ACCEPTS.iter().find(|(name, _, _, _)| *name == verb).map(|(_, shared, own, _)| {
+        let mut all = listed(verb, shared, own);
+        if crate::verbs_own::opens_vault(verb, &all) {
+            all.push(crate::verbs_own::PASSCODE_FILE);
+        }
+        if crate::verbs_own::reads_through(&all) {
+            all.push(crate::verbs_own::LOG_INDEX);
+        }
+        all.into_iter().filter(|f| !(homed && *f == crate::verbs_own::DATA)).collect()
+    })
+}
+
+pub fn repeated(verb: &str, flag: &str) -> bool {
+    REPEATED.contains(&(verb, flag)) || (flag == crate::verbs_own::LOG_INDEX && accepts(verb, false).is_some_and(|all| all.contains(&flag)))
 }
 
 fn listed(verb: &str, shared: &[&'static str], own: &[&'static str]) -> Vec<&'static str> {
@@ -111,7 +124,7 @@ pub fn with_unkept(answer: Answer) -> Answer {
     if unkept.is_empty() {
         return answer;
     }
-    let line = out::pick(format!("这台机器没留下这一趟读到的:{}", unkept.join(";")), format!("This machine kept none of: {}", unkept.join("; ")));
+    let line = out::pick(format!("本机未保存本次读取的内容:{}", unkept.join(";")), format!("This machine kept none of: {}", unkept.join("; ")));
     let told = match &answer.told {
         Some(t) => format!("{t}\n{line}"),
         None => line,
@@ -131,6 +144,10 @@ pub fn unkept_into(body: Value) -> Value {
 }
 
 fn run_in(a: &Args) -> Answer {
+    let takes_passcode = !a.homed() && accepts(a.verb(), false).is_some_and(|f| f.contains(&crate::verbs_own::PASSCODE_FILE));
+    if let Some(path) = a.one(crate::verbs_own::PASSCODE_FILE).filter(|_| takes_passcode) {
+        crate::sealed::hold_passcode(crate::secretfile::need(&path));
+    }
     if let Some(refused) = crate::verbs_own::network_gate(a) {
         return refused;
     }
@@ -160,8 +177,8 @@ pub(crate) fn contract(_a: &Args) -> Answer {
         .collect();
     let shown = ACCEPTS.iter();
     let verbs = shown
-        .map(|(name, shared, own, _)| {
-            let mut ms = vec![m(Contract::Name, s(name)), m(Contract::Flags, names(&listed(name, shared, own)))];
+        .map(|(name, _, _, _)| {
+            let mut ms = vec![m(Contract::Name, s(name)), m(Contract::Flags, names(&accepts(name, false).unwrap_or_default()))];
             if let Some(home) = crate::desk_own::home_flags(name) {
                 ms.push(m(Contract::HomeFlags, names(&home)));
             }

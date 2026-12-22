@@ -63,7 +63,7 @@ pub fn uncovered(q: &Queue, pile: &[Vec<u8>], published: &[String]) -> Vec<Strin
 }
 
 pub fn caught_up(home: &Home, chain: u64, others: &[u64], at: u64, published: &[String], owed: Owed) -> Result<Queue, Fault> {
-    galeed_send::keep::caught_up(&crate::sendx::Desk::of(home), chain, others, at, published, |_| Some(owed)).map(|q| crate::placing::passed(home, q))
+    galeed_send::keep::caught_up(&crate::sendx::Desk::of(home), chain, others, at, published, |_| Ok(owed)).map(|(q, _)| crate::placing::passed(home, q))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

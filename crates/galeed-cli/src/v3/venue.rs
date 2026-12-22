@@ -1,9 +1,17 @@
 use super::*;
 
+pub fn terms_digest(bytes: &[u8]) -> String {
+    hexform::encode(&cryptox::sha256(bytes))
+}
+
+pub fn terms_match(got: &str, want: &str) -> bool {
+    !want.is_empty() && got.eq_ignore_ascii_case(want)
+}
+
 pub(crate) fn terms_verify(o: &Opts) -> Verb {
     let want = cmd::word(o.req(n::O_HASH)?)?;
-    let got = hexform::encode(&cryptox::sha256(&cmd::read(o.req(n::O_FILE)?)?));
-    Ok(cmd::obj(vec![(n::K_MATCH, Value::Bool(got == want)), (n::K_SHA256, cmd::s(&got))]))
+    let got = terms_digest(&cmd::read(o.req(n::O_FILE)?)?);
+    Ok(cmd::obj(vec![(n::K_MATCH, Value::Bool(terms_match(&got, &want))), (n::K_SHA256, cmd::s(&got))]))
 }
 
 pub(crate) fn venue_check(o: &Opts) -> Verb {
@@ -72,7 +80,7 @@ pub(crate) fn venue_outcome(o: &Opts) -> Verb {
         None => read::advance_of(&net.wire, &eps, chain, &contract, &case, seat, roles.len()),
     };
     Ok(match got {
-        Ok(out) => cmd::obj(vec![(n::K_OUTCOME, out.value.face()), (n::K_PARTY_ROLES, Value::Arr(roles.iter().map(|w| cmd::s(w)).collect())), (n::K_SOURCING, cmd::s(out.sourcing))]),
+        Ok(out) => cmd::obj(vec![(n::K_OUTCOME, out.value.face()), (n::K_PARTY_ROLES, Value::Arr(roles.iter().map(|w| cmd::s(w)).collect())), (n::K_SOURCING, cmd::s(out.sourcing)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))]),
         Err(e) => cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![]),
     })
 }
@@ -122,9 +130,7 @@ pub(crate) fn venue_discover(o: &Opts) -> Verb {
             }
             match got {
                 Ok(d) => {
-                    if d.sourcing == galeed_chain::consensus::SOURCING_SINGLE {
-                        weakest = galeed_chain::consensus::SOURCING_SINGLE;
-                    }
+                    weakest = read::weaker(weakest, d.sourcing);
                     cmd::obj(vec![(n::S_CODE_HASH, cmd::s(&code_hash)), (n::K_DISCOVERED, discovered_face(&d.value)), (n::K_ITEM, cmd::s(item)), (n::K_SOURCE, cmd::s(source))])
                 }
                 Err(e) => return Ok(cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![])),
@@ -132,7 +138,7 @@ pub(crate) fn venue_discover(o: &Opts) -> Verb {
         };
         rows.push(row);
     }
-    Ok(cmd::obj(vec![(n::K_ROWS, Value::Arr(rows)), (n::K_SOURCING, cmd::s(weakest))]))
+    Ok(cmd::obj(vec![(n::K_ROWS, Value::Arr(rows)), (n::K_SOURCING, cmd::s(weakest)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))]))
 }
 
 pub(super) fn discovery_clean(d: &read::Discovered) -> Result<(), Value> {

@@ -117,7 +117,7 @@ mod resolve;
 pub use resolve::*;
 mod venue;
 pub(crate) use venue::*;
-pub use venue::{book_gate, coverage, declared_by, in_public_basis, unrecognised, Covered};
+pub use venue::{book_gate, coverage, declared_by, in_public_basis, terms_digest, terms_match, unrecognised, Covered};
 mod seat;
 pub use seat::*;
 mod auto;

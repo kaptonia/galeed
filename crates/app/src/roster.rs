@@ -200,8 +200,7 @@ impl Draft {
     }
 
     pub fn covenant_quotes(&self) -> Option<Value> {
-        let body = self.terms_draft.body();
-        let mut quotes: Vec<(String, Value)> = obj_of(body.get(amanah::member::QUOTES));
+        let mut quotes = amanah::quote_rows(&self.terms_draft.quotes);
         for (k, q) in &self.carried_quotes {
             if !quotes.iter().any(|(have, _)| have == k) {
                 quotes.push((k.clone(), q.clone()));
@@ -429,6 +428,10 @@ pub fn build(draft: &Draft, guild: &str, chain: u64, now: u64) -> Built {
 pub fn build_now(data: &Path, guild: &str, chain: u64, now: u64) -> Result<Built, String> {
     let draft = Draft::read(data, guild).ok_or_else(|| crate::cli_app::R_NO_DRAFT.to_string())?;
     Ok(build(&draft, &on_chain(data, guild, None)?, chain, now))
+}
+
+pub fn build_refusal(built: &Built) -> Option<Value> {
+    (!built.ok).then(|| v4::face_refused(&built.face))
 }
 
 pub fn failed_checks(built: &Built) -> Vec<String> {
@@ -801,7 +804,7 @@ pub fn covenant_publish_on(net: &Net, eps: &Endpoints, data: &Path, guild: &str,
 }
 
 pub fn covenant_and_members_on(net: &Net, eps: &Endpoints, chain: u64, registry: &str, guild: &str) -> Result<(Option<ro::Covenant>, Vec<String>), String> {
-    let (logs, _) = v4::registry_logs(net, eps, chain, &registry.trim().to_lowercase(), &history_who(guild), 0).map_err(|face| crate::publish::says_of(&face))?;
+    let logs = record_logs(net, eps, chain, registry, guild).map_err(|face| crate::publish::says_of(&face))?;
     let mut ever: Vec<String> = Vec::new();
     for p in own_publications(&logs, guild) {
         if let Ok(ro::Doc::Roster(r)) = ro::decode(p) {
@@ -823,6 +826,17 @@ pub fn covenant_in(logs: &ro::Logs, chain: u64, guild: &str) -> Option<ro::Coven
     }
 }
 
+fn covenant_by(p: &ro::Publication, chain: u64) -> Option<ro::Covenant> {
+    match ro::decode(p) {
+        Ok(ro::Doc::Covenant(c)) if c.guild == p.emitter && c.chain_id == chain => Some(c),
+        _ => None,
+    }
+}
+
+pub fn covenant_standing(logs: &ro::Logs, chain: u64, guild: &str) -> Option<ro::Covenant> {
+    record_standing(logs, guild, ro::Kind::Guildamanah).and_then(|p| covenant_by(p, chain))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PastCovenant {
     pub key: String,
@@ -831,14 +845,10 @@ pub struct PastCovenant {
 }
 
 pub fn covenant_history(logs: &ro::Logs, chain: u64, guild: &str) -> Vec<PastCovenant> {
-    let g = written_address(guild);
-    logs.publications_of(&g)
+    own_publications(logs, guild)
         .into_iter()
         .filter(|p| ro::of_kind(p, ro::Kind::Guildamanah))
-        .filter_map(|p| match ro::decode(p) {
-            Ok(ro::Doc::Covenant(c)) if c.guild == g && c.chain_id == chain => Some(PastCovenant { key: format!("{}-{}", p.block_number, p.log_index), block: p.block_number, covenant: c }),
-            _ => None,
-        })
+        .filter_map(|p| covenant_by(p, chain).map(|covenant| PastCovenant { key: format!("{}-{}", p.block_number, p.log_index), block: p.block_number, covenant }))
         .collect()
 }
 
@@ -1118,7 +1128,7 @@ impl Book {
     }
 
     pub fn confirm(&mut self, logs: &ro::Logs, guild: &str) -> usize {
-        let pubs = logs.publications_of(&written_address(guild));
+        let pubs = own_publications(logs, guild);
         let mut n_ = 0;
         for r in self.rows.iter_mut().filter(|r| r.state == STATE_PENDING) {
             if let Some(block) = confirmed_at(&pubs, &r.hash) {
@@ -1145,20 +1155,28 @@ pub fn fetch(w: &crate::publish::Wire, guild: &str) -> Result<ro::Logs, String> 
 }
 
 pub fn fetch_on(net: &Net, eps: &Endpoints, w: &crate::publish::Wire, guild: &str) -> Result<ro::Logs, String> {
-    let logs = logs_of(net, eps, w, &history_who(guild))?;
+    let logs = record_logs(net, eps, w.chain_id, &w.registry, guild).map_err(|face| read_said(&face))?;
     galeed::marks::mark(galeed::marks::Feature::G3);
     Ok(logs)
 }
 
+fn record_logs(net: &Net, eps: &Endpoints, chain: u64, registry: &str, guild: &str) -> Result<ro::Logs, Value> {
+    v4::identity_logs(net, eps, chain, &registry.trim().to_lowercase(), 0, &history_who(guild)).map(|(logs, _)| logs)
+}
+
 pub fn record_of(w: &crate::publish::Wire, guild: &str) -> Result<ro::Logs, String> {
     let (net, eps) = crate::publish::net_with_wire(w)?;
-    v4::identity_logs(&net, &eps, w.chain_id, &w.registry.trim().to_lowercase(), 0, &history_who(guild)).map(|(logs, _)| logs).map_err(|face| reason_of(&face))
+    record_logs(&net, &eps, w.chain_id, &w.registry, guild).map_err(|face| reason_of(&face))
+}
+
+fn read_said(face: &Value) -> String {
+    face.get(n::K_REASON).and_then(Value::as_str).map(galeed_cli::codes::word_of_str).unwrap_or(n::R_READ).to_string()
 }
 
 fn logs_of(net: &Net, eps: &Endpoints, w: &crate::publish::Wire, who: &[String]) -> Result<ro::Logs, String> {
     v4::registry_logs(net, eps, w.chain_id, &w.registry.trim().to_lowercase(), who, 0)
         .map(|(logs, _)| logs)
-        .map_err(|face| face.get(n::K_REASON).and_then(Value::as_str).map(galeed_cli::codes::word_of_str).unwrap_or(n::R_READ).to_string())
+        .map_err(|face| read_said(&face))
 }
 
 pub fn active_now(w: &crate::publish::Wire, addr: &str) -> Result<bool, String> {
@@ -1173,7 +1191,7 @@ fn history_who(guild: &str) -> Vec<String> {
 }
 
 fn own_publications<'a>(logs: &'a ro::Logs, guild: &str) -> Vec<&'a ro::Publication> {
-    logs.publications_of(&written_address(guild))
+    v4::record_publications(logs, &written_address(guild))
 }
 
 
@@ -1221,7 +1239,7 @@ pub fn adopt_latest(data: &Path, guild: &str, w: &crate::publish::Wire) -> Resul
 }
 
 pub fn adopt_into(draft: &mut Draft, logs: &ro::Logs, chain: u64, at: &str) -> Result<(), &'static str> {
-    let covenant = covenant_in(logs, chain, at);
+    let covenant = covenant_standing(logs, chain, at);
     match (latest_roster(logs, at), &covenant) {
         (Ok(latest), _) => draft.adopt(&latest),
         (Err(ADOPT_NONE), Some(_)) => {}
@@ -1237,8 +1255,12 @@ pub fn adopt_into(draft: &mut Draft, logs: &ro::Logs, chain: u64, at: &str) -> R
 pub const ADOPT_NONE: &str = "roster-adopt-none";
 pub const ADOPT_UNREADABLE: &str = "roster-adopt-unreadable";
 
+pub fn record_standing<'a>(logs: &'a ro::Logs, at: &str, kind: ro::Kind) -> Option<&'a ro::Publication> {
+    own_publications(logs, at).into_iter().rev().find(|p| ro::of_kind(p, kind))
+}
+
 pub fn latest_roster(logs: &ro::Logs, guild: &str) -> Result<ro::Roster, &'static str> {
-    match own_publications(logs, guild).into_iter().rev().find(|p| ro::of_kind(p, ro::Kind::Roster)).map(ro::decode) {
+    match record_standing(logs, guild, ro::Kind::Roster).map(ro::decode) {
         None => Err(ADOPT_NONE),
         Some(Ok(ro::Doc::Roster(r))) => Ok(r),
         Some(_) => Err(ADOPT_UNREADABLE),
@@ -1414,6 +1436,7 @@ pub struct Desk {
     pub covenant_confirming: bool,
     pub covenant_sent: Option<crate::kept::Sent<Draft>>,
     pub card: Option<Result<crate::namecard::Reading, String>>,
+    pub card_standing: Option<crate::namecard::Reading>,
     pub diff_due: Option<String>,
     pub remove_due: Option<RemoveDue>,
     pub card_at: String,
@@ -1440,7 +1463,7 @@ pub fn reason_of(face: &Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1466,6 +1489,21 @@ mod tests {
         let changed = build(&judges(&format!("0x{}", "b2".repeat(20))), &guild, 1, 1_700_000_100);
         assert!(standing_refusal(&changed, &logs, &guild).is_ok(), "改了判官照发");
         assert!(standing_refusal(&again, &ro::Logs::default(), &guild).is_ok(), "链上还没有名单照发");
+    }
+
+    #[test]
+    fn a_roster_built_for_the_address_on_chain_is_judged_by_its_own_build_for_a_rotated_key_and_for_a_company() {
+        let root = format!("0x{}", "9a".repeat(20));
+        let judges = Draft::of(&Value::Obj(vec![("judges".into(), Value::Arr(vec![Value::Obj(vec![("addr".into(), Value::Str(format!("0x{}", "a1".repeat(20)))), ("since".into(), Value::Str(String::new()))])]))]));
+        for (form, at) in [("a guild whose key was rotated", format!("0x{}", "7c".repeat(20))), ("a company-form guild", format!("0x{}", "c0".repeat(20)))] {
+            let built = build(&judges, &at, 1, 1_700_000_000);
+            assert!(built.ok, "{form}: {:?}", built.face);
+            assert!(build_refusal(&built).is_none(), "{form}: the build's own judgment stands; victim: a guild that rotated its key or runs as a company, refused an estimate of a roster it may publish");
+            let rechecked = v4::built_of(&built.doc, &written_address(&root));
+            assert!(v4::build_refused(&rechecked, &root, 1).is_some(), "{form}: a second check against the identity root refuses it, the judgment the estimate takes no more");
+        }
+        let empty = build(&Draft::default(), &root, 1, 1_700_000_000);
+        assert_eq!(build_refusal(&empty).is_some(), !empty.ok, "a build that fails its checks is refused by its own face");
     }
 
     #[test]
@@ -1682,6 +1720,61 @@ mod tests {
         let mut wrong = d.clone();
         wrong.covenant_carried = vec![("guild".into(), Value::Str("0x7e5f4552091a69125d5dfcb7b8c2659029395bdf".into()))];
         assert!(wrong.covenant_bytes(g, 31337, 1).is_ok(), "已有的格不被携带项盖过");
+    }
+
+    pub(crate) const K1: &str = "0x1111111111111111111111111111111111111111";
+    pub(crate) const K2: &str = "0x2222222222222222222222222222222222222222";
+
+    pub(crate) fn moved_record(chain: u64) -> ro::Logs {
+        let roster = |g: &str, n: usize| {
+            let judges: Vec<Value> = (0..n).map(|k| Value::Str(format!("0x{:040x}", 0x7e00 + k))).collect();
+            json::canonical(&Value::Obj(vec![("chainId".into(), Value::Int(chain)), ("guild".into(), Value::Str(g.into())), ("issued".into(), Value::Int(1_790_000_000 + n as u64)), ("judges".into(), Value::Arr(judges)), ("kind".into(), Value::Str("galeed.roster/1".into()))])).unwrap()
+        };
+        let covenant = |g: &str, version: u64| json::canonical(&Value::Obj(vec![("chainId".into(), Value::Int(chain)), ("guild".into(), Value::Str(g.into())), ("issued".into(), Value::Int(1_790_000_000)), ("kind".into(), Value::Str(ro::KIND_GUILDAMANAH.into())), ("text_md".into(), Value::Str(format!("约法 {version}"))), ("version".into(), Value::Int(version))])).unwrap();
+        let card = |g: &str, name: &str| json::canonical(&Value::Obj(vec![("guild".into(), Value::Str(g.into())), ("issued".into(), Value::Int(1_790_000_000)), ("kind".into(), Value::Str(ro::KIND_GUILDCARD.into())), ("name".into(), Value::Str(name.into()))])).unwrap();
+        ro::Logs {
+            publications: vec![
+                ro::Publication::of(K1, 10, 0, &roster(K1, 1)),
+                ro::Publication::of(K1, 20, 0, &roster(K1, 3)),
+                ro::Publication::of(K1, 21, 0, &covenant(K1, 1)),
+                ro::Publication::of(K1, 22, 0, &covenant(K1, 2)),
+                ro::Publication::of(K1, 23, 0, &card(K1, "老行会")),
+                ro::Publication::of(K1, 50, 0, &roster(K1, 5)),
+                ro::Publication::of(K1, 51, 0, &covenant(K1, 9)),
+                ro::Publication::of(K1, 52, 0, &card(K1, "冒名")),
+            ],
+            declarations: vec![ro::Declaration { emitter: K1.into(), block_number: 30, log_index: 0, to: K2.into() }],
+            accessions: vec![ro::Accession { emitter: K2.into(), block_number: 40, log_index: 0, holder: K1.into(), root: K1.into() }],
+            ..ro::Logs::default()
+        }
+    }
+
+    #[test]
+    fn every_version_of_the_record_is_listed_under_its_new_key() {
+        let mut logs = moved_record(31337);
+        let sizes = |l: &ro::Logs, g: &str| history(l, g).iter().map(|(_, r)| r.as_ref().map_or(0, |r| r.judges.len())).collect::<Vec<_>>();
+        assert_eq!(sizes(&logs, K2), vec![1, 3], "victim: a guild on a new machine whose history reads no version; what the retired key put out after it was succeeded counts for nothing");
+        assert_eq!(sizes(&logs, K1), sizes(&logs, K2), "one record, asked by either key");
+        assert_eq!(version_blocks(&logs, K2), vec![Some(10), Some(20)]);
+        assert_eq!(latest_roster(&logs, K2).map(|r| r.judges.len()), Ok(3), "the one in force is the last row of the same list");
+        assert_eq!(covenant_history(&logs, 31337, K2).iter().map(|c| c.covenant.version).collect::<Vec<_>>(), vec![1, 2]);
+        assert_eq!(covenant_standing(&logs, 31337, K2).map(|c| c.version), Some(2));
+        assert_eq!(card_cells(&crate::namecard::standing_card(&logs, K2)).map(|c| c.name), Some("老行会".into()), "the card the record stood on, not one the retired key laid after");
+        let mut draft = Draft::default();
+        assert_eq!(adopt_into(&mut draft, &logs, 31337, K2), Ok(()));
+        assert_eq!((draft.judges.len(), draft.terms_draft.version), (3, 2), "adopted from the same row");
+        let own = build(&draft, K2, 31337, 1_790_000_100);
+        assert_eq!(diff(&own, &logs, K2).diff.get(n::K_REMOVED), Some(&Value::Arr(vec![])), "compared with the same row");
+        logs.publications.push(ro::Publication::of(K2, 60, 0, &v4::built_of(&own.doc, K2).bytes));
+        assert_eq!(sizes(&logs, K2), vec![1, 3, 3], "the new key's own goes on after them");
+    }
+
+    #[test]
+    fn removals_a_predecessor_published_are_this_records() {
+        let mut logs = moved_record(31337);
+        let doc = Value::Obj(vec![("chainId".into(), Value::Int(31337)), ("guild".into(), Value::Str(K1.into())), ("issued".into(), Value::Int(1)), ("judges".into(), Value::Arr(vec![])), ("kind".into(), Value::Str("galeed.roster/1".into())), (crate::complaints::REMOVALS_MEMBER.into(), Value::Obj(vec![(K2.replace('2', "3"), Value::Obj(vec![("complaint".into(), Value::Str("c1".into())), ("reason".into(), Value::Str("x".into()))]))]))]);
+        logs.publications.push(ro::Publication::of(K1, 25, 0, &json::canonical(&doc).unwrap()));
+        assert_eq!(published_removals(&logs, K2), vec![(K2.replace('2', "3"), "c1".to_string())], "victim: a guild on its new key whose removal, carried out under the old one, reads as never published");
     }
 
     #[test]

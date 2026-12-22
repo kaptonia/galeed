@@ -427,6 +427,7 @@ pub fn says_sourcing(answer: Value, gate: &'static str) -> Value {
     }
     let had = match answer.get(n::K_SOURCING).and_then(Value::as_str) {
         Some(x) if x == galeed_chain::consensus::SOURCING_SINGLE => galeed_chain::consensus::SOURCING_SINGLE,
+        Some(x) if x == galeed_chain::logs::SOURCING_INDEXED => galeed_chain::logs::SOURCING_INDEXED,
         _ => galeed_chain::consensus::SOURCING_AGREED,
     };
     cmd::with(answer, n::K_SOURCING, cmd::s(galeed_venue::read::weaker(had, gate)))
@@ -539,6 +540,7 @@ pub enum Verb {
     KeyDelete,
     VaultStatus,
     VaultBackup,
+    VaultInit,
     PapersNoteSign,
     PapersNoteCheck,
     PapersNoteEntry,
@@ -586,7 +588,7 @@ pub enum Verb {
 }
 
 impl Verb {
-    pub const ALL: [Verb; 69] = [
+    pub const ALL: [Verb; 70] = [
         Verb::V1Init,
         Verb::V1Amanah,
         Verb::V1Judgment,
@@ -612,6 +614,7 @@ impl Verb {
         Verb::KeyDelete,
         Verb::VaultStatus,
         Verb::VaultBackup,
+        Verb::VaultInit,
         Verb::PapersNoteSign,
         Verb::PapersNoteCheck,
         Verb::PapersNoteEntry,
@@ -685,6 +688,7 @@ impl Verb {
             Verb::KeyDelete => n::KEY_DELETE,
             Verb::VaultStatus => n::VAULT_STATUS,
             Verb::VaultBackup => n::VAULT_BACKUP,
+            Verb::VaultInit => n::VAULT_INIT,
             Verb::PapersNoteSign => n::P_NOTE_SIGN,
             Verb::PapersNoteCheck => n::P_NOTE_CHECK,
             Verb::PapersNoteEntry => n::P_NOTE_ENTRY,
@@ -759,6 +763,7 @@ impl Verb {
             Verb::KeyDelete => None,
             Verb::VaultStatus => None,
             Verb::VaultBackup => None,
+            Verb::VaultInit => None,
             Verb::PapersNoteSign => Some(Exit::DispatchIssue),
             Verb::PapersNoteCheck => None,
             Verb::PapersNoteEntry => None,

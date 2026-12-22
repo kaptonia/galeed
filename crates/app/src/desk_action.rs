@@ -124,8 +124,8 @@ impl Action {
         match self {
             Action::Record(_) => false,
             Action::Sign { .. } | Action::Desk { .. } | Action::RotateVerifier { .. } => true,
+            Action::Read { key, .. } => key.signs(),
             | Action::LongRead(_)
-            | Action::Read { .. }
             | Action::ReadAgain { .. }
             | Action::Export { .. }
             | Action::HandOver { .. }
@@ -195,7 +195,7 @@ impl Action {
     pub fn reads_only(&self) -> bool {
         match self {
             Action::Record(_) => false,
-            Action::Read { key, .. } => !key.lands_ledger(),
+            Action::Read { key, .. } => !key.lands_ledger() && !key.signs(),
             Action::LongRead(_) | Action::ReadAgain { .. } | Action::ReloadNotices | Action::CheckRuns | Action::AuditTick => true,
             | Action::RotateVerifier { .. }
             | Action::Sign { .. }
@@ -216,7 +216,7 @@ impl Action {
     pub fn reads_old_data(&self) -> bool {
         match self {
             Action::Record(_) => false,
-            Action::Read { key, .. } => !key.lands_ledger(),
+            Action::Read { key, .. } => !key.lands_ledger() && !key.signs(),
             Action::ReadAgain { .. } | Action::ReloadNotices | Action::CheckRuns | Action::AuditTick => true,
             | Action::RotateVerifier { .. }
             | Action::Sign { .. }
@@ -236,7 +236,11 @@ impl Action {
     }
 
     pub fn writes_home(&self) -> bool {
-        self.writes_ledger() || matches!(self, Action::SaveRegistry | Action::WriteEndpoints(_) | Action::HandOver { .. })
+        self.writes_ledger() || matches!(self, Action::SaveRegistry | Action::WriteEndpoints(_) | Action::HandOver { .. }) || matches!(self, Action::Read { key, .. } if key.signs())
+    }
+
+    fn signs_out(&self) -> bool {
+        matches!(self, Action::Sign { what, .. } if what.effect().writes()) || matches!(self, Action::Read { key, .. } if key.signs())
     }
 
     pub fn takes_pen(&self) -> bool {
@@ -332,7 +336,8 @@ fn signing_writes_ledger(s: &Signing) -> bool {
         | Signing::ComplaintAnchor { .. }
         | Signing::ReportSend { .. }
         | Signing::Resend { .. }
-        | Signing::Bridge { .. } => false,
+        | Signing::Bridge { .. }
+        | Signing::BridgeNext { .. } => false,
     }
 }
 
@@ -345,7 +350,7 @@ pub fn held_back(s: &Shell, a: &Action) -> Option<Refusal> {
     if !a.reads_old_data() && s.reading_old {
         return Some(Refusal::named(R_READING_OLD_DATA.to_string()));
     }
-    if matches!(&a, Action::Sign { what, .. } if what.effect().writes()) {
+    if a.signs_out() {
         if let Some(r) = crate::audit::write_blocked(s.audit.report.as_ref()) {
             return Some(r);
         }
@@ -427,7 +432,7 @@ fn apply_one(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, a: Action) ->
     } else {
         None
     };
-    let now = crate::window::desk::now();
+    let now = crate::deskcore::now();
     let data = s.data.clone();
     match a {
         Action::Record(r) => {
@@ -467,8 +472,11 @@ fn apply_one(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, a: Action) ->
             if !key.starts_now(pressed, s.seat == crate::state::SEATS[1], || s.account().is_some_and(|g| crate::guildaudit::auto(&s.data, &g))) {
                 return Applied::NotStarted;
             }
-            s.read_async(ctx, pressed, key, run);
-            Applied::Started(Kind::Read(key))
+            if s.read_async(ctx, pressed, key, run) {
+                Applied::Started(Kind::Read(key))
+            } else {
+                Applied::NotStarted
+            }
         }
         Action::ReadAgain { key, run } => {
             let run = s.as_seat(run);
@@ -615,8 +623,8 @@ fn reload_notices(s: &mut Shell) {
     }
 }
 
-pub fn read(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool, key: Read, run: impl FnOnce() -> crate::work::Apply + Send + 'static) {
-    apply(s, ctx, Action::Read { key, pressed, run: Box::new(run) });
+pub fn read(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool, key: Read, run: impl FnOnce() -> crate::work::Apply + Send + 'static) -> bool {
+    apply(s, ctx, Action::Read { key, pressed, run: Box::new(run) }).started()
 }
 
 pub fn read_again(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, key: Read, run: impl FnOnce() -> crate::work::Apply + Send + 'static) {
@@ -749,8 +757,8 @@ records! {
     DisposeComplaint fn dispose_complaint(guild: String, id: String, disposition: String, note: String) -> Result<crate::complaints::Complaint, String>
         = |s, now| crate::complaints::dispose(&s.data, &guild, &id, &disposition, &note, now);
         held |r| Err(r.name()); ledger false; act None;
-    ImportDispatch fn import_dispatch(verifier: String, bytes: Vec<u8>, audit: Option<galeed::json::Value>) -> Result<crate::inbox::InRow, String>
-        = |s, now| crate::inbox::import(&s.data, &verifier, &bytes, audit, now);
+    ImportDispatch fn import_dispatch(verifier: String, bytes: Vec<u8>, audit: Option<galeed::json::Value>, current: galeed_papers::current::Current) -> Result<crate::inbox::InRow, String>
+        = |s, now| crate::inbox::import_under(&s.data, &verifier, &bytes, audit, &current, now);
         held |r| Err(r.name()); ledger false; act None;
     ExportProtocolTable fn export_protocol_table(verifier: String) -> Result<PathBuf, String>
         = |s, now| { let _ = now; crate::protocols::export_table(&s.data, &verifier, None) };
@@ -950,6 +958,25 @@ mod tests {
         for key in [Read::CompanySave, Read::RegistrySave] {
             assert_eq!(pen_held(GREY_OTHER_WINDOW, &landing(key)).map(|r| r.name()), None, "{key:?} 只落设置");
         }
+    }
+
+    #[test]
+    fn a_window_case_post_write_stops_at_the_gates_every_signing_step_stops_at() {
+        use crate::state::GREY_OTHER_WINDOW;
+        let send = || Action::Read { key: Read::CasePostSend, pressed: true, run: Box::new(|| -> crate::work::Apply { Box::new(|_: &mut Shell| {}) }) };
+        let (_turn, mut s) = shell();
+        s.gate = Gate::Open;
+        s.page = crate::state::Page::Settings;
+        s.rekeying = true;
+        assert_eq!(held_back(&s, &send()).map(|r| r.name()), Some(Refusal::Busy.name()), "victim: a judge whose letter goes out in this seat's name while the key is being changed");
+        s.rekeying = false;
+        s.reading_old = true;
+        assert_eq!(held_back(&s, &send()).map(|r| r.name()), held_back(&s, &a_signing(&s)).map(|r| r.name()), "reading old data: refused as a signing step is");
+        s.reading_old = false;
+        assert_eq!(pen_held(GREY_OTHER_WINDOW, &send()).map(|r| r.name()), Some(GREY_OTHER_WINDOW.to_string()), "another window holds the pen: not written twice");
+        s.audit.report = Some(galeed::json::Value::Obj(vec![("label".into(), galeed::json::Value::Str(galeed::audit::LABEL_BROKEN_CHAIN.into()))]));
+        assert_eq!(held_back(&s, &send()).map(|r| r.name()), Some(crate::state::GREY_BROKEN_CHAIN.to_string()));
+        assert_eq!(held_back(&s, &Action::Read { key: Read::CasePost, pressed: false, run: Box::new(|| -> crate::work::Apply { Box::new(|_: &mut Shell| {}) }) }), None, "reading the messages goes on");
     }
 
     #[test]

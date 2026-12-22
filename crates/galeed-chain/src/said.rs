@@ -74,6 +74,15 @@ fn marked(err: &str) -> Option<Refusal> {
     MARKS.iter().find(|(marks, _)| marks.iter().any(|m| message.contains(m))).map(|(_, which)| which())
 }
 
+const NOT_THERE_YET: [&str; 3] = ["header not found", "unknown block", "block not found"];
+
+pub fn block_not_there(t: &Trouble) -> bool {
+    let Trouble::Node(err) = t else { return false };
+    let w = wire::parse(err.as_bytes());
+    let message = w.as_ref().and_then(|x| x.member("message")).and_then(|m| m.as_str()).unwrap_or(err).to_lowercase();
+    NOT_THERE_YET.iter().any(|m| message.contains(m))
+}
+
 pub fn says_rate_limited(t: &Trouble) -> bool {
     match t {
         Trouble::Node(e) => marked(e) == Some(Refusal::RateLimited),
@@ -93,6 +102,19 @@ fn refusal_at(status: u16, said: &str) -> Refusal {
         _ => Refusal::Other(said.to_string()),
     }
 }
+
+pub fn refused_outright(t: &Trouble) -> bool {
+    if rpc::status_of(t).is_some() {
+        return false;
+    }
+    match refusal(t) {
+        None | Some(Refusal::Pending | Refusal::NonceUsed) => false,
+        Some(Refusal::Coded(said)) => !said.contains(INTERNAL),
+        Some(r) => r.about_the_call(),
+    }
+}
+
+const INTERNAL: &str = "-32603";
 
 pub fn refusal(t: &Trouble) -> Option<Refusal> {
     match t {

@@ -80,6 +80,39 @@ fn the_roster_history_reads_lists_and_opens() {
 }
 
 #[test]
+fn a_guild_on_a_new_key_opens_its_predecessors_version_and_takes_it_into_the_draft() {
+    let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x3bu8; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut w = Walk::new(crate::roles::Role::Guild);
+    w.go(crate::state::Page::Guild);
+    if w.p.shell().desk.roster.draft.is_none() {
+        w.p.shell().desk.roster.draft = Some(roster::Draft::default());
+    }
+    w.idle(3);
+    w.press(t(Key::RosterSectionHistory), 0);
+    let g = w.p.shell().desk.guild_chain().or_else(|| w.p.shell().desk.account()).expect("本会地址");
+    let chain = w.p.shell().desk.wire.chain_id;
+    let mut logs = roster::tests::moved_record(chain);
+    logs.declarations[0].to = g.clone();
+    logs.accessions[0].emitter = g.clone();
+    w.p.shell().desk.roster.logs = Some(logs);
+    w.p.shell().desk.roster.read_says = None;
+    w.idle(3);
+    let v = |n: usize| fill1(Key::GuildVersion, &n.to_string());
+    assert!(w.shows(&fill1(Key::RosterHistoryVersions, "2")) && w.shows(&v(1)) && w.shows(&v(2)), "victim: a guild that moved to a new machine and reads no version: {:?}", w.painted());
+    w.press(&v(2), 0);
+    assert!(w.shows(t(Key::RosterVersionDiff)), "两版相比:{:?}", w.painted());
+    w.press(t(Key::RosterAdopt), 0);
+    assert!(w.shows(t(Key::RosterAdoptCovenant)), "确认卡说约法也取:{:?}", w.painted());
+    let n = w.all(t(Key::RosterAdoptGo)).len();
+    w.press(t(Key::RosterAdoptGo), n - 1);
+    let me = w.p.shell().desk.account().expect("本席");
+    crate::kept::forget();
+    let disk = roster::Draft::read(&d, &me).expect("草稿读得");
+    assert_eq!((disk.judges.len(), disk.terms_draft.version), (3, 2), "前任钥的现行名单与约法进了草稿");
+}
+
+#[test]
 fn the_guild_page_saves_where_it_is_typed() {
     let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x37u8; 16], "guild");
     crate::lang::set(crate::lang::Lang::Zh);

@@ -14,17 +14,24 @@ fn main() {
     if let Some(arg) = macos_sdk_link_arg() {
         println!("cargo:rustc-link-arg-bins={arg}");
     }
-    source_epoch(&workspace);
+    source_epoch();
     let target = std::env::var("TARGET").expect("TARGET");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
     let notices = galeed_pack::notices::make(&cargo, &workspace.join("Cargo.toml"), &target, &["app"], &[])
         .unwrap_or_else(|e| panic!("third-party notices: {e}"));
     let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("third-party-notices.txt");
     std::fs::write(&dest, notices).unwrap_or_else(|e| panic!("third-party notices: cannot write {}: {e}", dest.display()));
+    for n in galeed_pack::own::LICENCES {
+        println!("cargo:rerun-if-changed={}", workspace.join(n).display());
+    }
+    let own = galeed_pack::notices::own_licences(&workspace, galeed_pack::own::LICENCES).unwrap_or_else(|e| panic!("own licences: {e}"));
+    let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("own-licences.txt");
+    std::fs::write(&dest, galeed_pack::notices::own_licence_page(&own)).unwrap_or_else(|e| panic!("own licences: cannot write {}: {e}", dest.display()));
+    println!("cargo:rustc-env=GALEED_OWN_LICENCE_FILES={}", own.len());
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let icons = workspace.join("packaging/icon/hicolor");
         let res = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR")).join("galeed-desk.res");
-        let version = std::env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION");
+        let version = galeed_pack::windows::version(&workspace).unwrap_or_else(|e| panic!("windows resources: {e}"));
         std::fs::write(&res, resources(&icons, &version)).unwrap_or_else(|e| panic!("windows resources: cannot write {}: {e}", res.display()));
         println!("cargo:rustc-link-arg-bin=app={}", res.display());
     }
@@ -110,10 +117,11 @@ fn block(key: &str, value: &[u8], value_len: u16, text: bool, children: &[Vec<u8
 }
 
 fn version_info(version: &str) -> Vec<u8> {
-    let n: Vec<u16> = version.split('.').map(|x| x.parse().unwrap_or(0)).chain(std::iter::repeat(0)).take(4).collect();
-    let (ms, ls) = ((u32::from(n[0]) << 16) | u32::from(n[1]), (u32::from(n[2]) << 16) | u32::from(n[3]));
+    let n = galeed_pack::windows::program_numbers(version).unwrap_or_else(|e| panic!("windows resources: {e}"));
+    let halves = |n: [u16; 4]| ((u32::from(n[0]) << 16) | u32::from(n[1]), (u32::from(n[2]) << 16) | u32::from(n[3]));
+    let ((file_ms, file_ls), (product_ms, product_ls)) = (halves(n.file), halves(n.product));
     let mut fixed = Vec::new();
-    for d in [0xFEEF_04BDu32, 0x0001_0000, ms, ls, ms, ls, 0x3F, 0, 0x0004_0004, 1, 0, 0, 0] {
+    for d in [0xFEEF_04BDu32, 0x0001_0000, file_ms, file_ls, product_ms, product_ls, 0x3F, 0, 0x0004_0004, 1, 0, 0, 0] {
         fixed.extend_from_slice(&d.to_le_bytes());
     }
     let strings: Vec<Vec<u8>> = [
@@ -138,27 +146,8 @@ fn version_info(version: &str) -> Vec<u8> {
     block("VS_VERSION_INFO", &fixed, fixed.len() as u16, false, &[string_info, var_info])
 }
 
-fn source_epoch(workspace: &Path) {
+fn source_epoch() {
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
-    let git = |args: &[&str]| -> Option<String> {
-        let out = std::process::Command::new("git").arg("-C").arg(workspace).args(args).output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string()).filter(|s| !s.is_empty())
-    };
-    for which in ["HEAD", "packed-refs"] {
-        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", which]) {
-            if Path::new(&p).exists() {
-                println!("cargo:rerun-if-changed={p}");
-            }
-        }
-    }
-    if let Some(branch) = git(&["symbolic-ref", "-q", "HEAD"]) {
-        if let Some(p) = git(&["rev-parse", "--path-format=absolute", "--git-path", &branch]) {
-            if Path::new(&p).exists() {
-                println!("cargo:rerun-if-changed={p}");
-            }
-        }
-    }
-    let given = std::env::var("SOURCE_DATE_EPOCH").ok().filter(|v| v.trim().parse::<u64>().is_ok());
-    let epoch = given.or_else(|| git(&["log", "-1", "--format=%ct", "HEAD"]).filter(|v| v.parse::<u64>().is_ok())).unwrap_or_default();
+    let epoch = std::env::var("SOURCE_DATE_EPOCH").ok().filter(|v| v.trim().parse::<u64>().is_ok()).unwrap_or_default();
     println!("cargo:rustc-env=GALEED_SOURCE_EPOCH={}", epoch.trim());
 }

@@ -47,7 +47,7 @@ fn the_language_is_the_first_variable_set_and_not_empty() {
     let args = ["contract", "--basis", "b.json"];
     for (env, second) in [
         (vec![("LANG", "en_US.UTF-8"), ("LANGUAGE", "zh_CN:en")], "not among this verb's flags"),
-        (vec![("LC_ALL", ""), ("LANG", "zh_CN.UTF-8")], "不在这个动词的旗单里"),
+        (vec![("LC_ALL", ""), ("LANG", "zh_CN.UTF-8")], "不在此动词的选项列表中"),
     ] {
         let r = run(&w, &args, &env);
         assert_eq!((r.code, r.line(0).as_str(), r.line(1).as_str()), (2, "E_ARGS --basis", second), "{env:?}");

@@ -94,55 +94,84 @@ const SIG_BYTES: usize = 65;
 
 pub const MINT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-pub fn mint(m: Mint) -> Value {
-    if let Some(refusal) = crate::vault_own::port().pen(&m.dir, &m.root) {
-        return refusal;
+pub struct Tried<'a>(pub Mint<'a>, pub &'a dyn Fn(&[u8]) -> Result<(), Value>);
+
+pub type Landing<'w> = dyn FnMut(Mint<'_>, &dyn Fn(&[u8]) -> Result<(), Value>) -> Value + 'w;
+
+pub trait Minting {
+    fn minted(self, write: &mut Landing<'_>) -> Value;
+}
+
+fn untried(_: &[u8]) -> Result<(), Value> {
+    Ok(())
+}
+
+impl Minting for Mint<'_> {
+    fn minted(self, write: &mut Landing<'_>) -> Value {
+        write(self, &untried)
     }
-    let _held = match ledger::work_lock(&m.dir, Some(MINT_WAIT)) {
-        Ok(h) => h,
-        Err(ledger::Unheld::Held(at)) => {
-            crate::out::tell(&format!("{}: {}", n::BINARY, crate::out::Said::LedgerHeld.text()));
-            return cmd::refused(crate::codes::Reason::HomeHeld, vec![(n::K_TOKEN, cmd::s("HOME_HELD")), (n::K_DETAIL, cmd::s(&at.display().to_string()))]);
+}
+
+impl Minting for Tried<'_> {
+    fn minted(self, write: &mut Landing<'_>) -> Value {
+        write(self.0, self.1)
+    }
+}
+
+pub fn mint(t: impl Minting) -> Value {
+    t.minted(&mut |m, trial| {
+        if let Some(refusal) = crate::vault_own::port().pen(&m.dir, &m.root) {
+            return refusal;
         }
-        Err(ledger::Unheld::Unmade(at)) => {
-            let face = Value::Obj(vec![("code".to_string(), cmd::s("E_IO")), ("names".to_string(), Value::Arr(vec![cmd::s(&at.display().to_string())])), ("said".to_string(), cmd::s("the ledger's lock cannot be made there"))]);
-            return ledger::store_refused(face);
+        let _held = match ledger::work_lock(&m.dir, Some(MINT_WAIT)) {
+            Ok(h) => h,
+            Err(ledger::Unheld::Held(at)) => {
+                crate::out::tell(&format!("{}: {}", n::BINARY, crate::out::Said::LedgerHeld.text()));
+                return cmd::refused(crate::codes::Reason::HomeHeld, vec![(n::K_TOKEN, cmd::s("HOME_HELD")), (n::K_DETAIL, cmd::s(&at.display().to_string()))]);
+            }
+            Err(ledger::Unheld::Unmade(at)) => {
+                let face = Value::Obj(vec![("code".to_string(), cmd::s("E_IO")), ("names".to_string(), Value::Arr(vec![cmd::s(&at.display().to_string())])), ("said".to_string(), cmd::s("the ledger's lock cannot be made there"))]);
+                return ledger::store_refused(face);
+            }
+        };
+        let pile = match ledger::pile(&m.dir) {
+            Ok(p) => p,
+            Err(face) => return ledger::store_refused(face),
+        };
+        if let Some(refused) = handed_here(&pile.entries) {
+            return refused;
         }
-    };
-    let pile = match ledger::pile(&m.dir) {
-        Ok(p) => p,
-        Err(face) => return ledger::store_refused(face),
-    };
-    if let Some(refused) = handed_here(&pile.entries) {
-        return refused;
-    }
-    let (seq, prev) = match head(&m.root, &pile) {
-        Ok(h) => h,
-        Err(refusal) => return refusal,
-    };
-    let bad_member = galeed::body::first_bad(m.entry_type, &m.body);
-    let rejected = |t: galeed::token::Token| {
-        if let (galeed::token::Token::BodyField, Some(member)) = (t, bad_member) {
-            cmd::say_body_refused(member);
+        let (seq, prev) = match head(&m.root, &pile) {
+            Ok(h) => h,
+            Err(refusal) => return refusal,
+        };
+        let bad_member = galeed::body::first_bad(m.entry_type, &m.body);
+        let rejected = |t: galeed::token::Token| {
+            if let (galeed::token::Token::BodyField, Some(member)) = (t, bad_member) {
+                cmd::say_body_refused(member);
+            }
+            cmd::refused_by(crate::codes::Reason::Entry, t.name(), vec![])
+        };
+        let author = hexform::encode(&m.key.address());
+        let assembled = envelope::assemble(&author, m.entry_type, seq, prev.as_deref(), m.body, |unsigned| sign::sign_as(&m.key, unsigned, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| hexform::encode(&s.sig)));
+        let bytes = match assembled {
+            Ok(Ok(b)) => b,
+            Ok(Err(t)) => return rejected(t),
+            Err(d) => return cmd::refused(crate::codes::Reason::Domain, vec![(n::K_TOKEN, cmd::s(&d.0))]),
+        };
+        if let Err(refusal) = stays_clean(&m.root, &pile, &bytes) {
+            return refusal;
         }
-        cmd::refused_by(crate::codes::Reason::Entry, t.name(), vec![])
-    };
-    let author = hexform::encode(&m.key.address());
-    let assembled = envelope::assemble(&author, m.entry_type, seq, prev.as_deref(), m.body, |unsigned| sign::sign_as(&m.key, unsigned, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| hexform::encode(&s.sig)));
-    let bytes = match assembled {
-        Ok(Ok(b)) => b,
-        Ok(Err(t)) => return rejected(t),
-        Err(d) => return cmd::refused(crate::codes::Reason::Domain, vec![(n::K_TOKEN, cmd::s(&d.0))]),
-    };
-    if let Err(refusal) = stays_clean(&m.root, &pile, &bytes) {
-        return refusal;
-    }
-    let landed = land(&m.dir, &bytes);
-    match landed {
-        Landed::Rejected(t) => rejected(t),
-        Landed::Store(e) => ledger::store_refused(e),
-        Landed::Appended(id, how) => wrote(how, &hexform::encode(&bytes), &id, m.entry_type, &m.root, seq),
-    }
+        if let Err(refusal) = trial(&bytes) {
+            return refusal;
+        }
+        let landed = land(&m.dir, &bytes);
+        match landed {
+            Landed::Rejected(t) => rejected(t),
+            Landed::Store(e) => ledger::store_refused(e),
+            Landed::Appended(id, how) => wrote(how, &hexform::encode(&bytes), &id, m.entry_type, &m.root, seq),
+        }
+    })
 }
 
 pub fn handed_here(items: &[Vec<u8>]) -> Option<Value> {
@@ -602,7 +631,7 @@ pub(crate) fn anchor_verb(o: &Opts) -> Verb {
     };
     let net = Net::over(o, chain)?;
     let eps = net.endpoints(&[chain])?;
-    anchor_send(&key, chain, &net, &eps, &registry, want, &entries, kit_dir_of(o, &dir)?.as_ref()).map(|answer| crate::exit::says_sourcing(answer, gate))
+    anchor_send(&key, chain, &net, &eps, &registry, want, &entries, kit_dir_of(o, &dir)?.as_ref()).map(|answer| captured_all(crate::exit::says_sourcing(answer, gate)))
 }
 
 pub(crate) fn kit_dir_of(o: &Opts, dir: &std::path::Path) -> Result<Option<OsString>, Misuse> {
@@ -642,11 +671,10 @@ pub fn anchor_send(
     let hashes = galeed_chain::send::hashes_of(entries);
     ahead_of_anchor(net, eps, chain, registry, want.is_some(), &key.address(), &hashes);
     if let Some(want) = want {
-        let c = codehash::verify(&net.wire, eps, chain, registry, &want);
-        if !c.ok() {
-            return Ok(cmd::refused(crate::codes::Reason::CodeHash, vec![(n::K_CODE_HASH, c.face())]));
-        }
-        code_check = c.face();
+        code_check = match cmd::registry_code(codehash::verify(&net.wire, eps, chain, registry, &want)) {
+            Ok(face) => face,
+            Err(refusal) => return Ok(refusal),
+        };
     }
     if let Err(refusal) = net.key_gate(eps, chain, &key.address()) {
         return Ok(refusal);
@@ -683,7 +711,7 @@ pub fn ahead_of_anchor(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chai
     }
     let list = held_nodes(net, eps, chain);
     let checks = !hashes.is_empty();
-    let (registry, from, start) = (*registry, *from, eps.start(chain));
+    let (registry, from, start) = (*registry, *from, galeed_chain::logs::read_floor(eps, chain, std::slice::from_ref(registry)));
     let _ = galeed_chain::endpoints::until_enough(
         net.wire.channels(eps.of(chain)),
         move |(_, mut ep)| {
@@ -714,7 +742,7 @@ pub fn anchors_ahead(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain:
     for name in eps.of(chain) {
         let mut node = net.wire.node(name);
         let Ok(head) = galeed_chain::send::head_of(&mut node) else { continue };
-        let asks: Vec<galeed_chain::rpc::Ask<'static>> = senders.iter().flat_map(|from| galeed_chain::send::held_among_asks(&node, chain, std::slice::from_ref(registry), std::slice::from_ref(from), eps.start(chain), head, &list)).collect();
+        let asks: Vec<galeed_chain::rpc::Ask<'static>> = senders.iter().flat_map(|from| galeed_chain::send::held_among_asks(&node, chain, std::slice::from_ref(registry), std::slice::from_ref(from), galeed_chain::logs::read_floor(eps, chain, std::slice::from_ref(registry)), head, &list)).collect();
         galeed_chain::ahead::ask_ahead(&mut node, &asks);
     }
 }
@@ -748,7 +776,7 @@ fn found_on_chain(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u6
         return Ok(Some(Vec::new()));
     }
     let list = held_nodes(net, eps, chain);
-    let ask = |name: &String| galeed_chain::send::held_among(&mut net.wire.node(name), chain, std::slice::from_ref(registry), std::slice::from_ref(from), from, hashes, eps.start(chain), None, &list);
+    let ask = |name: &String| galeed_chain::send::held_among(&mut net.wire.node(name), chain, std::slice::from_ref(registry), std::slice::from_ref(from), from, hashes, galeed_chain::logs::read_floor(eps, chain, std::slice::from_ref(registry)), None, &list);
     let mut each: Vec<Result<galeed_chain::send::Held, galeed_chain::send::NotSaid>> = names.iter().map(ask).collect();
     galeed_chain::action::cut_and_ask(&mut each, |i, _| vec![net.wire.place(&names[i])], Result::is_ok, |a| a.as_ref().err().is_some_and(galeed_chain::send::NotSaid::cut), |idx, got| {
         let mut read = false;
@@ -789,6 +817,18 @@ fn found_on_chain(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u6
 }
 
 
+fn kit_kept(d: &OsString, h: &[u8; 32], kit: &Value) -> Result<(), Misuse> {
+    let file = OsString::from(cmd::path(d)?.join(n::kit_file(&hexform::encode(h))));
+    cmd::write(&file, &cmd::canon(kit)?)
+}
+
+fn kit_row(kit_dir: Option<&OsString>, h: &[u8; 32], kit: &Value) -> Value {
+    match kit_dir.map(|d| kit_kept(d, h, kit)).transpose() {
+        Ok(_) => cmd::obj(vec![(n::K_CAPTURED, Value::Bool(true)), (n::K_HASH, Value::Str(hexform::encode(h))), (n::K_JUDGMENT, kit::judgment_value(&kit::judge(kit)))]),
+        Err(m) => cmd::obj(vec![(n::K_CAPTURED, Value::Bool(false)), (n::K_ERROR, cmd::refused(m.reason, vec![(n::K_DETAIL, cmd::s(&m.text()))])), (n::K_HASH, Value::Str(hexform::encode(h)))]),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn capture_rows(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx_hash: &[u8; 32], registry: &[u8; 20], entries: &[Vec<u8>], kit_dir: Option<&OsString>, weakest: &mut &'static str) -> Result<Vec<Value>, Misuse> {
     let mut rows = Vec::new();
@@ -801,11 +841,7 @@ fn capture_rows(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64,
                 if c.sourcing != galeed_chain::consensus::SOURCING_AGREED {
                     *weakest = galeed_chain::consensus::SOURCING_SINGLE;
                 }
-                if let Some(d) = kit_dir {
-                    let file = OsString::from(cmd::path(d)?.join(n::kit_file(&hexform::encode(h))));
-                    cmd::write(&file, &cmd::canon(&c.kit)?)?;
-                }
-                cmd::obj(vec![(n::K_CAPTURED, Value::Bool(true)), (n::K_HASH, Value::Str(hexform::encode(h))), (n::K_JUDGMENT, kit::judgment_value(&kit::judge(&c.kit)))])
+                kit_row(kit_dir, h, &c.kit)
             }
             Err(e) => cmd::obj(vec![(n::K_CAPTURED, Value::Bool(false)), (n::K_ERROR, e.face()), (n::K_HASH, Value::Str(hexform::encode(h)))]),
         };
@@ -824,9 +860,27 @@ pub(crate) fn kit_fetch(o: &Opts) -> Verb {
     let registry = cmd::address_bytes(o.req(n::O_REGISTRY)?)?.1;
     let root = ledger::root(o)?;
     let dir = ledger::dir(o, &root)?;
-    let net = Net::from(o)?;
+    let net = Net::over(o, chain)?;
     let kit_dir = kit_dir_of(o, &dir)?;
-    kit_fetch_at(&net, chain, &registry, &dir, &tx_hash, &hashes, kit_dir.as_ref())
+    kit_fetch_at(&net, chain, &registry, &dir, &tx_hash, &hashes, kit_dir.as_ref()).map(captured_all)
+}
+
+pub fn captured_all(face: Value) -> Value {
+    if face.get(n::K_OK) != Some(&Value::Bool(true)) {
+        return face;
+    }
+    let rows_of = |v: Option<&Value>| match v.and_then(|a| a.get(n::K_ANCHORS)) {
+        Some(Value::Arr(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let named = |e: Option<&Value>| e.and_then(|e| e.get(n::K_TOKEN).or_else(|| e.get(n::K_REASON))).and_then(Value::as_str).unwrap_or_default().to_string();
+    let items: Vec<(String, Value)> = rows_of(Some(&face))
+        .into_iter()
+        .chain(rows_of(face.get(n::K_ANCHORED)))
+        .filter(|r| r.get(n::K_CAPTURED) == Some(&Value::Bool(false)))
+        .map(|r| (r.get(n::K_HASH).and_then(Value::as_str).unwrap_or_default().to_string(), cmd::refused(crate::codes::Reason::AnchorUncaptured, Some(named(r.get(n::K_ERROR))).filter(|d| !d.is_empty()).map(|d| (n::K_DETAIL, cmd::s(&d))).into_iter().collect())))
+        .collect();
+    crate::codes_own::undone(items, face)
 }
 
 pub fn kit_fetch_at(net: &Net, chain: u64, registry: &[u8; 20], dir: &std::path::PathBuf, tx_hash: &[u8; 32], hashes: &[[u8; 32]], kit_dir: Option<&std::ffi::OsString>) -> Verb {
@@ -868,7 +922,7 @@ pub(crate) fn audit_verb(o: &Opts) -> Verb {
     let docs: Vec<Value> = o.many(n::O_DOC).iter().map(|d| cmd::read_json(d)).collect::<Result<_, _>>()?;
     let registry = o.get(n::O_REGISTRY).map(|r| cmd::address(r)).transpose()?;
     let chain = cmd::chain(o)?;
-    let net = Net::from(o)?;
+    let net = Net::over(o, chain)?;
     let amanah_body = match amanah.as_deref().map(amanah_entry) {
         None => None,
         Some(Ok((b, _))) => Some(b),
@@ -1036,6 +1090,13 @@ fn stored(r: Result<String, Value>, seat: &'static str) -> Value {
     }
 }
 
+fn words_kept(stored: Value, written: Result<(), Misuse>) -> Value {
+    match written {
+        Ok(()) => stored,
+        Err(m) => cmd::with(cmd::refusing(stored, m.reason, None), n::K_DETAIL, cmd::s(&m.text())),
+    }
+}
+
 pub(crate) fn key_new(o: &Opts) -> Verb {
     let seat = match v6::seat_of(o)? {
         Ok(s) => s,
@@ -1062,10 +1123,10 @@ pub(crate) fn key_new(o: &Opts) -> Verb {
                         None => vault_own::port().add_words(&entropy.0, seat, &label, created),
                     };
                     let answer = stored(made, seat);
-                    if answer.get(n::K_OK) == Some(&Value::Bool(true)) {
-                        cmd::write_secret(&out, format!("{mnemonic}\n").as_bytes())?;
+                    if answer.get(n::K_OK) != Some(&Value::Bool(true)) {
+                        return Ok(answer);
                     }
-                    answer
+                    words_kept(answer, cmd::write_secret(&out, format!("{mnemonic}\n").as_bytes()))
                 }
             }
         }
@@ -1306,5 +1367,69 @@ mod tests {
         let face = super::entries_for(&dir, &[[0x11; 32]]).expect_err("nothing to carry");
         assert_eq!(face.get(crate::names::K_OK), Some(&galeed::json::Value::Bool(false)));
         assert!(face.get(crate::names::K_DETAIL).is_some(), "the store's face rides as detail: {face:?}");
+    }
+}
+
+#[cfg(test)]
+mod captured_tests {
+    use super::*;
+    use crate::codes::Exit;
+
+    fn row(captured: bool) -> Value {
+        cmd::obj(vec![(n::K_CAPTURED, Value::Bool(captured)), (n::K_HASH, cmd::s("0x01"))])
+    }
+
+    #[test]
+    fn an_anchor_sent_with_a_proof_kit_not_captured_is_refused_as_uncaptured_and_keeps_its_rows() {
+        let face = cmd::obj(vec![(n::K_ANCHORS, Value::Arr(vec![row(true), row(false)])), (n::K_OK, Value::Bool(true)), (n::K_TX_HASH, cmd::s("0xab"))]);
+        let v = captured_all(face);
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_ANCHOR_UNCAPTURED"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Partial, "{v:?}");
+        assert_eq!(v.get(n::K_DETAIL), None, "one kit: its own reason, none given here: {v:?}");
+        assert_eq!((v.get(n::K_TX_HASH), v.get(n::K_ANCHORS).map(|a| matches!(a, Value::Arr(r) if r.len() == 2))), (Some(&cmd::s("0xab")), Some(true)), "{v:?}");
+    }
+
+    #[test]
+    fn a_queue_sent_with_a_proof_kit_not_captured_is_refused_as_uncaptured_and_one_all_captured_is_not() {
+        let anchored = cmd::obj(vec![(n::K_ANCHORS, Value::Arr(vec![row(false)])), (n::K_OK, Value::Bool(true))]);
+        let v = captured_all(cmd::obj(vec![(n::K_ANCHORED, anchored), (n::K_OK, Value::Bool(true)), (n::K_QUEUE, Value::Arr(vec![cmd::s("0x01")]))]));
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_ANCHOR_UNCAPTURED"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Partial, "{v:?}");
+        assert_eq!(v.get(n::K_QUEUE), Some(&Value::Arr(vec![cmd::s("0x01")])), "{v:?}");
+        let all = captured_all(cmd::obj(vec![(n::K_ANCHORS, Value::Arr(vec![row(true)])), (n::K_OK, Value::Bool(true))]));
+        assert_eq!(all.get(n::K_OK), Some(&Value::Bool(true)), "{all:?}");
+    }
+}
+
+#[cfg(test)]
+mod kept_tests {
+    use super::*;
+    use crate::codes::Exit;
+
+    #[test]
+    fn an_anchor_landed_whose_proof_kit_was_not_written_answers_the_landing_and_names_the_kit_not_kept() {
+        let at = std::env::temp_dir().join(format!("galeed-kit-not-a-dir-{}", std::process::id()));
+        std::fs::write(&at, b"a file where the kit folder should be").expect("a file");
+        let row = kit_row(Some(&OsString::from(&at)), &[0x01; 32], &cmd::obj(vec![]));
+        assert_eq!(row.get(n::K_CAPTURED), Some(&Value::Bool(false)), "{row:?}");
+        assert!(row.get(n::K_ERROR).and_then(|e| e.get(n::K_REASON)).is_some(), "{row:?}");
+        let v = captured_all(cmd::obj(vec![(n::K_ANCHORS, Value::Arr(vec![row])), (n::K_OK, Value::Bool(true)), (n::K_TX_HASH, cmd::s("0xab"))]));
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_ANCHOR_UNCAPTURED"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Partial, "{v:?}");
+        assert_eq!(v.get(n::K_TX_HASH), Some(&cmd::s("0xab")), "the landing stays in the answer: {v:?}");
+        let _ = std::fs::remove_file(&at);
+    }
+
+    #[test]
+    fn a_key_made_whose_words_file_was_not_written_says_the_key_is_stored_and_what_was_not_written() {
+        let stored = cmd::obj(vec![(n::K_ADDRESS, cmd::s("0x0a")), (n::K_OK, Value::Bool(true)), (n::K_SEAT, cmd::s("judge")), (n::K_STORED, Value::Bool(true))]);
+        let v = words_kept(stored.clone(), Err(Misuse::flag(n::O_MNEMONIC_OUT, crate::out::Said::Unwritable)));
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_ne!(cmd::exit_of(&v), Exit::Affirmed, "{v:?}");
+        assert!(v.get(n::K_REASON).and_then(Value::as_str).is_some(), "{v:?}");
+        assert_eq!((v.get(n::K_ADDRESS), v.get(n::K_STORED)), (Some(&cmd::s("0x0a")), Some(&Value::Bool(true))), "victim: told nothing was made, makes a second key: {v:?}");
+        assert!(v.get(n::K_DETAIL).and_then(Value::as_str).is_some_and(|d| !d.is_empty()), "{v:?}");
+        assert_eq!(words_kept(stored.clone(), Ok(())), stored);
     }
 }

@@ -2,6 +2,12 @@
 pub mod alerts;
 #[path = "desk_cases.rs"]
 pub mod cases;
+#[path = "desk_chat.rs"]
+pub mod chat;
+#[path = "desk_store.rs"]
+pub mod store;
+#[path = "desk_reader.rs"]
+pub mod reader;
 #[path = "desk_subscriptions.rs"]
 pub mod subscriptions;
 #[path = "desk_common.rs"]
@@ -58,8 +64,7 @@ pub mod studio;
 pub mod tenure;
 #[path = "desk_seats.rs"]
 pub mod seats;
-#[path = "desk_toasts.rs"]
-pub mod toasts;
+pub use crate::deskcore::toasts;
 #[path = "desk_tools.rs"]
 pub mod tools;
 #[path = "desk_referral.rs"]
@@ -85,7 +90,7 @@ pub fn absent(ui: &mut egui::Ui, page: &str) {
 }
 
 pub const PAGE_TITLE: &str = "page.title";
-pub const ABSENT_BODY: &str = "page.not-this-seat";
+pub use crate::deskcore::ABSENT_BODY;
 
 const MACHINE: &str = settings::SECTION_DATA;
 
@@ -130,19 +135,41 @@ fn ledger_banner(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let role = crate::roles::Role::ALL.into_iter().find(|r| r.as_str() == s.seat).unwrap_or(crate::roles::Role::Judge);
     let judge = signs_entries(role);
-    let step = t(crate::nav::Step::Genesis.title_for(role));
-    if judge && s.no_ledger_here() && s.unfetched {
-        if crate::window::desk::common::banner(ui, false, t(Key::BannerNotFetched), Some(t(Key::DoFetchLedger))) {
+    let step = t(if s.awaited() { Key::MoveAccede } else { crate::nav::Step::Genesis.title_for(role) });
+    if judge && s.unfetched && (s.no_ledger_here() || s.pen_elsewhere.is_some()) {
+        let say = s.lacking.map_or_else(|| t(Key::BannerNotFetched).to_string(), |n| crate::lang::fill1(Key::FetchNewerTitle, &n.to_string()));
+        if crate::window::desk::common::banner(ui, false, &say, Some(t(Key::DoFetchLedger))) {
             open_section(s, MACHINE);
         }
     } else if judge && s.no_ledger_here() {
         let _ = crate::window::desk::common::banner(ui, false, t(Key::BannerNoLedgerHere), None);
-    } else if (if judge { s.not_set_up() } else { !s.seat_ready(s.seat) }) && crate::window::desk::common::banner(ui, false, &crate::lang::fill1(Key::BannerNotOpened, step), Some(step)) {
+    } else if s.seat_unopened(judge) && crate::window::desk::common::banner(ui, false, &crate::lang::fill1(Key::BannerNotOpened, step), Some(step)) {
         s.go_wanted = Some(crate::state::Go::SetUp);
+    }
+    if s.seat == crate::state::SEATS[1] && s.key_moved && !s.seat_unopened(judge) {
+        republish_banner(ui, s);
     }
 }
 
-fn signs_entries(role: crate::roles::Role) -> bool {
+fn republish_banner(ui: &mut egui::Ui, s: &mut Shell) {
+    let Some(at) = s.guild_chain() else { return };
+    match &s.roster.logs {
+        Some(logs) => {
+            let owed = crate::roster::record_standing(logs, &at, galeed_roster::Kind::Roster).is_some_and(|p| !p.emitter.eq_ignore_ascii_case(&at));
+            let here = s.company_mode().is_some() || s.key().is_some_and(|k| k.eq_ignore_ascii_case(&at));
+            if owed && !here {
+                let _ = crate::window::desk::common::banner(ui, false, &crate::lang::with_detail(t(Key::TenureRepublish), crate::lang::fill1(Key::DeskSubsMigratedElsewhere, &rail::short(&at))), None);
+            } else if owed && crate::window::desk::common::banner(ui, false, t(Key::TenureRepublish), Some(t(Key::RosterSectionHistory))) {
+                s.roster.section = crate::window::desk::roster::SECTION_HISTORY;
+                s.go(crate::state::Page::Guild);
+            }
+        }
+        None if s.roster.read_says.is_none() && !s.reading_now(crate::state::READ_ROSTER) => s.read_roster_history(false),
+        None => {}
+    }
+}
+
+pub(crate) fn signs_entries(role: crate::roles::Role) -> bool {
     role == crate::roles::Role::Judge
 }
 
@@ -259,8 +286,8 @@ pub fn open_section(s: &mut Shell, name: &'static str) {
     }
 }
 
-pub const BROKEN_BAR: &str = "audit.broken-bar";
-pub const RECHECK_FAILED: &str = "exit.recheck-failed";
+pub use crate::deskcore::BROKEN_BAR;
+pub use crate::deskcore::RECHECK_FAILED;
 
 pub fn ledger_refused(ui: &mut egui::Ui, why: &str) {
     let head = crate::lang::with_detail(t(Key::LedgerRefused), t(crate::actions::refusal_key(why).unwrap_or(Key::RefusalOther)));
@@ -425,12 +452,7 @@ pub fn block_at(s: &Shell, chain: u64, block: Option<u64>) -> OnChain {
 const SLOT_HEAD: u8 = 200;
 const SLOT_SEGMENT: u8 = 250;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Act {
-    Key { label: String, code: u8, kind: galeed_ui::button::Role },
-    Segment { labels: Vec<String>, counts: Vec<Option<usize>>, at: usize, code: u8 },
-    Menu { label: String, items: Vec<String>, code: u8 },
-}
+pub use crate::deskcore::Act;
 
 pub fn toolbar_key(s: &mut Shell, label: &str, code: u8) -> bool {
     toolbar_key_as(s, label, code, galeed_ui::button::Role::Secondary)
@@ -484,8 +506,27 @@ pub fn head_primary(page: galeed_ui::page::Page, ui: &mut egui::Ui, s: &mut Shel
     head_as(ui, s, &kinds).map(|k| if k == rest.len() { 0 } else { k + 1 })
 }
 
+pub fn keys_in_page(s: &Shell) -> bool {
+    s.nav.top(s.page).is_some()
+}
+
+pub fn head_key(ui: &mut egui::Ui, label: &str, kind: galeed_ui::button::Role, enabled: bool) -> egui::Response {
+    if matches!(kind, galeed_ui::button::Role::Guide) { keys::write_key(ui, label, kind, enabled) } else { keys::key(ui, label, kind, enabled) }
+}
+
 pub fn head_as(ui: &mut egui::Ui, s: &mut Shell, actions: &[(&str, galeed_ui::button::Role)]) -> Option<usize> {
-    let _ = ui;
+    if keys_in_page(s) {
+        let on = !s.worker.busy();
+        return common::keys_row(ui, |ui| {
+            let mut hit = None;
+            for (i, (a, kind)) in actions.iter().enumerate() {
+                if head_key(ui, a, *kind, on).clicked() {
+                    hit = Some(i);
+                }
+            }
+            hit
+        });
+    }
     let mut hit = None;
     for (i, (a, kind)) in actions.iter().enumerate() {
         if toolbar_key_as(s, a, SLOT_HEAD + i as u8, *kind) {
@@ -500,19 +541,9 @@ pub fn detail_title(ui: &mut egui::Ui, title: &str) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
 }
 
-pub fn elide(a: &str, over: usize, head: usize, tail: usize) -> String {
-    let n = a.chars().count();
-    if n <= over {
-        return a.to_string();
-    }
-    let first: String = a.chars().take(head).collect();
-    let last: String = a.chars().skip(n - tail.min(n)).collect();
-    format!("{first}…{last}")
-}
+pub use crate::deskcore::elide;
 
-pub fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
+pub use crate::deskcore::now;
 
 pub fn sheet<R>(ctx: &egui::Context, id: &str, width: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     crate::window::desk::sheets::sheet_area(ctx, id, width, add)
@@ -565,68 +596,11 @@ pub fn fault(ui: &egui::Ui, head: &str, next: &str, raw: &str) {
     ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(String, String, String)>>(egui::Id::new(FAULTS)).push((head.to_string(), next.to_string(), raw.to_string())));
 }
 
-pub fn refusal_sentence(r: &Refusal) -> String {
-    match refusal_parts(r) {
-        (head, Some(details)) => crate::lang::with_detail(&head, details),
-        (head, None) => head,
-    }
-}
+pub use crate::deskcore::refusal_sentence;
 
-pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
-    if let Refusal::Fault(f) = r {
-        if f.is_family() {
-            let tail = f.tail().trim();
-            return (f.human(), (!tail.is_empty() && tail != f.human()).then(|| tail.to_string()));
-        }
-    }
-    if let Refusal::Fault(f) = r {
-        let w = f.tail();
-        let own = crate::actions::refusal_key(w);
-        if let (None, Some(said)) = (own, Key::of_said(w)) {
-            return (t(said).to_string(), None);
-        }
-        if own.is_none() && w.trim_start().starts_with('{') {
-            if let Some(face) = galeed::json::read_open(w.as_bytes()) {
-                let says = crate::publish::says_of(&face);
-                if says != *w && !says.trim_start().starts_with('{') {
-                    return refusal_parts(&Refusal::named(says));
-                }
-            }
-        }
-        if own.is_none() {
-            if let Some((head, tail)) = w.split_once(crate::lang::DETAIL_JOIN) {
-                let mut rest: Vec<&str> = tail.split(crate::lang::DETAIL_JOIN).collect();
-                let inner = WRAPPERS.contains(&head).then(|| rest.iter().position(|n| crate::actions::refusal_key(n).is_some())).flatten().map(|i| rest.remove(i));
-                let named = inner.unwrap_or(head);
-                let first = match crate::actions::refusal_key(named) {
-                    Some(k) if crate::lang::slots_of(t(k)).is_ok_and(|s| s == [0]) => match rest.iter().position(|d| d.parse::<u64>().is_ok()) {
-                        Some(i) => crate::lang::fill1(k, rest.remove(i)),
-                        None => refusal_sentence(&Refusal::named(named.to_string())),
-                    },
-                    _ => refusal_sentence(&Refusal::named(named.to_string())),
-                };
-                let chain = rest.iter().find_map(|d| d.split_once('=').filter(|(k, _)| k.trim() == galeed_cli::names::K_CHAIN).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
-                let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said_on(d, chain)).collect() };
-                return (first, (!words.is_empty()).then(|| words.join(t(Key::RefusalDetailJoin))));
-            }
-        }
-    }
-    if let Refusal::Fault(f) = r {
-        if let Some(k) = f.which().map(crate::desk_fault::Known::sentence).filter(|k| *k != Key::RefusalOther) {
-            let tail = f.tail().trim();
-            return (t(k).to_string(), (!tail.is_empty() && tail != f.name()).then(|| tail.to_string()));
-        }
-    }
-    let key = r.key();
-    match r.count() {
-        Some(n) => (crate::lang::fill1(key, &n.to_string()), None),
-        None => (t(key).to_string(), None),
-    }
-}
+pub use crate::deskcore::refusal_parts;
 
-pub fn said(name: &str) -> String {
-    Key::of_said(name).map_or_else(|| refusal_sentence(&Refusal::named(name.to_string())), |k| t(k).to_string())
-}
+pub use crate::deskcore::said;
 
 pub fn carried_name(r: &Refusal) -> Option<String> {
     let name = r.name();
@@ -635,7 +609,7 @@ pub fn carried_name(r: &Refusal) -> Option<String> {
     WRAPPERS.contains(&head).then(|| parts.find(|n| crate::actions::refusal_key(n).is_some()).map(str::to_string)).flatten()
 }
 
-pub const WRAPPERS: [&str; 4] = [galeed_cli::names::R_SUCCESSION_REFUSED, galeed_cli::names::R_PANEL, galeed_cli::names::R_CONFLICT, galeed_cli::names::R_NOT_DECLARED];
+pub use crate::deskcore::WRAPPERS;
 
 pub fn member(k: Option<Key>) -> &'static str {
     t(k.unwrap_or(Key::CheckTokenOther))
@@ -645,43 +619,18 @@ pub fn said_in(k: Option<Key>, name: &str) -> String {
     k.map_or_else(|| said(name), |k| t(k).to_string())
 }
 
-pub fn refusal_details(r: &Refusal) -> String {
-    match refusal_parts(r).1 {
-        Some(words) if !words.is_empty() => crate::lang::two_lines(words, r.name()),
-        _ => r.name(),
-    }
-}
+pub use crate::deskcore::refusal_details;
 
 pub(crate) fn detail_words(d: &str) -> String {
     detail_said(d).unwrap_or_default()
 }
 
-const HOLDER_DETAIL: [&str; 1] = [crate::state::GREY_OTHER_WINDOW];
 
 pub(crate) fn detail_said(d: &str) -> Option<String> {
     detail_said_on(d, None)
 }
 
-fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
-    if let Some(who) = crate::lang::who_of_detail(d) {
-        let n_said: Vec<String> = who.iter().map(|(n, said)| crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said])).collect();
-        return Some(n_said.join(t(Key::RefusalDetailJoin)));
-    }
-    if let Some((k, v)) = d.split_once('=') {
-        let wei = v.trim().parse::<u128>().ok()?;
-        return match k.trim() {
-            k if k == galeed_cli::names::K_NEED => Some(crate::lang::fill1(Key::RefusalDetailNeed, &crate::own::gas_said(chain, &crate::window::common::eth_cap(wei)))),
-            k if k == galeed_cli::names::K_HAVE => Some(crate::lang::fill1(Key::RefusalDetailHave, &crate::own::gas_said(chain, &crate::window::common::eth_held(wei)))),
-            _ => None,
-        };
-    }
-    let chain = || crate::desk_chainx::Known::of_key(d).map(|k| k.sentence());
-    if let Some(k) = Key::of_said(d).or_else(|| crate::actions::refusal_key(d)).or_else(chain).or_else(|| Key::of_name(d)) {
-        return Some(t(k).to_string());
-    }
-    let hex = d.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.chars().all(|c| c.is_ascii_hexdigit()));
-    (hex || (!d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))).then(|| d.to_string())
-}
+pub(crate) use crate::deskcore::detail_said_on;
 
 pub fn stuck_why(face: &galeed::json::Value) -> String {
     let offer = face.get(galeed_cli::names::K_RESEND).and_then(|r| r.get(galeed_cli::names::K_OFFER)).and_then(galeed::json::Value::as_str).unwrap_or_default();
@@ -848,6 +797,15 @@ pub fn pick_inline(ui: &mut egui::Ui, slot: &mut String, kind: crate::platform::
     }
 }
 
+pub fn pick_said<T>(ui: &mut egui::Ui, doc: &mut crate::deskcore::picked::Picked<T>, pick: impl FnOnce(&mut egui::Ui, &mut String) -> bool) -> bool {
+    let mut slot = doc.path().to_string();
+    let hit = pick(ui, &mut slot);
+    if hit {
+        doc.pick(slot);
+    }
+    hit
+}
+
 fn chosen_name(ui: &mut egui::Ui, path: &str, none: &str) {
     let at = path.trim();
     let rtl = ui.layout().main_dir() == egui::Direction::RightToLeft;
@@ -932,6 +890,10 @@ pub fn check_token_words(token: &str) -> String {
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk.rs"]
 mod onchain_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_head_keys_tests.rs"]
+mod head_keys_tests;
 
 #[cfg(test)]
 mod refusal_word_tests {

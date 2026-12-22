@@ -65,6 +65,7 @@ fn the_queue_on_this_desk() {
     the_entry_just_written_counts_in_the_batch_before_its_table_lands(&mut shell, &home);
     an_owed_entry_recorded_anchored_joins_the_queue_again(&root);
     the_queue_key_refuses_what_is_owed_by_nobody(&mut shell, &home);
+    an_anchor_through_the_door_whose_ledger_read_did_not_read_says_why(&mut shell, &home);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -157,4 +158,19 @@ fn the_window_says_the_new_rules_in_both_languages() {
     assert!(zh.contains("收款钱包") && en.contains("payout wallet"), "{zh} {en}");
     assert_eq!(both(Key::VerdictRungOutside), ("仅接受 {0} 至 {1} 阶", "Rungs {0} to {1} only"));
     assert_eq!(app::lang::filln(Key::VerdictRungOutside, &["2", "5"]).contains('2'), true, "下界进了句子");
+}
+
+fn an_anchor_through_the_door_whose_ledger_read_did_not_read_says_why(shell: &mut Shell, home: &Path) {
+    shell.machine.cli_anchor = galeed_seal::machine::CliAnchor::Send;
+    shell.queue = Default::default();
+    shell.audit = None;
+    assert!(shell.queue_uncovered_now(), "entries outside the queue that no reading says are on chain");
+    let q = galeed_glue::door::Request { verb: "anchor".into(), home: home.display().to_string(), args: Vec::new() };
+    assert!(matches!(app::door::turn_of(shell, &q), Ok(app::door::Turn::Follow)), "first the ledger is read");
+    shell.door_followed = true;
+    let f = app::door::turn_of(shell, &q).err().expect("read and still not whole: refused");
+    shell.door_followed = false;
+    assert_eq!(f.which(), Some(app::fault::Known::ScanRefused), "victim: one told the queue is empty while the ledger's entries never reach the chain: {f:?}");
+    let galeed_glue::door::Reply::Refused { code, network, .. } = app::door::refused(&f) else { panic!("refused") };
+    assert!(code == "SCAN_REFUSED" && network, "the read's own reason, in the network family: {code}");
 }

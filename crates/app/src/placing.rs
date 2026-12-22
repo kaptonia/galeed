@@ -124,6 +124,34 @@ pub fn queue_on(home: &crate::home::Home, id: &str, at: u64) -> Result<(crate::q
     crate::queue::amend(home, |q| push(q, id, &pile.items, &set, at))
 }
 
+pub(crate) fn owe(shell: &mut crate::shell::Shell, id: &str) -> Result<crate::queue::Pushed, crate::fault::Fault> {
+    use crate::queue::Pushed;
+    let read = shell.audit.as_ref().is_some_and(|a| crate::ledgerx::anchored_of(&a.report).iter().any(|(h, _)| h == id));
+    if read || shell.queue.anchored_here(id) {
+        return Ok(Pushed::Anchored);
+    }
+    let home = shell.home.as_ref().ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+    let pile = home.ledger()?.pile()?;
+    if crate::retire::signed_after_hand_off(&pile.items).iter().any(|x| x.eq_ignore_ascii_case(id)) {
+        return Err(crate::fault::Fault::unknown(format!("{} {id}", crate::retire::NOT_OWED)));
+    }
+    let (said, q) = queue_on(home, id, now())?;
+    shell.queue = q;
+    Ok(said)
+}
+
+pub(crate) fn keep_owed(shell: &mut crate::shell::Shell, id: String) {
+    let act = crate::action::Action::QueueEntry { id: id.clone() };
+    crate::trace::mark(act.feature());
+    let got = match crate::action::held_back(shell, &act) {
+        Some(k) => Err(crate::fault::Fault::known(k, String::new())),
+        None => shell.may_write_entries().and_then(|()| owe(shell, &id)),
+    };
+    if let Err(f) = got {
+        shell.trouble(f);
+    }
+}
+
 pub fn after_anchored(data: &std::path::Path, addr: &str, ids: &[String], chain: u64) {
     after_on(data, addr, ids, Some(chain), Some(chain));
 }

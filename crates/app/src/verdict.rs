@@ -117,6 +117,21 @@ fn parse_one(label: &str, link: &str) -> Option<Cite> {
     if rest.chars().count() != HASH_DIGITS || !rest.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)) {
         return None;
     }
+    if chip(label) {
+        return Some(Cite { class: String::new(), by: String::new(), short_addr: String::new(), block: 0, manifest: format!("0x{rest}") });
+    }
+    labelled(label, rest)
+}
+
+pub const CHIP_OPEN: char = '〔';
+pub const CHIP_CLOSE: char = '〕';
+
+pub fn chip(label: &str) -> bool {
+    label.starts_with(CHIP_OPEN) && label.ends_with(CHIP_CLOSE) && label.chars().count() > 2
+}
+
+
+fn labelled(label: &str, rest: &str) -> Option<Cite> {
     let segs: Vec<&str> = label.split(LABEL_SEP).collect();
     if segs.len() != 3 {
         return None;
@@ -154,6 +169,7 @@ pub struct Committed {
     pub manifest: String,
     pub by: String,
     pub block: u64,
+    pub log_index: u64,
     pub verifier: Option<String>,
     pub note_hash: Option<String>,
     pub produced: bool,
@@ -163,16 +179,18 @@ pub struct Committed {
 pub enum ByGroup {
     Parties,
     Verifiers,
+    Seat,
     Declared,
     Others,
 }
 
 impl ByGroup {
-    pub const ALL: [ByGroup; 4] = [ByGroup::Parties, ByGroup::Verifiers, ByGroup::Declared, ByGroup::Others];
+    pub const ALL: [ByGroup; 5] = [ByGroup::Parties, ByGroup::Verifiers, ByGroup::Seat, ByGroup::Declared, ByGroup::Others];
     pub fn key(self) -> &'static str {
         match self {
             ByGroup::Parties => "verdict.by.parties",
             ByGroup::Verifiers => "verdict.by.verifiers",
+            ByGroup::Seat => "verdict.by.seat",
             ByGroup::Declared => "verdict.by.declared",
             ByGroup::Others => "verdict.by.others",
         }
@@ -182,6 +200,7 @@ impl ByGroup {
         match self {
             ByGroup::Parties => crate::lang::Key::ColParties,
             ByGroup::Verifiers => crate::lang::Key::IdSeatVerifier,
+            ByGroup::Seat => crate::lang::Key::VerdictBySelf,
             ByGroup::Declared => crate::lang::Key::VerdictByDeclared,
             ByGroup::Others => crate::lang::Key::VerdictByOthers,
         }
@@ -190,6 +209,7 @@ impl ByGroup {
         match self {
             ByGroup::Parties => galeed_venue::seat::field::PARTIES,
             ByGroup::Verifiers => "verifiers",
+            ByGroup::Seat => "seat",
             ByGroup::Declared => "declared",
             ByGroup::Others => "others",
         }
@@ -204,12 +224,13 @@ pub struct Submitters {
     pub parties: Vec<String>,
     pub verifiers: Vec<String>,
     pub declared: Vec<String>,
+    pub selves: Vec<String>,
 }
 
 impl Submitters {
     pub fn union(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for a in self.parties.iter().chain(&self.verifiers).chain(&self.declared) {
+        for a in self.parties.iter().chain(&self.verifiers).chain(&self.selves).chain(&self.declared) {
             let a = crate::amanah::canon_addr(a);
             if galeed::hexform::is_hex20(&a) && !out.contains(&a) {
                 out.push(a);
@@ -225,6 +246,8 @@ impl Submitters {
             ByGroup::Parties
         } else if has(&self.verifiers) {
             ByGroup::Verifiers
+        } else if has(&self.selves) {
+            ByGroup::Seat
         } else if has(&self.declared) {
             ByGroup::Declared
         } else {
@@ -233,8 +256,8 @@ impl Submitters {
     }
 }
 
-pub fn default_set(parties: &[String], verifiers: &[String], declared: &[String]) -> Submitters {
-    Submitters { parties: parties.to_vec(), verifiers: verifiers.to_vec(), declared: declared.to_vec() }
+pub fn default_set(parties: &[String], verifiers: &[String], declared: &[String], selves: &[String]) -> Submitters {
+    Submitters { parties: parties.to_vec(), verifiers: verifiers.to_vec(), declared: declared.to_vec(), selves: selves.to_vec() }
 }
 
 
@@ -250,7 +273,7 @@ pub fn submitters_for(data: &std::path::Path, addr: &str, rows: &[crate::ledger:
     }
     let versions = crate::amanah::personal(&crate::amanah::versions(rows));
     let declared = versions.last().map(|v| crate::amanah::declared_submitters(&v.body, item.chain_id, seat.venue_at(item), &item.code_hash, item.standard)).unwrap_or_default();
-    default_set(&seat.parties, &verifiers, &declared)
+    default_set(&seat.parties, &verifiers, &declared, &crate::exhibits::selves_of(data, addr))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -326,11 +349,8 @@ fn evidence_value(c: &Committed) -> Value {
     Value::Obj(m)
 }
 
-pub fn unresolved(cites: &[Cite], committed: &[Committed]) -> Vec<String> {
-    cited_manifests(cites)
-        .into_iter()
-        .filter(|m| !committed.iter().any(|c| c.manifest.eq_ignore_ascii_case(m) && c.produced))
-        .collect()
+pub fn unresolved(cites: &[Cite], stored: &[String]) -> Vec<String> {
+    cited_manifests(cites).into_iter().filter(|m| !stored.iter().any(|s| s.eq_ignore_ascii_case(m))).collect()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -376,7 +396,7 @@ pub fn extra_fits(extra_type: &str, extra: &[u8]) -> Result<(), &'static str> {
     }
 }
 
-pub const CHECKS: [&str; 8] = [
+pub const CHECKS: [&str; 9] = [
     "verdict.check.cited",
     "verdict.check.submitted",
     "verdict.check.rung",
@@ -385,19 +405,20 @@ pub const CHECKS: [&str; 8] = [
     "verdict.check.subject",
     "verdict.check.table",
     "verdict.check.sentences",
+    "verdict.check.governing",
 ];
 
-pub const WARNS: [bool; 8] = [true, false, false, false, true, false, true, true];
+pub const WARNS: [bool; 9] = [true, false, false, false, true, false, true, true, true];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout {
-    pub passed: [bool; 8],
+    pub passed: [bool; 9],
     pub missing: Vec<&'static str>,
     pub warnings: Vec<&'static str>,
 }
 
 impl Checkout {
-    pub fn of(passed: [bool; 8]) -> Checkout {
+    pub fn of(passed: [bool; 9]) -> Checkout {
         let failed = |warn: bool| CHECKS.iter().zip(passed).enumerate().filter(|(i, (_, ok))| !*ok && warns(*i) == warn).map(|(_, (k, _))| *k).collect();
         Checkout { passed, missing: failed(false), warnings: failed(true) }
     }
@@ -415,6 +436,7 @@ pub fn warns(i: usize) -> bool {
 pub struct Draft<'a> {
     pub verdict_md: &'a str,
     pub committed: &'a [Committed],
+    pub stored: &'a [String],
     pub rungs: Rungs,
     pub rung: u64,
     pub amanah: &'a str,
@@ -426,19 +448,21 @@ pub struct Draft<'a> {
     pub chain_id: u64,
     pub contract: &'a str,
     pub code_hash: &'a str,
+    pub governed: bool,
 }
 
 pub fn checkout(d: &Draft<'_>) -> Checkout {
     let cites = cites_in(d.verdict_md);
     let passed = [
         !cites.is_empty(),
-        unresolved(&cites, d.committed).is_empty(),
+        unresolved(&cites, d.stored).is_empty(),
         rung_ok(d.rungs, d.rung),
         galeed::hexform::is_hex32(d.amanah.trim()),
         d.signers_checked,
         d.subject_id.eq_ignore_ascii_case(d.case_id) && d.subject_seat == d.seat,
         has_table(d.verdict_md),
         every_cited_line_stands_alone(d.verdict_md),
+        d.governed,
     ];
     Checkout::of(passed)
 }
@@ -458,13 +482,84 @@ pub const SENTENCE_MIN: usize = 6;
 
 pub fn every_cited_line_stands_alone(md: &str) -> bool {
     md.lines().filter(|l| !cites_in(l).is_empty()).all(|l| {
-        let mut rest = l.to_string();
-        for c in cites_in(l) {
-            rest = rest.replace(&c.render(), "");
-        }
+        let rest = without_cites(l);
         let words = rest.chars().filter(|c| c.is_alphanumeric()).count();
         words >= SENTENCE_MIN
     })
+}
+
+pub fn cite_spans(line: &str) -> Vec<(usize, usize, String)> {
+    let b: Vec<char> = line.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != '[' {
+            i += 1;
+            continue;
+        }
+        let Some(close) = (i + 1..b.len()).find(|j| b[*j] == ']') else { break };
+        if close + 1 >= b.len() || b[close + 1] != '(' {
+            i += 1;
+            continue;
+        }
+        let Some(end) = (close + 2..b.len()).find(|j| b[*j] == ')') else { break };
+        let label: String = b[i + 1..close].iter().collect();
+        let link: String = b[close + 2..end].iter().collect();
+        match parse_one(&label, &link) {
+            Some(c) => {
+                out.push((i, end + 1, c.manifest));
+                i = end + 1;
+            }
+            None => i += 1,
+        }
+    }
+    out
+}
+
+pub fn without_cites(line: &str) -> String {
+    let b: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut at = 0;
+    for (a, z, _) in cite_spans(line) {
+        out.extend(&b[at..a]);
+        at = z;
+    }
+    out.extend(&b[at..]);
+    out
+}
+
+pub fn cite_text(name: &str, manifest: &str) -> String {
+    format!("[{CHIP_OPEN}{}{CHIP_CLOSE}]({SCHEME}{})", crate::lang::fill1(crate::lang::Key::CiteChip, name), manifest.trim_start_matches("0x").to_ascii_lowercase())
+}
+
+pub fn lines_after(md: &mut String, at: usize, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    let eol = md.chars().skip(at).position(|c| c == '\n').map_or_else(|| md.chars().count(), |k| at + k);
+    let byte = md.char_indices().nth(eol).map_or(md.len(), |(b, _)| b);
+    md.insert_str(byte, &format!("\n{}", lines.join("\n")));
+}
+
+pub fn relabel(md: &str, name_of: &dyn Fn(&str) -> Option<String>) -> String {
+    md.split('\n')
+        .map(|line| {
+            let b: Vec<char> = line.chars().collect();
+            let mut out = String::new();
+            let mut at = 0;
+            for (a, z, m) in cite_spans(line) {
+                out.extend(&b[at..a]);
+                match name_of(&m).filter(|_| b.get(a + 1) == Some(&CHIP_OPEN)) {
+                    Some(n) => out.push_str(&cite_text(&n, &m)),
+                    None => out.extend(&b[a..z]),
+                }
+                at = z;
+            }
+            out.extend(&b[at..]);
+            out
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn verdict_body(d: &Draft<'_>, cites: &[Cite], extra: Option<&[u8]>, dossier_hash: Option<&str>) -> Value {
@@ -638,7 +733,7 @@ pub fn take_pack(data: &std::path::Path, addr: &str, case_id: &str, onchain: &st
     }
     let Some(dest) = pack_dir(data, addr, case_id, onchain) else { return Pack { rows, says: PACK_UNREADABLE, unpacked: false } };
     match copy_in(at, &dest, &m.files) {
-        Ok(()) => match crate::dossier::register(data, addr, case_id, onchain, now).and_then(|()| crate::dossier::record_source(data, addr, case_id, onchain, at)) {
+        Ok(()) => match crate::dossier::landed(data, addr, case_id, onchain, None, now).and_then(|()| crate::dossier::record_source(data, addr, case_id, onchain, at)) {
             Ok(()) => Pack { rows, says: PACK_OK, unpacked: true },
             Err(_) => Pack { rows, says: PACK_UNREGISTERED, unpacked: true },
         },
@@ -768,11 +863,7 @@ pub fn open_sealed(data: &std::path::Path, addr: &str, case_id: &str, manifest: 
     };
     let raw = galeed_store::local::read(&dir.join(MANIFEST_FILE)).map_err(|_| SEALED_NOT_UNPACKED)?;
     let pack = galeed_evidence::check(&raw).map_err(|_| SEALED_NOT_UNPACKED)?;
-    let files = match committed_in(&dir, crate::dossier::Layout::Dossier, &raw, &pack, manifest) {
-        Some(Committing::Itself) => pack.files.clone(),
-        Some(Committing::Evidence(ev)) => ev.files,
-        None => return Err(SEALED_NONE),
-    };
+    let files = committed_items(&dir, &raw, &pack, manifest).ok_or(SEALED_NONE)?;
     let rows: Vec<(String, Result<(), &'static str>)> = files.iter().map(|item| (item.name().to_string(), open_one(item, &dir, ids, from))).collect();
     let record = galeed::json::Value::Arr(
         rows.iter()
@@ -780,8 +871,25 @@ pub fn open_sealed(data: &std::path::Path, addr: &str, case_id: &str, manifest: 
             .collect(),
     );
     let _ = galeed::json::canonical(&record).map(|b| galeed_store::local::write(&dir.join(SEALED_RECORD), &b));
+    if rows.iter().all(|(_, r)| r.is_ok()) {
+        crate::dossier::landed(data, addr, case_id, manifest, None, crate::deskcore::now()).map_err(|_| SEALED_UNWRITTEN)?;
+    }
     galeed::marks::mark(galeed::marks::Feature::J8);
     Ok(rows)
+}
+
+fn committed_items(dir: &std::path::Path, raw: &[u8], pack: &galeed_evidence::Manifest, manifest: &str) -> Option<Vec<galeed_evidence::FileItem>> {
+    match committed_in(dir, crate::dossier::Layout::Dossier, raw, pack, manifest)? {
+        Committing::Itself => Some(pack.files.clone()),
+        Committing::Evidence(ev) => Some(ev.files),
+    }
+}
+
+pub fn committed_files(data: &std::path::Path, addr: &str, case_id: &str, manifest: &str) -> Vec<crate::dossier::FileCheck> {
+    let Some(dir) = crate::dossier::unpacked_at(data, addr, case_id, manifest) else { return Vec::new() };
+    let Ok(raw) = galeed_store::local::read(&dir.join(MANIFEST_FILE)) else { return Vec::new() };
+    let Ok(pack) = galeed_evidence::check(&raw) else { return Vec::new() };
+    committed_items(&dir, &raw, &pack, manifest).map(|files| crate::dossier::files_produced(&files, &dir, crate::dossier::Layout::Dossier)).unwrap_or_default()
 }
 
 pub const SEALED_DIR: &str = "sealed";
@@ -938,9 +1046,10 @@ pub fn cited_signers(data: &std::path::Path, addr: &str, case_id: &str, md: &str
     let mut seen: Vec<(String, bool)> = Vec::new();
     for c in cites_in(md) {
         let m = c.manifest.to_ascii_lowercase();
+        let report = cites_report(&c) || (c.class.is_empty() && standing(data, addr, case_id, &m).verifier.is_some());
         match seen.iter_mut().find(|(x, _)| *x == m) {
-            Some((_, r)) => *r |= cites_report(&c),
-            None => seen.push((m, cites_report(&c))),
+            Some((_, r)) => *r |= report,
+            None => seen.push((m, report)),
         }
     }
     let rows: Vec<PackSigner> = seen.iter().map(|(m, r)| pack_signer(data, addr, case_id, m, *r)).collect();
@@ -1180,7 +1289,7 @@ mod tests {
         let cites = cites_in(&md);
         assert_eq!(cites.len(), 2);
         assert_eq!(cited_manifests(&cites).len(), 1);
-        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "买方".into(), block: 7, verifier: None, note_hash: None, produced: true }];
+        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "买方".into(), block: 7, log_index: 0, verifier: None, note_hash: None, produced: true }];
         assert_eq!(evidence_of(&cites, &committed).len(), 1, "数组只一员");
     }
 
@@ -1189,8 +1298,8 @@ mod tests {
         let report = cite(CLASSES[0], 0x11, 5);
         let venue = cite(CLASSES[1], 0x22, 6);
         let committed = vec![
-            Committed { case_id: String::new(), at: String::new(), manifest: report.manifest.clone(), by: "验证人甲".into(), block: 5, verifier: Some("验证人甲".into()), note_hash: Some("0xnote".into()), produced: true },
-            Committed { case_id: String::new(), at: String::new(), manifest: venue.manifest.clone(), by: "买方".into(), block: 6, verifier: None, note_hash: None, produced: true },
+            Committed { case_id: String::new(), at: String::new(), manifest: report.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: Some("验证人甲".into()), note_hash: Some("0xnote".into()), produced: true },
+            Committed { case_id: String::new(), at: String::new(), manifest: venue.manifest.clone(), by: "买方".into(), block: 6, log_index: 0, verifier: None, note_hash: None, produced: true },
         ];
         let got = evidence_of(&[report, venue], &committed);
         let keys = |v: &Value| match v {
@@ -1213,11 +1322,13 @@ mod tests {
     #[test]
     fn the_checkout_list_names_what_is_missing() {
         let c = cite(CLASSES[0], 0x11, 5);
-        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, verifier: Some("验证人甲".into()), note_hash: Some("0xn".into()), produced: true }];
+        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: Some("验证人甲".into()), note_hash: Some("0xn".into()), produced: true }];
         let good = format!("本案交付一节,见 {}。\n\n| 项 | 结果 |\n|---|---|\n| 交付 | 成立 |\n", c.render());
+        let stored = vec![c.manifest.clone()];
         let d = Draft {
             verdict_md: &good,
             committed: &committed,
+            stored: &stored,
             rungs: Rungs { rungs: 3, min: 0, max: 2 },
             rung: 1,
             amanah: ENTRY,
@@ -1229,16 +1340,18 @@ mod tests {
             chain_id: 31337,
             contract: "0x1111111111111111111111111111111111111111",
             code_hash: "0x2222222222222222222222222222222222222222222222222222222222222222",
+            governed: true,
         };
-        assert!(checkout(&d).ok(), "八项全过:{:?}", checkout(&d).missing);
+        assert!(checkout(&d).ok() && checkout(&d).warnings.is_empty(), "九项全过:{:?}", checkout(&d).missing);
+        let ungoverned = checkout(&Draft { governed: false, ..d });
+        assert_eq!((ungoverned.ok(), ungoverned.warnings.clone()), (true, vec![CHECKS[8]]), "victim: a judge signing out on terms never received; told, not stopped");
         let no_table = format!("本案交付一节,见 {}。\n", c.render());
         let warned = checkout(&Draft { verdict_md: &no_table, ..d });
         assert_eq!((warned.ok(), warned.warnings.clone()), (true, vec![CHECKS[6]]));
         let bare = format!("{}\n\n| 项 | 结果 |\n|---|---|\n| 交付 | 成立 |\n", c.render());
         let warned = checkout(&Draft { verdict_md: &bare, ..d });
         assert_eq!((warned.ok(), warned.warnings.clone()), (true, vec![CHECKS[7]]));
-        let not_yet = vec![Committed { produced: false, ..committed[0].clone() }];
-        let got = checkout(&Draft { verdict_md: &good, committed: &not_yet, ..d });
+        let got = checkout(&Draft { verdict_md: &good, stored: &[], ..d });
         assert_eq!(got.missing, vec![CHECKS[1]]);
         assert!(!got.ok());
         assert_eq!(checkout(&Draft { verdict_md: &good, subject_seat: 1, ..d }).missing, vec![CHECKS[5]]);
@@ -1247,10 +1360,10 @@ mod tests {
     #[test]
     fn the_body_writes_the_rung_as_an_object_and_omits_an_empty_extra() {
         let c = cite(CLASSES[0], 0x11, 5);
-        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, verifier: None, note_hash: None, produced: true }];
+        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: None, note_hash: None, produced: true }];
         let md = format!("见 {}。", c.render());
-        let d = Draft { verdict_md: &md, committed: &committed, rungs: Rungs { rungs: 3, min: 0, max: 2 }, rung: 2, amanah: ENTRY, signers_checked: true, subject_id: CASE, subject_seat: 0, case_id: CASE, seat: 0,
-            chain_id: 31337, contract: "0x1111111111111111111111111111111111111111", code_hash: "0x2222222222222222222222222222222222222222222222222222222222222222" };
+        let d = Draft { verdict_md: &md, committed: &committed, stored: &[], rungs: Rungs { rungs: 3, min: 0, max: 2 }, rung: 2, amanah: ENTRY, signers_checked: true, subject_id: CASE, subject_seat: 0, case_id: CASE, seat: 0,
+            chain_id: 31337, contract: "0x1111111111111111111111111111111111111111", code_hash: "0x2222222222222222222222222222222222222222222222222222222222222222", governed: true };
         let body = verdict_body(&d, &cites_in(&md), None, Some("0xdossier"));
         let decision = body.get(body::DECISION).expect("decision 是一个对象");
         assert_eq!(decision.get(body::RUNG), Some(&Value::Int(2)));
@@ -1271,12 +1384,12 @@ mod tests {
     const S: &str = "0xdddddddddddddddddddddddddddddddddddddddd";
 
     fn row(by: &str, seed: u8, block: u64) -> Committed {
-        Committed { case_id: CASE.into(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, verifier: None, note_hash: None, produced: true }
+        Committed { case_id: CASE.into(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, log_index: 0, verifier: None, note_hash: None, produced: true }
     }
 
     #[test]
     fn the_default_set_is_the_union_of_three_sources_and_each_by_falls_in_one_group() {
-        let set = default_set(&[P1.to_ascii_uppercase().replace("0X", "0x")], &[W.into(), P1.into()], &[D.into(), "0x12".into()]);
+        let set = default_set(&[P1.to_ascii_uppercase().replace("0X", "0x")], &[W.into(), P1.into()], &[D.into(), "0x12".into()], &[]);
         assert_eq!(set.union(), vec![P1.to_string(), W.to_string(), D.to_string()]);
         assert_eq!(set.group_of(P1), ByGroup::Parties, "当事方先于验证人");
         assert_eq!(set.group_of(W), ByGroup::Verifiers);
@@ -1287,7 +1400,7 @@ mod tests {
 
     #[test]
     fn grouping_orders_groups_then_addresses_then_blocks() {
-        let set = default_set(&[P1.into()], &[W.into()], &[]);
+        let set = default_set(&[P1.into()], &[W.into()], &[], &[]);
         let rows = vec![row(S, 1, 9), row(W, 2, 5), row(P1, 3, 7), row(P1, 4, 2)];
         let g = grouped(&set, &rows);
         assert_eq!(g.iter().map(|(x, _)| *x).collect::<Vec<_>>(), vec![ByGroup::Parties, ByGroup::Verifiers, ByGroup::Others]);
@@ -1308,11 +1421,12 @@ mod tests {
         assert_eq!(got.unwrap(), default);
         assert!(!asked, "都在默认那一份里即不起全量那一问");
         let got = cite_set(&[cite(&full[1])], &default, || Ok(full.clone())).unwrap();
-        assert!(unresolved(&[cite(&full[1])], &got).is_empty(), "陌生地址提交而已产出的那一枚可引");
+        assert_eq!(got, full, "默认那一份里没有即起全量那一问");
         assert_eq!(cite_set(&[cite(&full[1])], &default, || Err("x")), Err("x"), "全集起不成即答拒名,不拿默认那一份凑");
         let stray = Cite { manifest: format!("0x{}", "ee".repeat(32)), ..cite(&default[0]) };
         let got = cite_set(std::slice::from_ref(&stray), &default, || Ok(full.clone())).unwrap();
-        assert_eq!(unresolved(&[stray.clone()], &got), vec![stray.manifest], "不在任一条承诺里即未承诺");
+        assert_eq!(got, full);
+        assert_eq!(unresolved(&[stray.clone(), cite(&full[1])], &[full[1].manifest.clone()]), vec![stray.manifest], "签出只认存放处里已落卷的那一集");
     }
 
     #[test]
@@ -1387,4 +1501,23 @@ pub fn export_ruling(data: &std::path::Path, me: &str, wire: &crate::publish::Wi
     let at = crate::actions::export_dir(data, None).join(name);
     crate::actions::land_export(&at, &bytes)?;
     Ok(at)
+}
+
+#[cfg(test)]
+mod chip_tests {
+    use super::*;
+
+    #[test]
+    fn a_chip_citation_is_known_by_its_hash_whatever_its_words() {
+        let m = format!("0x{}", "ab".repeat(32));
+        let text = format!("据此认定交付有瑕疵 {}。", cite_text("买家-1", &m));
+        assert_eq!(cites_in(&text).iter().map(|c| c.manifest.clone()).collect::<Vec<_>>(), vec![m.clone()]);
+        let edited = text.replace("买家-1", "买家一号");
+        assert_eq!(cites_in(&edited).iter().map(|c| c.manifest.clone()).collect::<Vec<_>>(), vec![m.clone()], "victim: a judge who retypes a citation's words and loses the evidence it names");
+        let old_bad = format!("[场所证据 ·  · 块 7]({SCHEME}{})", "ab".repeat(32));
+        assert!(cites_in(&old_bad).is_empty(), "the sealed form stays: a label missing its submitter is no citation");
+        let renamed = relabel(&edited, &|x: &str| x.eq_ignore_ascii_case(&m).then(|| "买家-2".to_string()));
+        assert!(renamed.contains(&cite_text("买家-2", &m)) && !renamed.contains("买家一号"), "signed out under the name the store gives now: {renamed}");
+        assert_eq!(without_cites(&edited), "据此认定交付有瑕疵 。");
+    }
 }

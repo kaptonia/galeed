@@ -11,6 +11,37 @@ fn drain_until_still(shell: &mut app::shell::Shell) {
     shell.drain();
 }
 
+fn home_elsewhere(id: &str, seat: Role, home: &std::path::Path) -> (std::path::PathBuf, String) {
+    let elsewhere = home.with_extension("elsewhere");
+    std::fs::write(&elsewhere, b"not a home").expect("a file where the home is said to be");
+    let was = app::register::change_listed(|reg| {
+        let row = reg.rows.iter_mut().find(|r| r.id == id).expect("the row");
+        let at = match seat {
+            Role::Judge => &mut row.judge_home,
+            Role::Guild => &mut row.guild_home,
+            Role::Verifier => &mut row.verifier_home,
+        };
+        Ok(std::mem::replace(at, elsewhere.display().to_string()))
+    })
+    .expect("the register written")
+    .expect("a register");
+    (elsewhere, was)
+}
+
+fn home_back(id: &str, seat: Role, elsewhere: &std::path::Path, was: String) {
+    app::register::change_listed(|reg| {
+        let row = reg.rows.iter_mut().find(|r| r.id == id).expect("the row");
+        match seat {
+            Role::Judge => row.judge_home = was,
+            Role::Guild => row.guild_home = was,
+            Role::Verifier => row.verifier_home = was,
+        }
+        Ok(())
+    })
+    .expect("the register written");
+    std::fs::remove_file(elsewhere).expect("gone");
+}
+
 fn register_seat() -> Option<Role> {
     app::register::read().ok().flatten().and_then(|r| r.current.map(|(_, s)| s))
 }
@@ -45,14 +76,12 @@ fn a_seat_switch_runs_in_the_background_and_the_last_press_stands() {
     assert_eq!(shell.seat_wish, Some(Role::Judge), "the second press turned the wish round");
     drain_until_still(&mut shell);
     assert_eq!((register_seat(), shell.settings.role, shell.seat_wish), (Some(Role::Judge), Role::Judge, None), "the last press stands");
-    let guild_home = app::register::read().ok().flatten().and_then(|r| r.now().and_then(|(row, _)| row.home(Role::Guild))).expect("the guild seat's home");
-    let aside = guild_home.with_extension("aside");
-    std::fs::rename(&guild_home, &aside).expect("moved");
-    std::fs::write(&guild_home, b"not a home").expect("a file");
+    let (id, guild_home) = app::register::read().ok().flatten().and_then(|r| r.now().and_then(|(row, _)| Some((row.id.clone(), row.home(Role::Guild)?)))).expect("the guild seat's home");
+    let (elsewhere, was) = home_elsewhere(&id, Role::Guild, &guild_home);
     answers!(apply_settled(&mut shell, Action::SwitchRole { to: Role::Guild }), Applied::Trouble(_));
     assert_eq!((register_seat(), shell.settings.role, shell.seat_wish), (Some(Role::Judge), Role::Judge, None), "the register put back, the control on the seat it was");
-    std::fs::remove_file(&guild_home).expect("gone");
-    std::fs::rename(&aside, &guild_home).expect("back");
+    assert!(guild_home.is_dir(), "the home just left is not touched");
+    home_back(&id, Role::Guild, &elsewhere, was);
 }
 
 fn register_now() -> Option<(String, Role)> {
@@ -99,12 +128,10 @@ fn an_identity_switch_runs_in_the_background_and_the_last_asked_stands() {
     answers!(apply_settled(&mut shell, Action::SwitchIdentity { id: b.clone() }), Applied::IdentitySwitched { .. });
     assert_eq!(register_now(), Some((b.clone(), Role::Judge)));
     let a_home = app::register::read().ok().flatten().and_then(|r| r.find(&a).and_then(|row| row.home(Role::Judge))).expect("a's home");
-    let aside = a_home.with_extension("aside");
-    std::fs::rename(&a_home, &aside).expect("moved");
-    std::fs::write(&a_home, b"not a home").expect("a file");
+    let (elsewhere, was) = home_elsewhere(&a, Role::Judge, &a_home);
     let home_b = shell.home.as_ref().map(|h| h.root().to_path_buf());
     answers!(apply_settled(&mut shell, Action::SwitchIdentity { id: a.clone() }), Applied::Trouble(_));
     assert_eq!((register_now(), shell.home.as_ref().map(|h| h.root().to_path_buf())), (Some((b.clone(), Role::Judge)), home_b), "the register put back on the identity it named, the shell where it was");
-    std::fs::remove_file(&a_home).expect("gone");
-    std::fs::rename(&aside, &a_home).expect("back");
+    assert!(a_home.is_dir(), "the home left before is not touched");
+    home_back(&a, Role::Judge, &elsewhere, was);
 }

@@ -10,23 +10,39 @@ pub(super) struct Ground {
 }
 
 pub(super) fn ground(shell: &Shell) -> Result<Ground, crate::fault::Fault> {
-    let chain = shell.settings.chain_id().ok_or_else(|| {
-        crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new())
-    })?;
-    let registry = shell.settings.registry().ok_or_else(|| {
-        crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new())
-    })?;
+    let g = ground_of(&shell.settings, shell.desk.data.clone(), shell.desk.account().unwrap_or_default())?;
     shell.home.as_ref().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())
+    })?;
+    Ok(g)
+}
+
+fn ground_of(s: &crate::settings::Settings, data: std::path::PathBuf, addr: String) -> Result<Ground, crate::fault::Fault> {
+    let chain = s.chain_id().ok_or_else(|| {
+        crate::fault::Fault::known(crate::fault::Known::NoChainId, String::new())
+    })?;
+    let registry = s.registry().ok_or_else(|| {
+        crate::fault::Fault::known(crate::fault::Known::NoRegistry, String::new())
     })?;
     Ok(Ground {
         chain,
         registry: registry.hex(),
-        from_block: shell.settings.from_block(),
-        data: shell.desk.data.clone(),
-        addr: shell.desk.account().unwrap_or_default(),
-        others: shell.settings.earlier().into_iter().map(|e| (e.chain_id, crate::key::Address(e.registry).hex(), e.from_block)).collect(),
+        from_block: s.from_block(),
+        data,
+        addr,
+        others: s.earlier().into_iter().map(|e| (e.chain_id, crate::key::Address(e.registry).hex(), e.from_block)).collect(),
     })
+}
+
+pub(super) fn home_ground(home: &crate::home::Home) -> Result<Option<(Vec<crate::chainx::Endpoint>, Ground)>, crate::fault::Fault> {
+    let s = crate::settings::Settings::read(home)?;
+    let eps = crate::chainx::nodes_of(&s);
+    if s.chain_id().is_none() || s.registry().is_none() || eps.is_empty() {
+        return Ok(None);
+    }
+    let data = crate::actions::data_dir();
+    let me = crate::register::read()?.and_then(|reg| crate::identity::owner_of(&reg, home.root()).and_then(|(row, seat)| row.address(seat))).map(|a| crate::account::root_of(&data, &a.hex()));
+    Ok(Some((eps, ground_of(&s, data, me.unwrap_or_default())?)))
 }
 
 pub(super) fn start_audit(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
@@ -128,14 +144,30 @@ pub(super) fn set_basis(
     registry: &str,
     from_block: &str,
 ) -> Result<Basis, crate::fault::Fault> {
-    let (c, r, f) = basis_cells(chain, registry, from_block)?;
-    if !crate::deploy::KNOWN.iter().any(|d| d.chain_id == c && d.registry_address() == r) {
-        let acct = shell.desk.account().unwrap_or_default();
-        if let Err((why, face)) = crate::endpoints::registry_code_checked(&shell.desk.data, &acct, c, &r.0) {
-            let detail = face.get("codeHash").and_then(galeed::json::Value::as_str).map_or_else(|| galeed::json::canonical_text(&face), str::to_string);
-            return Err(crate::actions::Refusal::named(crate::lang::with_detail(why, detail)).as_family());
-        }
+    if let Some(check) = basis_question(shell, chain, registry, from_block)? {
+        check()?;
     }
+    basis_answered(shell, chain, registry, from_block)
+}
+
+pub type BasisQuestion = Box<dyn FnOnce() -> Result<(), crate::fault::Fault> + Send>;
+
+pub fn basis_question(shell: &Shell, chain: &str, registry: &str, from_block: &str) -> Result<Option<BasisQuestion>, crate::fault::Fault> {
+    let (c, r, _) = basis_cells(chain, registry, from_block)?;
+    if crate::deploy::KNOWN.iter().any(|d| d.chain_id == c && d.registry_address() == r) {
+        return Ok(None);
+    }
+    let (data, acct) = (shell.desk.data.clone(), shell.desk.account().unwrap_or_default());
+    Ok(Some(Box::new(move || {
+        crate::endpoints::registry_code_checked(&data, &acct, c, &r.0).map(|_| ()).map_err(|(why, face)| {
+            let detail = face.get("codeHash").and_then(galeed::json::Value::as_str).map_or_else(|| galeed::json::canonical_text(&face), str::to_string);
+            crate::actions::Refusal::named(crate::lang::with_detail(why, detail)).as_family()
+        })
+    })))
+}
+
+pub(super) fn basis_answered(shell: &mut Shell, chain: &str, registry: &str, from_block: &str) -> Result<Basis, crate::fault::Fault> {
+    let (c, r, f) = basis_cells(chain, registry, from_block)?;
     write_basis(shell, c, r, f)?;
     Ok(Basis::Saved(c))
 }

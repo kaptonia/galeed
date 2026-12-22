@@ -34,6 +34,7 @@ pub enum Item {
     ReportMissing,
     ReportUncommitted,
     Served,
+    Owed,
     Unlisted,
 }
 
@@ -63,7 +64,7 @@ impl Item {
         Item::SubPending,
     ];
     pub const GUILD: [Item; 6] = [Item::Moved, Item::Silence, Item::Lapse, Item::SubPending, Item::PoolCheck, Item::Proposal];
-    pub const VERIFIER: [Item; 7] = [Item::NoteDeadline, Item::PassWindow, Item::ReportGate, Item::ReportMissing, Item::ReportUncommitted, Item::Served, Item::Unlisted];
+    pub const VERIFIER: [Item; 8] = [Item::NoteDeadline, Item::PassWindow, Item::ReportGate, Item::ReportMissing, Item::ReportUncommitted, Item::Served, Item::Owed, Item::Unlisted];
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -92,6 +93,7 @@ impl Item {
             Item::ReportMissing => "report-missing",
             Item::ReportUncommitted => "report-uncommitted",
             Item::Served => "served-pending",
+            Item::Owed => "served-owed",
             Item::Unlisted => "served-unlisted",
         }
     }
@@ -120,7 +122,7 @@ impl Item {
             Item::NoteDeadline | Item::ReportMissing => P::Tasks,
             Item::PassWindow => P::Pass,
             Item::ReportGate | Item::ReportUncommitted => P::Report,
-            Item::Served | Item::Unlisted => P::Subs,
+            Item::Served | Item::Owed | Item::Unlisted => P::Subs,
         }
     }
 }
@@ -291,7 +293,7 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
         let name = st.key().rsplit('.').next().unwrap_or_default();
         out.push(Row::new(Item::AuditAlert, name, None, 0, source::AUDIT, s.audit.last.to_string()).keyed(join(&[Item::AuditAlert.name(), name, &s.audit.last.to_string()])));
     }
-    for a in crate::window::desk::seats::stampable(s) {
+    for a in crate::deskcore::seats::stampable(s) {
         out.push(Row::new(Item::Advance, join(&[&a.case_id, &a.seat.to_string()]), None, 0, source::SEAT_OF, a.to.clone()).on_case(&a.case_id, Some(a.seat)));
     }
     for r in s.wallet_rows.iter().filter(|r| r.can_withdraw()) {
@@ -423,6 +425,9 @@ fn verifier(s: &Shell, me: &str) -> Vec<Row> {
         Err(why) => out.push(Row::new(Item::Served, SERVED_UNREAD, None, 0, source::SERVED, why.to_string()).keyed(join(&[Item::Served.name(), SERVED_UNREAD, &why.to_string()]))),
     }
     if let Some(l) = crate::served::listed(&s.data, me) {
+        if let Some(owed) = l.owed.list().filter(|_| l.signed_by(s.key())) {
+            out.push(Row::new(Item::Owed, &l.current, None, owed.len() as u64, source::REGISTRY, String::new()));
+        }
         for e in l.elements.iter().filter(|e| l.said.serves().contains(&e.element)) {
             let detail = match &e.names_me {
                 galeed_cli::service::Counter::Mutual => continue,

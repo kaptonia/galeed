@@ -218,3 +218,51 @@ fn a_fold_row_ending_a_page_form_card_stands_off_its_keys_as_a_field_does() {
         assert!((g - field).abs() <= 1.0, "{form}: {g} off the keys, a field {field} ({gaps:?})");
     }
 }
+
+#[test]
+fn a_foot_laid_past_its_row_is_said() {
+    use galeed_ui::button::Role;
+    let mut f = Frames::new();
+    let mut n = 0;
+    for _ in 0..20 {
+        f.run(0.05, vec![], true, |ctx| {
+            sheet::show(ctx, sheet::Spec::new("foot-keys", tokens::SHEET_W), &mut n, |ui, _| ui.label("卡里"), |ui, _| {
+                let _ = button::key(ui, "继续", Role::Primary, true);
+                let _ = button::key(ui, "返回", Role::Secondary, true);
+            });
+        });
+    }
+    assert!(!galeed_ui::probe::feet_out().iter().any(|o| o.id == "foot-keys"), "two keys at the right: {:?}", galeed_ui::probe::feet_out());
+    for _ in 0..20 {
+        f.run(0.05, vec![], true, |ctx| {
+            sheet::show(ctx, sheet::Spec::new("foot-note", tokens::SHEET_W), &mut n, |ui, _| ui.label("卡里"), |ui, _| {
+                galeed_ui::states::note_box(ui, "一段说明,画在了卡底那一行钮里,占满整行,其后的钮被排到卡外。");
+                let _ = button::key(ui, "撤回", Role::Primary, true);
+                let _ = button::key(ui, "返回", Role::Secondary, true);
+            });
+        });
+    }
+    let out = galeed_ui::probe::feet_out();
+    let o = out.iter().find(|o| o.id == "foot-note").unwrap_or_else(|| panic!("a note in the row of keys is said: {out:?}"));
+    assert!(galeed_ui::probe::overruns(o.row, o.laid), "{o:?}");
+}
+
+#[test]
+fn a_sheet_widens_to_the_keys_it_lays() {
+    use galeed_ui::button::Role;
+    let mut f = Frames::new();
+    let mut n = 0;
+    for _ in 0..30 {
+        f.run(0.05, vec![], true, |ctx| {
+            sheet::show(ctx, sheet::Spec::new("wide-keys", tokens::SHEET_W), &mut n, |ui, _| ui.label("卡里"), |ui, _| {
+                let _ = button::key(ui, "Go put them on chain, all of them now", Role::Primary, true);
+                let _ = button::key(ui, "Cancel this and come back later", Role::Secondary, true);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| button::key(ui, "Cancel key change", Role::Secondary, true));
+            });
+        });
+    }
+    let out = galeed_ui::probe::feet_out();
+    assert!(!out.iter().any(|o| o.id == "wide-keys"), "keys side by side within the card: {out:?}");
+    let card = galeed_ui::probe::sheets(&f.ctx).into_iter().filter(|s| s.id == "wide-keys").map(|s| s.card).last().expect("drawn");
+    assert!(card.width() > tokens::SHEET_W, "widened: {card:?}");
+}

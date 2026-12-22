@@ -2,7 +2,7 @@ use super::*;
 
 impl Shell {
     pub(super) fn forget_duty(&mut self) {
-        crate::window::desk::cases::clear_chain(self);
+        crate::deskcore::cases::clear_chain(self);
         self.chain_says = None;
         self.chain_now = crate::chaintime::ChainNow::default();
         self.wallet_rows.clear();
@@ -15,7 +15,7 @@ impl Shell {
         self.duty_extra = crate::duty::Extra::default();
         self.notified = None;
         self.notify_status.clear();
-        self.duty = crate::duty::rows(self, None, crate::window::desk::now());
+        self.duty = crate::duty::rows(self, None, crate::deskcore::now());
     }
 
 
@@ -59,6 +59,27 @@ impl Shell {
                     self.keep_pen();
                 }
                 self.duty_refresh(now, wake, forced);
+                true
+            }
+            Chore::Post => {
+                if forced && !crate::casepost::catches_up() {
+                    return false;
+                }
+                if !forced && self.bg.last_post != 0 && now.saturating_sub(self.bg.last_post) < crate::background::POST_EVERY {
+                    return false;
+                }
+                self.bg.last_post = now;
+                if crate::casepost::kept(&self.data).and_then(|p| p.set()).is_none_or(|set| !set.on) {
+                    return false;
+                }
+                crate::casepost::set_live(true);
+                let (data, program, say) = (self.data.clone(), self.notify_program.clone(), self.face().interrupts());
+                crate::desk_action::read(self, crate::work::of(&wake), false, crate::casepost::READ, move || {
+                    let at = crate::deskcore::now();
+                    let got = crate::casepost::round(&data, at);
+                    let delivered = if say && got.is_ok() { crate::casepost::notify_all(&data, at, &program) } else { 0 };
+                    Box::new(move |s: &mut Shell| s.post_landed(got, delivered))
+                });
                 true
             }
             Chore::Draw => {
@@ -167,7 +188,7 @@ impl Shell {
                         if crate::moves::successor(&s.data, &key).is_none() {
                             let household = crate::account::root_of(&s.data, &key);
                             let _ = crate::moves::settle_landed(&s.data, &household, &key, &to);
-                            s.toast.say(crate::lang::fill1(crate::lang::Key::MovedElsewhere, &crate::window::desk::rail::short(&to)));
+                            s.toast.say(crate::lang::fill1(crate::lang::Key::MovedElsewhere, &crate::deskcore::rail::short(&to)));
                             s.refresh();
                         }
                     }
@@ -177,12 +198,12 @@ impl Shell {
         if self.seat == SEATS[0] {
             self.read_ledger();
             self.read_studio();
-            crate::window::desk::cases::read_chain_then(self, ctx, false, Some(after_judge_chain));
+            crate::deskcore::cases::read_chain_then(self, ctx, false, Some(after_judge_chain));
         } else if self.seat == SEATS[1] {
             self.duty_chain_time(ctx);
             self.sync_guild();
             if let Some(draft) = self.roster.draft.clone() {
-                crate::window::desk::tenure::read_watch(self, &me, &draft, false);
+                crate::deskcore::tenure::read_watch(self, &me, &draft, false);
                 let wire = self.reader_line().with_kits(crate::guildaudit::kits(&data, &acct));
                 let pointer = crate::quality::pool_pointer(&data, &acct, wire.chain_id);
                 let who: Vec<String> = draft.judges.iter().map(|j| j.addr.clone()).collect();
@@ -266,7 +287,7 @@ impl Shell {
 
     pub(super) fn duty_subscriptions(&mut self, ctx: Option<&dyn crate::work::Window>) {
         let Some(acct) = self.account() else { return };
-        let (data, now) = (self.data.clone(), crate::window::desk::now());
+        let (data, now) = (self.data.clone(), crate::deskcore::now());
         if self.seat == SEATS[2] {
             let set = crate::endpoints::home_chains(&data, &acct).unwrap_or_default();
             crate::desk_action::read(self, ctx, false, crate::duty::READ_SERVED, move || {
@@ -304,7 +325,7 @@ impl Shell {
                 })
             });
         } else {
-            let (mine, wire) = (crate::window::desk::subscriptions::mine(self), self.line_first());
+            let (mine, wire) = (crate::deskcore::subscriptions::mine(self), self.line_first());
             if crate::panel::subs(&data, &acct).map_or(true, |r| r.iter().all(|x| x.released.is_some())) {
                 return;
             }
@@ -359,6 +380,12 @@ impl Shell {
         });
     }
 
+    pub fn post_landed(&mut self, got: Result<galeed_casepost::post::Pulled, galeed_casepost::host::Said>, delivered: usize) {
+        self.post_said = got.err().map(|s| crate::casepost::said_text(&s));
+        self.bg.sent += delivered;
+        self.post_gen = crate::casepost::generation();
+    }
+
     pub fn duty_landed(&mut self) {
         if !self.locked() {
             self.remind(self.duty_extra.last);
@@ -374,14 +401,14 @@ impl Shell {
         self.duty = rows;
         let mut status: Vec<String> = self.duty_extra.says.clone();
         if self.seat == SEATS[0] {
-            if let Some(why) = self.chain_says.as_ref().filter(|w| !crate::window::desk::cases::is_state(w)) {
+            if let Some(why) = self.chain_says.as_ref().filter(|w| !crate::deskcore::cases::is_state(w)) {
                 status.push(why.clone());
             }
             if self.chain_says.is_none() {
                 status.extend(self.chains_unread.iter().map(|(_, name, why)| crate::lang::with_detail(name, why)));
             }
         }
-        let join = crate::window::desk::alerts::STATUS_JOIN;
+        let join = crate::deskcore::alerts::STATUS_JOIN;
         if notes.is_empty() || !self.face().interrupts() {
             self.notify_status = status.join(join);
             return 0;
@@ -408,7 +435,7 @@ impl Shell {
                 self.bg.sent += out.sent;
             }
         }
-        self.notify_status = status.join(crate::window::desk::alerts::STATUS_JOIN);
+        self.notify_status = status.join(crate::deskcore::alerts::STATUS_JOIN);
     }
 
     pub fn audit_tick(&mut self, now: u64, wake: Option<crate::work::Handle>) {

@@ -24,7 +24,7 @@ impl Shell {
         self.refresh();
         self.read_ledger();
         if (self.wire.chain_id, self.wire.registry.clone(), self.wire.endpoint.clone()) != wire {
-            crate::window::desk::cases::clear_chain(self);
+            crate::deskcore::cases::clear_chain(self);
             self.roster.estimate = None;
         }
         let same = (self.seat, self.account(), self.key().map(str::to_string)) == who;
@@ -32,7 +32,7 @@ impl Shell {
         self.forget_duty();
         if let Some(k) = kept {
             self.restore_chain_reading(k);
-            self.duty = crate::duty::rows(self, None, crate::window::desk::now());
+            self.duty = crate::duty::rows(self, None, crate::deskcore::now());
         }
         self.enter_reads(self.page);
         self.rereads += 1;
@@ -64,7 +64,7 @@ impl Shell {
     }
 
     pub fn read_verifier_behind(&mut self, books: &'static [crate::verifier_books::Book]) {
-        let me = match (self.seat == SEATS[2], self.key().map(str::to_string)) {
+        let me = match (self.seat == SEATS[2], self.account()) {
             (true, Some(me)) if self.verifier.holds(&me) => me,
             _ => return self.read_verifier(books),
         };
@@ -74,7 +74,7 @@ impl Shell {
         crate::desk_action::read_again(self, None, crate::desk_task::Read::VerifierBooks, move || {
             let got = crate::verifier_books::Desk::fetch(&data, &me, &asks);
             Box::new(move |s: &mut Shell| {
-                let still = s.seat == SEATS[2] && s.key().is_some_and(|k| k.eq_ignore_ascii_case(&got.for_seat));
+                let still = s.seat == SEATS[2] && s.account().is_some_and(|k| k.eq_ignore_ascii_case(&got.for_seat));
                 if still && s.verifier_asks.land(at, ()) {
                     s.verifier.take(got);
                 }
@@ -175,7 +175,7 @@ impl Shell {
                     }
                     Err(e) => s.roster.read_says = Some(e),
                 }
-                crate::window::desk::roster::removal_landed(s);
+                crate::deskcore::roster::removal_landed(s);
                 if let Some(guild) = s.roster.diff_due.take() {
                     match (&s.roster.built, &s.roster.logs, &s.roster.read_says) {
                         (Some(b), Some(logs), None) => {
@@ -203,9 +203,6 @@ impl Shell {
         let disk = crate::amanah::Draft::look(&self.data, &addr);
         self.draft_unread = disk.as_ref().err().copied();
         self.draft_disk_moved = super::nav::follow_disk(&mut self.draft, &mut self.draft_kept, disk.ok());
-        if self.draft.as_mut().is_some_and(|d| d.align_accept() > 0) {
-            self.toast.say(crate::lang::t(crate::lang::Key::StudioAcceptAligned));
-        }
         if self.ledger.is_none() {
             self.read_ledger();
         }
@@ -213,11 +210,15 @@ impl Shell {
             self.cross = crate::amanah::Cross { says: Some(crate::ledger::REFUSED_KEY), ..crate::amanah::Cross::default() };
             return;
         };
-        let mine = crate::amanah::personal(&crate::amanah::versions(rows));
+        let all = crate::amanah::versions(rows);
+        let mine = crate::amanah::personal(&all);
         self.cross = match crate::amanah::read_doc(&self.data, &addr) {
-            Ok(doc) => crate::amanah::cross_check(doc.as_ref(), mine.last()),
+            Ok(doc) => crate::amanah::cross_check(doc.as_ref(), mine.last(), &crate::amanah::cross_copies(rows)),
             Err(why) => crate::amanah::Cross { says: Some(crate::amanah::CROSS_DOC_UNREAD), why: Some(why), ..crate::amanah::Cross::default() },
         };
+        if self.cross.says.is_none() && mine.last().is_some_and(|v| crate::amanah::accept_apart(&v.body, &|key| self.quote_type_known(key))) {
+            self.cross.says = Some(crate::amanah::CROSS_ACCEPT);
+        }
         self.doc_stale = crate::amanah::doc_stale_at(&self.data, &addr, mine.last());
         if self.pipeline == crate::amanah::Pipeline::default() {
             if let Some((p, anchors)) = self.draft.clone().and_then(|d| self.stopped_at(&addr, &d, &mine, &self.cross)) {
@@ -225,6 +226,15 @@ impl Shell {
                 self.pipeline = p;
             }
         }
+    }
+
+    fn quote_type_known(&self, key: &str) -> Option<String> {
+        let at = crate::venues::key_parts(key)?;
+        let quotes = self.draft.as_ref().map_or(&[][..], |d| &d.quotes);
+        let of = |same: &dyn Fn(u64, &str) -> bool| quotes.iter().find(|q| crate::venues::key_parts(&q.key).is_some_and(|(c, p)| same(c, p))).map(|q| q.type_string.clone());
+        of(&|c, p| c == at.0 && p.eq_ignore_ascii_case(at.1))
+            .or_else(|| of(&|_, p| p.eq_ignore_ascii_case(at.1)))
+            .or_else(|| self.quote_types.iter().find(|((c, p), _)| *c == at.0 && p.eq_ignore_ascii_case(at.1)).and_then(|(_, r)| r.clone().ok()))
     }
 
     pub fn stopped_at(&self, addr: &str, draft: &crate::amanah::Draft, mine: &[crate::amanah::Version], cross: &crate::amanah::Cross) -> Option<(crate::amanah::Pipeline, Vec<galeed::json::Value>)> {
@@ -294,7 +304,10 @@ impl Shell {
         let Some(guild) = self.guild_chain() else { return };
         let (w, data, acct) = (self.line_first(), self.data.clone(), self.account().unwrap_or_default());
         crate::desk_action::read(self, None, false, crate::desk_task::Read::GuildCard, move || {
-            let got = crate::namecard::read_guild(&w, &guild);
+            let (got, standing) = match crate::namecard::read_guild_and_standing(&w, &guild) {
+                Ok((now, standing)) => (Ok(now), Some(standing)),
+                Err(e) => (Err(e), None),
+            };
             let known = got.as_ref().ok().and_then(crate::namecard::Reading::block).map(|b| crate::blocktime::settle_wire(&data, &acct, &w, &[b]));
             Box::new(move |s: &mut Shell| {
                 if s.guild_chain().as_deref() != Some(guild.as_str()) {
@@ -304,6 +317,7 @@ impl Shell {
                     s.moments.merge(k);
                 }
                 s.roster.card = Some(got);
+                s.roster.card_standing = standing;
             })
         });
     }

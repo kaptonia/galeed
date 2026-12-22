@@ -1,4 +1,5 @@
 #![deny(unsafe_code)]
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 pub mod action;
 pub mod about;
@@ -15,6 +16,7 @@ pub mod deploy;
 pub mod door;
 pub mod entryx;
 pub mod ethbridge;
+pub mod governing;
 pub mod family;
 pub mod fault;
 pub mod firstrun;
@@ -22,6 +24,7 @@ pub mod home;
 pub mod identity;
 pub mod feature;
 pub mod landing;
+pub mod exhibits;
 pub mod lang;
 pub mod lang_own;
 pub mod lastread;
@@ -65,6 +68,7 @@ pub mod task;
 pub mod trace;
 pub mod update;
 pub mod watchx;
+#[cfg(feature = "desktop")]
 pub mod window;
 pub mod when;
 pub mod account;
@@ -83,6 +87,7 @@ pub mod complaints;
 pub mod desk_action;
 pub mod desk_chainx;
 pub mod cli_app;
+pub mod cli_build;
 pub mod cover;
 pub mod cli_family;
 pub mod desk_door;
@@ -94,6 +99,7 @@ pub mod desk_qr;
 pub mod desk_task;
 pub mod desk_trace;
 pub mod desk_watch;
+pub mod deskcore;
 pub mod desk_reads;
 pub mod dispatching;
 pub mod doorcheck;
@@ -113,6 +119,8 @@ pub mod moves;
 pub mod outcome;
 pub mod retire;
 pub mod notify;
+pub mod casepost;
+pub mod chatmoves;
 pub mod offers;
 pub mod onchain;
 pub mod panel;

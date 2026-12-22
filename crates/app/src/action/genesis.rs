@@ -1,6 +1,45 @@
 use super::*;
 
-pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enqueued), crate::fault::Fault> {
+pub(super) fn asked_first(shell: &mut Shell, statement: String) -> Applied {
+    if let Err(f) = may_start(shell) {
+        return shell.trouble(f);
+    }
+    let (Some(root), Some(key)) = (shell.home.as_ref().map(|h| h.root().to_path_buf()), shell.anchor) else { return started(shell, &statement) };
+    let asks = crate::own::asked_by(&crate::own::asked_chains(&shell.settings), &key.hex());
+    if asks.is_empty() {
+        return started(shell, &statement);
+    }
+    match shell.tasks.spawn(Kind::Genesis, move || {
+        crate::task::stage_at(Kind::Genesis, 0);
+        Ok(Done::GenesisAsked(crate::own::Rooting { root, key, statement, found: crate::own::ask_each(asks) }))
+    }) {
+        Spawned::Started => Applied::Started(Kind::Genesis),
+        Spawned::InFlight => Applied::Refused(Kind::Genesis),
+    }
+}
+
+pub(super) fn landed(shell: &mut Shell, r: crate::own::Rooting) -> Applied {
+    let a = Action::Genesis { statement: String::new() };
+    if let Some(k) = held_back(shell, &a) {
+        return shell.trouble(crate::fault::Fault::known(k, String::new()));
+    }
+    if shell.home.as_ref().map(|h| h.root()) != Some(r.root.as_path()) || shell.anchor != Some(r.key) {
+        return shell.trouble(crate::task::void_ticket_fault(&r.root));
+    }
+    if let Err(f) = may_start(shell).and_then(|()| crate::own::ledger_elsewhere(&r.found, shell.settings.chain_id(), &r.key.hex())) {
+        return shell.trouble(f);
+    }
+    started(shell, &r.statement)
+}
+
+fn started(shell: &mut Shell, statement: &str) -> Applied {
+    match genesis(shell, statement) {
+        Ok((id, n)) => Applied::Genesised { id, queued: n.queued, next: n.next },
+        Err(f) => shell.trouble(f),
+    }
+}
+
+fn may_start(shell: &Shell) -> Result<(), crate::fault::Fault> {
     shell.may_root()?;
     super::ledger::desk_may_write(shell)?;
     let home = shell.home.as_ref().ok_or_else(|| {
@@ -33,9 +72,10 @@ pub(super) fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enq
             crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail010, &[&(checked.len() + survey.skipped.len()).to_string(), &(entries).to_string(), &(refused).to_string(), &(survey.skipped.len()).to_string()])),
         ));
     }
-    if let Some(key) = shell.anchor {
-        crate::own::ledger_elsewhere(&crate::own::asked_chains(&shell.settings), shell.settings.chain_id(), &key.hex(), &mut |asks| crate::own::ask_each(asks))?;
-    }
+    Ok(())
+}
+
+fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enqueued), crate::fault::Fault> {
     let secret = signing_key(shell, crate::sign::Use::Sign(crate::sign::Face::Entry))?;
     let sealed = crate::entryx::genesis(&secret, statement)?;
     let home = shell.home.as_ref().ok_or_else(|| {

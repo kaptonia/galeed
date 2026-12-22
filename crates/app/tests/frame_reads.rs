@@ -64,10 +64,10 @@ const FRAME_ROAD: [(&str, &str); 29] = [
     ("app/src/window/own.rs", "pub(super) fn own_turn("),
     ("app/src/window/desk_window.rs", "pub fn chores("),
     ("app/src/window/desk_window.rs", "pub fn follow_frame("),
-    ("app/src/window/desk_window.rs", "fn follow_held("),
+    ("app/src/deskcore/deskwin.rs", "fn follow_held("),
     ("app/src/window/desk_window.rs", "fn watch_turn("),
-    ("app/src/window/desk_window.rs", "fn land_watch("),
-    ("app/src/window/desk_window.rs", "fn lock_landed("),
+    ("app/src/deskcore/deskwin.rs", "fn land_watch("),
+    ("app/src/deskcore/deskwin.rs", "fn lock_landed("),
     ("app/src/window/desk_shell.rs", "pub fn chores("),
 ];
 

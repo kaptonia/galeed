@@ -121,7 +121,7 @@ fn a_read_failure_and_a_face_that_came_up_as_text_are_said_by_their_names() {
     let why = crate::publish::CommittedRefused { name: crate::publish::COMMITTED_DISAGREED, who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())] };
     let said = say(&why.says());
     assert!(said.starts_with(t(Key::VerdictCommittedDisagreed)) && said.contains("端点 1 答 [1]") && said.contains("端点 2 答 [0]"), "{said}");
-    let face = galeed_scan::scan::ScanError::NotBorne { what: "logs", reading: "disagreed".into(), who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())] }.face();
+    let face = galeed_scan::scan::ScanError::NotBorne { what: "logs", reading: "disagreed".into(), who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())], unread: Vec::new() }.face();
     let said = say(&crate::publish::says_of(&face));
     assert!(said.starts_with(t(Key::RefusalNoAuditThisRound)) && said.contains("端点 2 答 [0]") && !said.contains(other), "{said}");
 }

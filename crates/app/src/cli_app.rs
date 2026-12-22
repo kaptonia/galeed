@@ -13,11 +13,13 @@ pub const R_BROKE: &str = "job-broke";
 pub const R_NOT_A_STEP: &str = "not-a-step";
 pub const R_NO_DRAFT: &str = "roster-draft-none";
 pub const R_LEDGER_UNREAD: &str = "ledger-unread";
+pub const K_JUDGE_DOC: &str = "judgeDoc";
 
 pub struct Verbs;
 
 impl galeed_cli::app_own::Port for Verbs {
     fn run(&self, verb: &'static str, o: &Opts) -> Verb {
+        home_by_default(o);
         let _ = galeed_cli::v4::reader_chains_take();
         let _tape = galeed_cli::net::tape_call_of(o)?;
         let got = run(verb, o);
@@ -30,6 +32,15 @@ impl galeed_cli::app_own::Port for Verbs {
 
     fn is_local(&self, verb: &str) -> bool {
         crate::cli_family::VERBS.contains(&verb)
+    }
+
+    fn home_doc_basis(&self, data: &std::path::Path, account: &str, chain: u64) -> Option<Result<galeed_cli::app_own::Wide, Value>> {
+        let chains = crate::endpoints::home_chains(data, account).unwrap_or_default();
+        crate::publish::home_doc_basis(data, account, chain).map(|got| got.map_err(|why| cmd::refused(galeed_cli::codes::Reason::NoBasis, vec![(n::K_CHAINS, Value::Arr(chains.iter().map(|c| Value::Int(*c)).collect())), (n::K_WHY, cmd::s(&why))])))
+    }
+
+    fn keep_doc(&self, data: &std::path::Path, account: &str, entry_id: &str, doc: &[u8]) -> Result<(), String> {
+        crate::amanah::keep_doc(data, account, entry_id, doc)
     }
 
     fn genesis_asked(&self, data: &std::path::Path, home: &str, key: &str, o: &cmd::Opts) -> Result<Result<Vec<u64>, Value>, Misuse> {
@@ -74,6 +85,11 @@ pub fn with_reader_chains(got: Verb, read_on: Option<galeed_cli::v4::ReaderChain
         }
         (got, _) => got,
     }
+}
+
+pub(crate) fn home_by_default(o: &Opts) {
+    let data = o.get(n::O_DATA).and_then(|a| cmd::path(a).ok());
+    crate::endpoints::read_by_default(data.as_deref(), galeed_cli::keysource::acting(o).as_deref());
 }
 
 fn data(o: &Opts) -> Result<PathBuf, Misuse> {
@@ -128,10 +144,11 @@ fn draw_answer(st: &crate::panel::Draws, rows: &[crate::panel::DrawRow]) -> Verb
         (k::LAST, member(k::LAST)),
         (k::UNREAD, member(k::UNREAD)),
     ];
-    match &st.said {
-        Some(why) => rule(why).map(|v| members.into_iter().fold(v, |v, (m, x)| cmd::with(v, m, x))),
-        None => done(members),
+    let mut items: Vec<(String, Value)> = crate::panel::rows_unsaid(rows).into_iter().map(|(case, why)| (case, ruled(&why))).collect();
+    if items.is_empty() {
+        items.extend(st.said.clone().map(|why| (k::SAID.to_string(), ruled(&why))));
     }
+    Ok(galeed_cli::codes_own::undone(items, done(members)?))
 }
 
 fn root(o: &Opts, d: &std::path::Path) -> Result<String, Misuse> {
@@ -147,7 +164,7 @@ fn household(o: &Opts, d: &std::path::Path, name: &'static str) -> Result<String
 }
 
 fn now() -> u64 {
-    crate::window::desk::now()
+    crate::deskcore::now()
 }
 
 fn desk(d: &std::path::Path, key: &str) -> Result<crate::state::Shell, Verb> {
@@ -423,6 +440,57 @@ fn referral_reading(verb: &'static str, o: &Opts, w: &crate::publish::Wire, me: 
     }
 }
 
+fn whole_table(wire: &galeed_chain::nodes::Nodes, names: &[String]) -> Vec<(String, galeed_chain::consensus::Served)> {
+    use galeed_chain::consensus::{chain_ids_for, line_of, Served};
+    let first = chain_ids_for(wire, names, None);
+    let mut waited = false;
+    for (name, _) in first.iter().filter(|(_, s)| *s == Served::Pending) {
+        if let (Some(line), Some((_, mut ep))) = (line_of(&wire.place(name)), wire.channels(std::slice::from_ref(name)).into_iter().next()) {
+            let _ = line.waited(ep.as_mut());
+            waited = true;
+        }
+    }
+    if waited {
+        chain_ids_for(wire, names, None)
+    } else {
+        first
+    }
+}
+
+fn node_answers(w: &crate::publish::Wire, aliases: &[String], served: &[(String, galeed_chain::consensus::Served)], aside: &[String]) -> Value {
+    use galeed_chain::consensus::Served;
+    let urls: Vec<&str> = w.endpoint.split(crate::endpoints::SEP).map(str::trim).filter(|x| !x.is_empty()).collect();
+    Value::Arr(
+        aliases
+            .iter()
+            .enumerate()
+            .map(|(i, alias)| {
+                let node = urls.get(i).map_or_else(|| alias.clone(), |u| galeed_net::sayable(u));
+                let answer = served.iter().find(|(n, _)| n == alias).map(|(_, a)| a.clone()).unwrap_or(Served::Pending);
+                let pending = || s(&galeed_chain::errors::ChainError::of(&node, galeed_chain::judge::Missing::Trouble(galeed_chain::consensus::chain_pending())).said().1);
+                let (chain, compared, said) = match answer {
+                    Served::Said(c) if c == w.chain_id && aside.contains(alias) => (Value::Int(c), false, pending()),
+                    Served::Said(c) if c == w.chain_id => (Value::Int(c), true, Value::Null),
+                    Served::Said(c) => (Value::Int(c), false, s(&galeed_chain::errors::ChainError::of(&node, galeed_chain::judge::Missing::Trouble(galeed_chain::consensus::wrong_chain(w.chain_id, c))).said().1)),
+                    Served::Silent(t) => (Value::Null, false, s(&galeed_chain::errors::ChainError::of(&node, galeed_chain::judge::Missing::Trouble(t)).said().1)),
+                    Served::Pending => (Value::Null, false, pending()),
+                };
+                cmd::obj(vec![(n::K_ENDPOINT, s(&node)), (n::K_CHAIN, chain), (n::K_COMPARED, Value::Bool(compared)), (n::K_SAID, said)])
+            })
+            .collect(),
+    )
+}
+
+fn with_member(v: Value, key: &str, member: Value) -> Value {
+    match v {
+        Value::Obj(mut m) => {
+            m.push((key.to_string(), member));
+            Value::Obj(m)
+        }
+        other => other,
+    }
+}
+
 fn done(mut members: Vec<(&str, Value)>) -> Verb {
     members.push((n::K_OK, Value::Bool(true)));
     Ok(cmd::obj(members))
@@ -440,7 +508,7 @@ fn rule(said: impl AsRef<str>) -> Verb {
         Some((head, tail)) => (head, Some(tail).filter(|t| !t.is_empty())),
         None => (said, None),
     };
-    let network = crate::desk_fault::Fault::of(name.to_string()).is_network();
+    let network = crate::desk_fault::Fault::of(name.to_string()).is_network() || name == galeed_casepost::post::E_UNSENT;
     let mut more = detail.map(|d| vec![(n::K_DETAIL, cmd::s(d))]).unwrap_or_default();
     let reason = if network {
         Reason::Read
@@ -485,10 +553,134 @@ fn job(j: crate::work::Job) -> Verb {
 }
 
 pub fn face(got: &crate::work::Done) -> Value {
-    match got {
+    finished(match got {
         crate::work::Done::Ok(crate::work::Outcome::Signed { followed, .. }) if !followed.is_empty() => crate::moves::carried_face(face_of(got), followed),
         _ => face_of(got),
+    })
+}
+
+pub fn finished(v: Value) -> Value {
+    if v.get(n::K_OK) != Some(&Value::Bool(true)) {
+        return v;
     }
+    let mut items = Vec::new();
+    unfinished(&v, n::K_OK, &mut items);
+    galeed_cli::codes_own::undone(items, v)
+}
+
+fn unfinished(v: &Value, at: &str, items: &mut Vec<(String, Value)>) {
+    let Value::Obj(m) = v else { return };
+    if let Some(why) = v.get(galeed::answer::REFUSED).and_then(Value::as_str) {
+        items.push((at.to_string(), ruled(why)));
+    }
+    chains_left(v, items);
+    if v.get(n::K_LANDED) == Some(&Value::Bool(false)) && v.get(n::K_ACCEDE).and_then(|a| a.get(n::K_OK)) == Some(&Value::Bool(true)) {
+        items.push((n::K_ACCEDE.to_string(), cmd::refused(Reason::Receipt, vec![])));
+    }
+    for (k, x) in m {
+        match x {
+            Value::Obj(_) if x.get(n::K_OK) == Some(&Value::Bool(false)) => items.push((k.clone(), ruled(&crate::publish::says_of(x)))),
+            Value::Obj(_) => unfinished(x, k, items),
+            _ => {}
+        }
+    }
+}
+
+fn aligned_left(gate: &Value) -> Vec<(String, Value)> {
+    let rows = |k: &str| match gate.get(k) {
+        Some(Value::Arr(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let what = |r: &Value| format!("{}/{}", r.get("chain").and_then(Value::as_int).unwrap_or(0), r.get("item").and_then(Value::as_str).unwrap_or_default());
+    let why = |r: &Value| r.get("why").and_then(Value::as_str).filter(|w| !w.is_empty()).unwrap_or(crate::align::R_LEFT).to_string();
+    let failed: Vec<(String, Value)> = rows("sent").iter().filter(|r| r.get(n::K_OK) == Some(&Value::Bool(false))).map(|r| (what(r), ruled(&why(r)))).collect();
+    if !failed.is_empty() {
+        return failed;
+    }
+    rows("rows").iter().filter(|r| r.get("state").and_then(Value::as_str) != Some(crate::align::Have::In.word())).map(|r| (what(r), ruled(&why(r)))).collect()
+}
+
+fn chains_left(v: &Value, items: &mut Vec<(String, Value)>) {
+    let chain = |r: &Value| match r.get("chain").or_else(|| r.get(n::K_CHAIN)) {
+        Some(Value::Int(c)) => c.to_string(),
+        _ => String::new(),
+    };
+    let why = |r: &Value| r.get("why").and_then(Value::as_str).filter(|w| !w.is_empty()).unwrap_or(crate::align::R_LEFT).to_string();
+    match (v.get(crate::moves::K_CHAINS), v.get(crate::moves::K_OWED_ON)) {
+        (Some(Value::Arr(rows)), _) => items.extend(rows.iter().filter(|r| matches!(r.get("state").and_then(Value::as_str), Some("owed" | "absent"))).map(|r| (chain(r), ruled(&why(r))))),
+        (_, Some(Value::Arr(owed))) => items.extend(owed.iter().map(|r| match r {
+            Value::Int(c) => (c.to_string(), ruled(crate::align::R_LEFT)),
+            other => (chain(other), ruled(&why(other))),
+        })),
+        _ => {}
+    }
+}
+
+fn short(v: Value, said: &str) -> Value {
+    kept_in(v, rule(said).unwrap_or_else(|m| cmd::refused(m.reason, vec![])))
+}
+
+fn kept_in(v: Value, refusal: Value) -> Value {
+    let Value::Obj(mut out) = refusal else { return refusal };
+    if let Value::Obj(m) = v {
+        for (k, x) in m {
+            if !out.iter().any(|(o, _)| *o == k) {
+                out.push((k, x));
+            }
+        }
+    }
+    Value::Obj(out)
+}
+
+fn saved(v: Value) -> Value {
+    if v.get(n::K_OK) != Some(&Value::Bool(true)) {
+        return v;
+    }
+    let items: Vec<(String, Value)> = match v.get(n::K_ROWS) {
+        Some(Value::Arr(rows)) => rows
+            .iter()
+            .filter(|r| r.get(n::K_OK) == Some(&Value::Bool(false)))
+            .map(|r| {
+                let token = r.get(n::K_TOKEN).and_then(Value::as_str).unwrap_or_default();
+                let said = match r.get(n::K_DETAIL).and_then(Value::as_str).filter(|d| !d.is_empty()) {
+                    Some(d) => crate::lang::with_detail(token, d),
+                    None => token.to_string(),
+                };
+                (r.get("manifest").and_then(Value::as_str).unwrap_or_default().to_string(), ruled(&said))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    galeed_cli::codes_own::undone(items, v)
+}
+
+fn paid_rows(rows: Vec<Value>) -> Verb {
+    let items: Vec<(String, Value)> = rows
+        .iter()
+        .filter(|r| r.get(n::K_OK) == Some(&Value::Bool(false)) && r.get(n::K_SKIPPED) != Some(&Value::Bool(true)) && !matches!(r.get(n::K_TOKEN).and_then(Value::as_str), Some(t) if t == crate::publish::R_NOTHING_CLAIMABLE || t == n::D_ALREADY_REGISTERED))
+        .map(|r| (r.get(n::K_CONTRACT).and_then(Value::as_str).unwrap_or_default().to_string(), ruled(&crate::publish::says_of(r))))
+        .collect();
+    Ok(galeed_cli::codes_own::undone(items, done(vec![(n::K_ROWS, Value::Arr(rows))])?))
+}
+
+fn filled_answer(got: Result<(usize, usize), String>) -> Verb {
+    let (filled, unread) = match got {
+        Ok(x) => x,
+        Err(e) => return rule(e),
+    };
+    let v = done(vec![(n::K_FILLED, Value::Int(filled as u64))])?;
+    Ok(match unread {
+        0 => v,
+        u => short(v, &crate::lang::with_detail(crate::desk_fault::Name::ChainUnreadable.as_str(), &u.to_string())),
+    })
+}
+
+fn kits_answer(m: Vec<(&str, Value)>, owed: usize, detail: Option<&str>) -> Verb {
+    let v = done(m)?;
+    Ok(match detail {
+        Some(why) if owed > 0 => short(v, why),
+        _ => v,
+    })
 }
 
 fn face_of(got: &crate::work::Done) -> Value {
@@ -496,7 +688,9 @@ fn face_of(got: &crate::work::Done) -> Value {
     said(match got {
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RuleSeat, step, hash, doc, .. }) if step.ok => {
             let warnings = galeed::json::read_open(doc).unwrap_or(Value::Arr(Vec::new()));
-            done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (n::K_WARNINGS, warnings)])
+            let mut m = vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (n::K_WARNINGS, warnings)];
+            m.extend(crate::publish::rule_left(&step.says).map(|left| (galeed::answer::REFUSED, s(left))));
+            done(m)
         }
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RotateKey | crate::work::SignedKind::Accede, step, hash, doc, .. }) if step.ok => {
             done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (K_MOVE, galeed::json::read_open(doc).unwrap_or(Value::Null)), (n::K_SAYS, s(&step.says))])
@@ -513,19 +707,33 @@ fn face_of(got: &crate::work::Done) -> Value {
             m.extend(facts.iter().filter(|(k, _)| k != n::K_WORD).map(|(k, v)| (k.as_str(), v.clone())));
             done(m)
         }
+        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::JoinGuild, step, hash, doc, .. }) if step.ok && !doc.is_empty() => {
+            done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (K_JUDGE_DOC, galeed::json::read_open(doc).unwrap_or(Value::Null))])
+        }
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::Withdraw, step, hash, doc, .. }) if step.ok && !doc.is_empty() => {
             done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (n::K_DECLARED, galeed::json::read_open(doc).unwrap_or(Value::Null))])
+        }
+        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::OpenSealed, step, hash, doc, .. }) if !doc.is_empty() => {
+            let rows = galeed::json::read_open(doc).unwrap_or(Value::Null);
+            if step.ok {
+                done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (n::K_ROWS, rows)])
+            } else {
+                rule(&step.says).map(|v| cmd::with(v, n::K_ROWS, rows))
+            }
         }
         crate::work::Done::Ok(crate::work::Outcome::Signed { step, hash, .. }) if step.ok => match crate::roster::sent_of_line(hash) {
             Some(sent) => done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(&sent_hash(&sent.face))), (n::K_SENT, sent.face.clone()), (crate::roster::key::CALLS, sent.calls.as_deref().map_or(Value::Null, s)), (n::K_SAYS, s(&step.says))]),
             None => done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says))]),
         },
-        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::OpenSealed, step, doc, .. }) if !doc.is_empty() => rule(&step.says).map(|v| cmd::with(v, n::K_ROWS, galeed::json::read_open(doc).unwrap_or(Value::Null))),
         crate::work::Done::Ok(crate::work::Outcome::Signed { step, .. }) if !step.entry_id.is_empty() => rule(&step.says).map(|v| cmd::with(v, n::K_ENTRY_ID, s(&step.entry_id))),
         crate::work::Done::Ok(crate::work::Outcome::Signed { step, .. }) => rule(&step.says),
         crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) if dd.ok => {
             let files = Value::Arr(dd.files.iter().map(|f| s(&f.display().to_string())).collect());
             done(vec![(n::K_SAYS, s(&dd.says)), (n::K_GATE, dd.gate.clone().unwrap_or(Value::Null)), (n::K_FILES, files)])
+        }
+        crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) if matches!(dd.what, crate::work::DeskWhat::Align) && dd.gate.as_ref().is_some_and(|g| !aligned_left(g).is_empty()) => {
+            let gate = dd.gate.clone().unwrap_or(Value::Null);
+            Ok(galeed_cli::codes_own::undone(aligned_left(&gate), cmd::obj(vec![(n::K_OK, Value::Bool(false)), (n::K_GATE, gate.clone())])))
         }
         crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) if dd.gate.is_some() || matches!(dd.what, crate::work::DeskWhat::Align | crate::work::DeskWhat::Carry) => rule(&dd.says).map(|v| cmd::with(v, n::K_GATE, dd.gate.clone().unwrap_or(Value::Null))),
         crate::work::Done::Ok(crate::work::Outcome::Desk(dd)) => rule(&dd.says),
@@ -655,6 +863,15 @@ pub fn received(got: Result<crate::archive::Received, crate::actions::Refusal>) 
     answer(got.map_err(|r| r.name()), |r| vec![(n::K_ENTRIES, Value::Int(r.entries as u64)), (n::K_MACHINE, s(&r.machine))])
 }
 
+fn left_after(d: &std::path::Path, who: &str) -> Option<crate::restorex::State> {
+    crate::pen::standing_after(d, who).unwrap_or(Some(crate::restorex::State::Unfetched))
+}
+
+fn taken(d: &std::path::Path, got: Result<crate::archive::Received, crate::actions::Refusal>) -> Verb {
+    let left = got.as_ref().ok().and_then(|r| left_after(d, &r.account));
+    received(got).map(|a| crate::cli_build::told_over(a, left.as_ref()))
+}
+
 pub fn ruled(name: &str) -> Value {
     rule(name).unwrap_or_else(|m| cmd::refused(m.reason, vec![]))
 }
@@ -670,7 +887,8 @@ pub fn network_fixed(verb: &str, o: &Opts, home: Option<u64>, set: &[u64], kept:
     }
     let text = |f: &'static str| o.get(f).map(|v| cmd::text(v).map(str::trim)).transpose();
     let named_chain = galeed_cli::verbs_own::said_chain(text(n::O_CHAIN)?, text(n::O_ISSUER)?.or(text(n::O_GUILD)?)).ok().flatten();
-    if let Some(c) = named_chain.filter(|c| set.len() > 1 && !set.contains(c)) {
+    let judged_by_the_home = crate::cli_family::VERBS.contains(&verb);
+    if let Some(c) = named_chain.filter(|c| !judged_by_the_home && set.len() > 1 && !set.contains(c)) {
         return Ok(Some(ruled(&crate::lang::with_detail(crate::align::R_NOT_ADDED, c))));
     }
     if !chain::FIXED {
@@ -681,7 +899,7 @@ pub fn network_fixed(verb: &str, o: &Opts, home: Option<u64>, set: &[u64], kept:
         return root_checked(o, row);
     }
     let elsewhere = |c: u64| chain::row(c).is_none() || home.is_some_and(|h| h != c);
-    let other = named_chain.is_some_and(|c| home.is_some_and(|h| h != c) && !set.contains(&c))
+    let other = named_chain.is_some_and(|c| !judged_by_the_home && home.is_some_and(|h| h != c) && !set.contains(&c))
         || chain::other_network_kept(row, text(n::O_REGISTRY)?, text(n::O_START_BLOCK)?, kept)?
         || match verb {
             n::A_NETWORK_CHOOSE => text(n::O_NAME)?.is_some_and(|name| crate::deploy::named(name).map_or(true, |d| elsewhere(d.chain_id))),
@@ -712,7 +930,7 @@ fn root_checked(o: &Opts, chain: u64) -> Result<Option<Value>, Misuse> {
     Ok(crate::own::root_checked(&root).err().map(|f| crate::cli_family::fault_answer(&f)))
 }
 
-pub const PRESSES: &[&str] = &[n::A_SUCCESSION_ACCEDE, n::A_SUCCESSION_REQUEST, n::A_SUCCESSION_SWEEP, n::A_AMANAH_STATUS, n::A_EXIT_NOTE, n::A_COMPLAINT_ANCHOR, n::A_SEAT_REPORT_SEND, n::A_PAPERS_ABANDON, n::A_PAPERS_REPORT_COMMIT, n::A_PAPERS_SERVICE_MIGRATE, n::V_VENUE_ACCEPT, n::V_VENUE_ADVANCE, n::V_VENUE_PAYOUT, n::V_VENUE_WITHDRAW, n::V_VENUE_RESIGN, n::V_VENUE_RULE, n::V_JUDGE_SUCCEED, n::V_RESEND, n::V_GUILD_JOIN, n::V_GUILD_LEAVE, n::R_PUBLISH_VERB, n::R_RETIRE_VERB, n::R_RESUME_VERB, n::R_SUCCEED_VERB, n::P_ENGAGE_VERB, n::R_PROPOSAL_EXECUTE_VERB, n::P_SERVICE_PUBLISH, n::A_OPEN_SEALED, n::V_COVENANT_PUBLISH, n::V_GUILD_CARD_PUBLISH, n::P_PASS_SIGN, n::A_PAPERS_REPORT_PACK, n::P_REFUSAL_SIGN, n::V_REFERRAL_DECLARE, n::V_REFERRAL_PUBLISH, n::V_REFERRAL_CLIENT_ADD, n::V_DUES_DECLARE, n::A_CHAIN_ADD, n::A_CHAIN_ALIGN, n::A_CHAIN_BRIDGE];
+pub const PRESSES: &[&str] = &[n::A_SUCCESSION_ACCEDE, n::A_SUCCESSION_REQUEST, n::A_SUCCESSION_SWEEP, n::A_AMANAH_STATUS, n::A_EXIT_NOTE, n::A_COMPLAINT_ANCHOR, n::A_SEAT_REPORT_SEND, n::A_PAPERS_ABANDON, n::A_PAPERS_REPORT_COMMIT, n::A_PAPERS_SERVICE_MIGRATE, n::V_VENUE_ACCEPT, n::V_VENUE_ADVANCE, n::V_VENUE_PAYOUT, n::V_VENUE_WITHDRAW, n::V_VENUE_RESIGN, n::V_VENUE_RULE, n::V_JUDGE_SUCCEED, n::V_RESEND, n::V_GUILD_JOIN, n::V_GUILD_LEAVE, n::R_PUBLISH_VERB, n::R_RETIRE_VERB, n::R_RESUME_VERB, n::R_SUCCEED_VERB, n::P_ENGAGE_VERB, n::R_PROPOSAL_EXECUTE_VERB, n::P_SERVICE_PUBLISH, n::A_OPEN_SEALED, n::V_COVENANT_PUBLISH, n::V_GUILD_CARD_PUBLISH, n::P_PASS_SIGN, n::A_PAPERS_REPORT_PACK, n::P_REFUSAL_SIGN, n::V_REFERRAL_DECLARE, n::V_REFERRAL_PUBLISH, n::V_REFERRAL_CLIENT_ADD, n::V_DUES_DECLARE, n::A_CHAIN_ADD, n::A_CHAIN_ALIGN, n::A_CHAIN_BRIDGE, n::A_CHAIN_BRIDGE_NEXT];
 
 pub fn presses(verb: &str) -> bool {
     PRESSES.contains(&verb)
@@ -831,8 +1049,8 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             let c = crate::cli_family::chain_cells(o).map_err(Err)?;
             let at_cell = |i: usize| c.get(i).cloned().unwrap_or_default();
             let k = crate::chainpages::CONTRACTS;
-            let (name, chain, from_block, nodes, registry, book) = (at_cell(crate::chainpages::NAME), at_cell(crate::chainpages::CHAIN), at_cell(crate::chainpages::FROM), at_cell(crate::chainpages::NODES), at_cell(k), at_cell(k + 1));
-            let cells = crate::action::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: "", registry: &registry, revocations: "", book: &book };
+            let (name, chain, from_block, nodes, log_indexes, registry, book) = (at_cell(crate::chainpages::NAME), at_cell(crate::chainpages::CHAIN), at_cell(crate::chainpages::FROM), at_cell(crate::chainpages::NODES), at_cell(crate::chainpages::INDEXES), at_cell(k), at_cell(k + 1));
+            let cells = crate::action::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: "", log_indexes: &log_indexes, registry: &registry, revocations: "", book: &book };
             let record = crate::action::record_of(&cells).map_err(|f| Ok(crate::cli_family::fault_answer(&f)))?;
             let role = crate::align::Seat::here(&d, signer.key()).role;
             Press::Desk(DeskJob::Carry { role, record, at: at()?, given: Some(given_of(o).map_err(Err)?).filter(|g| !g.is_empty()), legs: None, find: crate::own::finds_start(&from_block) })
@@ -854,17 +1072,30 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
         n::A_CHAIN_BRIDGE => {
             let amount = crate::bridge::Amount::of(&m(text(o, n::O_AMOUNT))?).map_err(rule)?;
             let wire = line()?;
-            if let Some(to) = o.get(n::O_TO_CHAIN).map(|a| cmd::int(a)).transpose().map_err(Err)? {
+            let to = o.get(n::O_TO_CHAIN).map(|a| cmd::int(a)).transpose().map_err(Err)?;
+            if let Some(to) = to {
                 let home = crate::endpoints::home_chains(&d, signer.account()).unwrap_or_default();
-                if crate::ethbridge::to_of(&home, wire.chain_id) != Some(to) {
-                    return Err(rule(crate::lang::with_detail(crate::bridge::R_NO_LANE, to)));
+                let back = galeed_ethbridge::table::withdraw_lane(wire.chain_id, to).is_some();
+                if !back {
+                    if let Err(g) = crate::bridge::lane_to(&home, wire.chain_id, Some(to)) {
+                        return Err(rule(g.refusal().unwrap_or_else(|| crate::lang::with_detail(crate::bridge::R_NO_LANE, to))));
+                    }
                 }
             }
             if o.on(n::O_ESTIMATE) {
-                let tried = crate::bridge::trial(&d, signer.account(), signer.key(), &wire, amount).map_err(rule)?;
+                let tried = crate::bridge::trial(&d, signer.account(), signer.key(), &wire, amount, to).map_err(rule)?;
                 return Err(done(vec![(n::K_GATE, cmd::obj(tried.face()))]));
             }
-            Press::Sign(Signing::Bridge { wire, amount, now: at()? })
+            Press::Sign(Signing::Bridge { wire, amount, to, now: at()? })
+        }
+        n::A_CHAIN_BRIDGE_NEXT => {
+            let id = m(text(o, n::O_ID))?;
+            crate::publish::key_gate(&signer).map_err(|r| rule(r.name()))?;
+            if o.on(n::O_ESTIMATE) {
+                let tried = crate::bridge::next_trial(&d, signer.account(), signer.key(), &id, at()?).map_err(rule)?;
+                return Err(done(vec![(n::K_GATE, cmd::obj(tried.face()))]));
+            }
+            Press::Sign(Signing::BridgeNext { id, now: at()? })
         }
         n::A_EXIT_NOTE => Press::Sign(Signing::ExitNote { body: o.req(n::O_FILE).and_then(|a| cmd::read_json(a)).map_err(Err)? }),
         n::A_COMPLAINT_ANCHOR => Press::Sign(Signing::ComplaintAnchor { wire: line()?, id: m(text(o, n::O_ID))? }),
@@ -1058,6 +1289,11 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
 }
 
 fn run(verb: &'static str, o: &Opts) -> Verb {
+    crate::lock::as_command_line();
+    crate::publish::given_indexes(o.many(n::O_LOG_INDEX).iter().filter_map(|v| v.to_str().map(str::to_string)).collect());
+    if verb == n::VAULT_INIT {
+        return crate::cli_build::built(o);
+    }
     if let Some(v) = o.get(n::O_VAULT) {
         let v = cmd::path(v)?;
         if !galeed_cli::keysource::opened(&v) {
@@ -1067,6 +1303,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         }
     }
     let acting_in = data(o).ok().and_then(|d| acting(o, &d).map(|a| (crate::account::root_of(&d, &a), d)));
+    let seated = acting_in.clone().or_else(|| data(o).ok().and_then(|d| account_now(&d).map(|a| (a, d))));
     let home = match &acting_in {
         Some((a, d)) => crate::endpoints::home_chain(d, a),
         None => crate::register::now_row_listed().ok().flatten().and_then(|(row, _)| row.network.as_ref().and_then(|c| crate::deploy::named(c.name())).map(|d| d.chain_id)),
@@ -1085,12 +1322,14 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         if galeed_cli::chain::other_on_every_row(text(n::O_REGISTRY)?, text(n::O_START_BLOCK)?)? {
             return Ok(ruled(R_NETWORK_FIXED));
         }
-    } else if let Some(refused) = network_fixed(verb, o, home, &acting_in.as_ref().and_then(|(a, d)| crate::endpoints::home_chains(d, a)).unwrap_or_else(|| home.into_iter().collect()), &acting_in.as_ref().map(|(a, d)| crate::endpoints::kept(d, a)).unwrap_or_default())? {
+    } else if let Some(refused) = network_fixed(verb, o, home, &seated.as_ref().and_then(|(a, d)| crate::endpoints::home_chains(d, a)).unwrap_or_else(|| home.into_iter().collect()), &seated.as_ref().map(|(a, d)| crate::endpoints::kept(d, a)).unwrap_or_default())? {
         return Ok(refused);
     }
     if verb == n::A_TAKE_WRITER && o.get(n::O_ROOT).is_some() {
         let (d, who) = (data(o)?, given_root(o)?);
-        return answer(crate::pen::take(&d, &who).map_err(|r| r.name()), |mode| vec![(n::K_APPLIED, s(&format!("{mode:?}")))]);
+        let took = crate::pen::take(&d, &who);
+        let left = took.as_ref().ok().and_then(|_| left_after(&d, &who));
+        return answer(took.map_err(|r| r.name()), |mode| vec![(n::K_APPLIED, s(&format!("{mode:?}")))]).map(|a| crate::cli_build::told_over(a, left.as_ref()));
     }
     if let Some(got) = crate::cli_family::run(verb, o) {
         return got;
@@ -1119,6 +1358,12 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         if let Err(r) = crate::desk_port::bed_all(&d) {
             return rule(&r.name());
         }
+    }
+    if n::A_MSG_VERBS.contains(&verb) {
+        return messages(verb, o, &d);
+    }
+    if n::A_EV_VERBS.contains(&verb) {
+        return evidence(verb, o, &d);
     }
     match verb {
         n::V_REFERRAL_LIST | n::V_PAYOUT_VERIFY | n::V_PAYOUT_CASES | n::V_DUES_LIST => {
@@ -1190,9 +1435,9 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 };
                 match crate::publish::kits_keep(&d, &addr, &rows, &sh.line_first()) {
                     Ok(k) => {
-                        let mut m: Vec<(&str, Value)> = k.detail.map(|why| (n::K_DETAIL, Value::Str(why))).into_iter().collect();
+                        let mut m: Vec<(&str, Value)> = k.detail.clone().map(|why| (n::K_DETAIL, Value::Str(why))).into_iter().collect();
                         m.extend([(n::K_KEPT, Value::Int(k.kept as u64)), (n::K_OWED, Value::Int(k.owed as u64))]);
-                        done(m)
+                        kits_answer(m, k.owed, k.detail.as_deref())
                     }
                     Err(why) => rule(why),
                 }
@@ -1484,7 +1729,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Ok(h) => h,
                 Err(r) => return rule(r.name()),
             };
-            received(crate::archive::receive(&d, &me, lock, &machine, &place(o, n::O_DIR)?))
+            taken(&d, crate::archive::receive(&d, &me, lock, &machine, &place(o, n::O_DIR)?))
         }
         n::A_ACCOUNT_TAKE_OVER => {
             let machine = match crate::pen::this_machine(&d) {
@@ -1501,7 +1746,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Ok(h) => h,
                 Err(r) => return rule(r.name()),
             };
-            received(crate::archive::take_over(&d, &asked, lock, &machine, &file))
+            taken(&d, crate::archive::take_over(&d, &asked, lock, &machine, &file))
         }
         n::A_ACCOUNT_HAND_OVER => {
             let machine = match crate::pen::this_machine(&d) {
@@ -1550,7 +1795,9 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 }
             }
             if pack.unpacked {
-                done(vec![(n::K_COUNT, Value::Int(pack.rows.len() as u64))])
+                let g = crate::governing::of_pack(&d, &me, &crate::governing::chain_seats(&d, &me), &case, &manifest);
+                let files = pack.rows.iter().map(|r| crate::governing::file_face(&r.name, r.sha256.as_deref(), &g, &manifest)).collect();
+                done(vec![(n::K_COUNT, Value::Int(pack.rows.len() as u64)), (n::K_FILES, Value::Arr(files))])
             } else {
                 rule(pack.says)
             }
@@ -1696,12 +1943,12 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             }
             sh.card = card;
             sh.read_ledger();
-            let mine = match sh.ledger.as_ref().map(crate::ledger::Read::rows) {
-                Some(Ok(rows)) => crate::amanah::personal(&crate::amanah::versions(rows)),
+            let (mine, copies) = match sh.ledger.as_ref().map(crate::ledger::Read::rows) {
+                Some(Ok(rows)) => (crate::amanah::personal(&crate::amanah::versions(rows)), crate::amanah::cross_copies(rows)),
                 _ => return rule(crate::ledger::REFUSED_KEY),
             };
             let cross = match crate::amanah::read_doc(&d, &me) {
-                Ok(doc) => crate::amanah::cross_check(doc.as_ref(), mine.last()),
+                Ok(doc) => crate::amanah::cross_check(doc.as_ref(), mine.last(), &copies),
                 Err(why) => return rule(&crate::lang::with_detail(crate::amanah::CROSS_DOC_UNREAD, &why)),
             };
             sh.pipeline = match sh.stopped_at(&me, &draft, &mine, &cross) {
@@ -1724,7 +1971,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 let why = ran.iter().find(|(_, went, _)| !went).map_or(R_NOT_A_STEP.to_string(), |(_, _, said)| said.clone());
                 return Ok(crate::moves::carried_face(cmd::with(rule(&why)?, n::K_STEPS, steps), &carried));
             }
-            done(vec![(n::K_STEPS, steps), (n::K_AMANAH_HASH, s(&sh.pipeline.entry_id)), (n::K_ENTRY_ID, s(&sh.pipeline.entry_id)), (n::K_WORD, s(&sh.pipeline.amanah_hash))]).map(|v| crate::moves::carried_face(v, &carried))
+            done(vec![(n::K_STEPS, steps), (n::K_AMANAH_HASH, s(&sh.pipeline.entry_id)), (n::K_ENTRY_ID, s(&sh.pipeline.entry_id)), (n::K_WORD, s(&sh.pipeline.amanah_hash))]).map(|v| finished(crate::moves::carried_face(v, &carried)))
         }
         n::V_VENUE_PAYOUT | n::V_VENUE_WITHDRAW if o.on(n::O_ALL) => {
             let signer = signer_of(o, &d)?;
@@ -1752,7 +1999,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                     cmd::with(row, n::K_HOLDER, s(&holder))
                 })
                 .collect();
-            done(vec![(n::K_ROWS, Value::Arr(rows))])
+            paid_rows(rows)
         }
         _ if PRESSES.contains(&verb) => {
             let signer = signer_of(o, &d)?;
@@ -1813,7 +2060,10 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Ok(v) => done(vec![(n::K_RESULT, v)]),
                 Err((why, face)) => {
                     undo(kept);
-                    Ok(cmd::with(cmd::refused_by(Reason::DeskRule, why, vec![]), n::K_DETAIL, face))
+                    Ok(match crate::endpoints::registry_unread(why, &face) {
+                        Some(token) => cmd::with(cmd::refused_by(Reason::Read, token, vec![]), n::K_DETAIL, face),
+                        None => cmd::with(cmd::refused_by(Reason::DeskRule, why, vec![]), n::K_DETAIL, face),
+                    })
                 }
             }
         }
@@ -1867,13 +2117,23 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         }
         n::A_CASES => match desk_as(o, &d) {
             Ok(mut sh) => {
-                crate::window::desk::cases::read_chain(&mut sh);
-                let rows: Vec<Value> = sh.seats.iter().map(|x| cmd::obj(vec![(n::K_CASE, s(&x.case_id)), (n::K_SEAT, Value::Int(x.seat)), (n::K_CONTRACT, s(&x.at)), (n::K_STATE, s(&x.state_name)), (n::K_TOKEN, s(&x.token))])).collect();
+                sh.read_ledger();
+                crate::deskcore::cases::read_chain(&mut sh);
+                let me = sh.account().unwrap_or_default();
+                let rows: Vec<Value> = sh
+                    .seats
+                    .iter()
+                    .map(|x| {
+                        let g = crate::governing::of_case(&d, &me, &x.at, &x.case_id, &crate::governing::seats_of(&sh.seats, &x.at, &x.case_id));
+                        let mine = g.into_iter().find(|y| y.seat == x.seat).map_or(Value::Null, |y| y.face());
+                        cmd::obj(vec![(n::K_CASE, s(&x.case_id)), (n::K_SEAT, Value::Int(x.seat)), (n::K_CONTRACT, s(&x.at)), (n::K_STATE, s(&x.state_name)), (n::K_TOKEN, s(&x.token)), (crate::governing::K_GOVERNING, mine)])
+                    })
+                    .collect();
                 if let Some(partial) = unqueried(&sh) {
                     return partial;
                 }
                 match &sh.chain_says {
-                    Some(why) if rows.is_empty() && !crate::window::desk::cases::is_state(why) => rule(why),
+                    Some(why) if rows.is_empty() && !crate::deskcore::cases::is_state(why) => rule(why),
                     Some(why) if rows.is_empty() => done(vec![(n::K_ROWS, Value::Arr(rows)), (n::K_STATE, s(why))]),
                     _ => done(vec![(n::K_ROWS, Value::Arr(rows))]),
                 }
@@ -1901,7 +2161,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         n::A_SUBSCRIPTIONS => match desk_as(o, &d) {
             Ok(sh) => {
                 let Some(acct) = sh.account() else { return rule(galeed_cli::names::R_NO_KEY) };
-                let (mine, w) = (crate::window::desk::subscriptions::mine(&sh), sh.line_first());
+                let (mine, w) = (crate::deskcore::subscriptions::mine(&sh), sh.line_first());
                 match crate::panel::refresh(&d, &acct, &mine, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, now()).and_then(|_| crate::panel::subs(&d, &acct)) {
                     Ok(rows) => done(vec![(n::K_ROWS, Value::Arr(rows.iter().map(|r| cmd::obj(vec![(n::K_ADDRESS, s(&r.addr)), ("since", Value::Int(r.since)), ("released", r.released.map_or(Value::Null, Value::Int)), ("everListed", Value::Bool(r.ever_listed))])).collect()))]),
                     Err(e) => rule(e),
@@ -1915,7 +2175,12 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             if verb == n::A_PAPERS_TRACKS {
                 answer(crate::served::wire_of(&d, &me).and_then(|w| crate::inbox::check_tracks(&d, &me, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, at)), |count| vec![(n::K_COUNT, Value::Int(count as u64))])
             } else {
-                answer(crate::served::wire_of(&d, &me).and_then(|w| crate::served::refresh(&d, &me, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, at)), |l| vec![(n::K_SOURCING, s(&l.sourcing)), (n::K_COUNT, Value::Int(l.elements.len() as u64))])
+                answer(crate::served::wire_of(&d, &me).and_then(|w| crate::served::refresh(&d, &me, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, at).map(|l| (l, w))), |(l, w)| {
+                    let mut m = vec![(n::K_SOURCING, s(&l.sourcing)), (n::K_COUNT, Value::Int(l.elements.len() as u64)), (n::K_UNREAD, unread_on(&w))];
+                    m.extend(l.owed.list().map(|o| (crate::served::key::OWED, Value::Arr(o.iter().map(|a| s(a)).collect()))));
+                    m.extend(l.owed.unread().map(|why| (crate::served::K_OWED_UNREAD, s(why))));
+                    m
+                })
             }
         }
         n::A_ROSTER_READ_MEMBERS => match desk_for(&d, &signer_of(o, &d)?) {
@@ -2059,14 +2324,19 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Ok(x) => x,
                 Err(why) => return rule(why),
             };
-            let t = {
+            let (t, each, aside) = {
                 let _shown = galeed_chain::nodes::shown();
-                galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id)
+                let served = whole_table(&net.wire, &net.rpcs);
+                galeed_chain::consensus::kept_out(&net.wire, &served, w.chain_id);
+                let t = galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id);
+                let aside: Vec<String> = net.rpcs.iter().filter(|a| galeed_chain::consensus::unheard(&net.wire.place(a))).cloned().collect();
+                (t, served, aside)
             };
+            let nodes = node_answers(&w, &net.rpcs, &each, &aside);
             let block = t.reading.agreed_value().or_else(|| t.reading.single_source_value());
             match block.and_then(|v| v.get(galeed_chain::chaintime::TIMESTAMP)).and_then(Value::as_str).and_then(galeed_chain::chaintime::hex_quantity) {
-                Some(secs) => done(vec![(n::K_CHAIN_NOW, Value::Int(secs)), (n::K_SOURCING, s(t.reading.kind()))]),
-                None => rule(crate::publish::reading_failure(&t.reading)),
+                Some(secs) => done(vec![(n::K_CHAIN_NOW, Value::Int(secs)), (n::K_SOURCING, s(t.reading.kind())), (n::K_NODE_ANSWERS, nodes), (n::K_UNREAD, galeed_cli::net::unread_face(&net.wire, &eps, w.chain_id))]),
+                None => rule(crate::publish::reading_failure(&t.reading)).map(|v| with_member(v, n::K_NODE_ANSWERS, nodes)),
             }
         }
         n::A_TOKEN_FILL => {
@@ -2074,15 +2344,15 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Ok(w) => w,
                 Err(r) => return r,
             };
-            answer(crate::tokens::fill_pending(&d, w.chain_id, &|a| crate::tokens::read_chain(&w, a)), |filled| vec![(n::K_FILLED, Value::Int(filled as u64))])
+            filled_answer(crate::tokens::fill_pending_unread(&d, w.chain_id, &|a| crate::tokens::read_chain(&w, a)))
         }
         n::A_SUBMISSIONS => match desk_as(o, &d) {
             Ok(mut sh) => {
                 match (o.get(n::O_CASE), o.get(n::O_CONTRACT)) {
                     (Some(case), Some(at)) => {
                         let (case, at) = (cmd::text(case)?.to_string(), cmd::text(at)?.to_ascii_lowercase());
-                        crate::window::desk::cases::read_chain_at(&mut sh, &at);
-                        crate::window::desk::verdicts::load_others(&mut sh, &at, &case, true);
+                        crate::deskcore::cases::read_chain_at(&mut sh, &at);
+                        crate::deskcore::verdicts::load_others(&mut sh, &at, &case, true);
                         let rows: Vec<Value> = sh.submissions.iter().filter(|c| c.case_id == case && c.at == at).map(committed_face).collect();
                         match sh.committed.iter().find(|c| c.case_id == case && c.at == at).and_then(|c| c.all.clone()) {
                             Some(Err(why)) => rule(why.says()),
@@ -2091,13 +2361,13 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                     }
                     _ => {
                         sh.read_ledger();
-                        crate::window::desk::cases::read_chain(&mut sh);
-                        crate::window::desk::verdicts::read_submissions(&mut sh, None, true);
+                        crate::deskcore::cases::read_chain(&mut sh);
+                        crate::deskcore::verdicts::read_submissions(&mut sh, None, true);
                         if let Some(partial) = unqueried(&sh) {
                             return partial;
                         }
                         match &sh.chain_says {
-                            Some(why) if sh.submissions.is_empty() && !crate::window::desk::cases::is_state(why) => rule(why),
+                            Some(why) if sh.submissions.is_empty() && !crate::deskcore::cases::is_state(why) => rule(why),
                             _ => done(vec![(n::K_ROWS, Value::Arr(sh.submissions.iter().map(committed_face).collect()))]),
                         }
                     }
@@ -2111,7 +2381,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 if let Some(partial) = unqueried(&sh) {
                     return partial;
                 }
-                if let Some(why) = sh.chain_says.clone().filter(|w| sh.seats.is_empty() && !crate::window::desk::cases::is_state(w)) {
+                if let Some(why) = sh.chain_says.clone().filter(|w| sh.seats.is_empty() && !crate::deskcore::cases::is_state(w)) {
                     return rule(why);
                 }
                 let rows: Vec<Value> = sh
@@ -2196,21 +2466,103 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                     Ok(b) => b,
                     Err(e) => return rule(e),
                 };
-                let b = galeed_cli::v4::built_of(&built.doc, &crate::roster::written_address(&guild));
-                if let Some(refusal) = galeed_cli::v4::build_refused(&b, &guild, w.chain_id) {
-                    return Ok(refusal);
+                if let Some(refused) = crate::roster::build_refusal(&built) {
+                    return Ok(refused);
                 }
                 if let Some(out) = o.get(n::O_OUT) {
-                    cmd::write(out, &cmd::canon(&galeed_cli::v4::build_file(&b))?)?;
+                    cmd::write(out, &cmd::canon(&built.file)?)?;
                 }
                 match crate::roster::estimate(&w, &at, &built) {
-                    Ok((gas, fee, fallback)) => done(vec![(n::K_GAS, Value::Int(gas)), (n::K_FEE, s(&fee.to_string())), (K_FEE_FALLBACK, Value::Bool(fallback)), (n::K_WORD, s(&galeed::hexform::encode(&b.hash)))]),
+                    Ok((gas, fee, fallback)) => done(vec![(n::K_GAS, Value::Int(gas)), (n::K_FEE, s(&fee.to_string())), (K_FEE_FALLBACK, Value::Bool(fallback)), (n::K_WORD, s(&built.hash))]),
                     Err(why) => rule(why),
                 }
             }
             Err(r) => r,
         },
         _ => Ok(cmd::refused(Reason::Args, vec![])),
+    }
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::*;
+    use galeed_chain::consensus::Served;
+
+    #[test]
+    fn a_node_not_counted_right_now_is_named_with_the_reason_and_the_others_are_compared() {
+        let w = crate::endpoints::Wire::of_nodes(1, &["https://a.example", "https://b.example", "https://c.example"]);
+        let names: Vec<String> = ["rpc-1", "rpc-2", "rpc-3"].map(String::from).to_vec();
+        let served = [(names[0].clone(), Served::Said(1)), (names[1].clone(), Served::Said(1)), (names[2].clone(), Served::Said(5))];
+        let rows = node_answers(&w, &names, &served, &names[1..2]);
+        let rows = rows.as_arr().expect("one row a node");
+        let compared: Vec<bool> = rows.iter().map(|r| r.get(n::K_COMPARED) == Some(&Value::Bool(true))).collect();
+        assert_eq!(compared, [true, false, false], "{rows:?}");
+        let said = |i: usize| rows[i].get(n::K_SAID).and_then(Value::as_str).unwrap_or_default().to_string();
+        assert_eq!(said(0), "");
+        assert!(said(1).contains(&galeed_chain::errors::tail_of(&galeed_chain::errors::ChainError::of("b", galeed_chain::judge::Missing::Trouble(galeed_chain::consensus::chain_pending())).said().1)), "{}", said(1));
+        assert!(!said(2).is_empty(), "the node of another chain says so");
+    }
+}
+
+#[cfg(test)]
+mod unsent_tests {
+    use super::*;
+    use crate::casepost::sent_tests::out;
+    use galeed_casepost::post;
+
+    #[test]
+    fn a_letter_some_of_those_it_was_sent_to_took_nothing_is_refused_unsent_with_each_row_and_one_the_rest_do_not_receive_is_sent() {
+        let (a, b, c) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2", "0x00000000000000000000000000000000000000a3");
+        let row = |x: &str, state: &str| post::Delivery { address: x.into(), seat: "party".into(), state: state.into(), why: None, stands_for: x.into() };
+        let letter = |rows: Vec<post::Delivery>| post::Sent::Done(post::Out { id: "ef".repeat(32), seq: 5, to: rows });
+        let v = post_kept(crate::casepost::judged(letter(vec![row(a, post::DELIVERED), row(b, post::DELIVERED), row(c, post::FAILED)]), &crate::casepost::Aim::All)).expect("an answer");
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "victim: a judge told a letter went to the case while one member it was sent to got nothing: {v:?}");
+        assert_eq!(v.get(n::K_TOKEN).and_then(Value::as_str), Some(post::E_UNSENT), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), galeed_cli::codes::Exit::Unanswered, "{v:?}");
+        assert_eq!(cmd::exit_of(&v).code(), 4, "no relay took it: a send to try again, the exit 4 as ERAVON answers: {v:?}");
+        assert!(v.get(n::K_DETAIL).and_then(Value::as_str).is_some_and(|d| d.contains("1 of the 3")), "{v:?}");
+        let states: Vec<&str> = match v.get("to") {
+            Some(Value::Arr(rows)) => rows.iter().filter_map(|r| r.get("state").and_then(Value::as_str)).collect(),
+            _ => Vec::new(),
+        };
+        assert_eq!(states, vec![post::DELIVERED, post::DELIVERED, post::FAILED], "each row as it stands: {v:?}");
+        let calm = post_kept(crate::casepost::judged(letter(vec![row(a, post::DELIVERED), row(b, post::OFF)]), &crate::casepost::Aim::All)).expect("an answer");
+        assert_eq!(calm.get(n::K_OK), Some(&Value::Bool(true)), "a member who does not receive is not a send that failed: {calm:?}");
+        let handed = post_kept(crate::casepost::judged(letter(vec![row(a, post::NOT_CURRENT), row(b, post::NOT_CURRENT)]), &crate::casepost::Aim::All)).expect("an answer");
+        assert_eq!(handed.get(n::K_TOKEN).and_then(Value::as_str), Some(post::E_NOT_CURRENT), "{handed:?}");
+        assert!(matches!(handed.get("to"), Some(Value::Arr(r)) if r.len() == 2), "{handed:?}");
+    }
+
+    #[test]
+    fn the_command_line_answers_a_letter_no_relay_took_as_the_window_does() {
+        let refused = post_said(crate::casepost::answer_of(post::Sent::Done(out(&[post::FAILED])), &crate::casepost::Aim::All)).expect("an answer");
+        assert_eq!(refused.get(n::K_OK), Some(&Value::Bool(false)), "victim: one sending through the command line or MCP told ok while no relay took it: {refused:?}");
+        assert!(galeed::json::canon_bytes(&refused).windows(post::E_UNSENT.len()).any(|w| w == post::E_UNSENT.as_bytes()), "{refused:?}");
+        assert_ne!(cmd::exit_of(&refused).code(), 0, "the exit is not 0");
+        let sent = post_said(crate::casepost::answer_of(post::Sent::Done(out(&[post::DELIVERED, post::OFF])), &crate::casepost::Aim::All)).expect("an answer");
+        assert_eq!((sent.get(n::K_OK), cmd::exit_of(&sent).code()), (Some(&Value::Bool(true)), 0));
+    }
+
+    #[test]
+    fn the_command_line_answers_a_resend_by_the_rows_sent_this_time_not_by_rows_reached_before() {
+        let (a, b) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2");
+        let row = |x: &str, seat: &str, state: &str| post::Delivery { address: x.into(), seat: seat.into(), state: state.into(), why: None, stands_for: x.into() };
+        let aim = crate::casepost::Aim::Rows(vec![(b.into(), "seller".into())]);
+        for (state, code) in [(post::FAILED, post::E_UNSENT), (post::NOT_CURRENT, post::E_NOT_CURRENT)] {
+            let o = post::Out { id: "ef".repeat(32), seq: 5, to: vec![row(a, "buyer", post::DELIVERED), row(b, "seller", state)] };
+            let refused = post_said(crate::casepost::answer_of(post::Sent::Done(o), &aim)).expect("an answer");
+            assert_eq!(refused.get(n::K_OK), Some(&Value::Bool(false)), "{state}: victim: a script reading ok, told a resent letter went out while the member it went to this time got nothing: {refused:?}");
+            assert!(galeed::json::canon_bytes(&refused).windows(code.len()).any(|w| w == code.as_bytes()), "{state}: {refused:?}");
+            assert_ne!(cmd::exit_of(&refused).code(), 0, "{state}: the exit is not 0");
+        }
+    }
+
+    #[test]
+    fn the_command_line_refuses_a_letter_whose_signing_key_was_handed_over_and_never_answers_it_sent() {
+        let refused = post_said(crate::casepost::answer_of(post::Sent::Done(out(&[post::NOT_CURRENT, post::NOT_CURRENT])), &crate::casepost::Aim::All)).expect("an answer");
+        assert_eq!(refused.get(n::K_OK), Some(&Value::Bool(false)), "victim: a script reading ok, told a resent letter went out while every row stayed unsent: {refused:?}");
+        assert!(galeed::json::canon_bytes(&refused).windows(post::E_NOT_CURRENT.len()).any(|w| w == post::E_NOT_CURRENT.as_bytes()), "{refused:?}");
+        assert_ne!(cmd::exit_of(&refused).code(), 0, "the exit is not 0");
     }
 }
 
@@ -2280,7 +2632,10 @@ mod press_tests {
         let on = |c: &str| network_fixed(n::A_REST_ADD, &opts(n::A_REST_ADD, &["--chain", c, "--base", "https://rest.example"]), Some(set[0]), &set, &[]);
         assert_eq!(on("10").ok(), Some(None), "a chain of the set");
         assert_eq!(on("1").ok(), Some(None), "the first chain");
-        let refused = on("424242").expect("well-formed").expect("refused");
+        assert_eq!(on("424242").ok(), Some(None), "a verb the home's own action does names a chain it has not added itself: CHAIN_NOT_ADDED");
+        let token = |c: &str| network_fixed(n::A_TOKEN_ADD, &opts(n::A_TOKEN_ADD, &["--chain", c, "--token", "0x00000000000000000000000000000000000000a7", "--decimals", "6"]), Some(set[0]), &set, &[]);
+        assert_eq!(token("10").ok(), Some(None), "a chain of the set");
+        let refused = token("424242").expect("well-formed").expect("refused");
         assert_eq!(refused.get(n::K_TOKEN).and_then(Value::as_str), Some(crate::align::R_NOT_ADDED), "{refused:?}");
         for verb in CHAIN_VERBS {
             assert!(galeed_cli::rows_own::row(verb).is_some(), "{verb} is a verb of the command line");
@@ -2302,6 +2657,11 @@ mod press_tests {
         assert_eq!(typed[crate::chainpages::NODES], "https://a.example\nhttps://b.example");
         assert_eq!(typed[crate::chainpages::FROM], "9");
         assert_eq!(typed[crate::chainpages::CONTRACTS], crate::own::prefilled(crate::own::Contract::Registry, Some(424242)), "the registry is prefilled at the same address");
+        let index = |args: &[&str]| crate::cli_family::chain_cells(&opts(n::A_CHAIN_ADD, args)).unwrap()[crate::chainpages::INDEXES].clone();
+        let given = op.log_indexes.join(" ");
+        assert_eq!(index(&["--chain", &op.chain_id.to_string(), "--endpoint", "https://own.example"]), given, "a known chain on the owner's own public node takes it");
+        assert_eq!(index(&["--chain", &op.chain_id.to_string(), "--endpoint", "http://127.0.0.1:1"]), "", "none beside a node on this machine alone");
+        assert_eq!(index(&["--chain", "42", "--endpoint", "https://own.example"]), "", "a chain off the table takes none");
         assert!(crate::cli_family::chain_cells(&opts(n::A_CHAIN_ADD, &["--chain", "424242", "--endpoint", "10=https://a.example"])).is_err(), "an endpoint of another chain");
     }
 
@@ -2433,7 +2793,8 @@ mod press_tests {
         assert_eq!(one.get(crate::moves::K_CHAINS), None, "one chain: no rows: {one:?}");
         assert_eq!(one.get(crate::moves::K_OWED_ON), None);
         let two = press(vec![(10, Carried::Landed), (20, Carried::Owed("endpoints-none".into()))]);
-        assert_eq!(two.get(n::K_OK), Some(&Value::Bool(true)), "{two:?}");
+        assert_eq!(two.get(n::K_OK), Some(&Value::Bool(false)), "{two:?}");
+        assert_eq!(two.get(n::K_TOKEN).and_then(Value::as_str), Some("endpoints-none"), "{two:?}");
         let rows = match two.get(crate::moves::K_CHAINS) {
             Some(Value::Arr(a)) => a.iter().map(|r| (r.get("chain").and_then(Value::as_int).unwrap_or(0), r.get("state").and_then(Value::as_str).unwrap_or_default().to_string(), r.get("why").and_then(Value::as_str).map(str::to_string))).collect::<Vec<_>>(),
             _ => Vec::new(),
@@ -2510,7 +2871,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t90-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t131-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2572,7 +2933,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t80-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t121-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2618,14 +2979,14 @@ mod reader_chains_tests {
         assert_eq!(got.get(n::K_READER_CHAINS), Some(&rc.face()));
         assert_eq!(with_reader_chains(Ok(Value::Obj(vec![("ok".to_string(), Value::Bool(true))])), None).expect("answer"), Value::Obj(vec![("ok".to_string(), Value::Bool(true))]), "no read of another ledger on two chains: the answer keeps its shape");
         crate::lang::set(crate::lang::Lang::Zh);
-        let line = crate::window::desk_shell::reader_chains_line(&rc).expect("a chain missed is said on the page");
+        let line = crate::deskcore::deskshell::reader_chains_line(&rc).expect("a chain missed is said on the page");
         assert!(line.contains(&crate::moves::chain_names(&[10])) && line.contains(&crate::moves::chain_names(&[1])), "{line}");
-        assert_eq!(crate::window::desk_shell::reader_chains_line(&galeed_cli::v4::ReaderChains { read: [1, 10].into_iter().collect(), unread: Default::default() }), None, "all read: nothing said");
+        assert_eq!(crate::deskcore::deskshell::reader_chains_line(&galeed_cli::v4::ReaderChains { read: [1, 10].into_iter().collect(), unread: Default::default() }), None, "all read: nothing said");
     }
 }
 
 #[cfg(test)]
-mod t18_tests {
+mod t19_tests {
     #[test]
     fn chain_takes_a_custom_chain_the_acting_home_added_and_names_any_other() {
         let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5cu8; 16], "judge");
@@ -2647,5 +3008,468 @@ mod t18_tests {
         assert_eq!(chain(added).ok(), Some(added), "the custom chain the acting home added is taken");
         assert_eq!(chain(first).ok(), Some(first));
         assert_eq!(refused(chain(outside)), Some(galeed_cli::codes::Reason::OtherChain), "a chain neither in the table nor in the home's set is still named");
+    }
+}
+
+fn switch(o: &Opts, name: &'static str) -> Result<bool, Misuse> {
+    match o.get(name).map(|v| cmd::text(v)).transpose()? {
+        Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        _ => Err(Misuse::flag(name, galeed_cli::out::Said::NotOnOff)),
+    }
+}
+
+pub(crate) fn post_kept(got: crate::casepost::Judged) -> Verb {
+    match got {
+        Ok(v) => Ok(v),
+        Err((said, Value::Null)) => rule(crate::casepost::said_text(&said)),
+        Err((said, rows)) => Ok(short(rows, &crate::casepost::said_text(&said))),
+    }
+}
+
+pub(crate) fn post_said(got: Result<Value, galeed_casepost::host::Said>) -> Verb {
+    match got {
+        Ok(v) => Ok(v),
+        Err(said) => rule(crate::casepost::said_text(&said)),
+    }
+}
+
+fn evidence(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
+    use crate::casepost as cp;
+    let signer = signer_of(o, d)?;
+    let root = signer.account().to_string();
+    let me = match cp::owner_of(&root) {
+        Ok(m) => m,
+        Err(said) => return rule(cp::said_text(&said)),
+    };
+    let now = now();
+    let id = text(o, n::O_CASE)?;
+    let at = address(o, n::O_CONTRACT)?;
+    let chain = match o.get(n::O_CHAIN) {
+        Some(c) => cmd::int(c)?,
+        None => crate::endpoints::home_chain(d, &root).unwrap_or_default(),
+    };
+    let c = match cp::case_ref(chain, &at, &id) {
+        Ok(c) => c,
+        Err(said) => return rule(cp::said_text(&said)),
+    };
+    match verb {
+        n::A_EV_LIST => {
+            cp::pull_once(d, now);
+            post_said(crate::exhibits::list(d, &me, &c))
+        }
+        n::A_EV_SAVE => {
+            let dir = place(o, n::O_DIR)?;
+            let one = o.get(n::O_MANIFEST).map(|v| cmd::text(v).map(str::to_ascii_lowercase)).transpose()?;
+            post_said(crate::exhibits::save_into(d, &me, &c, one.as_deref(), &dir, None)).map(saved)
+        }
+        n::A_EV_DROP => {
+            let m = text(o, n::O_MANIFEST)?.to_ascii_lowercase();
+            post_said(crate::exhibits::drop_self(d, &me, &c, &m))
+        }
+        n::A_EV_ADD => {
+            let key = || crate::publish::signing_key(d, &signer).map_err(|r| rule(r.name()));
+            if let Some(m) = o.get(n::O_MANIFEST) {
+                let m = cmd::text(m)?.to_ascii_lowercase();
+                let key = match key() {
+                    Ok(k) => k,
+                    Err(v) => return v,
+                };
+                return post_said(crate::exhibits::retry_self(d, &me, &key, &c, &m, now));
+            }
+            if o.get(n::O_VERIFIER).is_some() || o.get(n::O_FROM).is_some() {
+                let verifier = cmd::address(o.req(n::O_VERIFIER)?)?;
+                return post_said(crate::exhibits::add_verifier(d, &me, &c, &verifier, &place(o, n::O_FROM)?, now));
+            }
+            let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+            for f in o.many(n::O_FILE) {
+                let p = cmd::path(f)?;
+                let bytes = cmd::read(f)?;
+                files.push((p.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default(), bytes));
+            }
+            let key = match key() {
+                Ok(k) => k,
+                Err(v) => return v,
+            };
+            post_said(crate::exhibits::add_self(d, &me, &key, &c, &files, now))
+        }
+        _ => Ok(cmd::refused(Reason::Args, vec![])),
+    }
+}
+
+fn messages(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
+    use crate::casepost as cp;
+    let signer = signer_of(o, d)?;
+    let root = signer.account().to_string();
+    let me = match cp::owner_of(&root) {
+        Ok(m) => m,
+        Err(said) => return rule(cp::said_text(&said)),
+    };
+    let now = now();
+    let case = || -> Result<Result<galeed_casepost::post::CaseRef, Verb>, Misuse> {
+        let id = text(o, n::O_CASE)?;
+        let at = address(o, n::O_CONTRACT)?;
+        let chain = match o.get(n::O_CHAIN) {
+            Some(c) => cmd::int(c)?,
+            None => crate::endpoints::home_chain(d, &root).unwrap_or_default(),
+        };
+        Ok(cp::case_ref(chain, &at, &id).map_err(|said| rule(cp::said_text(&said))))
+    };
+    let line = || text_or(o, n::O_LINE).map(|l| if l.is_empty() { cp::LINE_ALL.to_string() } else { l.to_ascii_lowercase() });
+    let ask = |pulled: Option<u64>| cp::Ask { data: d, me: &me, now, pulled };
+    match verb {
+        n::A_MSG_STATUS => post_said(ask(cp::pulled_at()).status(o.on(n::O_CHECK))),
+        n::A_MSG_INBOX => {
+            let pulled = cp::pull_once(d, now);
+            post_said(ask(pulled).inbox().map(|(_, v)| v))
+        }
+        n::A_MSG_SETTINGS => post_said(cp::switch(d, now, switch(o, n::O_STATE)?)),
+        n::A_MSG_INBOX_ADD | n::A_MSG_INBOX_REMOVE | n::A_MSG_FILES_ADD | n::A_MSG_FILES_REMOVE => {
+            let which = if matches!(verb, n::A_MSG_INBOX_ADD | n::A_MSG_INBOX_REMOVE) { cp::Station::Inbox } else { cp::Station::Files };
+            post_said(cp::station(d, now, which, &text(o, n::O_URL)?, matches!(verb, n::A_MSG_INBOX_ADD | n::A_MSG_FILES_ADD)))
+        }
+        _ => {
+            let c = match case()? {
+                Ok(c) => c,
+                Err(v) => return v,
+            };
+            match verb {
+                n::A_MSG_LINES => {
+                    let pulled = cp::pull_once(d, now);
+                    post_said(ask(pulled).lines(&c, true))
+                }
+                n::A_MSG_LIST => {
+                    let pulled = cp::pull_once(d, now);
+                    let after = o.get(n::O_AFTER).map(|v| cmd::int(v)).transpose()?.unwrap_or(0);
+                    let count = o.get(n::O_COUNT).map(|v| cmd::int(v)).transpose()?.unwrap_or(200) as usize;
+                    let one = o.get(n::O_MESSAGE).map(|v| cmd::text(v).map(str::to_ascii_lowercase)).transpose()?;
+                    post_said(ask(pulled).list(&c, &line()?, after, count, o.on(n::O_UNREAD), one.as_deref()))
+                }
+                n::A_MSG_READ => {
+                    let through = o.get(n::O_THROUGH).map(|v| cmd::int(v)).transpose()?;
+                    let l = match ask(cp::pulled_at()).line(&c, &line()?) {
+                        Ok(l) => l,
+                        Err(said) => return rule(cp::said_text(&said)),
+                    };
+                    post_said(cp::mark_read(d, now, &me, &c, &l, through))
+                }
+                n::A_MSG_SEND => post_kept(cp::send_judged(d, now, &me, &c, &line()?, &text(o, n::O_TEXT)?, None)),
+                n::A_MSG_SEND_FILE => {
+                    let at = place(o, n::O_FILE)?;
+                    let bytes = file(o, n::O_FILE)?;
+                    let name = at.file_name().map(|x| x.to_string_lossy().into_owned()).unwrap_or_default();
+                    post_kept(cp::send_judged(d, now, &me, &c, &line()?, &text_or(o, n::O_TEXT)?, Some((name, bytes))))
+                }
+                n::A_MSG_RESEND => post_kept(cp::resend_judged(d, now, &me, &c, &text(o, n::O_MESSAGE)?.to_ascii_lowercase())),
+                n::A_MSG_FETCH => {
+                    let dir = place(o, n::O_OUT)?;
+                    post_said(cp::fetch(d, now, &me, &c, &text(o, n::O_MESSAGE)?.to_ascii_lowercase(), &dir))
+                }
+                n::A_MSG_MUTE => post_said(cp::mute(d, now, &me, &c, switch(o, n::O_STATE)?)),
+                n::A_MSG_RECEIVING => post_said(cp::receiving(d, now, &me, &c, switch(o, n::O_STATE)?)),
+                _ => Ok(cmd::refused(Reason::Args, vec![])),
+            }
+        }
+    }
+}
+
+fn unread_on(w: &crate::publish::Wire) -> Value {
+    match crate::publish::Line::Wire(w).open(w.chain_id) {
+        Ok((net, eps)) => galeed_cli::net::unread_face(&net.wire, &eps, w.chain_id),
+        Err(_) => Value::Arr(Vec::new()),
+    }
+}
+
+#[cfg(test)]
+mod draw_said_tests {
+    use super::*;
+    use galeed_chain::rpc::{Endpoint, Trouble};
+    use galeed_chain::wire::W;
+
+    const INDEX: &str = "https://logs.example.test/sepolia";
+    const OUTSIDE: &str = r#"{"code":-32005,"message":"logs outside the galeed-logs index are served at most 200000 blocks per request"}"#;
+    const DOWN: &str = r#"{"code":-32000,"message":"the log index is under maintenance"}"#;
+    const HEAD: &str = "\"0x7a120\"";
+    const CHAIN: u64 = 31_337;
+
+    fn parsed(s: &str) -> W {
+        galeed_chain::wire::parse(s.as_bytes()).expect("a fake answer reads")
+    }
+
+    struct Index(&'static str);
+
+    impl Endpoint for Index {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            match method {
+                "eth_chainId" => Ok(parsed("\"0x7a69\"")),
+                "eth_blockNumber" => Ok(parsed(HEAD)),
+                _ => Err(Trouble::Node(self.0.into())),
+            }
+        }
+        fn name(&self) -> String {
+            INDEX.into()
+        }
+        fn place(&self) -> String {
+            INDEX.into()
+        }
+    }
+
+    struct Node(String);
+
+    impl Endpoint for Node {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            match method {
+                "eth_chainId" => Ok(parsed("\"0x7a69\"")),
+                "eth_blockNumber" => Ok(parsed(HEAD)),
+                _ => Err(Trouble::Node(r#"{"code":-32601,"message":"the method does not exist"}"#.into())),
+            }
+        }
+        fn name(&self) -> String {
+            self.0.clone()
+        }
+        fn place(&self) -> String {
+            self.0.clone()
+        }
+    }
+
+    fn drawn(tag: &str, refusal: &'static str, cap: Option<u64>) -> Value {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let _opened = galeed_chain::action::open(None);
+        if let Some(c) = cap {
+            galeed_chain::action::ask_at_most(c);
+        }
+        galeed_chain::action::read_logs_at(galeed_chain::action::LogIndexes { nodes: vec![(CHAIN, INDEX.into())], seeded: Vec::new(), open: std::sync::Arc::new(move |_| Some(Box::new(Index(refusal)) as Box<dyn Endpoint + Send>)) });
+        let nodes = galeed_chain::endpoints::Nodes::new(|name| (name.to_string(), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let eps = galeed_chain::endpoints::Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":31337,"endpoints":["{tag}-a","{tag}-b"]}}]}}"#).as_bytes()).expect("the table reads");
+        let guild = format!("0x{}", "7e".repeat(20));
+        let got = galeed_venue::read::panels_frozen(&nodes, &eps, CHAIN, &[guild], 1);
+        let Err(e) = got else { panic!("the index never answered: unread, not {got:?}") };
+        let answer = rule(crate::publish::says_of(&e.face())).expect("an answer");
+        println!("{tag}: {answer:?}");
+        answer
+    }
+
+    fn detail(answer: &Value) -> String {
+        answer.get(n::K_DETAIL).and_then(Value::as_str).unwrap_or_default().to_string()
+    }
+
+    #[test]
+    fn a_draw_whose_frozen_panels_the_log_index_refused_carries_what_the_index_said() {
+        let answer = drawn("t56-down", DOWN, None);
+        assert_eq!(answer.get(n::K_REASON).and_then(Value::as_str), Some("E_UNREACHABLE"), "{answer:?}");
+        let detail = detail(&answer);
+        assert!(detail.contains("under maintenance"), "victim: a guild told only that the draw could not read, never what the index said: {answer:?}");
+        assert!(detail.contains(&galeed_net::sayable(INDEX)) && !detail.contains("/sepolia"), "the index named by scheme, host and port alone: {detail}");
+    }
+
+    #[test]
+    fn a_draw_whose_frozen_panels_the_index_refuses_as_too_wide_carries_the_index_words_and_is_never_cut() {
+        let answer = drawn("t57-wide", OUTSIDE, None);
+        assert_eq!(answer.get(n::K_REASON).and_then(Value::as_str), Some("E_UNREACHABLE"), "{answer:?}");
+        assert!(detail(&answer).contains("at most 200000 blocks"), "the index named with its own words, the events it is missing for the index service to add: {answer:?}");
+        assert!(!detail(&answer).contains(galeed_chain::scan::OVER_ASKS), "never cut into pieces past a cap: {answer:?}");
+    }
+}
+
+#[cfg(test)]
+mod not_done_tests {
+    use super::*;
+    use galeed_cli::codes::Exit;
+
+    fn signed(what: crate::work::SignedKind, doc: Vec<u8>, hash: String, followed: Vec<(u64, crate::moves::Carried)>) -> Value {
+        let step = crate::publish::Step { ok: true, says: "0xab".into(), entry_id: "e1".into() };
+        super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what, step, anchors: Vec::new(), doc, hash, reread: None, followed }))
+    }
+
+    fn token(v: &Value) -> Option<&str> {
+        v.get(n::K_TOKEN).and_then(Value::as_str)
+    }
+
+    fn refused_here(v: &Value, name: &str, exit: Exit) {
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(token(v), Some(name), "{v:?}");
+        assert_eq!(cmd::exit_of(v), exit, "{v:?}");
+    }
+
+    #[test]
+    fn a_press_that_landed_on_the_first_chain_and_left_another_owed_is_refused_as_left_and_keeps_each_chain_row() {
+        use crate::moves::Carried;
+        let v = signed(crate::work::SignedKind::SetStatus, Vec::new(), String::new(), vec![(10, Carried::Landed), (20, Carried::Owed("endpoints-none".into()))]);
+        refused_here(&v, "endpoints-none", Exit::Denied);
+        assert_eq!(v.get(crate::moves::K_OWED_ON), Some(&Value::Arr(vec![Value::Int(20)])), "{v:?}");
+        assert!(matches!(v.get(crate::moves::K_CHAINS), Some(Value::Arr(rows)) if rows.len() == 2), "{v:?}");
+        assert_eq!(v.get(n::K_HASH), Some(&s("")), "{v:?}");
+        let all = signed(crate::work::SignedKind::SetStatus, Vec::new(), String::new(), vec![(10, Carried::Landed), (20, Carried::NoBook)]);
+        assert_eq!(all.get(n::K_OK), Some(&Value::Bool(true)), "{all:?}");
+    }
+
+    #[test]
+    fn a_service_published_on_the_first_chain_with_another_chain_owed_is_refused_as_left() {
+        use crate::moves::Carried;
+        let gate = crate::moves::carried_face(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_TX_HASH, s("0xab"))]), &[(10, Carried::Landed), (20, Carried::Owed("endpoints-none".into()))]);
+        let dd = crate::work::DeskDone { what: crate::work::DeskWhat::Service, ok: true, says: "0xab".into(), gate: Some(gate), files: Vec::new(), note: None, reread: None };
+        let v = super::face(&crate::work::Done::Ok(crate::work::Outcome::Desk(dd)));
+        refused_here(&v, "endpoints-none", Exit::Denied);
+        assert!(v.get(n::K_GATE).and_then(|g| g.get(crate::moves::K_OWED_ON)).is_some(), "{v:?}");
+    }
+
+    #[test]
+    fn a_move_that_landed_but_whose_step_after_it_failed_is_refused_by_that_step_and_keeps_the_move() {
+        let moved = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_LANDED, Value::Bool(true)), (galeed::answer::REFUSED, s(crate::moves::R_SWEEP_UNKEPT))]);
+        let v = signed(crate::work::SignedKind::RotateKey, galeed::json::canonical(&moved).expect("bytes"), String::new(), Vec::new());
+        refused_here(&v, crate::moves::R_SWEEP_UNKEPT, Exit::Denied);
+        assert!(v.get(K_MOVE).is_some_and(|m| m.get(n::K_LANDED) == Some(&Value::Bool(true))), "{v:?}");
+    }
+
+    #[test]
+    fn a_move_whose_proposal_was_refused_is_refused_by_that_send_and_keeps_the_send() {
+        let sent = cmd::refused_by(Reason::DeskRule, "company.not-owner", vec![]);
+        let moved = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_SENT, sent.clone())]);
+        let v = signed(crate::work::SignedKind::Accede, galeed::json::canonical(&moved).expect("bytes"), String::new(), Vec::new());
+        refused_here(&v, "company.not-owner", Exit::Denied);
+        assert_eq!(v.get(K_MOVE).and_then(|m| m.get(n::K_SENT)), Some(&sent), "{v:?}");
+    }
+
+    #[test]
+    fn a_roster_sent_on_chain_but_not_recorded_here_is_refused_by_the_record_and_keeps_the_send() {
+        let face = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROUTE, s(n::ROUTE_EOA)), (n::K_TX_HASH, s("0xab")), (galeed::answer::REFUSED, s("io"))]);
+        let hash = crate::roster::sent_line(&crate::roster::Sent { face, calls: None });
+        let v = signed(crate::work::SignedKind::RosterPublish, Vec::new(), hash, Vec::new());
+        refused_here(&v, "io", Exit::Denied);
+        assert_eq!(v.get(n::K_SENT).and_then(|x| x.get(n::K_TX_HASH)), Some(&s("0xab")), "{v:?}");
+    }
+
+    #[test]
+    fn an_engagement_sent_on_the_first_chain_with_the_guild_absent_on_another_is_refused_as_left() {
+        let rows = Value::Arr(vec![cmd::obj(vec![("chain", Value::Int(10)), ("state", s("landed"))]), cmd::obj(vec![("chain", Value::Int(20)), ("state", s("absent")), ("why", s(crate::panel::R_NO_TARGET))])]);
+        let face = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROUTE, s(n::ROUTE_EOA)), (n::K_TX_HASH, s("0xab")), (n::K_CHAINS, rows.clone())]);
+        let hash = crate::roster::sent_line(&crate::roster::Sent { face, calls: None });
+        let v = signed(crate::work::SignedKind::Engage, Vec::new(), hash, Vec::new());
+        refused_here(&v, crate::panel::R_NO_TARGET, Exit::Denied);
+        assert_eq!(v.get(n::K_SENT).and_then(|x| x.get(n::K_CHAINS)), Some(&rows), "{v:?}");
+    }
+
+    #[test]
+    fn a_payout_over_all_contracts_with_one_contract_refused_is_refused_by_it_and_one_with_nothing_to_do_is_not() {
+        let good = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_CONTRACT, s("0x01"))]);
+        let bad = cmd::with(cmd::refused_by(Reason::DeskRule, "wallet.payout-gate", vec![]), n::K_CONTRACT, s("0x02"));
+        let idle = cmd::with(cmd::refused_by(Reason::DeskRule, crate::publish::R_NOTHING_CLAIMABLE, vec![]), n::K_CONTRACT, s("0x03"));
+        let skipped = cmd::with(cmd::refused_by(Reason::DeskRule, n::R_PAYOUT_DECLARED, vec![]), n::K_SKIPPED, Value::Bool(true));
+        let v = paid_rows(vec![good.clone(), bad, idle.clone()]).expect("an answer");
+        refused_here(&v, "wallet.payout-gate", Exit::Denied);
+        assert!(matches!(v.get(n::K_ROWS), Some(Value::Arr(rows)) if rows.len() == 3), "{v:?}");
+        let calm = paid_rows(vec![good, idle, skipped]).expect("an answer");
+        assert_eq!(calm.get(n::K_OK), Some(&Value::Bool(true)), "{calm:?}");
+    }
+
+    #[test]
+    fn a_draw_over_two_chains_with_the_second_unread_is_refused_by_that_chain_and_keeps_every_row() {
+        let rows = vec![crate::panel::DrawRow { case: "0xc1".into(), why: Some(galeed_cli::v4::DRAW_NOT_ARMED.into()), sent: None }, crate::panel::DrawRow { case: String::new(), why: Some(crate::lang::with_detail("chain-unreadable", "20")), sent: None }];
+        let v = draw_answer(&crate::panel::Draws::default(), &rows).expect("an answer");
+        refused_here(&v, "chain-unreadable", Exit::Unanswered);
+        assert!(matches!(v.get(crate::panel::draw_key::ROWS), Some(Value::Arr(r)) if r.len() == 2), "{v:?}");
+        let quiet = draw_answer(&crate::panel::Draws::default(), &rows[..1]).expect("an answer");
+        assert_eq!(quiet.get(n::K_OK), Some(&Value::Bool(true)), "{quiet:?}");
+    }
+
+    #[test]
+    fn kits_kept_in_part_are_refused_by_why_the_rest_were_not_and_keep_the_counts() {
+        let v = kits_answer(vec![(n::K_DETAIL, s("chain-unreadable")), (n::K_KEPT, Value::Int(1)), (n::K_OWED, Value::Int(2))], 2, Some("chain-unreadable")).expect("an answer");
+        refused_here(&v, "chain-unreadable", Exit::Unanswered);
+        assert_eq!((v.get(n::K_KEPT), v.get(n::K_OWED)), (Some(&Value::Int(1)), Some(&Value::Int(2))), "{v:?}");
+        let all = kits_answer(vec![(n::K_KEPT, Value::Int(3)), (n::K_OWED, Value::Int(0))], 0, None).expect("an answer");
+        assert_eq!(all.get(n::K_OK), Some(&Value::Bool(true)), "{all:?}");
+    }
+
+    #[test]
+    fn a_proposal_sent_whose_book_here_was_not_written_is_refused_by_the_book_and_keeps_the_send() {
+        let face = crate::company::booked(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROUTE, s(n::ROUTE_PROPOSE)), (n::K_ID, s("0x07"))]), Err("disk full".into()));
+        let hash = crate::roster::sent_line(&crate::roster::Sent { face, calls: None });
+        let v = signed(crate::work::SignedKind::RosterPublish, Vec::new(), hash, Vec::new());
+        refused_here(&v, crate::company::R_BOOK, Exit::Denied);
+        assert_eq!((v.get(n::K_SENT).and_then(|x| x.get(n::K_ID)), v.get(n::K_SENT).and_then(|x| x.get(n::K_WHAT))), (Some(&s("0x07")), Some(&s("disk full"))), "{v:?}");
+        let kept = crate::company::booked(cmd::obj(vec![(n::K_OK, Value::Bool(true))]), Ok(()));
+        assert_eq!(kept.get(galeed::answer::REFUSED), None);
+    }
+
+    #[test]
+    fn an_accession_sent_whose_landing_reads_not_yet_is_refused_as_not_yet_and_keeps_the_move() {
+        let moved = cmd::obj(vec![(n::K_ACCEDE, cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_TX_HASH, s("0xab"))])), (n::K_LANDED, Value::Bool(false)), (n::K_OK, Value::Bool(true))]);
+        let v = signed(crate::work::SignedKind::Accede, galeed::json::canonical(&moved).expect("bytes"), String::new(), Vec::new());
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_TX_NOT_YET"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Unanswered, "{v:?}");
+        assert_eq!(v.get(K_MOVE).and_then(|m| m.get(n::K_ACCEDE)).and_then(|a| a.get(n::K_TX_HASH)), Some(&s("0xab")), "{v:?}");
+        let declared = cmd::obj(vec![(n::K_ACCEDE, Value::Null), (n::K_LANDED, Value::Bool(false)), (n::K_OK, Value::Bool(true))]);
+        let only = signed(crate::work::SignedKind::Accede, galeed::json::canonical(&declared).expect("bytes"), String::new(), Vec::new());
+        assert_eq!(only.get(n::K_OK), Some(&Value::Bool(true)), "a declaration left for the new key to accede is not this one: {only:?}");
+    }
+
+    #[test]
+    fn tokens_left_waiting_because_the_chain_did_not_read_are_refused_as_unread_and_keep_the_count_filled() {
+        let v = filled_answer(Ok((2, 1))).expect("an answer");
+        refused_here(&v, "chain-unreadable", Exit::Unanswered);
+        assert_eq!((v.get(n::K_FILLED), v.get(n::K_DETAIL)), (Some(&Value::Int(2)), Some(&s("1"))), "{v:?}");
+        let all = filled_answer(Ok((2, 0))).expect("an answer");
+        assert_eq!(all.get(n::K_OK), Some(&Value::Bool(true)), "only by hand left: listed, not a failure: {all:?}");
+    }
+
+    #[test]
+    fn a_seat_step_that_landed_but_was_not_queued_for_anchoring_says_so_with_its_transaction() {
+        let sent = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_TX_HASH, s("0xab"))]);
+        let tail = galeed_cli::v3::entered(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_PENDING, cmd::refused(Reason::Queue, vec![])), (n::K_SENT, sent.clone())]));
+        let (ok, landed) = crate::publish::entered_of(&tail);
+        assert_eq!((ok, landed), (false, true), "{tail:?}");
+        assert_eq!(crate::publish::entered_says(&tail, &sent, landed), crate::lang::with_detail(n::R_QUEUE, "0xab"));
+        let step = crate::publish::Step { ok, says: crate::publish::entered_says(&tail, &sent, landed), entry_id: "e1".into() };
+        let v = super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::ResignSeat, step, anchors: Vec::new(), doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() }));
+        refused_here(&v, n::R_QUEUE, Exit::Denied);
+        assert_eq!((v.get(n::K_DETAIL), v.get(n::K_ENTRY_ID)), (Some(&s("0xab")), Some(&s("e1"))), "{v:?}");
+    }
+
+    #[test]
+    fn several_chains_left_with_one_reason_answer_that_reason_and_with_several_answer_some_undone() {
+        use crate::moves::Carried;
+        let same = signed(crate::work::SignedKind::SetStatus, Vec::new(), String::new(), vec![(10, Carried::Landed), (20, Carried::Owed("endpoints-none".into())), (30, Carried::Owed("endpoints-none".into()))]);
+        refused_here(&same, "endpoints-none", Exit::Denied);
+        assert_eq!(same.get(n::K_DETAIL), Some(&s("20, 30")), "each chain named: {same:?}");
+        let mixed = signed(crate::work::SignedKind::SetStatus, Vec::new(), String::new(), vec![(10, Carried::Landed), (20, Carried::Owed("endpoints-none".into())), (30, Carried::Owed("chain-unreadable".into()))]);
+        assert_eq!(mixed.get(n::K_OK), Some(&Value::Bool(false)), "{mixed:?}");
+        assert_eq!(mixed.get(n::K_REASON).and_then(Value::as_str), Some("E_SOME_UNDONE"), "{mixed:?}");
+        assert_eq!(cmd::exit_of(&mixed), Exit::Denied, "{mixed:?}");
+        assert_eq!(mixed.get(n::K_DETAIL), Some(&s("20:endpoints-none, 30:chain-unreadable")), "each chain with its own reason: {mixed:?}");
+        assert!(matches!(mixed.get(crate::moves::K_CHAINS), Some(Value::Arr(rows)) if rows.len() == 3), "{mixed:?}");
+        let paid = paid_rows(vec![cmd::with(cmd::refused_by(Reason::DeskRule, "wallet.payout-gate", vec![]), n::K_CONTRACT, s("0x02")), cmd::with(cmd::refused_by(Reason::Read, "chain-unreadable", vec![]), n::K_CONTRACT, s("0x04"))]).expect("an answer");
+        assert_eq!((paid.get(n::K_REASON).and_then(Value::as_str), paid.get(n::K_DETAIL)), (Some("E_SOME_UNDONE"), Some(&s("0x02:wallet.payout-gate, 0x04:chain-read"))), "{paid:?}");
+        let rows = vec![crate::panel::DrawRow { case: "0xc1".into(), why: Some("chain-unreadable".into()), sent: None }, crate::panel::DrawRow { case: "0xc2".into(), why: Some("draw-no-funds".into()), sent: None }];
+        let drawn = draw_answer(&crate::panel::Draws::default(), &rows).expect("an answer");
+        assert_eq!(drawn.get(n::K_REASON).and_then(Value::as_str), Some("E_SOME_UNDONE"), "{drawn:?}");
+        let bad = |m: &str, t: &str| cmd::obj(vec![(n::K_OK, Value::Bool(false)), ("manifest", s(m)), (n::K_TOKEN, s(t))]);
+        let ev = saved(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROWS, Value::Arr(vec![bad("0xm1", crate::exhibits::E_UNSAVED), bad("0xm2", crate::exhibits::E_UNSAVED)]))]));
+        assert_eq!((token(&ev), ev.get(n::K_DETAIL)), (Some(crate::exhibits::E_UNSAVED), Some(&s("0xm1, 0xm2"))), "two items one reason: that reason, each named: {ev:?}");
+    }
+
+    #[test]
+    fn a_ruling_landed_whose_venue_kit_was_not_kept_is_refused_by_the_kit_and_keeps_the_transaction() {
+        let step = crate::publish::Step { ok: true, says: format!("0xab · {}disk full", crate::publish::KIT_NOT_KEPT), entry_id: "e1".into() };
+        let v = super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RuleSeat, step, anchors: Vec::new(), doc: b"[]".to_vec(), hash: "state".into(), reread: None, followed: Vec::new() }));
+        refused_here(&v, "kit-not-kept", Exit::Denied);
+        assert_eq!((v.get(n::K_DETAIL), v.get(n::K_ENTRY_ID)), (Some(&s("disk full")), Some(&s("e1"))), "{v:?}");
+        assert!(v.get(n::K_SAYS).and_then(Value::as_str).is_some_and(|w| w.starts_with("0xab")), "the transaction stays in the answer: {v:?}");
+        let kept = crate::publish::Step { ok: true, says: "0xab".into(), entry_id: "e1".into() };
+        let fine = super::face(&crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RuleSeat, step: kept, anchors: Vec::new(), doc: b"[]".to_vec(), hash: "state".into(), reread: None, followed: Vec::new() }));
+        assert_eq!(fine.get(n::K_OK), Some(&Value::Bool(true)), "{fine:?}");
+    }
+
+    #[test]
+    fn evidence_saved_with_one_item_unsaved_is_refused_by_that_item_and_keeps_every_row() {
+        let ok_row = cmd::obj(vec![(n::K_OK, Value::Bool(true)), ("manifest", s("0xm1"))]);
+        let bad_row = cmd::obj(vec![(n::K_OK, Value::Bool(false)), ("manifest", s("0xm2")), (n::K_TOKEN, s(crate::exhibits::E_UNSAVED)), (n::K_DETAIL, s("disk full"))]);
+        let v = saved(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROWS, Value::Arr(vec![ok_row.clone(), bad_row]))]));
+        refused_here(&v, crate::exhibits::E_UNSAVED, Exit::Denied);
+        assert_eq!(v.get(n::K_DETAIL), Some(&s("disk full")), "{v:?}");
+        assert!(matches!(v.get(n::K_ROWS), Some(Value::Arr(r)) if r.len() == 2), "{v:?}");
+        let all = saved(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_ROWS, Value::Arr(vec![ok_row]))]));
+        assert_eq!(all.get(n::K_OK), Some(&Value::Bool(true)), "{all:?}");
     }
 }

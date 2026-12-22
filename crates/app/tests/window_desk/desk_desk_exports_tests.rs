@@ -5,7 +5,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("gl-t77-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t118-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("建得了临时目录");
         Scratch(dir)
@@ -193,7 +193,7 @@ fn an_import_that_does_not_read_is_toasted_by_its_name() {
     s.seat = crate::state::SEATS[2];
     s.seat_key = Some(me.clone());
     let (bytes, audit) = picked_import(&bad.display().to_string(), "").expect("档读得了");
-    let e = crate::desk_action::import_dispatch(&mut s, me, bytes, audit).expect_err("不是派遣书");
+    let e = crate::desk_action::import_dispatch(&mut s, me, bytes, audit, galeed_papers::current::Current::Unresolved).expect_err("不是派遣书");
     assert_eq!(e, crate::inbox::R_NOT_A_NOTE);
     s.fail(crate::actions::Refusal::named(e));
     let ctx = egui::Context::default();

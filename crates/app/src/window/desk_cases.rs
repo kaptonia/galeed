@@ -12,6 +12,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     match s.nav.top(Page::Cases).cloned() {
         Some(Frame::Case(key)) => return case_detail(ui, s, &key),
         Some(Frame::CaseLocked(key)) => return crate::window::desk::covpages::case_locked(ui, s, &key),
+        Some(Frame::CaseReader(key)) => return crate::window::desk::reader::reader(ui, s, &key),
         Some(Frame::QuoteOf(which)) => return crate::window::desk::covpages::quote(ui, s, &which),
         Some(Frame::DispatchDraft(key)) => return dispatch_page(ui, s, &key),
         _ => {}
@@ -58,9 +59,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mut rows: Vec<usize> = (0..s.seats.len())
         .filter(|i| filter_of(&s.seats[*i]) == s.cases_filter)
         .filter(|i| {
-            let hay = hay_of(&labels, &s.seats[*i]);
-            let hay: Vec<&str> = hay.iter().map(String::as_str).collect();
-            crate::sift::keep(zone, &hay, at[*i].secs(), &s.cases_search, &from, &to)
+            crate::sift::held(zone, || hay_of(&labels, &s.seats[*i], s.seat_items.get(*i)), at[*i].secs(), &s.cases_search, &from, &to)
         })
         .collect();
     if let Some(e) = &labels_bad {
@@ -168,13 +167,60 @@ fn filter_of(x: &watch::Seat) -> usize {
     }
 }
 
-pub fn hay_of(labels: &[(String, String)], x: &watch::Seat) -> Vec<String> {
-    std::iter::once(x.case_id.clone()).chain(x.parties.iter().cloned()).chain(x.parties.iter().map(|a| party_name(labels, a))).chain(noted(labels, &x.case_id)).collect()
+pub fn hay_of<'a>(labels: &'a [(String, String)], x: &watch::Seat, item: Option<&watch::Item>) -> crate::sift::Hay<'a> {
+    let hay = x.parties.iter().fold(crate::sift::Hay::of(labels).full(&x.case_id), |hay, a| hay.full(a));
+    let hay = item.map(|i| x.venue_at(i)).into_iter().fold(hay, |hay, v| hay.full(&v));
+    hay.shown(x.parties.iter().map(|a| party_name(labels, a))).shown([parties_line(labels, x)])
+}
+
+fn seat_index(s: &Shell, x: &watch::Seat) -> Option<usize> {
+    s.seats.iter().position(|y| y.case_id.eq_ignore_ascii_case(&x.case_id) && y.seat == x.seat)
+}
+
+fn venue_key(s: &Shell, i: usize) -> Option<(u64, String)> {
+    let item = s.seat_items.get(i)?;
+    Some((item.chain_id, s.seats.get(i)?.venue_at(item).to_ascii_lowercase()))
+}
+
+pub fn quote_seen(s: &Shell, x: &watch::Seat) -> Option<String> {
+    let i = seat_index(s, x)?;
+    if let Some(q) = x.quote.clone().or_else(|| s.resolved.get(i).and_then(|r| r.quote_type.clone())) {
+        return Some(q);
+    }
+    let k = venue_key(s, i)?;
+    s.quote_types.iter().find(|(x, _)| *x == k).and_then(|(_, r)| r.clone().ok())
+}
+
+pub fn want_quote(ctx: &egui::Context, s: &mut Shell, i: usize) {
+    let Some(x) = s.seats.get(i).cloned() else { return };
+    let Some(k) = venue_key(s, i) else { return };
+    if quote_seen(s, &x).is_some() || s.quote_types.iter().any(|(y, _)| *y == k) || s.reading_now(crate::desk_task::Read::QuoteType) {
+        return;
+    }
+    let (addr, data) = (s.account().unwrap_or_default(), s.data.clone());
+    crate::desk_action::read(s, Some(ctx), false, crate::desk_task::Read::QuoteType, move || {
+        let got = crate::publish::read_type_strings(&crate::endpoints::read_line(&data, &addr, k.0), &k.1).map(|(qt, _)| qt);
+        Box::new(move |s: &mut Shell| {
+            if let Ok(q) = &got {
+                for j in 0..s.seats.len() {
+                    if venue_key(s, j).as_ref() == Some(&k) {
+                        s.seats[j].quote = Some(q.clone());
+                    }
+                }
+            }
+            s.quote_types.retain(|(y, _)| *y != k);
+            s.quote_types.push((k, got));
+        })
+    });
 }
 
 pub fn parties_line(labels: &[(String, String)], x: &watch::Seat) -> String {
     if let Some(note) = noted(labels, &x.case_id) {
         return note;
+    }
+    if let Some(roles) = crate::seat_desk::party_roles(x.quote.as_deref(), &x.parties) {
+        let two: Vec<String> = roles.iter().filter(|(r, _)| matches!(r, crate::seat_desk::PartyRole::BuyerKey | crate::seat_desk::PartyRole::SellerKey)).map(|(_, a)| party_name(labels, a)).collect();
+        return two.join(" × ");
     }
     let mut seen: Vec<String> = Vec::new();
     for a in &x.parties {
@@ -288,7 +334,31 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     if let Some(word) = chain_pill(s, i) {
         pills.insert(0, galeed_ui::card::HeroPill { words: word, tone: galeed_ui::palette::Tone::Grey, live: false });
     }
+    want_quote(ui.ctx(), s, i);
     galeed_ui::card::hero(ui, &parties_line(&labels, &x), &hero_sub, false, &pills);
+    let here = crate::window::desk::chat::Here { key: key.to_string(), chain: s.seat_items.get(i).map_or(0, |it| it.chain_id), venue: crate::verdict::Pick::of(&x, s.seat_items.get(i)).at.to_ascii_lowercase(), case: x.case_id.clone(), seat: x.seat };
+    let (unread, muted) = crate::window::desk::chat::unread_of(s, key);
+    let words = crate::window::desk::store::tab_words(s, key);
+    let labels_tabs: Vec<&str> = words.iter().map(String::as_str).collect();
+    if let Some(tab) = crate::window::chatcard::tabs_with_unread(ui, &format!("case-tabs-{key}"), &labels_tabs, s.post.tab(key) as usize, unread, muted) {
+        s.post.set_tab(key, tab as u8);
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let parties = parties_line(&labels, &x);
+    if s.post.tab(key) == crate::window::desk::store::tab_at(Key::MsgTab) {
+        crate::window::desk::chat::messages(ui, s, &here);
+        let me = crate::window::desk::chat::owner(s).unwrap_or_default();
+        crate::window::desk::store::sheets(ui, s, &here, &me);
+        label_sheet(ui.ctx(), s, &labels);
+        return;
+    }
+    if s.post.tab(key) == crate::window::desk::store::tab_at(Key::VerdictTabEvidence) {
+        crate::window::desk::store::tab(ui, s, &here, &parties);
+        return;
+    }
+    if let Some(me) = crate::window::desk::chat::owner(s) {
+        crate::window::desk::store::load(s, &here, &me);
+    }
     if let Some(e) = &labels_bad {
         super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", e);
     }
@@ -319,6 +389,26 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         format!("{kind} · {track}")
     });
     let amount = amount_line(s, &x).whole;
+    let named = |a: &str| labels.iter().find(|(k, _)| *k == crate::roster::written_address(a)).map(|(_, l)| l.clone()).filter(|l| !l.is_empty()).unwrap_or_else(|| crate::window::desk::chat::short(a));
+    let quote = quote_seen(s, &x);
+    let two_parties: [(&str, String); 2] = match crate::seat_desk::party_roles(quote.as_deref(), &x.parties) {
+        Some(roles) => {
+            let pick = |want: crate::seat_desk::PartyRole| roles.iter().find(|(r, _)| *r == want).map_or_else(|| "\u{2014}".to_string(), |(_, a)| named(a));
+            [(t(Key::RoleBuyer), pick(crate::seat_desk::PartyRole::BuyerKey)), (t(Key::RoleSeller), pick(crate::seat_desk::PartyRole::SellerKey))]
+        }
+        None => {
+            let mut seen: Vec<String> = Vec::new();
+            for a in &x.parties {
+                let w = crate::roster::written_address(a);
+                if !seen.contains(&w) {
+                    seen.push(w);
+                }
+            }
+            let at = |n: usize| x.parties.iter().find(|a| seen.get(n).is_some_and(|w| *w == crate::roster::written_address(a))).map_or_else(|| "\u{2014}".to_string(), |a| named(a));
+            [(t(Key::ColParties), at(0)), (t(Key::ColParties), at(1))]
+        }
+    };
+    let grey = crate::window::desk::verdicts::not_to_rule(s, i, &x).map(|k| t(k).to_string()).unwrap_or_default();
     let hit = galeed_ui::card::form(ui, |ui, fm| {
         let hit = fm.summary(ui, glyph, tint, &title, None, &sub, |ui| {
             let mut hit = None;
@@ -343,15 +433,14 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
                     hit = Some(CaseAct::Exit);
                 }
             } else if disputed {
-                let r = crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::CasesDetailOpenVerdict), ruling);
+                let r = crate::window::desk::keys::keyed(ui, galeed_ui::button::Key::new(t(Key::VerdictWrite), galeed_ui::button::Role::Guide).enabled(ruling).why(&grey));
                 if r.clicked() {
                     hit = Some(CaseAct::Verdict);
                 }
-                r.on_disabled_hover_text(t(Key::CasesDetailNotToRule));
             }
             hit
         });
-        fm.facts(ui, &[(t(Key::ColAmount), galeed_ui::card::Fact::Text(&amount)), (t(Key::PrecedentVenue), galeed_ui::card::Fact::Text(&venue_words))]);
+        fm.facts(ui, &[(t(Key::ColAmount), galeed_ui::card::Fact::Text(&amount)), (two_parties[0].0, galeed_ui::card::Fact::Text(&two_parties[0].1)), (two_parties[1].0, galeed_ui::card::Fact::Text(&two_parties[1].1))]);
         hit
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -368,8 +457,7 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         if fm.go(ui, t(Key::CasesNote), &noted(&labels, &x.case_id).unwrap_or_else(|| "\u{2014}".to_string()), can_label, "").clicked() {
             s.case_label = Some((x.case_id.clone(), noted(&labels, &x.case_id).unwrap_or_default()));
         }
-        let quote_type = s.resolved.get(i).and_then(|r| r.quote_type.clone());
-        let rows: Vec<(String, String)> = match crate::seat_desk::party_roles(quote_type.as_deref(), &x.parties) {
+        let rows: Vec<(String, String)> = match crate::seat_desk::party_roles(quote.as_deref(), &x.parties) {
             Some(roles) => roles.into_iter().map(|(role, a)| (t(role.key()).to_string(), a.to_string())).collect(),
             None => {
                 let mut seen: Vec<String> = Vec::new();
@@ -388,6 +476,7 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
             }
         }
         let _ = fm.info(ui, t(Key::CasesDetailState), galeed_ui::card::Show::Text(&state));
+        let _ = fm.info(ui, t(Key::PrecedentVenue), galeed_ui::card::Show::Text(&venue_words));
         let _ = fm.info(ui, t(Key::ColAmount), galeed_ui::card::Show::Text(&amount));
         let _ = fm.info(ui, t(Key::WalletExpectedStandby), galeed_ui::card::Show::Text(&standby));
         let _ = fm.info(ui, t(Key::WalletExpectedLitigation), galeed_ui::card::Show::Text(&ruling_fee));
@@ -398,14 +487,31 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         return;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
+    let venue = crate::verdict::Pick::of(&x, s.seat_items.get(i)).at.to_ascii_lowercase();
+    let checks = !x.terms_hash().is_empty();
+    let checked = crate::window::desk::reader::checked_name(s, &x.case_id);
+    let (read, check) = galeed_ui::card::form(ui, |ui, fm| {
+        let read = fm.go(ui, t(Key::ReaderOpen), "", true, "").clicked();
+        let check = checks && fm.go(ui, t(Key::ReaderCheckFile), &checked, true, "").clicked();
+        (read, check)
+    });
+    if read {
+        crate::window::desk::reader::open_reader(s, key);
+        return;
+    }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    if checks {
+        crate::window::desk::reader::terms_section(ui, s, &venue, &x.case_id, check);
+    }
     if let Some(r) = &reading {
         offer_rows(ui, s, i, r);
         ui.add_space(galeed_ui::tokens::CARD_GAP);
+        crate::window::desk::reader::governing_section(ui, s, &venue, &x.case_id);
     }
     let mut act = None;
     if !fin && (!offer || close.is_some()) {
         crate::window::desk::common::section(ui, t(Key::StampDoes), "", |ui| galeed_ui::card::form(ui, |ui, fm| {
-            if !offer && !disputed && fm.go(ui, t(Key::CasesDetailOpenVerdict), "", ruling, t(Key::CasesDetailNotToRule)).clicked() {
+            if !offer && !disputed && fm.go(ui, t(Key::CasesDetailOpenVerdict), "", ruling, &grey).clicked() {
                 act = Some(CaseAct::Verdict);
             }
             if disputed && fm.go(ui, t(Key::DispatchTitle), "", true, "").clicked() {
@@ -423,6 +529,9 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let pick = crate::verdict::Pick::of(&x, s.seat_items.get(i)).at;
     let seat_no = x.seat.to_string();
     let mut raw: Vec<(&str, galeed_ui::kv::Val)> = vec![(t(Key::ResignCaseId), galeed_ui::kv::Val::mono(x.case_id.clone())), (t(Key::CasesDetailVenue), galeed_ui::kv::Val::mono(pick)), (t(Key::CasesDetailSeat), galeed_ui::kv::Val::mono(seat_no))];
+    if !x.terms_hash().is_empty() {
+        raw.push((t(Key::CasesTermsHash), galeed_ui::kv::Val::mono(x.terms_hash().to_string())));
+    }
     raw.extend(x.parties.iter().map(|a| (t(Key::ColParties), galeed_ui::kv::Val::mono(a.clone()))));
     crate::window::common::details_card(ui, "cases.detail.more", &raw);
     if !fin && !offer && can_exit {
@@ -584,9 +693,9 @@ pub(crate) fn case_entries(s: &Shell, case_id: &str, seat: u64, kind: &str) -> V
         .collect()
 }
 
-pub const NO_VENUES: &str = "cases.no-venues";
-pub const NOT_PUBLISHED: &str = "cases.not-published";
-pub const LINEAGE_UNREAD: &str = crate::ledger::LINEAGE_UNREAD;
+pub use crate::deskcore::cases::NO_VENUES;
+pub use crate::deskcore::cases::NOT_PUBLISHED;
+pub use crate::deskcore::cases::LINEAGE_UNREAD;
 
 pub fn chain_pill(s: &Shell, i: usize) -> Option<String> {
     if s.chain_words.len() < 2 {
@@ -596,14 +705,12 @@ pub fn chain_pill(s: &Shell, i: usize) -> Option<String> {
     s.chain_words.iter().find(|(c, _)| *c == chain).map(|(_, w)| w.clone())
 }
 
-pub fn is_state(why: &str) -> bool {
-    crate::desk_fault::is_state(why)
-}
+pub use crate::deskcore::cases::is_state;
 
 pub fn say_chain(ui: &mut egui::Ui, s: &mut Shell) {
     if s.chain_says.is_none() {
         for (_, name, why) in s.chains_unread.clone() {
-            galeed_ui::states::hint(ui, &crate::lang::fill2(Key::CasesChainOff, &name, &super::refusal_sentence(&crate::actions::Refusal::named(why))));
+            galeed_ui::states::hint(ui, &crate::lang_own::fill_named(Key::CasesChainOff, &[&name, &super::refusal_sentence(&crate::actions::Refusal::named(why))], &[0]));
         }
     }
     let Some(why) = s.chain_says.clone() else { return };
@@ -638,305 +745,33 @@ fn dispatch_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     dispatch_card(ui, s);
 }
 
-pub fn read_chain(s: &mut Shell) {
-    read_chain_then(s, None, false, None);
-}
+pub use crate::deskcore::cases::read_chain;
 
-pub fn read_chain_then(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool, then: Option<fn(&mut Shell, Option<&dyn crate::work::Window>, bool)>) {
-    read_chain_on(s, ctx, pressed, then, None, None);
-}
+pub use crate::deskcore::cases::read_chain_then;
 
-pub fn read_chain_over(s: &mut Shell, line: crate::publish::Wire) {
-    read_chain_on(s, None, false, None, Some(line), None);
-}
+pub use crate::deskcore::cases::read_chain_over;
 
-pub fn read_chain_at(s: &mut Shell, at: &str) {
-    read_chain_on(s, None, false, None, None, Some(at.to_ascii_lowercase()));
-}
+pub use crate::deskcore::cases::read_chain_at;
 
-fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool, then: Option<fn(&mut Shell, Option<&dyn crate::work::Window>, bool)>, over: Option<crate::publish::Wire>, only: Option<String>) {
-    let only_n = only.clone();
-    let narrow = move |subs: &mut Vec<crate::watch::Item>| {
-        if let Some(at) = &only_n {
-            subs.retain(|i| i.standard || i.contract.eq_ignore_ascii_case(at));
-        }
-    };
-    s.chain_by_person = pressed;
-    s.chain_status_said = None;
-    if s.draft.is_none() {
-        s.read_studio();
-    }
-    let (Some(key), Some(addr)) = (s.key().map(str::to_string), s.account()) else {
-        clear_chain(s);
-        s.chain_says = Some(crate::endpoints::NO_SECTION.to_string());
-        return;
-    };
-    let versions = match s.my_versions() {
-        Ok(v) => v,
-        Err(_) => {
-            clear_chain(s);
-            s.chain_says = Some(crate::ledger::REFUSED_KEY.to_string());
-            return;
-        }
-    };
-    let rows_here = crate::ledger::read(&s.data, &addr).rows().map(<[_]>::len).unwrap_or(0);
-    if versions.is_empty() && rows_here > 0 && s.left_watch().is_empty() {
-        clear_chain(s);
-        s.cases_read = true;
-        s.chain_says = Some(NOT_PUBLISHED.to_string());
-        return;
-    }
-    if over.is_none() {
-        if let Err(why) = crate::endpoints::load(&s.data, &addr) {
-            clear_chain(s);
-            s.chain_says = Some(why.to_string());
-            return;
-        }
-    }
-    if versions.is_empty() && rows_here == 0 {
-        let (data, who) = (s.data.clone(), crate::account::Signer::of(&s.data, &key));
-        let draft = s.draft.clone().unwrap_or_default();
-        let body = draft.body();
-        let ctx2 = ctx.map(|c| c.handle());
-        let keeps = !s.desk.reading_only && only.is_none();
-        let only_k = only.clone();
-        crate::desk_action::read(s, ctx, pressed, READ_CHAIN, move || {
-            let got = crate::watch::from_registry(&data, &who, over.as_ref()).and_then(|crate::watch::Rebuilt { versions, docs, keys }| {
-                let mut subs = crate::watch::subscriptions(&versions);
-                narrow(&mut subs);
-                if subs.is_empty() {
-                    return Err(NO_VENUES.to_string());
-                }
-                let offered = docs.iter().map(|(id, _)| id.to_ascii_lowercase()).collect();
-                let index = crate::resolve::index(&versions, &offered, &|_: &str| None);
-                let addr = who.account().to_string();
-                Ok(found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data, addr, keys, subs, index, body, quotes: draft.quotes, keeps, only: only_k }))
-            });
-            Box::new(move |s: &mut Shell| {
-                land_each(s, got);
-                if let Some(next) = then {
-                    next(s, crate::work::of(&ctx2), pressed);
-                }
-            })
-        });
-        return;
-    }
-    if s.ledger.is_none() {
-        s.read_ledger();
-    }
-    let mut subs = match s.my_subscriptions() {
-        Ok(subs) => subs,
-        Err(why) => {
-            clear_chain(s);
-            s.cases_read = true;
-            s.chain_says = Some(why);
-            return;
-        }
-    };
-    subs.extend(s.left_watch().into_iter().flat_map(|(_, items)| items));
-    narrow(&mut subs);
-    if subs.is_empty() {
-        clear_chain(s);
-        s.cases_read = true;
-        s.chain_says = Some(NO_VENUES.to_string());
-        return;
-    }
-    let offered = match crate::resolve::offered_here(&s.data, &addr) {
-        Ok(o) => o,
-        Err(why) => {
-            clear_chain(s);
-            s.cases_read = true;
-            s.chain_says = Some(why);
-            return;
-        }
-    };
-    let versions = s.all_versions();
-    let anchored: Vec<(String, Option<u64>)> = versions.iter().map(|v| (v.entry_id.clone(), crate::ledger::anchored_on(&s.data, &addr, &v.entry_id))).collect();
-    let set = crate::endpoints::home_chains(&s.data, &addr).unwrap_or_default();
-    let on_chains: Vec<(String, Vec<u64>)> = match s.audit.report.as_ref() {
-        Some(r) if set.len() > 1 => {
-            let per: Vec<(u64, std::collections::BTreeSet<String>)> = set.iter().map(|c| (*c, crate::auditx::anchored_on(r, *c))).collect();
-            versions.iter().map(|v| (v.entry_id.clone(), per.iter().filter(|(_, ids)| ids.contains(&v.entry_id.to_ascii_lowercase())).map(|(c, _)| *c).collect())).collect()
-        }
-        _ => Vec::new(),
-    };
-    let keys = match crate::ledger::seat_lineage(&s.data, &addr, &key) {
-        Ok(k) => k,
-        Err(why) => {
-            clear_chain(s);
-            s.cases_read = true;
-            s.chain_says = Some(why);
-            return;
-        }
-    };
-    let draft = s.draft.clone().unwrap_or_default();
-    let body = draft.body();
-    let first = over.clone().unwrap_or_else(|| s.line_first());
-    let ctx2 = ctx.map(|c| c.handle());
-    let data = s.data.clone();
-    let keeps = !s.desk.reading_only && only.is_none();
-    crate::desk_action::read(s, ctx, pressed, READ_CHAIN, move || {
-        let got = crate::resolve::offered_read(&data, &addr, &first, &versions, offered).map(|offered| {
-            let index = crate::resolve::index_on(&versions, &offered, &|id: &str| anchored.iter().find(|(e, _)| e == id).and_then(|(_, a)| *a), &|id: &str| on_chains.iter().find(|(e, _)| e == id).map(|(_, c)| c.clone()).unwrap_or_default());
-            found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data: data.clone(), addr: addr.clone(), keys, subs, index, body, quotes: draft.quotes, keeps, only })
-        });
-        Box::new(move |s: &mut Shell| {
-            land_each(s, got);
-            if let Some(next) = then {
-                next(s, crate::work::of(&ctx2), pressed);
-            }
-        })
-    });
-}
 
-type Landed = (crate::publish::Found, u64, crate::blocktime::Known);
 
-pub struct Ask {
-    pub lines: Vec<(u64, Result<crate::publish::Wire, String>)>,
-    pub data: std::path::PathBuf,
-    pub addr: String,
-    pub keys: Vec<String>,
-    pub subs: Vec<crate::watch::Item>,
-    pub index: Vec<crate::resolve::Indexed>,
-    pub body: galeed::json::Value,
-    pub quotes: Vec<crate::amanah::Quote>,
-    pub keeps: bool,
-    pub only: Option<String>,
-}
+pub use crate::deskcore::cases::Ask;
 
-pub fn lines_of(data: &std::path::Path, addr: &str, subs: &[crate::watch::Item], over: Option<&crate::publish::Wire>) -> Vec<(u64, Result<crate::publish::Wire, String>)> {
-    if let Some(w) = over {
-        return vec![(w.chain_id, Ok(w.clone()))];
-    }
-    let set = crate::endpoints::home_chains(data, addr).unwrap_or_default();
-    let mut chains: Vec<u64> = set.iter().copied().filter(|c| subs.iter().any(|i| i.chain_id == *c)).collect();
-    for i in subs {
-        if !chains.contains(&i.chain_id) {
-            chains.push(i.chain_id);
-        }
-    }
-    chains
-        .into_iter()
-        .map(|c| {
-            let line = if set.is_empty() || set.contains(&c) { crate::endpoints::press_line(data, addr, c, "") } else { Err(crate::align::R_NOT_ADDED.to_string()) };
-            (c, line)
-        })
-        .collect()
-}
+pub use crate::deskcore::cases::lines_of;
 
-pub type Each = Vec<(u64, Result<Landed, (String, usize)>)>;
+pub use crate::deskcore::cases::Each;
 
-pub fn found_each(ask: Ask) -> Each {
-    let ask = std::sync::Arc::new(ask);
-    let asked = |c: u64| ask.subs.iter().filter(|i| i.chain_id == c).count();
-    let mut out: Each = ask.lines.iter().filter_map(|(c, l)| l.as_ref().err().map(|e| (*c, Err((e.clone(), asked(*c)))))).collect();
-    let lines: Vec<(u64, crate::publish::Wire)> = ask.lines.iter().filter_map(|(c, l)| l.as_ref().ok().map(|w| (*c, w.clone()))).collect();
-    let a = ask.clone();
-    let got = crate::endpoints::together(lines, move |_, wire: crate::publish::Wire| found_on(&a, &wire));
-    for (c, g) in got {
-        out.push((c, match g {
-            crate::endpoints::Got::Read(x) => Ok(x),
-            other => Err((crate::endpoints::said_of(&other).unwrap_or_default(), asked(c))),
-        }));
-    }
-    let order: Vec<u64> = ask.lines.iter().map(|(c, _)| *c).collect();
-    out.sort_by_key(|(c, _)| order.iter().position(|x| x == c));
-    out
-}
+pub use crate::deskcore::cases::found_each;
 
-fn found_on(a: &Ask, wire: &crate::publish::Wire) -> Result<Landed, String> {
-    let record = crate::checked::Checked::open(&a.data, &a.addr);
-    let found = crate::publish::discover(wire, &a.keys, &a.subs, &crate::publish::Binding { index: &a.index, body: &a.body, quotes: &a.quotes, registry: (!wire.registry.is_empty()).then_some(wire.registry.as_str()) }, Some(&record));
-    record.save_said();
-    let mut f = found?;
-    f.seats.retain(|(item, seat, _)| a.only.as_deref().is_none_or(|at| seat.venue_at(item).eq_ignore_ascii_case(at)));
-    for (_, seat, _) in &f.seats {
-        crate::money::learn(&a.data, &a.addr, &seat.token);
-    }
-    let blocks: Vec<u64> = f.seats.iter().filter(|(item, _, _)| item.chain_id == wire.chain_id).filter_map(|(_, seat, _)| seat.block).collect();
-    let known = crate::blocktime::settle_wire(&a.data, &a.addr, wire, &blocks);
-    if a.keeps {
-        let net = crate::publish::net_with_wire(wire).ok();
-        crate::publish::referral::keep_found(&a.data, &a.addr, wire.chain_id, net.as_ref().map(|(n, e)| (n, e)), &f, &known);
-    }
-    Ok((f, wire.chain_id, known))
-}
 
 pub fn case_at(s: &Shell, i: usize) -> super::OnChain {
     let chain = s.seat_items.get(i).map_or(s.chain_id, |x| x.chain_id);
     super::block_at(s, chain, s.seats.get(i).and_then(|x| x.block))
 }
 
-fn land_each(s: &mut Shell, got: Result<Each, String>) {
-    let each = match got {
-        Ok(each) => each,
-        Err(why) => return land(s, Err(why), Vec::new()),
-    };
-    let failed: Vec<(u64, String)> = each.iter().filter_map(|(c, r)| r.as_ref().err().map(|(e, _)| (*c, e.clone()))).collect();
-    let missed: usize = each.iter().filter_map(|(_, r)| r.as_ref().err().map(|(_, n)| *n)).sum();
-    let mut read: Vec<Landed> = each.into_iter().filter_map(|(_, r)| r.ok()).collect();
-    if read.is_empty() {
-        let why = failed.first().map(|(_, w)| w.clone()).unwrap_or_else(|| NO_VENUES.to_string());
-        return land(s, Err(why), failed);
-    }
-    let first = s.first_chain();
-    let at = read.iter().position(|(_, c, _)| *c == first).unwrap_or(0);
-    let (mut found, chain, mut known) = read.remove(at);
-    found.unqueried += missed;
-    let mut times = vec![(chain, found.now)];
-    for (f, c, k) in read {
-        times.push((c, f.now));
-        known.merge(k);
-        found.seats.extend(f.seats);
-        found.caps.extend(f.caps);
-        found.rows.extend(f.rows);
-        found.unqueried += f.unqueried;
-        found.not_ours += f.not_ours;
-        found.guilds.extend(f.guilds);
-    }
-    land(s, Ok((found, chain, known)), failed);
-    s.cases_unqueried_off = missed;
-    for (c, t) in times {
-        s.keep_time(c, t, None);
-    }
-}
 
-fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate::blocktime::Known), String>, failed: Vec<(u64, String)>) {
-    clear_chain(s);
-    let acct = s.account().unwrap_or_default();
-    s.chain_words = crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default().into_iter().map(|c| (c, crate::own::chain_word(&s.data, &acct, c))).collect();
-    s.chains_unread = failed.into_iter().map(|(c, why)| (c, crate::own::chain_word(&s.data, &acct, c), why)).collect();
-    match got {
-        Ok((found, chain, known)) => {
-            s.chain_says = None;
-            s.moments.merge(known);
-            s.cases_read = true;
-            s.cases_unqueried = found.unqueried;
 
-            s.chain_now = found.now;
-            s.chain_id = chain;
-            let mut caps = found.caps.into_iter();
-            for (item, seat, r) in found.seats {
-                let pick = crate::verdict::Pick::of(&seat, Some(&item));
-                s.case_rows.push((pick.key(), seat.parties.join(PARTIES_JOIN), pick.at));
-                s.seat_items.push(item);
-                s.resolved.push(r);
-                s.seats.push(seat);
-                s.amount_cap.push(caps.next().flatten());
-            }
-            s.watch_rows = found.rows;
-            let seats = s.seats.clone();
-            s.accept_sent.retain(|(c, n, _)| seats.iter().any(|x| x.case_id == *c && x.seat == *n && x.accepted == 0));
-            crate::desk_trace::mark(galeed::marks::Feature::J5);
-        }
-        Err(why) => {
-            s.cases_read = is_state(&why);
-            s.chain_says = Some(why);
-        }
-    }
-}
-
-pub const READ_CHAIN: crate::desk_task::Read = crate::desk_task::Read::CaseChain;
+pub use crate::deskcore::cases::READ_CHAIN;
 
 pub fn no_ledger_banner(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     if !s.no_ledger_here() {
@@ -951,26 +786,10 @@ pub fn no_ledger_banner(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     pressed
 }
 
-pub const NO_LEDGER_HERE: &str = "cases.no-ledger";
-pub const NO_LEDGER_HERE_BODY: &str = "cases.no-ledger.body";
+pub use crate::deskcore::cases::NO_LEDGER_HERE;
+pub use crate::deskcore::cases::NO_LEDGER_HERE_BODY;
 
-pub(crate) fn clear_chain(s: &mut Shell) {
-    s.chains_unread.clear();
-    s.desk.referral.cases = None;
-    s.desk.referral.cases_unread.clear();
-    s.cases_read = false;
-    s.cases_unqueried = 0;
-    s.cases_unqueried_off = 0;
-    s.wallet_landed = false;
-    s.watch_rows.clear();
-    s.seats.clear();
-    s.resolved.clear();
-    s.seat_items.clear();
-    s.amount_cap.clear();
-    s.case_rows.clear();
-}
 
-const PARTIES_JOIN: &str = " ";
 
 pub fn material_of(s: &Shell, i: usize) -> Option<(galeed::json::Value, Option<Vec<crate::amanah::Quote>>)> {
     let r = s.resolved.get(i)?;
@@ -1016,6 +835,10 @@ pub fn frozen_lapse(s: &Shell, i: usize) -> Option<String> {
     crate::amanah::pick(&quotes, chain, &contract, &code, &seat.token, &keys).and_then(|q| q.lapse()).map(str::to_string)
 }
 
+pub fn offer_decision(s: &Shell, i: usize) -> Option<offers::Decision> {
+    offer_reading(s, i).map(|r| r.decision)
+}
+
 fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
     let (body, quotes) = material_of(s, i).map(|(b, q)| (b, q.unwrap_or_default())).unwrap_or((galeed::json::Value::Null, Vec::new()));
     let seat = s.seats.get(i)?;
@@ -1035,7 +858,9 @@ fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
     };
     let cap = crate::resolve::cap_of(&body, &contract, &code, standard);
     let open = it.as_ref().map_or(0, |x| offers::open_on_item(&s.seats, &s.seat_items, x));
+    let guild_copy = s.resolved.get(i).is_some_and(|r| r.guild_copy);
     let decision = match material_raw(s, i).map(|(_, q)| q) {
+        _ if guild_copy && seat.accepted == 0 => offers::Decision::GuildCopy,
         Some(None) if pool => offers::Decision::Unread,
         raw => offers::decide(seat, &mode, open, cap, &offers::keys_of(&raw.flatten().unwrap_or(galeed::json::Value::Null)), chain, &contract, &code, &keys),
     };
@@ -1474,3 +1299,6 @@ mod desk_cases_titles_tests;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_cases_dispatch_tests.rs"]
 mod desk_cases_dispatch_tests;
+
+#[cfg(test)]
+pub(crate) use crate::deskcore::cases::clear_chain;

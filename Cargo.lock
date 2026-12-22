@@ -284,6 +284,7 @@ dependencies = [
  "galeed",
  "galeed-addrbook",
  "galeed-anchor",
+ "galeed-casepost",
  "galeed-chain",
  "galeed-cli",
  "galeed-ethbridge",
@@ -1699,6 +1700,7 @@ dependencies = [
  "ff 0.13.1",
  "generic-array",
  "group 0.13.0",
+ "hkdf 0.12.4",
  "pkcs8 0.10.2",
  "rand_core 0.6.4",
  "sec1 0.7.3",
@@ -2152,6 +2154,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "galeed-casepost"
+version = "0.1.4"
+dependencies = [
+ "chacha20 0.9.1",
+ "chacha20poly1305 0.10.1",
+ "galeed",
+ "galeed-net",
+ "galeed-os",
+ "hkdf 0.12.4",
+ "hmac 0.12.1",
+ "k256",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "galeed-chain"
 version = "0.1.4"
 dependencies = [
@@ -2230,6 +2247,9 @@ version = "0.1.4"
 [[package]]
 name = "galeed-pack"
 version = "0.1.4"
+dependencies = [
+ "galeed-os",
+]
 
 [[package]]
 name = "galeed-papers"
@@ -3121,6 +3141,7 @@ dependencies = [
  "elliptic-curve 0.13.8",
  "once_cell",
  "sha2 0.10.9",
+ "signature",
 ]
 
 [[package]]

@@ -161,6 +161,7 @@ pub enum Done {
     ChainsRead(Vec<(u64, crate::own::Verdicts)>),
     ChainGas { who: crate::key::Address, chain: u64, gas: crate::chainpages::Gas, turn: u64 },
     ChainsGas { who: crate::key::Address, each: Vec<(u64, crate::chainpages::Gas)>, turn: u64 },
+    GenesisAsked(crate::own::Rooting),
     Submitted {
         tx: String,
         chain: u64,
@@ -293,6 +294,7 @@ pub struct Tasks {
     flying_serial: std::collections::BTreeMap<Kind, u64>,
     hands: Vec<(Kind, u64, JoinHandle<()>)>,
     carried: Option<galeed_chain::action::Action>,
+    log_indexes: galeed_send::node::IndexTable,
     turnless: std::collections::BTreeSet<Kind>,
     count_root: Option<std::path::PathBuf>,
     waker: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
@@ -325,6 +327,7 @@ impl Tasks {
             flying_serial: std::collections::BTreeMap::new(),
             hands: Vec::new(),
             carried: None,
+            log_indexes: galeed_send::node::IndexTable::default(),
             turnless: std::collections::BTreeSet::new(),
             count_root: None,
             waker: None,
@@ -347,6 +350,11 @@ impl Tasks {
 
     pub fn count_under(&mut self, root: Option<std::path::PathBuf>) {
         self.count_root = root;
+    }
+
+    pub fn read_logs_at(&mut self, indexes: galeed_send::node::IndexTable) {
+        galeed_send::node::read_index_table_by_default(indexes.clone());
+        self.log_indexes = indexes;
     }
 
     pub fn carry(&mut self, action: Option<galeed_chain::action::Action>) {
@@ -456,6 +464,7 @@ impl Tasks {
         let failed_tx = self.tx.clone();
         let ticket = kind.follows_source().then(|| (epoch, self.epoch_now.clone()));
         let keeper = kind.keeps_reads().then(Kind::keeper).flatten();
+        let indexes = if kind.reads_logs_by_index() { self.log_indexes.clone() } else { galeed_send::node::IndexTable::default() };
         let carried = self.carried.clone().filter(|_| kind.carries());
         let count_at = self.count_root.clone().filter(|_| kind.writes_local() && !self.turnless.contains(&kind));
         let wake = self.waker.clone().filter(|_| kind.wakes_when_done());
@@ -468,6 +477,7 @@ impl Tasks {
                     Some(a) => galeed_chain::action::enter(a),
                     None => galeed_chain::action::open(keeper),
                 };
+                galeed_send::node::read_index_table(indexes);
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
                     Ok(r) => r,
                     Err(p) => Err(Fault::known(

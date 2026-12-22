@@ -13,7 +13,7 @@ pub fn choice_of(written: &str) -> Result<galeed_net::Choice, galeed_net::NotAPr
     }
 }
 
-pub use galeed_net::{proxy_of, set_choice, Choice, Kind, NotAProxy, Target};
+pub use galeed_net::{proxy_of, read_choice, set_choice, Choice, Kind, NotAProxy, Target};
 
 pub const LOOPBACK: &str = "127.0.0.1";
 
@@ -111,7 +111,7 @@ impl Node {
         let id = self.next_id;
         self.next_id += 1;
         let url = self.url.clone();
-        rpc::ask_node(&self.url, &self.target, &limits, id, method, params, &|f| said(&url, &f))
+        rpc::ask_node(&self.url, None, &self.target, &limits, id, method, params, &|f| said(&url, &f))
     }
 }
 
@@ -150,7 +150,7 @@ pub fn open(url: &str) -> Result<Box<dyn Endpoint + Send>, Trouble> {
 
 pub fn ask(target: &galeed_net::Target, method: &str, params: &Value) -> Result<Value, Trouble> {
     let url = target.url();
-    let w = rpc::ask_node(&url, target, &Limits::from_env(), next_id(), method, params, &|f| said(&url, &f))?;
+    let w = rpc::ask_node(&url, None, target, &Limits::from_env(), next_id(), method, params, &|f| said(&url, &f))?;
     crate::wire::to_core(&w).ok_or_else(|| crate::endpoints::outside(&galeed_net::sayable(&url)))
 }
 
@@ -234,7 +234,10 @@ mod tests {
         assert_eq!(url_of("http://h:1/a b"), Err(URL_FORM));
         assert_eq!(url_of("http://[fe80::1%25en0]:1/"), Err(URL_HOST), "an IPv6 zone id is no host");
         assert_eq!(url_of("ftp://h/"), Err(URL_SCHEME));
-        assert!(url_of("https://a.example?x=1").is_ok_and(|t| t.host == "a.example?x=1"), "a query without a path is the host's");
+        assert!(url_of("https://a.example?apikey=K").is_ok_and(|t| t.host == "a.example" && t.path == "/?apikey=K"), "victim: a key pasted right after the host was read as the host name");
+        assert!(url_of("https://a.example#k").is_ok_and(|t| t.host == "a.example"));
+        assert!(url_of("https://a.example/?apikey=K").is_ok_and(|t| t.host == "a.example" && t.path == "/?apikey=K"));
+        assert_eq!(galeed_net::sayable("https://a.example:8443?apikey=K"), "https://a.example:8443", "victim: the key leaked into refusals");
         assert_eq!(open("127.0.0.1:1").err().and_then(|t| crate::endpoints::unread_address(&t)), Some(URL_SCHEME), "nothing is dialled");
     }
 
@@ -246,7 +249,7 @@ mod tests {
     #[test]
     fn a_hash_mark_in_an_address_stays_where_it_is_written() {
         assert_eq!(url_of("http://h:1/a#b").map(|t| t.path), Ok("/a#b".into()), "a # in the path stays in the path");
-        assert_eq!(url_of("http://h#b").map(|t| t.host), Ok("h#b".into()), "a # after the host is the host's");
+        assert!(url_of("http://h#b").is_ok_and(|t| t.host == "h"), "a # right after the host ends the host, not read as part of it");
     }
 
     #[test]

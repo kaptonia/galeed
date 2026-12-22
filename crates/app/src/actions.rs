@@ -404,9 +404,9 @@ mod tests {
         assert!(include_str!("window/desk_seats.rs").contains("let Some(amount) = s.seats[i].amount.value() else { return t(Key::SetNotRead).to_string() };"), "an amount that does not read is said");
         let state = include_str!("state.rs");
         assert!(state.contains("let Some(read) = self.ledger.as_ref() else { return Err(crate::cli_app::R_LEDGER_UNREAD.to_string()) };"), "a ledger not read is refused by name");
-        assert!(include_str!("window/desk_cases.rs").contains("let mut subs = match s.my_subscriptions() {"), "the case page reads the subscriptions");
+        assert!(include_str!("deskcore/cases.rs").contains("let mut subs = match s.my_subscriptions() {"), "the case page reads the subscriptions");
         let wizard = include_str!("window/desk_window.rs");
-        assert!(wizard.contains("let key = format!(\"{who}|{}|{}|{}\", line.chain_id"), "a line is keyed by its chain");
+        assert!(wizard.contains("format!(\"{who}|{}|{}|{}\", line.chain_id") && wizard.contains("let key = standing_key(&who, &line);"), "a line is keyed by its chain");
         let duty = include_str!("duty.rs");
         assert!(duty.contains("Err(why) => out.push(Row::new(Item::Served, SERVED_UNREAD") && !duty.contains("crate::served::rows(&s.data, me).unwrap_or_default()"), "the served rows say a read that failed");
     }

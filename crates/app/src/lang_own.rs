@@ -99,6 +99,16 @@ fn trouble_in(rows: &[(Key, &str, &str)]) -> Trouble {
     bad
 }
 
+pub fn sourcing_said(sourcing: &str, single: Key) -> Option<Key> {
+    if sourcing == galeed_chain::consensus::SOURCING_SINGLE {
+        Some(single)
+    } else if sourcing == galeed_chain::logs::SOURCING_INDEXED {
+        Some(Key::DoorLogIndexed)
+    } else {
+        None
+    }
+}
+
 pub fn with_detail(head: &str, tail: impl std::fmt::Display) -> String {
     format!("{head}{DETAIL_JOIN}{tail}")
 }
@@ -354,7 +364,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 479] = [
+const REFUSAL: [(&str, Key); 554] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -424,6 +434,11 @@ const REFUSAL: [(&str, Key); 479] = [
     ("complaint-unknown", Key::RefusalComplaintUnknown),
     ("remove-by-complaint", Key::RefusalRemoveByComplaint),
     ("drawer-not-held", Key::RefusalDrawerNotHeld),
+    ("drawer-not-address", Key::RefusalDrawerNotAddress),
+    ("handoff-no-ledger", Key::RefusalNothingToHand),
+    ("ledger-unread", Key::RefusalLedgerNotRead),
+    ("which-account", Key::RefusalWhichAccount),
+    ("card-too-long", Key::RefusalPassCardLong),
     (crate::publish::CHAIN_UNREAD, Key::CasesChainUnread),
     (crate::publish::SINGLE_SOURCE, Key::CasesSingleSource),
     ("context-moved", Key::RefusalContextMoved),
@@ -447,6 +462,9 @@ const REFUSAL: [(&str, Key); 479] = [
     ("export-occupied", Key::RefusalExportOccupied),
     ("export-unwritable", Key::RefusalExportUnwritable),
     ("final", Key::RefusalSeatFinal),
+    ("not-disputed", Key::RefusalSeatNotDisputed),
+    ("past-window", Key::RefusalSeatPastWindow),
+    ("lands-past-window", Key::RefusalSeatLandsLate),
     ("finish-pending", Key::RefusalFinishPending),
     ("foreign", Key::RefusalForeign),
     ("estimate-revert", Key::RefusalEstimateRevert),
@@ -643,6 +661,69 @@ const REFUSAL: [(&str, Key); 479] = [
     (crate::bridge::R_FIND_KIND, Key::RefusalBridgeFindKind),
     (crate::bridge::R_FIND_PENDING, Key::RefusalBridgeFindPending),
     (crate::bridge::R_REVERTED, Key::RefusalBridgeReverted),
+    (crate::bridge::R_L1_SHORT, Key::RefusalBridgeL1Short),
+    (crate::bridge::R_L1_CODE, Key::RefusalBridgeL1Code),
+    (crate::bridge::R_CLAIM_FAILS, Key::RefusalBridgeClaimFails),
+    (crate::bridge::R_NOT_YET, Key::RefusalBridgeNotYet),
+    (crate::bridge::R_PROOF_UNREAD, Key::RefusalBridgeProofUnread),
+    (crate::bridge::R_PROOF_BAD, Key::RefusalBridgeProofBad),
+    (crate::bridge::R_GAME_TYPE, Key::RefusalBridgeGameType),
+    (crate::bridge::R_BACK_REVERTED, Key::RefusalBridgeBackReverted),
+    (crate::bridge::R_NO_FLOW, Key::RefusalBridgeNoFlow),
+    (crate::bridge::R_NOTHING_NEXT, Key::RefusalBridgeNothingNext),
+    (crate::governing::R_BENT, Key::RefusalReaderBent),
+    (crate::governing::R_NOT_TEXT, Key::RefusalReaderNotText),
+    (crate::governing::R_GONE, Key::RefusalReaderGone),
+    (crate::governing::R_NO_SEAT, Key::RefusalReaderNoSeat),
+    (crate::governing::R_EXISTS, Key::RefusalReaderExists),
+    (crate::governing::R_UNSAVED, Key::RefusalReaderUnsaved),
+    (galeed_casepost::post::E_NOT_SET_UP, Key::RefusalMsgNotSetUp),
+    (galeed_casepost::post::E_OFF, Key::RefusalMsgOff),
+    (galeed_casepost::post::E_NOT_CURRENT, Key::RefusalMsgNotCurrent),
+    (galeed_casepost::post::E_CLOSED, Key::RefusalMsgClosed),
+    (galeed_casepost::post::E_EMPTY, Key::RefusalMsgEmpty),
+    (galeed_casepost::post::E_UNSENT, Key::RefusalMsgUnsent),
+    (galeed_casepost::post::E_NO_FILES, Key::RefusalMsgNoFiles),
+    (galeed_casepost::post::E_NO_MESSAGE, Key::RefusalMsgNoMessage),
+    (galeed_casepost::post::E_NOT_FILE, Key::RefusalMsgNotFile),
+    (galeed_casepost::post::E_NOT_MINE, Key::RefusalMsgNotMine),
+    (galeed_casepost::post::E_STATION_HAVE, Key::RefusalMsgStationHave),
+    (galeed_casepost::post::E_STATION_NOT_IN, Key::RefusalMsgStationNotIn),
+    (galeed_casepost::post::E_STATION_LAST, Key::RefusalMsgStationLast),
+    (galeed_casepost::post::E_CHAIN_UNREAD, Key::RefusalMsgChainUnread),
+    (galeed_casepost::post::E_STORE, Key::RefusalMsgStore),
+    (galeed_casepost::refuse::KEY, Key::RefusalMsgKey),
+    (galeed_casepost::refuse::TOO_LONG, Key::RefusalMsgTooLong),
+    (galeed_casepost::refuse::TOO_LARGE, Key::RefusalMsgTooLarge),
+    (galeed_casepost::refuse::FILES_MEDIA, Key::RefusalMsgFilesMedia),
+    (galeed_casepost::refuse::FILES_REFUSED, Key::RefusalMsgFilesRefused),
+    (galeed_casepost::refuse::FILES_DOWN, Key::RefusalMsgFilesDown),
+    (galeed_casepost::refuse::FILE_GONE, Key::RefusalMsgFileGone),
+    (galeed_casepost::refuse::FILE_HASH, Key::RefusalMsgFileHash),
+    (galeed_casepost::refuse::FILE_NAME, Key::RefusalMsgFileName),
+    (galeed_casepost::refuse::PARTIES_SHORT, Key::RefusalMsgPartiesShort),
+    (galeed_casepost::refuse::LINE_ALONE, Key::RefusalMsgLineAlone),
+    (galeed_casepost::refuse::NOT_MEMBER, Key::RefusalMsgNotMember),
+    (galeed_casepost::refuse::RELAY_DOWN, Key::RefusalMsgRelayDown),
+    (galeed_casepost::refuse::RELAY_REFUSED, Key::RefusalMsgRelayRefused),
+    (galeed_casepost::refuse::AUTH_REFUSED, Key::RefusalMsgAuthRefused),
+    (galeed_casepost::refuse::SHAPE, Key::RefusalMsgShape),
+    (galeed_casepost::refuse::URL, Key::RefusalMsgUrl),
+    (galeed_casepost::refuse::CONFLICT, Key::RefusalMsgConflict),
+    (galeed_casepost::refuse::ENTROPY, Key::RefusalMsgEntropy),
+    (crate::casepost::E_NO_CASE, Key::RefusalMsgNoCase),
+    (crate::casepost::NOT_STANDARD, Key::RefusalMsgNotStandard),
+    (crate::casepost::NOT_BINDING, Key::RefusalMsgNotBinding),
+    (crate::casepost::NOT_JUDGE, Key::RefusalMsgNotJudge),
+    (crate::exhibits::E_NOT_IN_STORE, Key::RefusalEvNotInStore),
+    (crate::exhibits::E_NOT_CHECKED, Key::RefusalEvNotChecked),
+    (crate::exhibits::E_EXISTS, Key::RefusalEvExists),
+    (crate::exhibits::E_UNSAVED, Key::RefusalEvUnsaved),
+    (crate::exhibits::E_NO_FILES, Key::RefusalEvNoFiles),
+    (crate::exhibits::E_NOT_COMMITTED, Key::RefusalEvNotCommitted),
+    (crate::exhibits::E_ON_CHAIN, Key::RefusalEvOnChain),
+    (crate::exhibits::E_PACK, Key::RefusalEvPack),
+    (crate::exhibits::E_CHAIN, Key::RefusalEvChain),
     (crate::addrbook::R_ADDRESS, Key::BookBadAddress),
     (crate::addrbook::R_LABEL, Key::ErrECANDSLABEL),
     (crate::addrbook::R_NAMED, Key::BookNamed),
@@ -773,12 +854,16 @@ const REFUSAL: [(&str, Key); 479] = [
     ("audit-aborted", Key::AuditBroke),
     ("no-basis", Key::RefusalNoBasis),
     ("not-amanah", Key::RefusalNotAmanah),
+    (galeed_cli::names::R_NO_DOC_VERSION, Key::RefusalNoDocVersion),
+    (galeed_cli::names::R_DOC_ENTRY_CHOICE, Key::RefusalDocEntryChoice),
+    (galeed_cli::names::R_GUILD_COPY, Key::RefusalGuildCopyNotOffered),
     ("other-chain", Key::RefusalOtherChain),
     ("basis-pending", Key::RefusalBasisPending),
     ("state-unnamed", Key::RefusalStateUnnamed),
     ("settings", Key::RefusalSettingsUnread),
     ("from-not-key", Key::RefusalFromNotKey),
     ("venue-not-declared", Key::RefusalVenueNotDeclared),
+    ("covenant-behind", Key::RefusalCovenantBehind),
     ("case-ended", Key::RefusalCaseEnded),
     ("quote-type-unencodable", Key::RefusalQuoteTypeUnencodable),
     ("conflict", Key::RefusalConflict),
@@ -855,7 +940,7 @@ const DESK_DONE: [(&str, Key); 8] = [
     ("sign", Key::DeskDoneSign),
 ];
 
-const DUTY_ITEM: [(&str, Key); 26] = [
+const DUTY_ITEM: [(&str, Key); 27] = [
     ("advance-due", Key::DutyItemAdvanceDue),
     ("audit", Key::DutyItemAudit),
     ("claimable", Key::DutyItemClaimable),
@@ -875,6 +960,7 @@ const DUTY_ITEM: [(&str, Key); 26] = [
     ("report-gate", Key::DutyItemReportGate),
     ("report-missing", Key::DutyItemReportMissing),
     ("report-uncommitted", Key::DutyItemReportUncommitted),
+    ("served-owed", Key::DutyItemServedOwed),
     ("served-pending", Key::DutyItemServedPending),
     ("served-unlisted", Key::DutyItemServedUnlisted),
     ("silence", Key::GhomeSilence),
@@ -884,7 +970,7 @@ const DUTY_ITEM: [(&str, Key); 26] = [
     ("withdraw-stale", Key::DutyItemWithdrawStale),
 ];
 
-const DUTY_ACT: [(&str, Key); 26] = [
+const DUTY_ACT: [(&str, Key); 27] = [
     ("advance-due", Key::DutyActAdvanceDue),
     ("audit", Key::DutyActAudit),
     ("claimable", Key::DutyActClaimable),
@@ -904,6 +990,7 @@ const DUTY_ACT: [(&str, Key); 26] = [
     ("report-gate", Key::DutyActReportGate),
     ("report-missing", Key::DutyActReportMissing),
     ("report-uncommitted", Key::DutyActReportUncommitted),
+    ("served-owed", Key::DutyActServedOwed),
     ("served-pending", Key::DutyActServedPending),
     ("served-unlisted", Key::DutyActServedUnlisted),
     ("silence", Key::DutyActSilence),
@@ -1314,10 +1401,10 @@ const SETTINGS_HOME: [(&str, Key); 9] = [
     ("zikaron", Key::SettingsHomeZikaron),
 ];
 
-const SAID: [(&str, Key); 144] = [
-    (crate::window::desk::tools::SECTIONS[1], Key::ArchiveTitle),
+const SAID: [(&str, Key); 148] = [
+    (crate::deskcore::tools::SECTIONS[1], Key::ArchiveTitle),
     (crate::audit::BROKE, Key::AuditBroke),
-    (crate::window::desk::BROKEN_BAR, Key::AuditBrokenBar),
+    (crate::deskcore::BROKEN_BAR, Key::AuditBrokenBar),
     (crate::audit::ENTRY_FIX_BASIS, Key::AuditEntryFixBasis),
     (crate::audit::ENTRY_RESCAN, Key::AuditEntryRescan),
     (crate::audit::SAYS_CARRIED, Key::AuditMissingCarried),
@@ -1327,15 +1414,15 @@ const SAID: [(&str, Key); 144] = [
     (crate::publish::CHAIN_UNREAD, Key::CasesChainUnread),
     (crate::publish::SINGLE_SOURCE, Key::CasesSingleSource),
     (crate::publish::CODE_MISMATCH, Key::CasesCodeMismatch),
-    (crate::window::desk::cases::NO_LEDGER_HERE, Key::CasesNoLedger),
-    (crate::window::desk::cases::NO_LEDGER_HERE_BODY, Key::CasesNoLedgerBody),
-    (crate::window::desk::cases::NO_VENUES, Key::CasesNoVenues),
-    (crate::window::desk::cases::NOT_PUBLISHED, Key::CasesNotPublished),
+    (crate::deskcore::cases::NO_LEDGER_HERE, Key::CasesNoLedger),
+    (crate::deskcore::cases::NO_LEDGER_HERE_BODY, Key::CasesNoLedgerBody),
+    (crate::deskcore::cases::NO_VENUES, Key::CasesNoVenues),
+    (crate::deskcore::cases::NOT_PUBLISHED, Key::CasesNotPublished),
     (crate::publish::NOT_OURS_ROW, Key::CasesNotOurs),
     (crate::watch::R_NO_JUDGE_DOC, Key::CasesRebuildNoJudgeDoc),
     (crate::watch::R_NO_REGISTRY, Key::CasesRebuildNoRegistry),
     (crate::watch::R_UNREAD, Key::CasesRebuildUnread),
-    (crate::window::desk::settings::WHERE_ROWS[0], Key::CommonDirPath),
+    (crate::deskcore::settings::WHERE_ROWS[0], Key::CommonDirPath),
     (crate::dispatching::SAYS_NONE, Key::DispatchBenchNone),
     (crate::dispatching::SAYS_NO_CASE, Key::DispatchBenchNoCase),
     (crate::dispatching::SAYS_VERSIONS_UNREAD, Key::DispatchBenchVersionsUnread),
@@ -1346,8 +1433,8 @@ const SAID: [(&str, Key); 144] = [
     (crate::endpoints::OTHER_CHAIN, Key::EndpointsOtherChain),
     (crate::endpoints::NO_SECTION, Key::EndpointsNone),
     (crate::endpoints::BAD_SHAPE, Key::EndpointsShape),
-    (crate::window::desk::seats::NOTE, Key::ExitNote),
-    (crate::window::desk::RECHECK_FAILED, Key::ExitRecheckFailed),
+    (crate::deskcore::seats::NOTE, Key::ExitNote),
+    (crate::deskcore::RECHECK_FAILED, Key::ExitRecheckFailed),
     (crate::state::GREY_BEHIND_CHAIN, Key::GreyBehindChain),
     (crate::state::GREY_BROKEN_CHAIN, Key::GreyBrokenChain),
     (crate::state::GREY_NO_KEY, Key::GreyNoKey),
@@ -1367,7 +1454,7 @@ const SAID: [(&str, Key); 144] = [
     (crate::offers::SAYS_NOT_OFFER, Key::OffersNotOffer),
     (crate::offers::SAYS_SEND_NOW, Key::OffersSendNow),
     (crate::offers::SAYS_VENUE_SIDE, Key::OffersVenueSide),
-    (crate::window::desk::ABSENT_BODY, Key::PageNotThisSeat),
+    (crate::deskcore::ABSENT_BODY, Key::PageNotThisSeat),
     (crate::actions::READY_DIR, Key::ReadyDir),
     (crate::actions::READY_KEY, Key::ReadyKey),
     (crate::actions::READY_PAYOUT, Key::ReadyPayout),
@@ -1381,20 +1468,23 @@ const SAID: [(&str, Key); 144] = [
     (crate::resolve::SAYS_ACCEPT, Key::ResolveAccept),
     (crate::resolve::SAYS_NO_CHAIN, Key::ResolveNoChain),
     (crate::resolve::SAYS_NO_HIT, Key::ResolveNoHit),
+    (crate::resolve::SAYS_GUILD_COPY, Key::RefusalGuildCopyNotOffered),
     (crate::resolve::SAYS_NOT_OFFERED, Key::ResolveNotOffered),
     (crate::resolve::SAYS_NO_SHARE, Key::ResolveNoShare),
     (crate::resolve::SAYS_QUOTE, Key::ResolveQuote),
-    (crate::window::desk::tools::GUILD_SECTIONS[1], Key::SeatreportTitle),
-    (crate::window::desk::settings::ADD_PATHS[3], Key::SettingsAddDerive),
-    (crate::window::desk::settings::ADD_PATHS[1], Key::FirstImport),
-    (crate::window::desk::settings::ADD_PATHS[0], Key::FirstNew),
-    (crate::window::desk::settings::ADD_PATHS[2], Key::GateRecoverFromFile),
-    (crate::window::desk::settings::ROTATE_KEY, Key::SettingsRotate),
-    (crate::window::desk::seats::BATCH, Key::StampBatch),
+    (crate::deskcore::tools::GUILD_SECTIONS[1], Key::SeatreportTitle),
+    (crate::deskcore::settings::ADD_PATHS[3], Key::SettingsAddDerive),
+    (crate::deskcore::settings::ADD_PATHS[1], Key::FirstImport),
+    (crate::deskcore::settings::ADD_PATHS[0], Key::FirstNew),
+    (crate::deskcore::settings::ADD_PATHS[2], Key::GateRecoverFromFile),
+    (crate::deskcore::settings::ROTATE_KEY, Key::SettingsRotate),
+    (crate::deskcore::seats::BATCH, Key::StampBatch),
     (crate::amanah::BLOCK_ACTIONS, Key::StudioActions),
     (crate::amanah::CROSS_ENTRY, Key::StudioCrossEntry),
+    (crate::amanah::CROSS_ACCEPT, Key::StudioCrossAccept),
     (crate::amanah::CROSS_NO_DOC, Key::StudioCrossNoDoc),
     (crate::amanah::CROSS_NO_VERSION, Key::StudioCrossNoVersion),
+    (crate::amanah::CROSS_GUILD_TRACK, Key::StudioCrossGuildTrack),
     (crate::amanah::CROSS_DOC_UNREAD, Key::StudioCrossDocUnread),
     (crate::amanah::STALE_CARD, Key::StudioDocStaleCard),
     (crate::amanah::STALE_KEYS, Key::StudioDocStaleKeys),
@@ -1418,10 +1508,10 @@ const SAID: [(&str, Key); 144] = [
     (crate::clock::UNITS[1].0, Key::TimeUnitHour),
     (crate::clock::UNITS[2].0, Key::MinutesN),
     (crate::clock::UNITS[3].0, Key::TimeUnitSecond),
-    (crate::window::desk::tools::SECTIONS[0], Key::IdSeatVerifier),
-    (crate::window::desk::tools::SECTIONS[crate::window::desk::tools::REFERRAL_AT], Key::ToolsReferral),
-    (crate::window::desk::tools::GUILD_SECTIONS[crate::window::desk::tools::DUES_AT], Key::ToolsDues),
-    (crate::window::desk::tools::SECTIONS[crate::window::desk::tools::BOOK_AT], Key::NavAddrbook),
+    (crate::deskcore::tools::SECTIONS[0], Key::IdSeatVerifier),
+    (crate::deskcore::tools::SECTIONS[crate::deskcore::tools::REFERRAL_AT], Key::ToolsReferral),
+    (crate::deskcore::tools::GUILD_SECTIONS[crate::deskcore::tools::DUES_AT], Key::ToolsDues),
+    (crate::deskcore::tools::SECTIONS[crate::deskcore::tools::BOOK_AT], Key::NavAddrbook),
     (crate::verdict::CHECKS[3], Key::VerdictCheckAmanah),
     (crate::verdict::CHECKS[0], Key::VerdictCheckCited),
     (crate::verdict::CHECKS[1], Key::VerdictCheckResolved),
@@ -1430,6 +1520,7 @@ const SAID: [(&str, Key); 144] = [
     (crate::verdict::CHECKS[4], Key::VerdictCheckSigners),
     (crate::verdict::CHECKS[5], Key::VerdictCheckSubject),
     (crate::verdict::CHECKS[6], Key::VerdictCheckTable),
+    (crate::verdict::CHECKS[8], Key::VerdictCheckGoverning),
     (crate::publish::COMMITTED_DISAGREED, Key::VerdictCommittedDisagreed),
     (crate::publish::COMMITTED_FROM_PAST_HEAD, Key::VerdictCommittedFromPastHead),
     (crate::publish::COMMITTED_HEAD, Key::VerdictCommittedHead),
@@ -1561,5 +1652,62 @@ mod name_table_tests {
         listed.sort_unstable();
         assert_eq!(listed, known);
         assert_eq!(Key::of_ledger_kind(galeed::body::MIGRATION), Some(Key::KindMigration));
+    }
+}
+
+fn cjk(c: char) -> bool {
+    matches!(c, '\u{3000}'..='\u{303f}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{ff00}'..='\u{ffef}')
+}
+
+pub fn fill_named(k: Key, args: &[&str], names: &[usize]) -> String {
+    fill_named_in(crate::lang::t(k), args, names)
+}
+
+fn fill_named_in(tpl: &str, args: &[&str], names: &[usize]) -> String {
+    let mut out = String::with_capacity(tpl.len() + 16);
+    let mut rest = tpl;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('}').and_then(|j| after[..j].parse::<usize>().ok().map(|n| (j, n))) {
+            Some((j, n)) if n < args.len() => {
+                let arg = args[n];
+                let named = names.contains(&n);
+                if named && arg.chars().next().is_some_and(cjk) && out.ends_with(' ') && out[..out.len() - 1].chars().last().is_some_and(cjk) {
+                    out.pop();
+                }
+                out.push_str(arg);
+                rest = &after[j + 1..];
+                if named && arg.chars().last().is_some_and(cjk) && rest.starts_with(' ') && rest[1..].chars().next().is_some_and(cjk) {
+                    rest = &rest[1..];
+                }
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn fill_chain(k: Key, name: &str) -> String {
+    fill_named(k, &[name], &[0])
+}
+
+#[cfg(test)]
+mod fill_named_tests {
+    use super::*;
+
+    #[test]
+    fn a_chinese_chain_name_takes_no_space_beside_chinese_words_and_a_western_one_keeps_it() {
+        let (zh, en) = crate::lang::both(Key::WdTxs);
+        assert_eq!(fill_named_in(zh, &["以太坊主网", "OP Mainnet"], &[0, 1]), "以太坊主网上一笔;OP Mainnet 上还需再发两笔(证明、领取)", "victim: one reading the bridge sheet with a stray space after the chain's Chinese name");
+        assert_eq!(fill_named_in(zh, &["OP Mainnet", "以太坊主网"], &[0, 1]), "OP Mainnet 上一笔;以太坊主网上还需再发两笔(证明、领取)");
+        assert_eq!(fill_named_in(en, &["以太坊主网", "OP Mainnet"], &[0, 1]), "One on 以太坊主网; two more on OP Mainnet (prove, then claim)", "an English sentence keeps its spaces");
+        let (zh, _) = crate::lang::both(Key::BridgeLineHead);
+        assert_eq!(fill_named_in(zh, &["0.1 ETH", "以太坊主网"], &[1]), "存入 0.1 ETH 到以太坊主网", "only the name loses its space; the amount keeps its own");
+        assert_eq!(fill_named_in("把 {0} 加到 {1}", &["场所甲", "以太坊主网"], &[1]), "把 场所甲 加到以太坊主网", "an argument that is no chain name is filled as given");
     }
 }

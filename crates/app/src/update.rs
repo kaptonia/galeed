@@ -20,7 +20,7 @@ pub const KIT_MOST: u64 = 64 << 20;
 pub const MARGIN: u64 = 1 << 20;
 pub const VERIFYING: u8 = 1;
 
-pub type Version = (u64, u64, u64);
+pub type Version = (u64, u64, u64, u64);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Form {
@@ -73,7 +73,7 @@ pub fn source() -> Source {
         repo: crate::own::UPDATE_REPO.to_string(),
         root: crate::own::UPDATE_PUBLISHER.to_string(),
         chain: row.map(|d| d.chain_id).unwrap_or(0),
-        registry: row.map(|d| d.registry.to_string()).unwrap_or_default(),
+        registry: crate::own::UPDATE_REGISTRY.to_string(),
         nodes: row.map(|d| d.nodes.iter().map(|n| n.to_string()).collect()).unwrap_or_default(),
     }
 }
@@ -81,8 +81,12 @@ pub fn source() -> Source {
 pub fn version_of(s: &str) -> Option<Version> {
     let mut it = s.split('.');
     let part = |x: Option<&str>| -> Option<u64> { x.filter(|d| !d.is_empty() && d.len() <= 9 && d.bytes().all(|b| b.is_ascii_digit())).and_then(|d| d.parse().ok()) };
-    let v = (part(it.next())?, part(it.next())?, part(it.next())?);
-    it.next().is_none().then_some(v)
+    let (a, b, c) = (part(it.next())?, part(it.next())?, part(it.next())?);
+    let small = match it.next() {
+        None => 0,
+        fourth => part(fourth).filter(|n| *n > 0)?,
+    };
+    it.next().is_none().then_some((a, b, c, small))
 }
 
 pub fn tag_version(tag: &str) -> Option<Version> {
@@ -99,11 +103,15 @@ pub fn here() -> Version {
     if let Some(v) = *HERE.lock().unwrap_or_else(|e| e.into_inner()) {
         return v;
     }
-    version_of(crate::about::VERSION).unwrap_or((0, 0, 0))
+    version_of(crate::about::version()).unwrap_or((0, 0, 0, 0))
+}
+
+pub fn small(v: Version) -> bool {
+    v.3 != 0
 }
 
 pub fn shown(v: Version) -> String {
-    format!("{}.{}.{}", v.0, v.1, v.2)
+    galeed_os::version::joined(&format!("{}.{}.{}", v.0, v.1, v.2), v.3)
 }
 
 pub fn form_for(os: &str, appimage: bool, installed: bool) -> Option<Form> {
@@ -120,6 +128,17 @@ pub fn form_for(os: &str, appimage: bool, installed: bool) -> Option<Form> {
 pub fn name_for(v: Version, os: &str, arch: &str, appimage: bool, installed: bool) -> Option<String> {
     let form = form_for(os, appimage, installed)?;
     crate::own::UPDATE_PACKAGES.iter().find(|p| p.form == form && p.os == os && p.arch == arch).map(|p| p.name.replace(AT_VERSION, &shown(v)))
+}
+
+pub const KIND_WORDS: [&str; 2] = ["-preview", "-stable"];
+
+fn package_in(assets: &[Asset], v: Version, plain: &str) -> Option<Asset> {
+    let said = shown(v);
+    let (own, other) = if small(v) { (KIND_WORDS[0], KIND_WORDS[1]) } else { (KIND_WORDS[1], KIND_WORDS[0]) };
+    [own, other, ""].iter().find_map(|w| {
+        let name = plain.replacen(&said, &format!("{said}{w}"), 1);
+        assets.iter().find(|a| a.name == name).cloned()
+    })
 }
 
 pub fn name_here(v: Version) -> Option<String> {
@@ -139,7 +158,13 @@ pub struct Release {
     pub published: String,
     pub package: Asset,
     pub sums: Asset,
-    pub kit: Asset,
+    pub kit: Option<Asset>,
+}
+
+impl Release {
+    pub fn on_chain(&self) -> bool {
+        self.kit.is_some()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -157,30 +182,41 @@ fn yes(w: &W, k: &str) -> bool {
     matches!(w.member(k).map(|x| &x.body), Some(galeed_chain::wire::Body::Bool(true)))
 }
 
-pub fn pick(listing: &[u8], here: Version, name_for: &dyn Fn(Version) -> Option<String>) -> Option<Listed> {
+pub fn pick(listing: &[u8], here: Version, takes_small: bool, name_for: &dyn Fn(Version) -> Option<String>) -> Option<Listed> {
     let all = galeed_chain::wire::parse(listing)?;
     let rows = all.as_arr()?;
     let mut best: Option<Release> = None;
     let mut bare: Option<Version> = None;
     for r in rows {
         let Some(version) = r.member("tag_name").and_then(W::as_str).and_then(tag_version) else { continue };
-        if version <= here || yes(r, "draft") || yes(r, "prerelease") {
+        if small(version) {
+            if !takes_small || version <= here || yes(r, "draft") || !yes(r, "prerelease") {
+                continue;
+            }
+        } else if version <= here || yes(r, "draft") || yes(r, "prerelease") {
             continue;
         }
         let assets: Vec<Asset> = r.member("assets").and_then(W::as_arr).map(|a| a.iter().filter_map(asset_of).collect()).unwrap_or_default();
         let sums = assets.iter().find(|a| a.name == SUMS).cloned();
         let kits: Vec<&Asset> = assets.iter().filter(|a| Path::new(&a.name).extension().is_some_and(|e| e == galeed_glue::container::EXT_KIT)).collect();
-        let (Some(sums), [kit]) = (sums, kits.as_slice()) else { continue };
-        let package = name_for(version).and_then(|n| assets.iter().find(|a| a.name == n).cloned());
+        let kit = match kits.as_slice() {
+            _ if small(version) => None,
+            [kit] => Some((*kit).clone()),
+            _ => continue,
+        };
+        let Some(sums) = sums else { continue };
+        let package = name_for(version).and_then(|n| package_in(&assets, version, &n));
         let Some(package) = package else {
-            bare = bare.max(Some(version));
+            if !small(version) {
+                bare = bare.max(Some(version));
+            }
             continue;
         };
         if best.as_ref().is_some_and(|b| b.version >= version) {
             continue;
         }
         let published = r.member("published_at").and_then(W::as_str).unwrap_or_default().chars().take(10).collect();
-        best = Some(Release { version, published, package, sums, kit: (*kit).clone() });
+        best = Some(Release { version, published, package, sums, kit });
     }
     Some(match (best, bare) {
         (Some(b), Some(v)) if v > b.version => Listed::NoPackage(v),
@@ -207,6 +243,7 @@ pub struct Kept {
     pub digest: Option<String>,
     pub verified: bool,
     pub block: Option<u64>,
+    pub summed: bool,
 }
 
 pub fn dir_in(machine: &Path) -> PathBuf {
@@ -227,6 +264,9 @@ pub fn kept_bytes(k: &Kept) -> Vec<u8> {
     if let Some(b) = k.block {
         m.push(("block".into(), Value::Int(b)));
     }
+    if k.summed {
+        m.push(("summed".into(), Value::Bool(true)));
+    }
     m.sort_by(|a, b| a.0.cmp(&b.0));
     galeed::json::canon_bytes(&Value::Obj(m))
 }
@@ -244,6 +284,7 @@ pub fn kept_of(bytes: &[u8]) -> Option<Kept> {
         digest: text("digest"),
         verified: v.member("verified") == Some(&Value::Bool(true)),
         block: v.member("block").and_then(Value::as_int),
+        summed: v.member("summed") == Some(&Value::Bool(true)),
     })
 }
 
@@ -308,24 +349,31 @@ pub struct Ready {
     pub block: u64,
 }
 
-pub fn restore(dir: &Path, here: Version) -> (Kept, Option<Ready>) {
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Summed {
+    pub version: Version,
+    pub path: PathBuf,
+    pub digest: String,
+}
+
+pub fn restore(dir: &Path, here: Version) -> (Kept, Option<Phase>) {
     let k = read_kept(dir);
-    let ready = match (&k.version, &k.package, &k.digest, k.verified, k.block) {
-        (Some(v), Some(p), Some(d), true, Some(block)) if *v > here => {
+    let ready = match (&k.version, &k.package, &k.digest) {
+        (Some(v), Some(p), Some(d)) if *v > here => {
             let path = dir.join(p);
-            digest_of_file(&path).filter(|got| got.eq_ignore_ascii_case(d)).map(|digest| Ready { version: *v, path, digest, block })
+            let held = || digest_of_file(&path).filter(|got| got.eq_ignore_ascii_case(d));
+            match (k.verified, k.block, k.summed && small(*v)) {
+                (true, Some(block), _) => held().map(|digest| Phase::Ready(Ready { version: *v, path: path.clone(), digest, block })),
+                (false, None, true) => held().map(|digest| Phase::Summed(Summed { version: *v, path: path.clone(), digest })),
+                _ => None,
+            }
         }
         _ => None,
     };
-    match &ready {
-        Some(r) => {
-            let names: Vec<String> = [Some(file_of(&r.path)), k.package.clone()].into_iter().flatten().collect();
-            let mut keep: Vec<&str> = names.iter().map(String::as_str).collect();
-            keep.extend([SUMS]);
-            keep_only(dir, &keep);
-        }
-        None if k.version.is_some() || k.package.is_some() => clear(dir),
-        None => keep_only(dir, &[]),
+    match &k.package {
+        Some(p) if ready.is_some() => keep_only(dir, &[p, SUMS]),
+        _ if k.version.is_some() || k.package.is_some() => clear(dir),
+        _ => keep_only(dir, &[]),
     }
     let k = if ready.is_some() { k } else { read_kept(dir) };
     (k, ready)
@@ -365,12 +413,12 @@ pub fn listing_url(src: &Source) -> String {
     format!("{}/repos/{}/releases", src.base.trim_end_matches('/'), src.repo)
 }
 
-pub fn check(src: &Source, here: Version, stop: &AtomicBool, name_for: &dyn Fn(Version) -> Option<String>) -> Checked {
+pub fn check(src: &Source, here: Version, takes_small: bool, stop: &AtomicBool, name_for: &dyn Fn(Version) -> Option<String>) -> Checked {
     let mut page = Vec::new();
     if let Err(why) = pull_to(&listing_url(src), LIST_MOST, stop, &mut page, &mut |_, _| {}) {
         return Checked::Unreached(why);
     }
-    match pick(&page, here, name_for) {
+    match pick(&page, here, takes_small, name_for) {
         Some(l) => Checked::Listed(l),
         None => Checked::Unreached(galeed_net::sayable(&listing_url(src))),
     }
@@ -386,6 +434,7 @@ pub enum Chain {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Fetched {
     Ready(Ready),
+    Summed(Summed),
     SumsFailed,
     ChainFailed(&'static str),
     Unverified(String),
@@ -422,12 +471,13 @@ fn form_of_name(name: &str) -> Option<Form> {
 
 fn version_free(pattern: &str, name: &str) -> bool {
     let Some((head, tail)) = pattern.split_once(AT_VERSION) else { return pattern == name };
-    name.len() > head.len() + tail.len() && name.starts_with(head) && name.ends_with(tail) && version_of(&name[head.len()..name.len() - tail.len()]).is_some()
+    let Some(said) = name.strip_prefix(head).and_then(|n| n.strip_suffix(tail)) else { return false };
+    version_of(KIND_WORDS.iter().find_map(|w| said.strip_suffix(w)).unwrap_or(said)).is_some()
 }
 
 pub fn fetch(src: &Source, rel: &Release, dir: &Path, stop: &AtomicBool, count: &dyn Fn(u64, u64), stage: &dyn Fn(u8)) -> Fetched {
     let name = rel.package.name.clone();
-    if !one_name(&name) || !one_name(&rel.kit.name) {
+    if !one_name(&name) || rel.kit.as_ref().is_some_and(|k| !one_name(&k.name)) {
         return Fetched::SumsFailed;
     }
     if std::fs::create_dir_all(dir).is_err() {
@@ -476,14 +526,24 @@ pub fn fetch(src: &Source, rel: &Release, dir: &Path, stop: &AtomicBool, count: 
         }
     }
     let _ = std::fs::write(dir.join(SUMS), &sums);
+    let Some(record) = &rel.kit else {
+        keep_only(dir, &[&name, SUMS]);
+        if stop.load(Ordering::SeqCst) {
+            return gone(Fetched::Cancelled);
+        }
+        runs_if_appimage(&at, form_of_name(&name));
+        let k = Kept { checked: read_kept(dir).checked, version: Some(rel.version), package: Some(name), digest: Some(want.clone()), summed: true, ..Kept::default() };
+        let _ = write_kept(dir, &k);
+        return Fetched::Summed(Summed { version: rel.version, path: at, digest: want });
+    };
     let mut kit = Vec::new();
-    match pull_to(&rel.kit.url, KIT_MOST, stop, &mut kit, &mut |_, _| {}) {
+    match pull_to(&record.url, KIT_MOST, stop, &mut kit, &mut |_, _| {}) {
         Ok(()) => {}
         Err(w) if w.is_empty() => return gone(Fetched::Cancelled),
         Err(w) => return unverified(dir, rel, &want, w),
     }
-    let _ = std::fs::write(dir.join(&rel.kit.name), &kit);
-    keep_only(dir, &[&name, SUMS, &rel.kit.name]);
+    let _ = std::fs::write(dir.join(&record.name), &kit);
+    keep_only(dir, &[&name, SUMS, &record.name]);
     if stop.load(Ordering::SeqCst) {
         return gone(Fetched::Cancelled);
     }
@@ -492,7 +552,7 @@ pub fn fetch(src: &Source, rel: &Release, dir: &Path, stop: &AtomicBool, count: 
         Chain::Held(block) => {
             runs_if_appimage(&at, form_of_name(&name));
             let mut k = read_kept(dir);
-            k = Kept { checked: k.checked, version: Some(rel.version), package: Some(name.clone()), digest: Some(want.clone()), verified: true, block: Some(block) };
+            k = Kept { summed: false, checked: k.checked, version: Some(rel.version), package: Some(name.clone()), digest: Some(want.clone()), verified: true, block: Some(block) };
             let _ = write_kept(dir, &k);
             Fetched::Ready(Ready { version: rel.version, path: at, digest: want, block })
         }
@@ -503,7 +563,7 @@ pub fn fetch(src: &Source, rel: &Release, dir: &Path, stop: &AtomicBool, count: 
 
 fn unverified(dir: &Path, rel: &Release, digest: &str, why: String) -> Fetched {
     let mut k = read_kept(dir);
-    k = Kept { checked: k.checked, version: Some(rel.version), package: Some(rel.package.name.clone()), digest: Some(digest.to_string()), verified: false, block: None };
+    k = Kept { checked: k.checked, version: Some(rel.version), package: Some(rel.package.name.clone()), digest: Some(digest.to_string()), verified: false, block: None, summed: false };
     let _ = write_kept(dir, &k);
     Fetched::Unverified(why)
 }
@@ -577,13 +637,13 @@ pub fn on_chain(src: &Source, kit: &[u8], name: &str, digest: &str) -> Chain {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Phase {
     Unknown,
-    Checking,
     Current,
     Unreached,
     NoPackage(Version),
     Found(Release),
     Fetching(Release),
     Ready(Ready),
+    Summed(Summed),
     Failed { release: Release, sums: bool },
     Unverified(Release),
 }
@@ -592,6 +652,15 @@ pub enum Phase {
 pub enum Say {
     CanUpdate(Version),
     Ready(Version),
+    Summed(Version),
+}
+
+impl Say {
+    pub fn version(&self) -> Version {
+        match self {
+            Say::CanUpdate(v) | Say::Ready(v) | Say::Summed(v) => *v,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -608,12 +677,16 @@ pub struct State {
     pub say: Option<Say>,
     pub stop: Arc<AtomicBool>,
     pub restored: bool,
+    pub line_kept: bool,
+    pub sweep: bool,
+    refuses_small: bool,
+    void: bool,
     told: Vec<Say>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { phase: Phase::Unknown, auto: false, checked_at: None, checked_run: false, say: None, stop: Arc::new(AtomicBool::new(false)), restored: false, told: Vec::new() }
+        State { phase: Phase::Unknown, auto: false, checked_at: None, checked_run: false, say: None, stop: Arc::new(AtomicBool::new(false)), restored: false, line_kept: false, sweep: false, refuses_small: false, void: false, told: Vec::new() }
     }
 }
 
@@ -622,10 +695,15 @@ impl State {
         if !self.auto || !check_on || !unlocked || busy || !self.restored {
             return false;
         }
-        if matches!(self.phase, Phase::Checking | Phase::Fetching(_)) {
+        if matches!(self.phase, Phase::Fetching(_)) {
             return false;
         }
         !self.checked_run || self.checked_at.is_none_or(|at| now >= at.saturating_add(EVERY))
+    }
+
+    pub fn fresh_stop(&mut self) -> Arc<AtomicBool> {
+        self.stop = Arc::new(AtomicBool::new(false));
+        self.stop.clone()
     }
 
     pub fn start(&mut self, window: bool) {
@@ -642,12 +720,36 @@ impl State {
         }
     }
 
-    pub fn restored_from(&mut self, kept: &Kept, ready: Option<Ready>) {
+    pub fn restored_from(&mut self, kept: &Kept, ready: Option<Phase>) {
         self.restored = true;
         self.checked_at = (kept.checked > 0).then_some(kept.checked);
-        if let Some(r) = ready {
-            self.phase = Phase::Ready(r);
+        if let Some(p) = ready {
+            self.phase = p;
         }
+    }
+
+    pub fn relined(&mut self, on: bool, checking: bool) {
+        self.refuses_small = !on;
+        self.void = checking;
+        self.checked_run = false;
+        if !on {
+            self.told.retain(|s| !small(s.version()));
+            self.say = self.say.take().filter(|s| !small(s.version()));
+        }
+        match &self.phase {
+            Phase::Current | Phase::NoPackage(_) if on => self.phase = Phase::Unknown,
+            Phase::Fetching(r) if !on && !r.on_chain() => self.stop.store(true, Ordering::SeqCst),
+            Phase::Found(r) | Phase::Unverified(r) | Phase::Failed { release: r, .. } if !on && !r.on_chain() => self.phase = Phase::Unknown,
+            Phase::Summed(_) if !on => {
+                self.phase = Phase::Unknown;
+                self.sweep = true;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn stands(&self, s: &Say) -> bool {
+        !(self.refuses_small && small(s.version()))
     }
 
     pub fn release(&self) -> Option<&Release> {
@@ -667,6 +769,7 @@ impl State {
 
     pub fn landed(&mut self, l: &Landed, fetch_on: bool) -> Option<Release> {
         match l {
+            Landed::Checked { .. } if std::mem::take(&mut self.void) => None,
             Landed::Checked { at, got } => {
                 self.checked_at = Some(*at);
                 self.checked_run = true;
@@ -675,7 +778,7 @@ impl State {
                 }
                 match got {
                     Checked::Unreached(_) => {
-                        if !matches!(self.phase, Phase::Ready(_)) {
+                        if !matches!(self.phase, Phase::Ready(_) | Phase::Summed(_)) {
                             self.phase = Phase::Unreached;
                         }
                         None
@@ -689,11 +792,12 @@ impl State {
                         None
                     }
                     Checked::Listed(Listed::Newer(r)) => {
-                        if let Phase::Ready(ready) = &self.phase {
-                            if ready.version >= r.version {
+                        if let Phase::Ready(Ready { version, .. }) | Phase::Summed(Summed { version, .. }) = &self.phase {
+                            if *version >= r.version {
                                 return None;
                             }
                         }
+                        let fetch_on = fetch_on && r.on_chain();
                         self.phase = Phase::Found(r.clone());
                         if fetch_on {
                             Some(r.clone())
@@ -704,11 +808,20 @@ impl State {
                     }
                 }
             }
+            Landed::Fetched { release, .. } if self.refuses_small && !release.on_chain() => {
+                self.phase = Phase::Unknown;
+                self.sweep = true;
+                None
+            }
             Landed::Fetched { release, got } => {
                 self.phase = match got {
                     Fetched::Ready(r) => {
                         self.tell(Say::Ready(r.version));
                         Phase::Ready(r.clone())
+                    }
+                    Fetched::Summed(r) => {
+                        self.tell(Say::Summed(r.version));
+                        Phase::Summed(r.clone())
                     }
                     Fetched::SumsFailed => Phase::Failed { release: release.clone(), sums: true },
                     Fetched::ChainFailed(_) => Phase::Failed { release: release.clone(), sums: false },
@@ -726,6 +839,7 @@ impl State {
 pub enum Did {
     CheckSet(bool),
     FetchSet(bool),
+    SmallSet(bool),
     Opened,
     Cancelled,
     Unmatched(Version),
@@ -738,6 +852,7 @@ impl Did {
         match self {
             Did::CheckSet(_) => "checkSet",
             Did::FetchSet(_) => "fetchSet",
+            Did::SmallSet(_) => "smallSet",
             Did::Opened => "opened",
             Did::Cancelled => "cancelled",
             Did::Unmatched(_) => "unmatched",
@@ -760,6 +875,10 @@ pub fn opener() -> Opener {
 }
 
 pub fn open_checked(r: &Ready, open: &dyn Fn(&Path, Option<Form>) -> bool) -> Did {
+    open_summed(&Summed { version: r.version, path: r.path.clone(), digest: r.digest.clone() }, open)
+}
+
+pub fn open_summed(r: &Summed, open: &dyn Fn(&Path, Option<Form>) -> bool) -> Did {
     match digest_of_file(&r.path) {
         Some(d) if d.eq_ignore_ascii_case(&r.digest) => {
             if open(&r.path, form_of_name(&file_of(&r.path))) {

@@ -118,35 +118,20 @@ pub(super) fn queue_it(shell: &mut Shell, id: &str) -> Enqueued {
 }
 
 pub(super) fn enqueue(shell: &mut Shell, id: &str) -> (bool, Enqueued) {
-    let refused = shell.home.as_ref().and_then(|home| match home.ledger().and_then(|l| l.pile()) {
-        Ok(pile) if crate::retire::signed_after_hand_off(&pile.items).iter().any(|x| x.eq_ignore_ascii_case(id)) => Some(crate::fault::Fault::unknown(format!("{} {id}", crate::retire::NOT_OWED))),
-        Ok(_) => None,
-        Err(f) => Some(f),
-    });
-    if let Some(f) = refused {
-        shell.faults.push(f);
+    if shell.home.is_none() {
         return (false, Enqueued { queued: shell.queue.len(), next: Next::Held });
     }
-    let Some(home) = shell.home.as_ref() else {
-        return (false, Enqueued { queued: shell.queue.len(), next: Next::Held });
-    };
-    let at = now_secs();
-    let landed = match crate::placing::queue_on(home, id, at) {
-        Ok((said, q)) => {
-            shell.queue = q;
-            match said {
-                crate::queue::Pushed::Queued | crate::queue::Pushed::InQueue => true,
-                crate::queue::Pushed::Anchored => {
-                    shell.faults.push(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id.to_string()));
-                    false
-                }
-            }
-        }
+    match crate::placing::owe(shell, id) {
+        Ok(said) => placed(shell, said),
         Err(f) => {
             shell.faults.push(f);
-            false
+            (false, Enqueued { queued: shell.queue.len(), next: Next::Held })
         }
-    };
+    }
+}
+
+fn placed(shell: &Shell, said: crate::queue::Pushed) -> (bool, Enqueued) {
+    let landed = !matches!(said, crate::queue::Pushed::Anchored);
     let next = if !landed {
         Next::Held
     } else if shell.settings.auto_anchor {
@@ -169,19 +154,15 @@ pub(super) fn queue_entry(shell: &mut Shell, id: &str) -> Result<(String, Enqueu
     crate::ledgerx::detail(home, &id).map_err(|_| {
         crate::fault::Fault::known(crate::fault::Known::SubjectMissing, id.clone())
     })?;
-    if let Some(a) = shell.audit.as_ref() {
-        if crate::ledgerx::anchored_of(&a.report).iter().any(|(h, _)| *h == id) {
-            return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id));
+    let waiting = shell.queue.has(&id);
+    match crate::placing::owe(shell, &id)? {
+        crate::queue::Pushed::Anchored => Err(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id)),
+        _ if waiting => Ok((id, Enqueued { queued: shell.queue.len(), next: Next::Held })),
+        said => {
+            let n = placed(shell, said).1;
+            Ok((id, n))
         }
     }
-    if shell.queue.anchored_here(&id) {
-        return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyAnchored, id));
-    }
-    if shell.queue.has(&id) {
-        return Ok((id, Enqueued { queued: shell.queue.len(), next: Next::Held }));
-    }
-    let n = queue_it(shell, &id);
-    Ok((id, n))
 }
 
 #[cfg(test)]

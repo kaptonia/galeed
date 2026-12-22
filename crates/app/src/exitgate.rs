@@ -61,7 +61,7 @@ pub fn pass_touching(ask: &Ask, touches: &Touches) -> Result<Pass, Fault> {
 }
 
 #[cfg(test)]
-mod t3_tests {
+mod t4_tests {
     #[test]
     fn a_ledger_with_two_roots_is_refused_by_name_and_none_is_the_own_key() {
         let genesis = |seed: u8| {

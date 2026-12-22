@@ -28,11 +28,7 @@ pub(super) fn with_unit(amount: &str, unit: Option<&str>) -> String {
 
 impl Win {
     pub(super) fn chain_page(&mut self, ui: &mut egui::Ui, now: f64) {
-        let fixed = self.own_chain_fixed();
-        let mut shown = cp::order(self.own_chain_ids(), |c| c.2);
-        if fixed {
-            shown.truncate(1);
-        }
+        let shown = cp::order(self.own_chain_ids(), |c| c.2);
         let chains: Vec<u64> = shown.iter().map(|c| c.0).collect();
         let online = cp::Online::of(&chains, |c| self.own_chain_online(c).map(|o| o.2));
         let (title, tint) = match (online.chains, online.read, online.all()) {
@@ -59,12 +55,10 @@ impl Win {
         for (i, (chain, (name, sub), _)) in shown.iter().enumerate() {
             stagger(ui, 1 + i.min(3), |ui| self.chain_group(ui, *chain, name, sub, now));
         }
-        if !fixed {
-            let mut open = false;
-            stagger(ui, 4, |ui| card::form(ui, |ui, f| open = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddNetwork)).clicked()));
-            if open {
-                self.chain_sheet_open(None);
-            }
+        let mut open = false;
+        stagger(ui, 4, |ui| card::form(ui, |ui, f| open = f.add_glyph(ui, Glyph::Plus, t(Key::ChainAddNetwork)).clicked()));
+        if open {
+            self.chain_sheet_open(None);
         }
     }
 
@@ -105,7 +99,7 @@ impl Win {
         }
         match self.shell.chain_gas.of(chain, payer) {
             Some(crate::chainpages::Gas::Held(w)) => held(*w),
-            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why))),
+            Some(crate::chainpages::Gas::Failed(why)) => (Mark::Bad, no_amount(fill1(Key::SetReadFailedNow, why.spoken()))),
             None => (Mark::Todo, no_amount(t(Key::SetNotRead))),
         }
     }
@@ -113,7 +107,8 @@ impl Win {
     fn chain_group(&mut self, ui: &mut egui::Ui, chain: u64, name: &str, sub: &str, now: f64) {
         let tag = self.own_chain_tag(chain);
         let online = self.own_chain_online(chain);
-        let removable = self.own_chain_removable(chain).is_ok();
+        let removable = self.own_chain_removable(chain);
+        let fixed = self.own_chain_head_fixed(chain);
         let mut pills: Vec<(&str, PillTone)> = Vec::new();
         if let Some((w, tone)) = &tag {
             pills.push((w.as_str(), *tone));
@@ -121,17 +116,41 @@ impl Win {
         if let Some((w, tone, _)) = &online {
             pills.push((w.as_str(), *tone));
         }
-        let mut remove = false;
+        let (mut remove, mut homed) = (false, false);
         let gap = ui.spacing().item_spacing.y;
         ui.spacing_mut().item_spacing.y = 0.0;
+        let menu_id = egui::Id::new(("galeed-chain-menu", chain));
+        let mut anchor = None;
         card::chain_head(ui, name, sub, &pills, |ui| {
-            if removable {
-                remove = key::key(ui, t(Key::KitRemove), Role::Plain, true).clicked();
+            if !fixed {
+                let r = galeed_ui::button::icon_key(ui, Glyph::More, 26.0, true, "");
+                if r.clicked() {
+                    galeed_ui::menu::toggle(ui.ctx(), menu_id);
+                }
+                anchor = Some(r.rect);
             }
         });
+        if let Some(a) = anchor {
+            let homeable = self.own_chain_homeable(chain);
+            let why = removable.clone().err().unwrap_or_default();
+            let mut items = Vec::new();
+            if homeable {
+                items.push(galeed_ui::menu::row(t(Key::ChainMakeHome)));
+            }
+            items.push(galeed_ui::menu::Item::Row(galeed_ui::menu::Row { label: t(Key::KitRemove), sub: &why, disabled: removable.is_err(), ..Default::default() }));
+            let wide = width::width_in(ui, &why, Type::Small.font()) + 25.0;
+            match galeed_ui::menu::show(ui.ctx(), menu_id, a, false, wide.max(160.0), &items) {
+                Some(0) if homeable => homed = true,
+                Some(_) => remove = removable.is_ok(),
+                None => {}
+            }
+        }
         let nodes = self.own_chain_nodes(chain);
         let rest = self.own_chain_rest(chain);
         let registry = self.own_chain_registry(chain);
+        let indexes = self.own_chain_log_indexes(chain);
+        let index_err = self.ux.index_err.get(&chain).cloned();
+        let (mut index_gone, mut index_add) = (None, false);
         let node_err = self.ux.node_err.get(&chain).cloned();
         let rest_err = self.ux.rest_err.get(&chain).cloned();
         let (mut node_gone, mut node_add, mut rest_gone, mut rest_add) = (None, false, None, false);
@@ -151,13 +170,36 @@ impl Win {
             f.panel(ui, |ui| {
                 fields::stack(ui, |ui, st| {
                     let look = fields::Look { mono: true, bad: node_err.is_some(), ..Default::default() };
-                    let line = node_err.as_deref().map(|e| (e, true));
+                    let line = node_err.as_ref().map(|e| (e.spoken(), true));
                     let typed = self.typed.node_new.entry(chain).or_default();
                     let (resp, hit) = st.field(ui, t(Key::NetRpcAdd), None, line, |ui, w| fields::joined(ui, typed, "https://\u{2026}", w, look, Some(|ui: &mut egui::Ui| fields::inner_key(ui, t(Key::ReadNetAdd), None).clicked())));
                     if resp.changed() {
                         self.ux.node_err.remove(&chain);
                     }
                     node_add = hit.unwrap_or(false) || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                });
+            });
+            for (url, in_use) in &indexes {
+                f.key(("chain-index", chain, url));
+                f.tag_next(t(Key::NetLogIndexTitle));
+                let sub = if *in_use { "" } else { t(Key::NetLogIndexIdle) };
+                let (row, gone) = f.line(ui, None, url, sub, false, false, c(C::Ink), |ui| galeed_ui::button::icon_key(ui, Glyph::No, 26.0, true, t(Key::KitRemove)).clicked());
+                let _ = galeed_ui::layer::tip(row, url);
+                if gone {
+                    index_gone = Some(url.clone());
+                }
+            }
+            f.key(("chain-index-add", chain));
+            f.panel(ui, |ui| {
+                fields::stack(ui, |ui, st| {
+                    let look = fields::Look { mono: true, bad: index_err.is_some(), ..Default::default() };
+                    let line = Some(index_err.as_ref().map_or((t(Key::NetLogIndexNote), false), |e| (e.spoken(), true)));
+                    let typed = self.typed.index_new.entry(chain).or_default();
+                    let (resp, hit) = st.field(ui, t(Key::NetLogIndexAdd), None, line, |ui, w| fields::joined(ui, typed, "https://\u{2026}", w, look, Some(|ui: &mut egui::Ui| fields::inner_key(ui, t(Key::ReadNetAdd), None).clicked())));
+                    if resp.changed() {
+                        self.ux.index_err.remove(&chain);
+                    }
+                    index_add = hit.unwrap_or(false) || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 });
             });
             for (label, at) in &registry {
@@ -192,7 +234,7 @@ impl Win {
                     f.panel(ui, |ui| {
                         fields::stack(ui, |ui, st| {
                             let mono = fields::Look { mono: true, ..Default::default() };
-                            let at = |key: bool| rest_err.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| (e.as_str(), true));
+                            let at = |key: bool| rest_err.as_ref().filter(|(k, _)| *k == key).map(|(_, e)| (e.spoken(), true));
                             let (b, k) = self.typed.rest_new.entry(chain).or_default();
                             let base = st.field(ui, t(Key::NetRestBase), None, at(false), |ui, w| fields::line(ui, b, REST_HINT, w, mono));
                             let key = st.field(ui, t(Key::NetRestKey), None, at(true), |ui, w| input::secret_line_w_marked(ui, k, "", w, false));
@@ -208,6 +250,11 @@ impl Win {
         }
         ui.add_space(gap);
         tell_copied(ui.ctx(), copied);
+        if homed {
+            let a = self.own_chain_home(chain);
+            self.act(a, now);
+            return;
+        }
         if remove {
             let a = self.own_chain_remove(chain);
             self.act(a, now);
@@ -225,23 +272,17 @@ impl Win {
             return;
         }
         if node_add {
-            let typed = self.typed.node_new.get(&chain).cloned().unwrap_or_default();
-            match self.own_chain_node_refused(chain, &typed, &nodes) {
-                Some(e) => {
-                    self.ux.node_err.insert(chain, e);
-                }
-                None => {
-                    let mut all = nodes.clone();
-                    let url = typed.trim();
-                    all.push(url.strip_prefix(&format!("{chain}=")).unwrap_or(url).to_string());
-                    let a = self.own_chain_nodes_set(chain, &all);
-                    let r = self.act(a, now);
-                    if self.own_chain_saved(&r) {
-                        self.typed.node_new.remove(&chain);
-                        self.ux.node_err.remove(&chain);
-                    }
-                }
-            }
+            self.chain_node_add(chain, &nodes, now);
+            return;
+        }
+        if let Some(url) = index_gone {
+            self.ux.index_err.remove(&chain);
+            let a = self.own_chain_log_index_remove(chain, &url);
+            self.act(a, now);
+            return;
+        }
+        if index_add {
+            self.chain_index_add(chain, now);
             return;
         }
         if let Some(base) = rest_gone {
@@ -251,17 +292,61 @@ impl Win {
             return;
         }
         if rest_add {
-            let (base, key) = self.typed.rest_new.get(&chain).cloned().unwrap_or_default();
-            if let Some(e) = self.own_chain_rest_refused(chain, base.trim(), &key) {
-                self.ux.rest_err.insert(chain, e);
-                return;
+            self.chain_rest_add(chain, now);
+        }
+    }
+
+    pub(super) fn chain_node_add(&mut self, chain: u64, nodes: &[String], now: f64) {
+        let typed = self.typed.node_new.get(&chain).cloned().unwrap_or_default();
+        match self.own_chain_node_refused(chain, &typed, nodes) {
+            Some(_) => {
+                let said = crate::lang::both_of(|| self.own_chain_node_refused(chain, &typed, nodes).unwrap_or_default());
+                self.ux.node_err.insert(chain, said);
             }
-            let a = self.own_chain_rest_add(chain, base.trim(), key);
-            let r = self.act(a, now);
-            if self.own_chain_saved(&r) {
-                self.typed.rest_new.remove(&chain);
-                self.ux.rest_err.remove(&chain);
+            None => {
+                let mut all = nodes.to_vec();
+                let url = typed.trim();
+                all.push(url.strip_prefix(&format!("{chain}=")).unwrap_or(url).to_string());
+                let a = self.own_chain_nodes_set(chain, &all);
+                let r = self.act(a, now);
+                if self.own_chain_saved(&r) {
+                    self.typed.node_new.remove(&chain);
+                    self.ux.node_err.remove(&chain);
+                }
             }
+        }
+    }
+
+    pub(super) fn chain_index_add(&mut self, chain: u64, now: f64) {
+        let typed = self.typed.index_new.get(&chain).cloned().unwrap_or_default();
+        if typed.trim().is_empty() {
+            return;
+        }
+        if crate::action::log_index_refused(chain, &typed).is_some() {
+            let said = crate::lang::both_of(|| crate::action::log_index_refused(chain, &typed).map(|f| if f.tail().is_empty() { f.human().to_string() } else { f.tail().to_string() }).unwrap_or_default());
+            self.ux.index_err.insert(chain, said);
+            return;
+        }
+        let a = self.own_chain_log_index_add(chain, typed.trim());
+        let r = self.act(a, now);
+        if self.own_chain_saved(&r) {
+            self.typed.index_new.remove(&chain);
+            self.ux.index_err.remove(&chain);
+        }
+    }
+
+    pub(super) fn chain_rest_add(&mut self, chain: u64, now: f64) {
+        let (base, key) = self.typed.rest_new.get(&chain).cloned().unwrap_or_default();
+        if let Some((keyed, _)) = self.own_chain_rest_refused(chain, base.trim(), &key) {
+            let said = crate::lang::both_of(|| self.own_chain_rest_refused(chain, base.trim(), &key).map(|(_, e)| e).unwrap_or_default());
+            self.ux.rest_err.insert(chain, (keyed, said));
+            return;
+        }
+        let a = self.own_chain_rest_add(chain, base.trim(), key);
+        let r = self.act(a, now);
+        if self.own_chain_saved(&r) {
+            self.typed.rest_new.remove(&chain);
+            self.ux.rest_err.remove(&chain);
         }
     }
 
@@ -275,11 +360,12 @@ impl Win {
         match from {
             Some(cells) => {
                 self.ux.chain_tab = presets.len();
-                self.typed.chain_cells = cells;
+                self.chain_cells_put(CellsAt::Sheet, cells);
             }
             None => {
                 self.ux.chain_tab = 0;
-                self.typed.chain_cells = presets.first().map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+                let cells = presets.first().map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+                self.chain_cells_put(CellsAt::Sheet, cells);
             }
         }
     }
@@ -289,6 +375,14 @@ impl Win {
         self.ux.chain_asked = false;
         self.ux.chain_trouble = None;
         self.ux.chain_empty.clear();
+    }
+
+    pub(super) fn chain_cells_put(&mut self, at: CellsAt, cells: Vec<String>) {
+        let edited = crate::own::index_edited(&cells);
+        match at {
+            CellsAt::Sheet => (self.typed.chain_cells, self.ux.chain_index_edited) = (cells, edited),
+            CellsAt::Wizard => (self.typed.wiz_cells, self.ux.wiz_index_edited) = (cells, edited),
+        }
     }
 
     fn chain_defaults(&self) -> Vec<String> {
@@ -337,9 +431,9 @@ impl Win {
             states::banner(ui, states::Banner::Bad, f.human(), |_| ());
             ui.add_space(tk::S2);
         }
-        let cells = match at {
-            CellsAt::Sheet => &mut self.typed.chain_cells,
-            CellsAt::Wizard => &mut self.typed.wiz_cells,
+        let (cells, index_edited) = match at {
+            CellsAt::Sheet => (&mut self.typed.chain_cells, &mut self.ux.chain_index_edited),
+            CellsAt::Wizard => (&mut self.typed.wiz_cells, &mut self.ux.wiz_index_edited),
         };
         if cells.len() < cp::CONTRACTS + contracts.len() {
             cells.resize(cp::CONTRACTS + contracts.len(), String::new());
@@ -354,19 +448,26 @@ impl Win {
                 None
             }
         };
-        let mut changed = false;
+        let (mut changed, mut index_changed) = (false, false);
+        let was_chain = cells[cp::CHAIN].clone();
         let (head, tail) = cells.split_at_mut(cp::CONTRACTS);
-        let [name, chain_cell, from_cell, nodes_cell, _] = head else { return out };
+        let [name, chain_cell, from_cell, nodes_cell, _, index_cell] = head else { return out };
         fields::stack(ui, |ui, st| {
             let look = |i: usize, mono: bool, lockable: bool| fields::Look { mono, bad: bad(i), read_only: locked && lockable, ..Default::default() };
-            let (a, b) = st.pair(
+            let (a, (b, from)) = st.pair(
                 ui,
                 |ui, st| st.field(ui, t(Key::ReadNetName), None, line_of(cp::NAME), |ui, w| fields::line(ui, name, "", w, look(cp::NAME, false, true))),
-                |ui, st| st.field(ui, t(Key::BasisChain), None, line_of(cp::CHAIN), |ui, w| fields::line(ui, chain_cell, "", w, look(cp::CHAIN, true, true))),
+                |ui, st| {
+                    st.pair(
+                        ui,
+                        |ui, st| st.field(ui, t(Key::BasisChain), None, line_of(cp::CHAIN), |ui, w| fields::line(ui, chain_cell, "", w, look(cp::CHAIN, true, true))),
+                        |ui, st| st.field(ui, t(Key::BasisFrom), None, line_of(cp::FROM), |ui, w| fields::line(ui, from_cell, "", w, look(cp::FROM, true, true))),
+                    )
+                },
             );
-            changed |= a.changed() || b.changed();
-            changed |= st.field(ui, t(Key::BasisFrom), None, line_of(cp::FROM), |ui, w| fields::line(ui, from_cell, "", w, look(cp::FROM, true, true))).changed();
+            changed |= a.changed() || b.changed() || from.changed();
             changed |= st.field(ui, t(Key::NetRpcTitle), Some(t(Key::OnePerLine)), line_of(cp::NODES), |ui, _| input::area_hint(ui, nodes_cell, 2, "https://\u{2026}")).changed();
+            index_changed = st.field(ui, t(Key::NetLogIndexTitle), None, line_of(cp::INDEXES), |ui, w| fields::line(ui, index_cell, "https://\u{2026}", w, look(cp::INDEXES, true, false))).changed();
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = tk::S2;
                 let label_w = contracts.iter().map(|(l, _)| galeed_ui::paint::galley(ui, l, Type::Note, c(C::Ink2)).size().x).fold(0.0_f32, f32::max).ceil() + tk::S3;
@@ -383,7 +484,15 @@ impl Win {
                 }
             });
         });
-        out.changed = changed;
+        if cells[cp::CHAIN] != was_chain {
+            crate::own::refill(cells, &was_chain);
+        }
+        if index_changed {
+            *index_edited = crate::own::index_edited(cells);
+        } else if changed && !*index_edited {
+            cells[cp::INDEXES] = crate::own::index_prefilled(cells);
+        }
+        out.changed = changed || index_changed;
         out
     }
 
@@ -417,14 +526,15 @@ impl Win {
             |ui, _me| {
                 let phase = if checking { Phase::Busy { frac: None } } else { Phase::Idle };
                 go = key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(cp::may_next(failed_here, checking)).phase(phase).why(&why)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if let Some(i) = picked {
             self.ux.chain_tab = i;
             self.ux.chain_trouble = None;
             self.ux.chain_empty.clear();
-            self.typed.chain_cells = presets.get(i).map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+            let cells = presets.get(i).map(|(_, c)| c.clone()).unwrap_or_else(|| cp::blank(&self.chain_defaults()));
+            self.chain_cells_put(CellsAt::Sheet, cells);
             return;
         }
         if edited {

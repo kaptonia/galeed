@@ -19,7 +19,7 @@ fn pending_suffix() -> String {
     format!("{}{}", store_places::PENDING_SUFFIX, store_places::ENTRY_EXT)
 }
 
-pub const LEFT_PLAIN: [Plain; 25] = [
+pub const LEFT_PLAIN: [Plain; 26] = [
     Plain { name: Name::Exact(crate::home::POINTER), why: "the home pointer: read before any vault is opened" },
     Plain { name: Name::Exact(crate::home::PICKED), why: "the chosen-home record: read before any vault is opened" },
     Plain { name: Name::Account(seal_places::keybox_file_for), why: "the vault file: its keys are already encrypted under the passcode" },
@@ -29,6 +29,7 @@ pub const LEFT_PLAIN: [Plain; 25] = [
     Plain { name: Name::Exact(writer::MACHINE_FILE), why: "the machine's writer mark: read before unlocking" },
     Plain { name: Name::Exact(writer::MARK_FILE), why: "a home's writer mark: read before unlocking" },
     Plain { name: Name::Exact(envelope::WRITER_LOCK), why: "a home's writer lock: only locked" },
+    Plain { name: Name::Exact(envelope::WINDOW_LOCK), why: "a home's window lock: only locked, holds the open window's process id" },
     Plain { name: Name::Exact(fixed::PEN_LOCK), why: "the pen lock: only locked" },
     Plain { name: Name::Exact(fixed::KEYS_LOCK), why: "the key store lock: only locked" },
     Plain { name: Name::Shape(galeed_cli::ledger::is_work_lock_file), why: "a work lock in a data directory's `locks` room (`locks/<sha256 of the guarded path>.lock`): only locked, never read" },
@@ -95,7 +96,8 @@ mod tests {
     #[test]
     fn each_file_the_update_room_writes_is_named_plain_and_a_near_name_is_not() {
         use crate::update::{shown, AT_VERSION, FILE, PART, SUMS};
-        let v = shown((0, 1, 4));
+        let v = shown((0, 1, 4, 0));
+        assert!(crate::own::UPDATE_PACKAGES.iter().all(|p| left_plain(&p.name.replace(AT_VERSION, &shown((0, 1, 4, 1)))).is_some()), "a small version's package too");
         for p in crate::own::UPDATE_PACKAGES.iter() {
             let name = p.name.replace(AT_VERSION, &v);
             assert!(left_plain(&name).is_some(), "victim: a home holding a downloaded update read as a stray plain file: {name}");

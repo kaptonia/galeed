@@ -1,7 +1,24 @@
 use super::*;
 
+pub fn record_keys_upto(logs: &ro::Logs, at: &str) -> Vec<String> {
+    let mut keys = ro::Book::of(logs).record_keys(at);
+    if let Some(i) = keys.iter().position(|k| *k == at) {
+        keys.truncate(i + 1);
+    }
+    keys.reverse();
+    keys
+}
+
+pub fn record_publications<'a>(logs: &'a ro::Logs, at: &str) -> Vec<&'a ro::Publication> {
+    record_keys_upto(logs, at).iter().rev().flat_map(|k| logs.publications_of(k).into_iter().filter(|p| crate::v3::bound_at(logs, p, k)).collect::<Vec<_>>()).collect()
+}
+
+pub fn standing_of<'a>(logs: &'a ro::Logs, at: &str, kind: ro::Kind) -> Option<&'a ro::Publication> {
+    record_publications(logs, at).into_iter().rev().find(|p| ro::of_kind(p, kind))
+}
+
 pub fn diff_of(new: &Built, logs: &ro::Logs, guild: &str) -> (Value, Option<String>) {
-    let standing = logs.candidate_of(guild, ro::Kind::Roster);
+    let standing = standing_of(logs, guild, ro::Kind::Roster);
     let current = standing.and_then(|p| match ro::decode(p) {
         Ok(ro::Doc::Roster(r)) => Some(r),
         _ => None,

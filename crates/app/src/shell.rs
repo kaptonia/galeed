@@ -367,6 +367,7 @@ impl Shell {
         let missing = dressed.missing;
 
         trace::open();
+        galeed_cli::net::asks_out();
         crate::chainx::speak();
         let _ = crate::chainx::keys_file();
         let mut faults: Vec<Fault> = Vec::new();
@@ -525,6 +526,30 @@ impl Shell {
         }
     }
 
+    pub fn sweep_update(&mut self) {
+        if std::mem::take(&mut self.update.sweep) {
+            if let Ok(m) = crate::home::machine_dir() {
+                crate::update::clear(&crate::update::dir_in(&m));
+            }
+        }
+    }
+
+    pub fn keep_small_line(&mut self) {
+        if !self.update.auto || self.update.line_kept || !self.unlocked() {
+            return;
+        }
+        self.update.line_kept = true;
+        if self.machine.update_small.is_some() || !crate::update::small(crate::update::here()) {
+            return;
+        }
+        match crate::machine::update(|m| {
+            m.update_small.get_or_insert(true);
+        }) {
+            Ok(m) => self.machine = m,
+            Err(f) => self.faults.push(f),
+        }
+    }
+
     pub fn after_unlock(&mut self) {
         self.lock_pending = false;
         self.reread_vault();
@@ -626,7 +651,10 @@ impl Shell {
         self.rooted = crate::ledgerx::rooted(home);
         self.reread_queue(home);
         match Settings::read(home) {
-            Ok(s) => self.settings = s,
+            Ok(s) => {
+                self.settings = s;
+                self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
+            }
             Err(f) => self.faults.push(f),
         }
     }
@@ -701,6 +729,7 @@ impl Shell {
         self.settings = Settings { role: self.settings.role, ..Settings::default() };
         self.peeks.clear();
         self.endpoints = Vec::new();
+        self.tasks.read_logs_at(crate::chainx::IndexTable::default());
         self.new_label = None;
         self.remembered = None;
         self.unfetched = None;
@@ -926,6 +955,7 @@ impl Shell {
         if nodes_moved {
             crate::chainx::forget_serving();
         }
+        self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
         Ok(())
     }
 
@@ -1082,7 +1112,10 @@ impl Shell {
 
     fn take_settings(&mut self, root: &std::path::Path, st: &Result<Settings, Fault>, at: u64) {
         match st {
-            Ok(st) if self.copies.takes(crate::reads::Copies::Settings, at) => self.settings = st.clone(),
+            Ok(st) if self.copies.takes(crate::reads::Copies::Settings, at) => {
+                self.settings = st.clone();
+                self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
+            }
             Ok(_) => self.leave(Keep::Settings { root: root.to_path_buf() }),
             Err(e) => self.faults.push(e.clone()),
         }
@@ -1469,6 +1502,7 @@ impl Shell {
         let Hydrated { settings, endpoints, seen_entries, seen_queue, seen_seq, queue, rooted, remembered, unfetched, handed_off, troubles } = h;
         self.settings = settings;
         self.endpoints = endpoints;
+        self.tasks.read_logs_at(crate::chainx::index_table(&self.settings));
         self.seen_entries = Some(seen_entries);
         self.seen_queue = Some(seen_queue);
         self.copies.raise(crate::reads::Copies::Baseline, seen_seq);
@@ -1882,9 +1916,10 @@ impl Shell {
                     if let Some(r) = self.update.landed(l, fetch_on) {
                         let _ = crate::action::update_fetch_of(self, r);
                     }
+                    self.sweep_update();
                 }
                 Ok(Done::GatePassed { .. }) => {}
-                Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => {}
+                Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) | Ok(Done::GenesisAsked(_)) => {}
                 Ok(Done::Check(r)) => self.last = Some(r.clone()),
                 Ok(Done::Archive { bytes, items, skipped, machine_items, backed, mark }) => {
                     self.archive = Some(ArchiveRead {

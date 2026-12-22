@@ -2,6 +2,7 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("window/identity.rs", "own::IMPORT_TABS", "window/own.rs", "pub(super) const IMPORT_TABS"),
     ("window/identity.rs", "own::IMPORT_SEAT_ROW", "window/own.rs", "pub(super) const IMPORT_SEAT_ROW"),
     ("window/identity.rs", "self.own_id_middle()", "window/own.rs", "fn own_id_middle("),
+    ("window/identity.rs", "self.own_id_address(", "window/own.rs", "fn own_id_address("),
     ("window/identity.rs", "self.own_primary_how(", "window/own.rs", "fn own_primary_how("),
     ("window/identity.rs", "self.own_keys_after(", "window/own.rs", "fn own_keys_after("),
     ("window/identity.rs", "own_network_row(", "window/own.rs", "fn own_network_row("),
@@ -64,7 +65,6 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("window/chainpages.rs", "self.own_chain_remove(", "window/own.rs", "fn own_chain_remove("),
     ("window/chainpages.rs", "self.own_chain_more(", "window/own.rs", "fn own_chain_more("),
     ("window/chainpages.rs", "self.own_chain_pressed(", "window/own.rs", "fn own_chain_pressed("),
-    ("window/chainpages.rs", "self.own_chain_fixed()", "window/own.rs", "fn own_chain_fixed("),
     ("deploy.rs", "crate::own::DEPLOYMENTS", "own.rs", "pub const DEPLOYMENTS"),
     ("deploy.rs", "crate::own::DEPLOY_DEFAULT", "own.rs", "pub const DEPLOY_DEFAULT"),
     ("deploy.rs", "crate::own::DEPLOY_CODE_HASH", "own.rs", "pub const DEPLOY_CODE_HASH"),
@@ -73,6 +73,7 @@ const POINTS: &[(&str, &str, &str, &str)] = &[
     ("update.rs", "crate::own::UPDATE_REPO", "own.rs", "pub const UPDATE_REPO"),
     ("update.rs", "crate::own::UPDATE_PUBLISHER", "own.rs", "pub const UPDATE_PUBLISHER"),
     ("update.rs", "crate::own::update_row()", "own.rs", "pub fn update_row("),
+    ("update.rs", "crate::own::UPDATE_REGISTRY", "own.rs", "pub const UPDATE_REGISTRY"),
     ("update.rs", "crate::own::UPDATE_PACKAGES", "own.rs", "pub const UPDATE_PACKAGES"),
     ("window/update.rs", "self.own_update_go(", "window/own.rs", "fn own_update_go("),
 ];

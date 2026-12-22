@@ -3,7 +3,6 @@ use crate::company::{self as co, Ask};
 use crate::lang::{t, with_detail, Key};
 use crate::state::Shell;
 use galeed::json::Value;
-use galeed_cli::names as n;
 
 pub fn job(ctx: &egui::Context, s: &mut Shell, make: impl Fn(Ask) -> crate::work::Signing + Send + 'static) {
     let ask = s.company.take_ask();
@@ -142,15 +141,7 @@ fn open_rows(s: &Shell, acct: &str) -> Vec<Value> {
     co::book(&s.data, acct).unwrap_or_default().into_iter().filter(|r| !done.contains(&r.get(co::key::STATE).and_then(Value::as_str).unwrap_or(galeed_anchor::company::P_UNSENT))).collect()
 }
 
-pub fn refresh(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, pressed: bool) {
-    let Some(acct) = s.account() else { return };
-    let (data, wire) = (s.data.clone(), s.line_first());
-    let now = super::now();
-    crate::desk_action::read(s, ctx, pressed, co::READ_PROGRESS, move || {
-        let got = co::refresh(&data, &acct, &crate::publish::Line::Wire(&wire), wire.chain_id, now);
-        Box::new(move |s: &mut Shell| s.company.read_says = got.err())
-    });
-}
+pub use crate::deskcore::company::refresh;
 
 fn state_word(zone: crate::clock::Zone, row: &Value) -> String {
     let st = row.get(co::key::STATE).and_then(Value::as_str).unwrap_or(galeed_anchor::company::P_UNSENT);
@@ -167,6 +158,7 @@ pub fn proposals_card(ui: &mut egui::Ui, s: &mut Shell, tags: &[&str]) {
     if current.is_none() {
         return;
     }
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
     let zone = s.zone();
     let rows: Vec<Value> = co::book(&s.data, &acct)
         .unwrap_or_default()
@@ -193,6 +185,9 @@ pub fn proposals_card(ui: &mut egui::Ui, s: &mut Shell, tags: &[&str]) {
                         let mut line = format!("{} · {}", super::rail::short(&hash), state_word(zone, r));
                         if !now_company {
                             line = format!("{line} · {}", with_detail(t(Key::CompanyPastRow), super::rail::short(&of)));
+                        }
+                        if let Some(k) = r.get(co::key::SOURCING).and_then(Value::as_str).and_then(|x| crate::lang_own::sourcing_said(x, Key::DoorSingleSource)) {
+                            line = format!("{line} · {}", t(k));
                         }
                         galeed_ui::paint::text(ui, &line, galeed_ui::tokens::Type::Body, if now_company { c(C::Ink) } else { c(C::Ink3) });
                     })(ui)).1;
@@ -245,29 +240,7 @@ pub fn time_dialog(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
-pub fn landed(s: &mut Shell, ok: bool, face: &Value) -> bool {
-    let route = face.get(n::K_ROUTE).and_then(Value::as_str).unwrap_or_default();
-    if !ok && face.get(n::K_REASON).and_then(Value::as_str).map(galeed_cli::codes::word_of_str) == Some(n::R_COMPANY_TIME_ASK) {
-        s.company.asking = Some(co::shorts_of(face));
-        return true;
-    }
-    if !ok || ![n::ROUTE_EXPORT, n::ROUTE_PROPOSE, co::key::PARTS].contains(&route) {
-        return false;
-    }
-    let word = match route {
-        r if r == n::ROUTE_PROPOSE => Key::CompanyProposed,
-        r if r == co::key::PARTS => Key::CompanyDrafted,
-        _ => Key::CompanyExported,
-    };
-    s.toast.say(t(word));
-    if face.get(n::K_AFTER_SEND).is_some() {
-        s.fail(crate::actions::Refusal::named(co::R_AFTER_SEND.to_string()));
-    }
-    if face.get(n::K_WHAT).is_some() {
-        s.fail(crate::actions::Refusal::named(co::R_BOOK.to_string()));
-    }
-    true
-}
+pub use crate::deskcore::company::landed;
 
 pub fn past_line(ui: &mut egui::Ui, s: &Shell) {
     let past = s.company_setting().map(|x| x.past).unwrap_or_default();

@@ -344,7 +344,7 @@ fn two_processes_keeping_reads_at_once_each_keep_theirs() {
         let _action = galeed_chain::action::open(Some(Arc::new(direct_logs(&machine))));
         for i in 0..KEPT_EACH {
             let key = settled::Key { chain: CHAIN, nodes: role.clone(), filter: format!("{role}-{i}") };
-            settled::keep(&key, settled::Entry { from: 0, settled: 1, logs: Vec::new(), single_source: true });
+            settled::keep(&key, settled::Entry { from: 0, settled: 1, logs: Vec::new(), single_source: true, vouched: Vec::new() });
         }
         return;
     }
@@ -413,7 +413,44 @@ fn the_bare_roads_keep_their_reads_in_the_clear_for_their_owner_naming_no_node()
     let _ = std::fs::remove_dir_all(&machine);
 }
 
+fn agreed_scan_to(nodes: &[String], top: u64) {
+    let eps: Vec<Endpoint> = nodes.iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
+    let senders = vec![galeed::hexform::encode(&[0x22u8; 20])];
+    let registry = galeed::hexform::encode(&REGISTRY);
+    let w = galeed_record::basis::Window { chain: CHAIN, registries: std::slice::from_ref(&registry), from_block: 0, to_block: top, senders: &senders };
+    let basis = galeed_record::zikaron_core::json::canon_bytes(&galeed_record::basis::basis_of(&w));
+    match galeed_send::agree::scan(&eps, &basis, &galeed_send::Bare).expect("the scan") {
+        galeed_send::agree::Scan::Basis(a) => println!("SAID single={} history={:?}", a.single_source, a.kept_single_chains),
+        galeed_send::agree::Scan::NoLabel { .. } => panic!("a basis"),
+    }
+}
+
 const TOP: &str = "GL_SETTLED_TOP";
+
+#[test]
+fn a_capped_node_beside_another_is_asked_for_the_facts_on_the_logs_the_other_read() {
+    const TEST: &str = "a_capped_node_beside_another_is_asked_for_the_facts_on_the_logs_the_other_read";
+    if std::env::var(ROLE).is_ok() {
+        let (_action, nodes) = child_setup();
+        let top = std::env::var(TOP).ok().and_then(|t| t.parse().ok()).unwrap_or(HEAD);
+        return agreed_scan_to(&nodes, top);
+    }
+    let dir = scratch("capped");
+    let file = dir.join("logs.json");
+    let head = Arc::new(std::sync::atomic::AtomicU64::new(HEAD));
+    let ((a, asked_a, _), (b, asked_b, _)) = (node_at(head.clone(), None, true), node_at(head.clone(), Some(100), true));
+    let run = |role: &str, top: u64| child_with(TEST, role, &[&a, &b], &file, &[(TOP, &top.to_string())]);
+    assert_eq!(run("first", HEAD), vec!["single=false history=[]"], "the capped node refused the whole range and was asked for the facts on the other's logs; victim: one who reads the flag to decide whether to check again");
+    take(&asked_a);
+    take(&asked_b);
+    assert_eq!(run("second", HEAD), vec!["single=false history=[]"], "both answered the blocks read now, and kept logs name no history");
+    let after = HEAD - settled::MARGIN + 1;
+    assert_eq!((take(&asked_a), take(&asked_b)), (vec![(after, HEAD)], vec![(after, HEAD)]), "both asked only the blocks after the kept part");
+    assert!(!whole(&file).entries.is_empty(), "the logs are kept");
+    head.store(HEAD + 200, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(run("moved", HEAD + 200), vec!["single=false history=[]"], "the new blocks wider than the capped node takes: it is lent the logs again");
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
 #[test]
 fn a_node_alone_with_no_record_reads_on_from_another_nodes() {

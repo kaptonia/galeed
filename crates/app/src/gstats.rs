@@ -324,7 +324,7 @@ pub fn moment(s: &crate::state::Shell, chain: u64, f: &Fact) -> Option<u64> {
 }
 
 pub fn of_period<'a>(s: &crate::state::Shell, facts: &'a [Fact], period: usize) -> Vec<&'a Fact> {
-    let now = crate::window::desk::now();
+    let now = crate::deskcore::now();
     let start = Period::ALL.get(period).copied().unwrap_or(Period::All).start(s.zone(), now);
     facts.iter().filter(|f| in_period(moment(s, s.wire.chain_id, f), start)).collect()
 }

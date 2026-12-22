@@ -30,6 +30,10 @@ pub fn set_provisional(p: Places) -> bool {
 
 static PRODUCT: OnceLock<Places> = OnceLock::new();
 
+pub fn peek() -> Option<&'static Places> {
+    PLACES.get().or_else(|| PROVISIONAL.get())
+}
+
 pub fn get() -> &'static Places {
     if let Some(p) = PLACES.get() {
         return p;
@@ -37,7 +41,7 @@ pub fn get() -> &'static Places {
     if let Some(p) = PROVISIONAL.get() {
         return p;
     }
-    PRODUCT.get_or_init(Places::product)
+    PRODUCT.get_or_init(crate::desk_port::unplaced)
 }
 
 pub fn key_account() -> &'static str {

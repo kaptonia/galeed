@@ -21,8 +21,8 @@ impl Win {
             Some(ref c) if c != crate::identity::NO_CREATED => c.get(0..10).unwrap_or(c).to_string(),
             _ => t(Key::IdCreatedNone).to_string(),
         };
-        let root = current.as_ref().and_then(|(r, _)| r.address(seat)).or(self.shell.anchor);
-        let addr = self.shell.anchor.filter(|_| !unseated).and(root).map(|a| a.hex());
+        let shown = self.own_id_address(current.as_ref().map(|(r, _)| r), seat).filter(|_| !unseated);
+        let addr = shown.map(|a| a.hex());
         let middle = self.own_id_middle();
         let seen = self.shell.backup_seen.clone();
         let file = seen.as_ref().map(file_backup);
@@ -164,11 +164,8 @@ impl Win {
         let registry = self.ux.register_at.get_or_insert_with(|| crate::register::path().map(|p| p.display().to_string()).unwrap_or_default()).clone();
         let seat_addr = |which: crate::roles::Role| current.as_ref().and_then(|(r, _)| r.address(which)).map(|a| Val::mono(a.hex())).unwrap_or_else(|| Val::text(t(Key::IdSeatEmpty)));
         let mut raw: Vec<(&str, Val)> = Vec::new();
-        if let Some(a) = self.shell.anchor.filter(|_| !unseated) {
-            if let Some(r) = &addr {
-                raw.push((t(Key::IdRoot), Val::mono(r.clone())));
-            }
-            raw.push((t(Key::IdAddress), Val::mono(a.hex())));
+        if let Some(a) = shown {
+            raw.push((t(Key::IdRoot), Val::mono(a.hex())));
             raw.extend(self.own_key_rows(current.as_ref().map(|(r, _)| r), seat));
         }
         for which in crate::roles::Role::ALL {
@@ -292,7 +289,7 @@ impl Win {
                         sheet::title(ui, t(Key::IdNewTitle), "");
                         fields::stack(ui, |ui, st| {
                             if !confirming {
-                                st.field(ui, t(Key::IdLabel), Some(t(Key::U3Optional)), None, |ui, w| fields::line(ui, &mut me.ux.id_new_label, t(Key::IdLabelExample), w, fields::Look::default()));
+                                st.field(ui, t(Key::IdLabel), Some(t(Key::ProxyCellOptional)), None, |ui, w| fields::line(ui, &mut me.ux.id_new_label, t(Key::IdLabelExample), w, fields::Look::default()));
                                 if me.ux.wizard.is_none() {
                                     galeed_ui::fields::rows(ui, |ui, f| me.own_network_row(f, ui, "id-new-network"));
                                 }
@@ -325,13 +322,13 @@ impl Win {
                                 }
                             }
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else if confirming {
-                            back = foot_left(ui, t(Key::WizPrev));
+                            back = foot_leave(ui, t(Key::WizPrev), true);
                         } else if open && fresh.is_some() {
-                            hide = foot_left(ui, t(Key::IdHideNewWords));
+                            hide = foot_key(ui, t(Key::IdHideNewWords));
                         }
                     },
                 );
@@ -357,8 +354,10 @@ impl Win {
                 if tab == ImportTab::Key && makes_primary && self.ux.id_dir.trim().is_empty() {
                     self.ux.id_dir = self.shell.documents.clone();
                 }
+                let filled = self.ux.id_words.iter().all(|w| !w.expose().trim().is_empty());
+                let strange: Vec<String> = crate::cryptx::strangers(&self.ux.id_words).iter().enumerate().filter(|(_, b)| **b).map(|(i, _)| (i + 1).to_string()).collect();
                 let ready = match tab {
-                    ImportTab::Words => self.ux.id_words.iter().all(|w| !w.expose().trim().is_empty()),
+                    ImportTab::Words => filled && strange.is_empty(),
                     ImportTab::Key => {
                         !self.ux.id_hex.expose().trim().is_empty()
                             && (!makes_primary || (!self.ux.id_pw.is_empty() && !self.ux.id_pw2.is_empty() && Self::landing_ok(&self.ux.id_dir)))
@@ -366,7 +365,8 @@ impl Win {
                     ImportTab::File => !self.ux.id_ks_path.trim().is_empty(),
                 };
                 let why = match tab {
-                    ImportTab::Words => still_needs(&[(!ready, Key::IdTabWords)]),
+                    ImportTab::Words if !filled => still_needs(&[(true, Key::IdTabWords)]),
+                    ImportTab::Words => strange_words(&strange),
                     ImportTab::Key => still_needs(&[
                         (self.ux.id_hex.expose().trim().is_empty(), Key::IdTabHex),
                         (makes_primary && !Self::landing_ok(&self.ux.id_dir), Key::IdStore),
@@ -376,16 +376,38 @@ impl Win {
                 };
                 let mut dropped: Option<drop::Drop> = None;
                 let mut picked = None;
-                let out = sheet::show(
+                let paged = self.ux.wizard.is_none();
+                if paged {
+                    let key = <Win as galeed_ui::nav::Pages>::frame(self).entry_key;
+                    let pass = ctx.cumulative_pass_nr();
+                    let at = egui::Id::new("galeed-id-import-entry");
+                    let opened = ctx.data(|d| d.get_temp::<(u64, u64)>(at)).filter(|(_, p)| p.saturating_add(1) >= pass).map_or(key, |(k, _)| k);
+                    ctx.data_mut(|d| d.insert_temp(at, (opened, pass)));
+                    if opened != key {
+                        self.ux.id_close();
+                        return;
+                    }
+                }
+                let strange_line = (tab == ImportTab::Words && filled && !strange.is_empty()).then(|| strange_words(&strange));
+                let main = paged.then(|| (if self.rail_shown() { tk::RAIL_W } else { 0.0 }, t(Key::IdImportTitle), t(Key::NavBack)));
+                let (esc_now, back) = import_page(
                     ctx,
-                    sheet::Spec::new("id-import", tk::SHEET_WIDE).step(tab_at as u64, sheet::Slide::None),
                     self,
+                    main,
                     |ui, me| {
                         let words: Vec<&str> = tabs.iter().map(|x| t(x.word())).collect();
-                        if let Some(i) = parts::title_seg(ui, t(Key::IdImportTitle), "id-import-tabs", &words, tab_at) {
+                        let hit = if paged {
+                            let cells: Vec<seg::Cell> = words.iter().map(|w| seg::Cell::from(*w)).collect();
+                            seg::seg(ui, "id-import-tabs", &cells, tab_at)
+                        } else {
+                            parts::title_seg(ui, t(Key::IdImportTitle), "id-import-tabs", &words, tab_at)
+                        };
+                        if let Some(i) = hit {
                             me.ux.id_tab = i;
                             me.ux.id_trouble = None;
                         }
+                    },
+                    |ui, me| {
                         let seat_row = |ui: &mut egui::Ui, me: &mut Win| {
                             if !own::IMPORT_SEAT_ROW {
                                 return;
@@ -419,7 +441,7 @@ impl Win {
                                     seat_row(ui, me);
                                 }
                             }
-                            st.field(ui, t(Key::IdLabel), Some(t(Key::U3Optional)), None, |ui, w| fields::line(ui, &mut me.ux.id_new_label, t(Key::IdLabelExample), w, fields::Look::default()));
+                            st.field(ui, t(Key::IdLabel), Some(t(Key::ProxyCellOptional)), None, |ui, w| fields::line(ui, &mut me.ux.id_new_label, t(Key::IdLabelExample), w, fields::Look::default()));
                             if me.ux.wizard.is_none() {
                                 galeed_ui::fields::rows(ui, |ui, f| me.own_network_row(f, ui, "id-import-network"));
                             }
@@ -442,17 +464,22 @@ impl Win {
                             };
                             go = Some(Action::ImportIdentity { form, seat: into_seat, label: me.ux.id_new_label.clone(), network: me.id_network_now() });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else if tab == ImportTab::Key && makes_primary {
                             picked = foot_pick(ui, "id-import-dir", crate::platform::Pick::Folder);
                         } else if tab == ImportTab::File {
                             picked = foot_pick(ui, "id-import-file", crate::platform::Pick::File);
+                        } else if let Some(s) = strange_line.as_deref() {
+                            let room = ui.available_width();
+                            let (r, _) = ui.allocate_exact_size(egui::vec2(room, galeed_ui::tokens::KEY_H), egui::Sense::hover());
+                            paint::at(ui.painter(), ui, egui::pos2(r.right(), r.center().y), egui::Align2::RIGHT_CENTER, s, Type::Small, c(C::BadInk), room);
                         }
                     },
                 );
-                esc = out.esc;
+                esc = esc_now;
+                close |= back;
                 if let Some(p) = dropped.as_ref().and_then(|d| self.one_drop(d, now)) {
                     self.ux.id_ks_path = p;
                 }
@@ -492,7 +519,7 @@ impl Win {
                         show_trouble(ui);
                     },
                     |ui, _me| {
-                        close = key::key(ui, t(Key::IdDoClose), Role::Secondary, true).clicked();
+                        close = foot_leave(ui, t(Key::IdDoClose), true);
                         busy_note(ui);
                     },
                 );
@@ -547,7 +574,7 @@ impl Win {
                         show_trouble(ui);
                     },
                     |ui, _me| {
-                        close = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
+                        close = foot_leave(ui, t(Key::ToastClose), true);
                     },
                 );
                 esc = out.esc;
@@ -571,7 +598,7 @@ impl Win {
                         } else {
                             to_new = key::key(ui, t(Key::IdNewTitle), Role::Secondary, true).clicked();
                         }
-                        close = key::key(ui, t(Key::IdDoClose), Role::Secondary, true).clicked();
+                        close = foot_leave(ui, t(Key::IdDoClose), true);
                     },
                 );
                 esc = out.esc;
@@ -626,7 +653,7 @@ impl Win {
                         if need_file {
                             export = key::key(ui, t(Key::IdDoBackupGo), Role::Secondary, true).clicked();
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, !rekeying).clicked();
+                        close = foot_cancel(ui, !rekeying);
                         if rekeying {
                             sheet::foot_note(ui, t(Key::PrimaryResealing));
                         } else {
@@ -642,12 +669,12 @@ impl Win {
             }
             IdModal::Delete(id) => {
                 let row = reg.find(&id).cloned();
-                let ledgers: Vec<&'static str> = self.ux.id_delete_ledgers.iter().map(|s| t(id_seat_row_key(*s))).collect();
                 let seen = self.ux.id_delete_backup.clone();
                 let pin_full = self.ux.id_pin.chars() == len;
                 let addr = row.as_ref().and_then(|r| r.address(seat).or_else(|| r.address(r.first_seat()))).map(|a| a.hex()).unwrap_or_default();
                 let name = row.as_ref().map(name_of).unwrap_or_default();
                 let effect = t(own_delete_effect(seat));
+                let ledgers: Vec<&'static str> = self.ux.id_delete_ledgers.iter().map(|s| t(id_seat_row_key(*s))).collect();
                 let ledgers_say = if ledgers.is_empty() { None } else { Some(fill1(Key::IdDeleteLedgerSome, &ledgers.join(" \u{b7} "))) };
                 let mut delete = false;
                 let out = sheet::show(
@@ -681,7 +708,7 @@ impl Win {
                     },
                     |ui, _me| {
                         delete = page::Erase::press_why(ui, t(Key::IdDoDeleteGo), row.is_some() && pin_full && !busy, &still_needs(&[(!pin_full, Key::IdPinGate)])).clicked();
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         busy_note(ui);
                     },
                 );
@@ -726,7 +753,7 @@ impl Win {
                         if page::Page::new().primary_why(ui, t(Key::IdDoBackupGo), pin_full && !busy && Self::landing_ok(&me.ux.id_dir), &why).1.clicked() {
                             go = Some(Action::BackupKey { pin: std::mem::take(&mut me.ux.id_pin), password: me.ux.id_pw.clone(), again: me.ux.id_pw2.clone(), dir: me.ux.id_dir.clone() });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else {
@@ -757,7 +784,7 @@ impl Win {
                         if page::Page::new().primary_why(ui, t(Key::IdDoRenameGo), changed, t(Key::IdRenameSame)).1.clicked() {
                             go = Some(Action::NameIdentity { id: id.clone(), label: me.ux.id_label.clone() });
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                     },
                 );
                 esc = out.esc;
@@ -807,7 +834,7 @@ impl Win {
                                 _ => change = Some(Action::ChangePin { old: me.ux.pin_old.clone(), pin: me.ux.pin_again.clone(), again: std::mem::take(&mut me.ux.pin) }),
                             }
                         }
-                        close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                        close = foot_cancel(ui, true);
                         busy_note(ui);
                     },
                 );
@@ -875,6 +902,7 @@ fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
     addr.map(|a| card::short(&a.hex())).unwrap_or_else(|| t(Key::Unnamed).to_string())
 }
 
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum FileBackup {
     There,
@@ -932,4 +960,58 @@ impl ImportTab {
             ImportTab::File => Key::IdTabFile,
         }
     }
+}
+
+const IMPORT_PAGE_W: f32 = 520.0;
+
+fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &str)>, head: impl FnOnce(&mut egui::Ui, &mut T), body: impl FnOnce(&mut egui::Ui, &mut T), foot: impl FnOnce(&mut egui::Ui, &mut T)) -> (bool, bool) {
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let mut back = false;
+    let card_of = |ui: &mut egui::Ui, state: &mut T, head: Option<Box<dyn FnOnce(&mut egui::Ui, &mut T) + '_>>| {
+        card::card_pad(ui, egui::vec2(24.0, 24.0), |ui| {
+            if let Some(h) = head {
+                h(ui, state);
+            }
+            body(ui, state);
+            ui.add_space(tk::S3);
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), galeed_ui::tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| foot(ui, state));
+        });
+    };
+    match main {
+        None => {
+            let _ = galeed_ui::covers::cover(ctx, "id-import", galeed_ui::covers::Ground::Lit, |ui| {
+                let rect = ui.max_rect().shrink(32.0);
+                full::centered(ui, "id-import", rect, IMPORT_PAGE_W, 0.0, |ui| card_of(ui, state, Some(Box::new(head))));
+            });
+        }
+        Some((left, title, back_tip)) => {
+            let screen = ctx.content_rect();
+            let page = egui::Rect::from_min_max(egui::pos2(screen.left() + left, screen.top()), screen.max);
+            let id = egui::Id::new("galeed-id-import-page");
+            let layer = egui::LayerId::new(egui::Order::Middle, id);
+            galeed_ui::layer::place(ctx, layer, None);
+            galeed_ui::layer::area(layer.id, layer.order).fixed_pos(page.min).constrain(false).show(ctx, |ui| {
+                ui.expand_to_include_rect(page);
+                ui.painter().rect_filled(page, 0.0, c(C::Ground));
+                let _ = ui.interact(page, id.with("ground"), egui::Sense::click());
+                let bar = egui::Rect::from_min_size(page.min, egui::vec2(page.width(), galeed_ui::tokens::TOOLBAR_H));
+                let mut top = ui.new_child(egui::UiBuilder::new().max_rect(bar));
+                let (nav, ()) = galeed_ui::toolbar::toolbar(&mut top, bar, title, 1.0, (true, false), false, (back_tip, ""), |_| ());
+                back = nav.back;
+                let rest = egui::Rect::from_min_max(egui::pos2(page.left(), bar.bottom()), page.max).shrink2(egui::vec2(32.0, 16.0));
+                let mut col = ui.new_child(egui::UiBuilder::new().max_rect(rest).layout(egui::Layout::top_down(egui::Align::Min)));
+                full::centered(&mut col, "id-import-page", rest, IMPORT_PAGE_W, 0.0, |ui| {
+                    head(ui, state);
+                    ui.add_space(tk::S3);
+                    card_of(ui, state, None);
+                });
+            });
+        }
+    }
+    (esc, back)
+}
+
+fn strange_words(at: &[String]) -> String {
+    let sep = if crate::lang::lang() == crate::lang::Lang::Zh { "、" } else { ", " };
+    fill1(Key::WordsNotInList, &at.join(sep))
 }

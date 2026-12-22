@@ -14,6 +14,11 @@ pub fn build_refused(new: &Built, guild: &str, chain: u64) -> Option<Value> {
     (!checks_ok(&checks)).then(|| cmd::refused(crate::codes::Reason::Build, vec![(n::K_CHECKS, checks_value(checks.clone())), (n::K_TOKEN, token_of(new)), (n::K_VALUES, failing_values(&new.doc, &checks))]))
 }
 
+pub fn face_refused(face: &Value) -> Value {
+    let member = |k: &str| face.member(k).cloned().unwrap_or(Value::Null);
+    cmd::refused(crate::codes::Reason::Build, vec![(n::K_CHECKS, member(n::K_CHECKS)), (n::K_TOKEN, member(n::K_TOKEN)), (n::K_VALUES, member(n::K_VALUES))])
+}
+
 pub fn warnings_face(w: &[(&'static str, Value)]) -> Value {
     Value::Arr(w.iter().map(|(name, value)| cmd::obj(vec![(n::K_NAME, cmd::s(name)), (n::K_VALUE, value.clone())])).collect())
 }
@@ -22,12 +27,7 @@ pub fn registry_checked(net: &Net, eps: &Endpoints, chain: u64, registry: &[u8; 
     if galeed_chain::nodes::undeployed(chain, &hexform::encode(registry)) {
         return Err(cmd::refused(crate::codes::Reason::CodeHash, vec![(n::K_TOKEN, cmd::s(galeed_chain::logs::UNDEPLOYED))]));
     }
-    let c = codehash::verify(&net.wire, eps, chain, registry, want);
-    if c.ok() {
-        Ok(())
-    } else {
-        Err(cmd::refused(crate::codes::Reason::CodeHash, vec![(n::K_CODE_HASH, c.face())]))
-    }
+    cmd::registry_code(codehash::verify(&net.wire, eps, chain, registry, want)).map(|_| ())
 }
 
 pub fn status_call(active: bool, registry: [u8; 20]) -> tx::Call {
@@ -173,7 +173,8 @@ mod undeployed_tests {
         let other = chain + 1;
         let (net, eps) = line(other);
         let asked = registry_checked(&net, &eps, other, &registry, &[0u8; 32]).expect_err("no code on the replay");
-        assert!(asked.get(n::K_TOKEN).is_none() && asked.get(n::K_CODE_HASH).is_some(), "a deployed row's registry is asked: {asked:?}");
+        assert_eq!((asked.get(n::K_REASON).and_then(Value::as_str), asked.get(n::K_TOKEN).and_then(Value::as_str)), (Some("E_UNREACHABLE"), Some(n::REGISTRY_CHECK_UNREAD)), "a deployed row's registry is asked, and a code that did not read is unread: {asked:?}");
+        assert!(asked.get(n::K_CODE_HASH).is_some(), "the code check carried: {asked:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

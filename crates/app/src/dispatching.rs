@@ -53,21 +53,45 @@ pub fn report_check(data: &std::path::Path, me: &str, raw: Vec<u8>, current: imp
     PaperCheck { paper, note: note.and(hash), pass: None, pair }
 }
 
-pub fn refusal_check(data: &std::path::Path, me: &str, raw: &[u8], current: &galeed_papers::current::Current) -> PaperCheck {
+pub fn refusal_check(data: &std::path::Path, me: &str, raw: &[u8], current: impl FnOnce(&[u8]) -> galeed_papers::current::Current) -> Result<PaperCheck, String> {
+    use galeed_cli::papers::RefusalFile;
     use galeed_papers::{doc, pair};
-    let paper = doc::check(doc::Kind::Refusal, raw).map(|id| galeed::hexform::encode(&id)).map_err(|r| r.token.name().to_string());
-    let note = hash_member(raw, galeed_cli::names::D_NOTE_HASH).and_then(|h| crate::inbox::find(data, me, &h).ok());
-    let pass_hash = hash_member(raw, galeed_cli::names::D_PASS_HASH);
-    let pass = note.as_ref().and_then(|n| {
-        let want = pass_hash.as_deref()?;
-        crate::passes::issued_for(data, me, &n.hash).ok()?.into_iter().find(|p| galeed::hexform::encode(&doc::doc_id(p)).eq_ignore_ascii_case(want))
-    });
+    let id_of = |b: &[u8]| galeed::hexform::encode(&doc::doc_id(b));
+    let file = RefusalFile::of(raw).ok_or_else(|| crate::doorcheck::R_BUNDLE.to_string())?;
+    let refusal = file.refusal();
+    let paper = doc::check(doc::Kind::Refusal, refusal).map(|id| galeed::hexform::encode(&id)).map_err(|r| r.token.name().to_string());
+    let (note, pass) = match &file {
+        RefusalFile::Bundle { note, pass, .. } => (Some(note.clone()), Some(pass.clone())),
+        RefusalFile::Alone(b) => {
+            let note = hash_member(b, galeed_cli::names::D_NOTE_HASH).and_then(|h| crate::inbox::find(data, me, &h).ok());
+            let pass = note.as_ref().and_then(|n| {
+                let want = hash_member(b, galeed_cli::names::D_PASS_HASH)?;
+                crate::passes::issued_for(data, me, &n.hash).ok()?.into_iter().find(|p| id_of(p).eq_ignore_ascii_case(&want))
+            });
+            (note.map(|n| n.bytes), pass)
+        }
+    };
     let pair = match (&note, &pass) {
         (None, _) => NOTE_NOT_HERE.to_string(),
         (Some(_), None) => PASS_NOT_HERE.to_string(),
-        (Some(n), Some(p)) => pair::pair_refusal(&n.bytes, p, raw, current).name().to_string(),
+        (Some(n), Some(p)) => pair::pair_refusal(n, p, refusal, &current(n)).name().to_string(),
     };
-    PaperCheck { paper, note: note.map(|n| n.hash), pass: Some(pass.and(pass_hash)), pair }
+    Ok(PaperCheck { paper, note: note.as_deref().map(id_of), pass: Some(pass.as_deref().map(id_of)), pair })
+}
+
+pub fn verifier_current(data: &std::path::Path, me: &str, seat_key: &str, wire: &crate::publish::Wire, note: &[u8]) -> galeed_papers::current::Current {
+    use galeed_papers::current::Current;
+    let read = galeed::json::read_open(note);
+    let named = read.as_ref().and_then(|v| v.get(galeed_cli::names::D_VERIFIER)).and_then(Value::as_str);
+    if named.is_some_and(|v| crate::moves::of_record(data, me, v)) {
+        return match crate::moves::own_current_here(data, me) {
+            Current::Unresolved => Current::Key(seat_key.to_string()),
+            known => known,
+        };
+    }
+    let chain = read.as_ref().and_then(|v| v.get(galeed_cli::names::D_CASE)).and_then(galeed_cli::papers::case_seat).map_or(wire.chain_id, |(c, ..)| c);
+    let net = if chain == wire.chain_id { crate::publish::net_with_wire(wire) } else { crate::publish::net_with_wire(&crate::endpoints::read_line(data, me, chain)) };
+    crate::doorcheck::current_at_door(net.ok().as_ref(), chain, note)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -384,4 +408,4 @@ mod tests {
 
 #[cfg(test)]
 #[path = "../tests/window_desk/dispatching_pairs_tests.rs"]
-mod dispatching_pairs_tests;
+pub(crate) mod dispatching_pairs_tests;

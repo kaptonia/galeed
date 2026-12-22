@@ -9,10 +9,10 @@ mod keep;
 pub mod pac;
 mod route;
 
-pub use dial::{CONNECT_CAP, STAGGER};
+pub use dial::{held_to_loopback, CONNECT_CAP, LOOPBACK_ONLY_VAR, STAGGER};
 pub use keep::{close_down, cuts, open_up, IDLE_KEEP, PER_PLACE};
 pub use pac::{Auto, PacTrouble};
-pub use route::{excepted, follow_the_system, follow_the_terminal, script_trouble_for, script_trouble_last, is_local, is_loopback, proxy_of, proxy_text_shown, read_choice, read_system_with, set_choice, way_for, way_shown, way_shown_under, way_under, Auth, Choice, Kind, NotAProxy, Proxy, Reading, Script, Secret, SystemProxies, Way, SYSTEM_FRESH, SYSTEM_READ_CAP};
+pub use route::{excepted, follow_the_system, follow_the_terminal, script_trouble_for, script_trouble_last, is_local, is_loopback, only_nearby, proxy_of, proxy_text_shown, read_choice, read_system_with, set_choice, way_for, way_shown, way_shown_under, way_under, Auth, Choice, Kind, NotAProxy, Proxy, Reading, Script, Secret, SystemProxies, Way, SYSTEM_FRESH, SYSTEM_READ_CAP};
 
 pub const USER_AGENT: &str = "GALEED";
 
@@ -82,6 +82,12 @@ impl Clock {
     fn system_wait(&self) -> Result<Duration, Fail> {
         let cap = route::SYSTEM_READ_CAP + pac::FETCH_LIMIT + pac::RUN_LIMIT;
         Ok(self.left()?.map(|l| l.min(cap)).unwrap_or(cap))
+    }
+
+    fn spare(&mut self, d: Duration) {
+        if let Some(at) = self.deadline.as_mut() {
+            *at += d;
+        }
     }
 
     fn bound(&self, tcp: &std::net::TcpStream) -> Result<(), Fail> {
@@ -155,11 +161,12 @@ pub fn read_address(url: &str) -> Result<Target, NotAnAddress> {
         "https" => Scheme::Https,
         _ => return Err(NotAnAddress::Scheme),
     };
-    let (authority, path) = match rest.find('/') {
-        Some(i) => (&rest[..i], &rest[i..]),
-        None => (rest, "/"),
+    let (authority, path) = match rest.find(['/', '?', '#']) {
+        Some(i) if rest[i..].starts_with('/') => (&rest[..i], rest[i..].to_string()),
+        Some(i) => (&rest[..i], format!("/{}", &rest[i..])),
+        None => (rest, "/".to_string()),
     };
-    if authority.contains('@') || blank_or_control(authority) || blank_or_control(path) {
+    if authority.contains('@') || blank_or_control(authority) || blank_or_control(&path) {
         return Err(NotAnAddress::Shape);
     }
     let port_of = |p: &str| p.parse::<u16>().map_err(|_| NotAnAddress::Port);
@@ -181,7 +188,7 @@ pub fn read_address(url: &str) -> Result<Target, NotAnAddress> {
     if host.is_empty() {
         return Err(NotAnAddress::Host);
     }
-    Ok(Target { scheme, host: host.to_ascii_lowercase(), port, path: path.to_string() })
+    Ok(Target { scheme, host: host.to_ascii_lowercase(), port, path })
 }
 
 impl Target {
@@ -505,15 +512,45 @@ fn breaks(e: &std::io::Error) -> bool {
 }
 
 fn round(stream: &mut Stream, request: &[u8], limits: &Limits, clock: &Clock) -> Result<answer::Reader, Round> {
-    let closed = || Round::Failed(keep::cut());
-    let bound = |stream: &Stream, began: bool| match clock.bound(stream.tcp()) {
-        Err(Fail::Stream(why)) if !began => Err(Round::Broke(why)),
-        other => other.map_err(Round::Failed),
+    put(stream, request, clock)?;
+    answer_from(stream, limits, clock)
+}
+
+pub const SENT_EVERY: Duration = Duration::from_millis(250);
+
+const SENT_PIECE: usize = 16 << 10;
+
+fn round_sent(stream: &mut Stream, head: &[u8], body: &[u8], limits: &Limits, clock: &mut Clock, sent: &mut dyn FnMut(u64, Option<u64>)) -> Result<answer::Reader, Round> {
+    put(stream, head, clock)?;
+    let whole = body.len() as u64;
+    let (mut done, mut said, mut last): (u64, Option<u64>, Option<Instant>) = (0, None, None);
+    let mut tell = |n: u64, end: bool, clock: &mut Clock| {
+        if said == Some(n) || (!end && last.is_some_and(|t| t.elapsed() < SENT_EVERY)) {
+            return;
+        }
+        let began = Instant::now();
+        sent(n, Some(whole));
+        clock.spare(began.elapsed());
+        last = Some(Instant::now());
+        said = Some(n);
     };
-    bound(stream, false)?;
-    if let Err(e) = stream.send(request) {
+    for piece in body.chunks(SENT_PIECE) {
+        put(stream, piece, clock)?;
+        done += piece.len() as u64;
+        tell(done, false, clock);
+    }
+    tell(done, true, clock);
+    answer_from(stream, limits, clock)
+}
+
+fn put(stream: &mut Stream, bytes: &[u8], clock: &Clock) -> Result<(), Round> {
+    match clock.bound(stream.tcp()) {
+        Err(Fail::Stream(why)) => return Err(Round::Broke(why)),
+        other => other.map_err(Round::Failed)?,
+    }
+    if let Err(e) = stream.send(bytes) {
         if keep::closing() {
-            return Err(closed());
+            return Err(Round::Failed(keep::cut()));
         }
         if breaks(&e) {
             return Err(Round::Broke(e.to_string()));
@@ -523,6 +560,15 @@ fn round(stream: &mut Stream, request: &[u8], limits: &Limits, clock: &Clock) ->
         }
         return Err(Round::Failed(stream.fail(e)));
     }
+    Ok(())
+}
+
+fn answer_from(stream: &mut Stream, limits: &Limits, clock: &Clock) -> Result<answer::Reader, Round> {
+    let closed = || Round::Failed(keep::cut());
+    let bound = |stream: &Stream, began: bool| match clock.bound(stream.tcp()) {
+        Err(Fail::Stream(why)) if !began => Err(Round::Broke(why)),
+        other => other.map_err(Round::Failed),
+    };
     let mut reader = answer::Reader::new();
     let mut chunk = [0u8; 16 << 10];
     loop {
@@ -633,6 +679,87 @@ pub fn exchange(t: &Target, request: &[u8], limits: &Limits) -> Result<Vec<u8>, 
     }
 }
 
+pub fn exchange_sent(t: &Target, head: &[u8], body: &[u8], limits: &Limits, sent: &mut dyn FnMut(u64, Option<u64>)) -> Result<Vec<u8>, Fail> {
+    let mut clock = Clock::start(limits.deadline);
+    let ways = route::way_for(t, clock.system_wait()?).ways();
+    let mut live = open(t, &ways, &clock)?;
+    route::note_reached(t);
+    match round_sent(&mut live.conn.stream, head, body, limits, &mut clock, sent) {
+        Ok(reader) => Ok(reader.raw().to_vec()),
+        Err(Round::Broke(why)) => Err(Fail::Stream(why)),
+        Err(Round::Failed(f)) => Err(f),
+    }
+}
+
+pub struct Line {
+    live: keep::Live,
+    closed: bool,
+}
+
+pub fn line(t: &Target, limits: &Limits) -> Result<Line, Fail> {
+    let clock = Clock::start(limits.deadline);
+    let ways = route::way_for(t, clock.system_wait()?).ways();
+    let live = open(t, &ways, &clock)?;
+    route::note_reached(t);
+    Ok(Line { live, closed: false })
+}
+
+impl Line {
+    fn shut(&mut self) -> Fail {
+        self.closed = true;
+        keep::cut()
+    }
+
+    pub fn send(&mut self, bytes: &[u8], within: Duration) -> Result<(), Fail> {
+        if self.closed || keep::closing() {
+            self.closed = true;
+            return Err(Fail::Closed);
+        }
+        let clock = Clock::start(within);
+        if let Err(f) = clock.bound(self.live.conn.stream.tcp()) {
+            return Err(if keep::closing() { self.shut() } else { f });
+        }
+        match self.live.conn.stream.send(bytes) {
+            Ok(()) => Ok(()),
+            Err(_) if keep::closing() => Err(self.shut()),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => Err(clock.late()),
+            Err(e) => Err(self.live.conn.stream.fail(e)),
+        }
+    }
+
+    pub fn read(&mut self, buf: &mut [u8], wait: Duration) -> Result<Option<usize>, Fail> {
+        if self.closed || keep::closing() {
+            self.closed = true;
+            return Err(Fail::Closed);
+        }
+        if buf.is_empty() {
+            return Ok(None);
+        }
+        let until = Instant::now() + wait;
+        loop {
+            let slice = until.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), SLICE);
+            let stream = &mut self.live.conn.stream;
+            let set = stream.tcp().set_read_timeout(Some(slice));
+            let got = set.and_then(|_| stream.read(buf));
+            if keep::closing() {
+                return Err(self.shut());
+            }
+            match got {
+                Ok(0) => return Err(Fail::Stream("the peer closed the line".into())),
+                Ok(n) => return Ok(Some(n)),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+                    if Instant::now() >= until {
+                        return Ok(None);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Err(Fail::Stream("the peer closed the line".into())),
+                Err(e) => return Err(self.live.conn.stream.fail(e)),
+            }
+        }
+    }
+}
+
 pub struct Answer {
     pub status: u16,
     pub location: Option<String>,
@@ -715,12 +842,32 @@ fn stopped(p: &Pull) -> bool {
 }
 
 pub fn pull(url: &str, p: &Pull, out: &mut dyn Write, seen: &mut dyn FnMut(u64, Option<u64>)) -> Result<Pulled, Fail> {
+    pull_headed(url, p, &[], out, seen)
+}
+
+pub const OWN_HEADERS: [&str; 6] = ["host", "user-agent", "accept", "connection", "content-length", "transfer-encoding"];
+
+pub fn header_sendable(name: &str, value: &str) -> bool {
+    let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
+    !name.is_empty() && name.chars().all(token) && !OWN_HEADERS.iter().any(|o| o.eq_ignore_ascii_case(name)) && value.chars().all(|c| c == '\t' || !(c.is_ascii_control()))
+}
+
+pub fn same_source(a: &Target, b: &Target) -> bool {
+    a.scheme == b.scheme && a.host.eq_ignore_ascii_case(&b.host) && a.port == b.port
+}
+
+pub fn pull_headed(url: &str, p: &Pull, headers: &[(&str, &str)], out: &mut dyn Write, seen: &mut dyn FnMut(u64, Option<u64>)) -> Result<Pulled, Fail> {
+    if let Some((name, _)) = headers.iter().find(|(n, v)| !header_sendable(n, v)) {
+        return Err(Fail::Stream(format!("the request header {} cannot be sent", name.escape_debug())));
+    }
     let mut t = read_address(url).map_err(|_| Fail::Name(format!("{} is not an address", sayable(url))))?;
+    let first = t.clone();
     for _ in 0..=PULL_HOPS {
         if t.scheme != Scheme::Https {
             return Err(Fail::Stream(format!("{} is not https", t.sayable())));
         }
-        match pull_once(&t, p, out, seen)? {
+        let carried = if same_source(&t, &first) { headers } else { &[] };
+        match pull_once(&t, p, carried, out, seen)? {
             Once::Body(pulled) => return Ok(pulled),
             Once::Moved(location) => t = pac::redirected(&t, &location).ok_or_else(|| Fail::Stream(format!("{} redirects to an address that does not read", t.sayable())))?,
         }
@@ -728,7 +875,7 @@ pub fn pull(url: &str, p: &Pull, out: &mut dyn Write, seen: &mut dyn FnMut(u64, 
     Err(Fail::Stream(format!("more than {PULL_HOPS} redirects")))
 }
 
-fn pull_once(t: &Target, p: &Pull, out: &mut dyn Write, seen: &mut dyn FnMut(u64, Option<u64>)) -> Result<Once, Fail> {
+fn pull_once(t: &Target, p: &Pull, headers: &[(&str, &str)], out: &mut dyn Write, seen: &mut dyn FnMut(u64, Option<u64>)) -> Result<Once, Fail> {
     if stopped(p) {
         return Err(Fail::Closed);
     }
@@ -738,7 +885,8 @@ fn pull_once(t: &Target, p: &Pull, out: &mut dyn Write, seen: &mut dyn FnMut(u64
     let mut live = dial(t, &ways, &clock)?;
     route::note_reached(t);
     let stream = &mut live.conn.stream;
-    let request = request_head("GET", &t.path, &t.authority(), &format!("Accept: */*\r\n{}", closing_line(Ask::Once)));
+    let extra: String = headers.iter().map(|(n, v)| format!("{n}: {v}\r\n")).collect();
+    let request = request_head("GET", &t.path, &t.authority(), &format!("Accept: */*\r\n{extra}{}", closing_line(Ask::Once)));
     clock.bound(stream.tcp())?;
     if let Err(e) = stream.send(request.as_bytes()) {
         return Err(if keep::closing() { keep::cut() } else { stream.fail(e) });
@@ -986,7 +1134,7 @@ mod tests {
         assert_eq!(parse("https://a.example:+8443/").map(|t| t.port), Some(8443));
         assert!(parse("https://a.example,https://b.example").is_none());
         assert_eq!(parse("HTTPS://a.example/").map(|t| t.scheme), Some(Scheme::Https));
-        assert_eq!(parse("https://a.example?x=1").map(|t| t.host), Some("a.example?x=1".into()));
+        assert_eq!(parse("https://a.example?x=1").map(|t| (t.host, t.path)), Some(("a.example".into(), "/?x=1".into())));
         assert_eq!(parse("http://::1:8545").map(|t| (t.host, t.port)), Some(("::1".into(), 8545)));
         assert_eq!(parse("https://a.example:0/").map(|t| t.port), Some(0));
         assert_eq!(parse("https://a.example:65535/").map(|t| t.port), Some(65535));

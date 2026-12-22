@@ -13,7 +13,7 @@ pub const SECTIONS: [Key; 5] = [Key::GuildRoster, Key::RosterSectionHistory, Key
 pub const SECTION_HISTORY: usize = 1;
 pub const SECTION_ENGAGE: usize = 2;
 pub const SECTION_STATUS: usize = 3;
-pub const SECTION_PUBLISH: usize = 4;
+pub use crate::deskcore::roster::SECTION_PUBLISH;
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     s.sync_guild();
@@ -89,12 +89,7 @@ fn dialogs(ctx: &egui::Context, s: &mut Shell, guild: &str, chain: &str) {
     super::panel::confirm_router(ctx, s);
 }
 
-pub fn draft_moved(s: &mut Shell, guild: &str, draft: &roster::Draft) {
-    if s.roster.built.is_some() {
-        s.roster.built = Some(roster::build(draft, guild, s.wire.chain_id, now()));
-        s.roster.estimate = None;
-    }
-}
+pub use crate::deskcore::roster::draft_moved;
 
 pub fn receipt(ui: &mut egui::Ui, s: &Shell, kind: crate::work::SignedKind) -> bool {
     let Some(sent) = s.receipt_of(kind) else { return false };
@@ -150,9 +145,7 @@ pub fn read_members(s: &mut Shell, guild: &str, judges: &[roster::Judge]) {
 
 pub fn save_draft(s: &mut Shell, draft: &roster::Draft) {
     s.roster.draft = Some(draft.clone());
-    if let Err(r) = s.save_draft_here() {
-        s.fail(r);
-    }
+    s.save_draft_then(None, Box::new(|s, got| if let Err(r) = got { s.fail(r) }));
 }
 
 fn now() -> u64 {
@@ -317,7 +310,7 @@ fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
                 s.roster.card_draft = Some(c);
             }
             Ok(None) => match s.roster.card.clone() {
-                Some(Ok(r)) => s.roster.card_draft = Some(crate::roster::card_cells(&r).unwrap_or_default()),
+                Some(Ok(_)) => s.roster.card_draft = Some(s.roster.card_standing.as_ref().and_then(crate::roster::card_cells).unwrap_or_default()),
                 Some(Err(why)) => {
                     galeed_ui::card::hero(ui, t(Key::GuildCardEdit), t(Key::GuildCardAlone), false, &[]);
                     super::fault(ui, &super::said(&why), "", &why);
@@ -579,39 +572,9 @@ fn standing_words(st: roster::Standing) -> (Mark, Key) {
     }
 }
 
-fn roster_remove_now(s: &mut Shell, g: &str, listed: &str) {
-    if let Some(d) = s.roster.draft.clone() {
-        match crate::desk_action::remove_listed(s, g.to_string(), d, listed.to_string()) {
-            Ok((d, _)) => {
-                draft_moved(s, g, &d);
-                s.roster_kept = Some(d.clone());
-                s.roster.draft = Some(d);
-            }
-            Err(e) => {
-                s.fail(crate::actions::Refusal::named(e));
-                return;
-            }
-        }
-    }
-    if matches!(s.nav.top(crate::state::Page::Guild), Some(crate::desk_nav::Frame::RosterMember(_))) {
-        s.back();
-    }
-    s.toast.say(t(Key::RosterRemoved));
-    crate::desk_trace::mark(galeed::marks::Feature::G1);
-}
+pub(crate) use crate::deskcore::roster::roster_remove_now;
 
-pub fn removal_waits(s: &mut Shell, due: roster::RemoveDue) -> bool {
-    let (roster::RemoveDue::Roster { guild, listed } | roster::RemoveDue::Watch { guild, listed }) = &due;
-    if s.roster.logs.is_some() || !crate::complaints::removal_stands(&s.data, guild, listed, &crate::complaints::keys_here(s, listed)) {
-        return false;
-    }
-    let reading = s.roster.remove_due.is_some();
-    s.roster.remove_due = Some(due);
-    if !reading {
-        s.read_roster_history(true);
-    }
-    true
-}
+pub use crate::deskcore::roster::removal_waits;
 
 pub fn removal_waiting(s: &Shell, listed: &str) -> bool {
     match &s.roster.remove_due {
@@ -620,18 +583,7 @@ pub fn removal_waiting(s: &Shell, listed: &str) -> bool {
     }
 }
 
-pub fn removal_landed(s: &mut Shell) {
-    match s.roster.remove_due.take() {
-        Some(roster::RemoveDue::Roster { guild, listed }) => roster_remove_now(s, &guild, &listed),
-        Some(roster::RemoveDue::Watch { guild, listed }) => {
-            if let Some(mut d) = s.roster.draft.clone() {
-                super::tenure::watch_remove_now(s, &guild, &mut d, listed);
-                s.roster.draft = Some(d);
-            }
-        }
-        None => {}
-    }
-}
+pub use crate::deskcore::roster::removal_landed;
 
 fn confirm_remove(ctx: &egui::Context, s: &mut Shell) {
     let Some(i) = s.roster.removing else { return };
@@ -795,23 +747,22 @@ fn publish(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dr
             for (k, v) in &sent {
                 raw.push((k.as_str(), galeed_ui::kv::Val::mono(v.clone())));
             }
+            if !open || same {
+                fm.note(ui, t(if same { Key::RosterSameAsCurrent } else { Key::RosterPublishHeld }));
+            }
+            fm.keys(ui, |ui| {
+                if crate::window::desk::keys::write_key(ui, t(Key::RosterPublish), galeed_ui::button::Role::Guide, open && !same && !s.worker.busy()).clicked() {
+                    confirming = true;
+                }
+                if crate::window::desk::keys::key(ui, t(Key::RosterDiffGo), galeed_ui::button::Role::Secondary, true).clicked() {
+                    look = true;
+                }
+            });
             if !raw.is_empty() {
                 crate::window::common::details_row(ui, fm, "roster.diff.details", &raw);
             }
         });
         receipt(ui, s, crate::work::SignedKind::RosterPublish);
-    });
-    if !open || same {
-        ui.add_space(galeed_ui::tokens::S1);
-        galeed_ui::paint::text(ui, &t(if same { Key::RosterSameAsCurrent } else { Key::RosterPublishHeld }), galeed_ui::tokens::Type::Small, c(C::Ink3));
-    }
-    crate::window::desk::common::keys_row(ui, |ui| {
-        if crate::window::desk::keys::key(ui, t(Key::RosterDiffGo), galeed_ui::button::Role::Secondary, true).clicked() {
-            look = true;
-        }
-        if crate::window::desk::keys::write_key(ui, t(Key::RosterPublish), galeed_ui::button::Role::Guide, open && !same && !s.worker.busy()).clicked() {
-            confirming = true;
-        }
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     build_card(ui, s, guild, draft);
@@ -821,7 +772,6 @@ fn publish(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dr
     if look {
         look_at_diff(s, guild, draft);
     }
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
     super::company::proposals_card(ui, s, &[galeed_cli::v4::company::TAG_ROSTER]);
 }
 
@@ -906,6 +856,7 @@ fn history(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let blocks = s.roster.logs.as_ref().map(|l| roster::version_blocks(l, guild)).unwrap_or_default();
     let zone = s.zone();
     let at: Vec<super::OnChain> = (0..rows.len()).map(|i| super::block_at(s, s.wire.chain_id, blocks.get(i).copied().flatten())).collect();
+    let labels = roster::labels(&s.data, guild).unwrap_or_default();
     let reading = s.reading_now(crate::state::READ_ROSTER);
     let (mut picked, mut refresh) = (None, false);
     crate::window::desk::common::section(ui, &fill1(Key::RosterHistoryVersions, &(rows.len()).to_string()), "", |ui| {
@@ -914,9 +865,8 @@ fn history(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         let mut kept: Vec<usize> = Vec::new();
         for (i, (_, roster)) in rows.iter().enumerate().rev() {
             let name = fill1(Key::GuildVersion, &(i + 1).to_string());
-            let judges: Vec<&str> = roster.as_ref().map(|r| r.judges.iter().map(String::as_str).collect()).unwrap_or_default();
-            let hay: Vec<&str> = std::iter::once(name.as_str()).chain(judges).collect();
-            if !crate::sift::keep(zone, &hay, at[i].secs(), &s.roster.history_q, &from, &to) {
+            let hay = || roster.iter().flat_map(|r| r.judges.iter()).fold(crate::sift::Hay::of(&labels).shown([name.as_str()]), |hay, a| hay.full(a));
+            if !crate::sift::held(zone, hay, at[i].secs(), &s.roster.history_q, &from, &to) {
                 continue;
             }
             kept.push(i);
@@ -1055,7 +1005,7 @@ fn adopt_card(ctx: &egui::Context, s: &mut Shell, guild: &str, draft: &mut roste
         return;
     }
     let at = s.guild_chain().unwrap_or_else(|| guild.to_string());
-    let covenant = s.roster.logs.as_ref().and_then(|l| roster::covenant_in(l, s.wire.chain_id, &at)).is_some();
+    let covenant = s.roster.logs.as_ref().and_then(|l| roster::covenant_standing(l, s.wire.chain_id, &at)).is_some();
     let rows = vec![
         (t(Key::GuildRoster).to_string(), fill1(Key::GuildJudges, &judges.to_string())),
         (t(Key::GuildTabTerms).to_string(), t(if covenant { Key::RosterAdoptCovenant } else { Key::SetNone }).to_string()),
@@ -1069,14 +1019,14 @@ fn adopt_card(ctx: &egui::Context, s: &mut Shell, guild: &str, draft: &mut roste
             match s.roster.logs.as_ref().map_or(Err(ADOPT_NONE), |l| roster::adopt_into(draft, l, s.wire.chain_id, &at)) {
                 Ok(()) => {
                     s.roster.draft = Some(draft.clone());
-                    match s.save_draft_here() {
+                    s.save_draft_then(Some(ctx), Box::new(move |s, got| match got {
                         Ok(()) => s.toast.say(t(Key::RosterAdopted)),
                         Err(r) => {
-                            *draft = before;
-                            s.roster.draft = Some(draft.clone());
+                            s.roster.draft = Some(before);
                             s.fail(r);
                         }
-                    }
+                    }));
+                    *draft = s.roster.draft.clone().unwrap_or_default();
                 }
                 Err(why) => s.fail(crate::actions::Refusal::named(why.to_string())),
             }
@@ -1147,7 +1097,6 @@ fn status(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dra
     if read {
         s.read_roster_history(true);
     }
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
     super::company::proposals_card(ui, s, &[galeed_cli::v4::company::TAG_STATUS, galeed_cli::v4::company::TAG_SUCCESSION]);
 }
 

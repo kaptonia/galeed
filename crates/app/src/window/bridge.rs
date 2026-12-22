@@ -2,44 +2,18 @@ use super::*;
 use super::own::{gas_said, why_said, OwnChainPress};
 use crate::bridge::{self, Amount, Gate, Row, Sheet};
 use crate::desk_task::Read;
-use galeed_ethbridge::judge::State;
+use crate::deskcore::bridge::{lines, KEY_COPY, KEY_NEXT};
 
-fn chain_name(s: &crate::settings::Settings, chain: u64) -> String {
-    let name = s.chain(chain).and_then(|c| c.name.clone()).or_else(|| crate::own::chain_named(chain));
-    name.unwrap_or_else(|| fill1(Key::ChainNumbered, &chain.to_string()))
-}
+use crate::deskcore::bridge::chain_name;
 
-fn state_said(s: &crate::settings::Settings, r: &Row) -> String {
-    let to = chain_name(s, r.flow.to);
-    if let Some((name, detail)) = &r.unread {
-        return why_said(&crate::lang::with_detail(name, detail));
+fn gate_said(s: &crate::settings::Settings, g: &Gate) -> String {
+    let named = |code: &str, to: u64| why_said(&crate::lang::with_detail(code, &chain_name(s, to)));
+    match g {
+        Gate::NotHome { to } => named(bridge::R_NOT_HOME, *to),
+        Gate::NoBridge { to } => named(bridge::R_NO_BRIDGE, *to),
+        Gate::InFlight { to } => named(bridge::R_IN_FLIGHT, *to),
+        other => other.refusal().map(|w| why_said(&w)).unwrap_or_default(),
     }
-    match r.state {
-        State::Signing => t(Key::BridgeSigning).to_string(),
-        State::Sent => t(Key::BridgeSent).to_string(),
-        State::Arriving => t(Key::BridgeArriving).to_string(),
-        State::Late => t(Key::BridgeLate).to_string(),
-        State::Unfinished => fill1(Key::BridgeUnfinished, &to),
-        State::Failed => fill1(Key::BridgeFailed, &to),
-    }
-}
-
-fn amount_said(chain: u64, wei: &str) -> String {
-    match wei.parse::<u128>() {
-        Ok(w) => gas_said(Some(chain), &bridge::eth_text(w)),
-        Err(_) => wei.to_string(),
-    }
-}
-
-pub(super) fn lines(s: &crate::settings::Settings, rows: &[&Row]) -> Vec<crate::ethbridge::Line> {
-    rows.iter()
-        .map(|r| {
-            let head = fill2(Key::BridgeLineHead, &amount_said(r.flow.from, &r.flow.amount), &chain_name(s, r.flow.to));
-            let warn = r.unread.is_some() || matches!(r.state, State::Late | State::Failed | State::Unfinished);
-            let late = matches!(r.state, State::Late | State::Unfinished) && !r.tx().is_empty();
-            crate::ethbridge::Line { id: r.flow.id.clone(), head, sub: state_said(s, r), warn, late }
-        })
-        .collect()
 }
 
 impl Win {
@@ -53,19 +27,24 @@ impl Win {
         let mut press = None;
         if let Some(g) = shown.gate(chain) {
             let to = g.to().unwrap_or_default();
-            let why = g.refusal().map(|w| why_said(&w)).unwrap_or_default();
+            let why = gate_said(&self.shell.settings, &g);
             let open = matches!(g, Gate::Open { .. }) && !self.shell.desk.worker.busy();
             f.key(("chain-bridge", chain));
-            if f.go(ui, t(Key::BridgeToOp), "", open, &why).clicked() {
+            let entry = if bridge::goes_back_from(chain) { t(Key::WdToMain).to_string() } else if to == 0 { t(Key::BridgeDepositKey).to_string() } else { crate::lang_own::fill_chain(Key::BridgeToChain, &chain_name(&self.shell.settings, to)) };
+            if f.go(ui, &entry, "", open, &why).clicked() {
                 press = Some(OwnChainPress::Bridge(chain, to));
             }
         }
         let rows: Vec<&Row> = shown.on(chain).into_iter().filter(|r| r.flow.from == chain).collect();
-        let lines = lines(&self.shell.settings, &rows);
-        if let Some(i) = super::ethbridge::flow_lines(ui, f, chain, &lines, t(Key::BridgeCopyTx)) {
-            if let Some(r) = rows.get(i) {
-                ui.ctx().copy_text(r.tx());
-                press = Some(OwnChainPress::Copied);
+        let (lines, acts): (Vec<crate::ethbridge::Line>, Vec<Vec<&'static str>>) = lines(&self.shell.settings, &rows, self.shell.desk.worker.busy()).into_iter().unzip();
+        if let Some((i, k)) = super::ethbridge::flow_lines(ui, f, chain, &lines) {
+            match (rows.get(i), acts.get(i).and_then(|a| a.get(k)).copied()) {
+                (Some(r), Some(KEY_COPY)) => {
+                    ui.ctx().copy_text(r.tx());
+                    press = Some(OwnChainPress::Copied);
+                }
+                (Some(r), Some(KEY_NEXT)) => press = Some(OwnChainPress::BridgeNext(r.flow.id.clone())),
+                _ => {}
             }
         }
         press
@@ -97,7 +76,7 @@ impl Win {
         let data = self.shell.desk.data.clone();
         let w = self.shell.desk.line_on(sh.from);
         crate::desk_action::read(&mut self.shell.desk, Some(ctx), true, Read::BridgeTrial, move || {
-            let got = bridge::trial(&data, &account, &me, &w, amount);
+            let got = bridge::trial(&data, &account, &me, &w, amount, None);
             Box::new(move |s: &mut crate::state::Shell| {
                 if let Some(x) = s.bridge_sheet.as_mut() {
                     if let (Amount::All, Ok(tr)) = (amount, &got) {
@@ -122,6 +101,8 @@ impl Win {
         let settings = self.shell.settings.clone();
         let (from, to) = (sh.from, sh.to);
         let tried = sh.tried().cloned();
+        let going_back = bridge::goes_back_from(from);
+        let wait = tried.as_ref().and_then(|t| t.as_ref().ok()).and_then(|t| t.back.as_ref()).map(|b| b.claim_after);
         let have = match &tried {
             Some(Ok(tr)) => Some(format!("{} {}", t(Key::BridgeHave), gas_said(Some(from), &super::common::eth_held(tr.held)))),
             _ => None,
@@ -139,15 +120,18 @@ impl Win {
             sheet::Spec::new("chain-bridge", tk::SHEET_WIDE),
             self,
             |ui, _| {
-                sheet::title(ui, t(Key::BridgeSheetTitle), "");
+                let title = if going_back { t(Key::WdSheetTitle).to_string() } else { crate::lang_own::fill_chain(Key::BridgeSheetTitleTo, &chain_name(&settings, to)) };
+                sheet::title(ui, &title, "");
                 card::form(ui, |ui, f| {
                     for row in crate::ethbridge::sheet(from, to) {
                         let (head, said) = match row {
                             crate::ethbridge::SheetRow::From(c) => (t(Key::TenureSucceedFrom).to_string(), chain_name(&settings, c)),
                             crate::ethbridge::SheetRow::To(c) => (t(Key::BridgeTo).to_string(), chain_name(&settings, c)),
-                            crate::ethbridge::SheetRow::Route(c) => (t(Key::BridgeRoute).to_string(), fill1(Key::BridgeRouteOf, &chain_name(&settings, c))),
-                            crate::ethbridge::SheetRow::Arrive { .. } => (t(Key::BridgeArrive).to_string(), t(Key::BridgeArriveOp).to_string()),
+                            crate::ethbridge::SheetRow::Route(c) => (t(Key::BridgeRoute).to_string(), crate::lang_own::fill_chain(Key::BridgeRouteOf, &chain_name(&settings, c))),
+                            crate::ethbridge::SheetRow::Arrive { arb } => (t(Key::BridgeArrive).to_string(), t(if arb { Key::BridgeArriveArb } else { Key::BridgeArriveOp }).to_string()),
                             crate::ethbridge::SheetRow::Txs(c) => (t(Key::BridgeTxs).to_string(), fill1(Key::BridgeTxsOne, &chain_name(&settings, c))),
+                            crate::ethbridge::SheetRow::Wait => (t(Key::BridgeArrive).to_string(), wait.map_or_else(|| t(Key::WdProvenWhy).to_string(), |w| fill1(Key::WdArriveDays, &w.div_ceil(86_400).to_string()))),
+                            crate::ethbridge::SheetRow::TwoMore { from, to } => (t(Key::BridgeTxs).to_string(), crate::lang_own::fill_named(Key::WdTxs, &[&chain_name(&settings, from), &chain_name(&settings, to)], &[0, 1])),
                         };
                         f.key(("chain-bridge-row", head.clone()));
                         let _ = f.info(ui, &head, card::Show::Text(&said));
@@ -171,8 +155,8 @@ impl Win {
             },
             |ui, _| {
                 let ready = matches!(tried, Some(Ok(_))) && !busy && !trying;
-                go = key::show(ui, key::Key::new(t(Key::BridgeDepositKey), Role::Primary).enabled(ready)).clicked();
-                back = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                go = key::show(ui, key::Key::new(t(if going_back { Key::WalletWithdraw } else { Key::BridgeDepositKey }), Role::Primary).enabled(ready)).clicked();
+                back = foot_cancel(ui, true);
             },
         );
         if back || out.esc {
@@ -195,12 +179,29 @@ impl Win {
             if let Some(x) = self.shell.desk.bridge_sheet.as_mut() {
                 x.said = None;
             }
-            let what = crate::work::Signing::Bridge { wire: self.shell.desk.line_on(from), amount, now: crate::window::desk::now() };
+            let what = crate::work::Signing::Bridge { wire: self.shell.desk.line_on(from), amount, to: None, now: crate::window::desk::now() };
             let _ = crate::desk_action::apply(&mut self.shell.desk, Some(ctx), crate::desk_action::Action::Sign { what, key: None, batched: false });
         }
     }
 
+    pub(super) fn bridge_next(&mut self, id: String) {
+        let what = crate::work::Signing::BridgeNext { id, now: crate::window::desk::now() };
+        let _ = crate::desk_action::apply(&mut self.shell.desk, None, crate::desk_action::Action::Sign { what, key: None, batched: false });
+    }
+
     pub(super) fn bridge_open(&mut self, from: u64, to: u64) {
         self.shell.desk.bridge_sheet = Some(Sheet::new(from, to));
+    }
+}
+
+#[cfg(test)]
+mod gate_words {
+    #[test]
+    fn a_greyed_bridge_says_the_chain_by_its_name_in_each_of_its_three_states() {
+        let s = crate::settings::Settings::default();
+        for g in [crate::bridge::Gate::NotHome { to: 10 }, crate::bridge::Gate::NoBridge { to: 10 }, crate::bridge::Gate::InFlight { to: 10 }] {
+            let said = super::gate_said(&s, &g);
+            assert!(!said.ends_with(":10") && !said.ends_with(": 10") && said.contains(&super::chain_name(&s, 10)), "the chain is named, not numbered; victim: a judge reading a bare 10 beside a greyed key: {said}");
+        }
     }
 }

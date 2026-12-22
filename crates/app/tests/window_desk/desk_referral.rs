@@ -630,7 +630,6 @@ fn a_status_day_is_written_in_the_zone_the_page_is_given() {
 #[test]
 fn a_registry_not_deployed_is_said_in_each_table_with_no_node_asked() {
     let undeployed = galeed_chain::logs::UNDEPLOYED.to_string();
-    let said = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(undeployed.clone()));
     let node = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     node.set_nonblocking(true).unwrap();
     let port = node.local_addr().unwrap().port();
@@ -639,6 +638,7 @@ fn a_registry_not_deployed_is_said_in_each_table_with_no_node_asked() {
     for seat in [crate::state::SEATS[0], crate::state::SEATS[1]] {
         let (_t, mut s, _) = judge(59);
         crate::lang::set(crate::lang::Lang::Zh);
+        let said = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(undeployed.clone()));
         s.seat = seat;
         s.line_over = Some(crate::endpoints::Wire::of_nodes(chain, &[&format!("http://127.0.0.1:{port}/")]).with_registry(registry));
         enter_reads(&mut s);

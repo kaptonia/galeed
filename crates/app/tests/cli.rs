@@ -627,5 +627,5 @@ fn a_refused_body_is_said_in_the_systems_language_flags_and_all() {
     assert_eq!(en_out, zh_out, "stdout is the same in either language");
     assert_eq!(en, "subject: missing or malformed; given by --subject");
     assert!(!en.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c)), "no Chinese on an English system: {en}");
-    assert_eq!(zh, "subject: 缺或不成形,由 --subject 给");
+    assert_eq!(zh, "subject: 缺少或格式无效,请用 --subject 给出");
 }

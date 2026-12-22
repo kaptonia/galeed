@@ -179,11 +179,13 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
                 (n::D_NOT_OFFER, Value::Null)
             } else if guild_track(&frozen) {
                 (n::D_GUILD_TRACK, Value::Null)
+            } else if matches!(frozen, Frozen::GuildCopy(_)) {
+                (n::R_GUILD_COPY, Value::Null)
             } else if !matches!(frozen, Frozen::Named(_)) {
                 (n::D_VERSION_NOT_OFFERED, Value::Null)
             } else if window_end != 0 && galeed_venue::seat::past_window(window_end, match chain_now(&net, &eps, chain, &mut now) {
                 Ok((t, _)) => t,
-                Err(refusal) => return Ok(refusal),
+                Err(refusal) => return Ok(stopped(rows, refusal)),
             }) {
                 (n::D_PAST_WINDOW, Value::Null)
             } else if window_end != 0 && now.is_some_and(|(t, i)| lands_late(window_end, t, i.secs)) {
@@ -227,7 +229,32 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
             rows.push(row);
         }
     }
-    Ok(cmd::obj(vec![(n::K_DECISIONS, Value::Arr(rows))]))
+    Ok(accepts_answer(rows))
+}
+
+pub(super) fn stopped(rows: Vec<Value>, refusal: Value) -> Value {
+    let mut out = refusal;
+    if let Value::Obj(m) = &mut out {
+        m.retain(|(k, _)| k != n::K_DECISIONS);
+        m.push((n::K_DECISIONS.to_string(), Value::Arr(rows)));
+    }
+    out
+}
+
+pub(super) fn accepts_answer(rows: Vec<Value>) -> Value {
+    let items: Vec<(String, Value)> = rows
+        .iter()
+        .filter_map(|r| {
+            let reason = match str_at(r, n::K_DECISION) {
+                Some(d) if d == n::D_ACCEPT_UNCONFIRMED => crate::codes::Reason::Receipt,
+                Some(d) if d == n::D_ACCEPT_REFUSED => r.get(n::K_SENT).and_then(|s| s.get(n::K_REASON)).and_then(Value::as_str).and_then(crate::codes::reason_of).unwrap_or(crate::codes::Reason::RefusedTx),
+                _ => return None,
+            };
+            let what = format!("{}/{}", str_at(r, n::K_CASE).unwrap_or_default(), int_at(r, n::K_SEAT).unwrap_or(0));
+            Some((what, cmd::refused(reason, vec![])))
+        })
+        .collect();
+    crate::codes_own::undone(items, cmd::obj(vec![(n::K_DECISIONS, Value::Arr(rows))]))
 }
 
 pub(super) fn guild_track(frozen: &Frozen<'_>) -> bool {
@@ -242,4 +269,48 @@ fn chain_now(net: &Net, eps: &Endpoints, chain: u64, now: &mut Option<(u64, gale
     let t = accept_clock(net, eps, chain)?;
     *now = Some(t);
     Ok(t)
+}
+
+#[cfg(test)]
+mod decided_tests {
+    use super::*;
+    use crate::codes::Exit;
+
+    fn row(decision: &str, sent: Value) -> Value {
+        cmd::obj(vec![(n::K_DECISION, cmd::s(decision)), (n::K_SENT, sent)])
+    }
+
+    #[test]
+    fn an_auto_accept_with_one_acceptance_unconfirmed_is_refused_as_not_yet_and_keeps_every_decision() {
+        let v = accepts_answer(vec![row(n::D_ACCEPTED, Value::Null), row(n::D_ACCEPT_UNCONFIRMED, cmd::obj(vec![(n::K_TX_HASH, cmd::s("0xab"))])), row(n::D_NOT_OFFER, Value::Null)]);
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_TX_NOT_YET"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Unanswered, "{v:?}");
+        assert!(matches!(v.get(n::K_DECISIONS), Some(Value::Arr(r)) if r.len() == 3), "{v:?}");
+    }
+
+    #[test]
+    fn an_auto_accept_with_one_acceptance_refused_is_refused_by_that_send_and_one_with_nothing_to_send_is_not() {
+        let v = accepts_answer(vec![row(n::D_ACCEPT_REFUSED, cmd::refused(crate::codes::Reason::RefusedTx, vec![]))]);
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_TX_STATUS"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Denied, "{v:?}");
+        let calm = accepts_answer(vec![row(n::D_NOT_OFFER, Value::Null), row(n::D_PAST_WINDOW, Value::Null)]);
+        assert_eq!(calm.get(n::K_OK), None, "{calm:?}");
+        assert_eq!(cmd::exit_of(&calm), Exit::Affirmed, "{calm:?}");
+    }
+}
+
+#[cfg(test)]
+mod stopped_tests {
+    use super::*;
+
+    #[test]
+    fn an_auto_accept_stopped_by_an_unread_chain_head_keeps_the_acceptances_already_landed() {
+        let landed = cmd::obj(vec![(n::K_DECISION, cmd::s(n::D_ACCEPTED)), (n::K_SENT, cmd::obj(vec![(n::K_TX_HASH, cmd::s("0xab"))]))]);
+        let v = stopped(vec![landed.clone()], cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, cmd::s("head"))]));
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_UNREACHABLE"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), crate::codes::Exit::Unanswered, "{v:?}");
+        assert_eq!(v.get(n::K_DECISIONS), Some(&Value::Arr(vec![landed])), "victim: told nothing was accepted, accepts again: {v:?}");
+    }
 }

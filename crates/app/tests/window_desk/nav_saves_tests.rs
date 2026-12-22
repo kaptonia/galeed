@@ -168,3 +168,37 @@ fn a_guild_amount_typed_before_its_decimals_were_known_is_settled_on_save_as_the
     let kept = Draft::read(&s.data, &me).expect("read").terms_draft.quotes;
     assert_eq!(kept.first().and_then(|q| q.cell(&galeed_venue::quote::field::AMOUNT_CAP)), Some("1500000"), "written in the token's smallest unit");
 }
+
+#[test]
+fn a_draft_whose_tokens_decimals_were_never_read_asks_the_chain_behind_the_window_and_is_saved_when_the_answer_lands() {
+    use std::sync::{Arc, Mutex};
+    let (_turn, mut s, me) = guild();
+    let typed = "0x00000000000000000000000000000000000000e7";
+    crate::tokens::add_manual(&s.data, 424_242, typed, "U", "6").expect("a token with its decimals typed");
+    s.global = galeed_store::global::read(&s.data).ok();
+    let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(424_242, &format!("0x{}", "9f".repeat(32)), Some(typed)), "(address token,uint256 amountCap)");
+    q.set(&[galeed_venue::quote::field::TOKEN], typed);
+    q.set_amount(&galeed_venue::quote::field::AMOUNT_CAP, "1.5", None).expect("typed while the decimals were not known");
+    s.roster.draft.as_mut().unwrap().terms_draft.quotes = vec![q];
+    let said: Arc<Mutex<Option<Result<(), String>>>> = Arc::new(Mutex::new(None));
+    let tell = |said: &Arc<Mutex<Option<Result<(), String>>>>| -> Box<dyn FnOnce(&mut Shell, Result<(), crate::actions::Refusal>) + Send> {
+        let said = said.clone();
+        Box::new(move |_, got| *said.lock().unwrap() = Some(got.map_err(|r| r.name())))
+    };
+    s.save_draft_then(None, tell(&said));
+    assert!(said.lock().unwrap().is_none() && s.reading_now(crate::desk_task::Read::TokenFill), "victim: a person whose window stops while a token is asked about: the question runs behind it");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while said.lock().unwrap().is_none() {
+        assert!(std::time::Instant::now() < until, "the answer lands");
+        s.settle_reads();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(said.lock().unwrap().take(), Some(Err(crate::lang::with_detail(galeed_cli::units::TOKEN_DECIMALS_UNREAD, crate::lang::Key::StudioFieldAmountCap.name()))), "no chain to ask: refused by name, as before");
+    assert!(Draft::read(&s.data, &me).expect("read").terms_draft.quotes.is_empty(), "nothing written");
+    assert!(s.decimals_asked.is_empty(), "the next press asks anew");
+    s.decimals_asked = vec![((424_242, typed.to_string()), galeed_cli::units::Asked::Decimals(6))];
+    s.save_draft_then(None, tell(&said));
+    assert_eq!(said.lock().unwrap().take(), Some(Ok(())), "answered: saved without another question");
+    let kept = Draft::read(&s.data, &me).expect("read").terms_draft.quotes;
+    assert_eq!(kept.first().and_then(|q| q.cell(&galeed_venue::quote::field::AMOUNT_CAP)), Some("1500000"));
+}

@@ -33,20 +33,22 @@ fn an_offline_reconciliation_says_its_own_conclusion_never_an_empty_label() {
 }
 
 #[test]
-fn a_quotes_auto_accept_follows_the_venues_acceptance_mode_and_a_drift_is_mended_on_reading() {
-    use app::amanah::{quote_key, Draft, Item, Quote};
-    let venue = "0x00000000000000000000000000000000000000aa";
-    let mut q = Quote::blank(&quote_key(1, venue, Some("0xtok")), "(address token,bool autoAccept)");
-    q.cells = vec!["0x1111111111111111111111111111111111111111".into(), "false".into()];
-    let mut item = Item { contract: venue.to_ascii_uppercase().replace("0X", "0x"), ..Item::default() };
-    item.acceptance.mode = galeed_cli::names::MODE_VENUE.to_string();
-    let mut d = Draft { items: vec![item], quotes: vec![q], ..Draft::default() };
-    assert_eq!(d.align_accept(), 1, "the venue accepts by itself: the quote is set to say so");
-    assert_eq!(d.quotes[0].cell(&[app::amanah::field::AUTO_ACCEPT]), Some("true"));
-    assert_eq!(d.align_accept(), 0, "nothing to mend twice");
-    d.items[0].acceptance.mode = galeed_cli::names::MODE_DESK.to_string();
-    assert_eq!(d.align_accept(), 1);
-    assert_eq!(d.quotes[0].cell(&[app::amanah::field::AUTO_ACCEPT]), Some("false"));
+fn a_quotes_auto_accept_follows_the_venues_acceptance_mode_by_the_part_its_key_is_written_with() {
+    use app::amanah::{field::AUTO_ACCEPT, quote_key, Draft, Item, Quote};
+    let (venue, code) = ("0x00000000000000000000000000000000000000aa", format!("0x{}", "5e".repeat(32)));
+    for standard in [false, true] {
+        let part = if standard { code.as_str() } else { venue };
+        let mut q = Quote::blank(&quote_key(1, part, Some("0xtok")), "(address token,bool autoAccept)");
+        q.cells = vec!["0x1111111111111111111111111111111111111111".into(), "false".into()];
+        let upper = |x: &str| x.to_ascii_uppercase().replace("0X", "0x");
+        let mut item = Item { chain_id: 1, contract: upper(venue), code_hash: upper(&code), standard, ..Item::default() };
+        item.acceptance.mode = galeed_cli::names::MODE_VENUE.to_string();
+        let mut d = Draft { items: vec![item], quotes: vec![q], ..Draft::default() }.by_acceptance();
+        assert_eq!(d.quotes[0].cell(&[AUTO_ACCEPT]), Some("true"), "standard {standard}: the venue accepts by itself");
+        assert_eq!(d.clone().by_acceptance(), d, "nothing to write twice");
+        d.items[0].acceptance.mode = galeed_cli::names::MODE_DESK.to_string();
+        assert_eq!(d.by_acceptance().quotes[0].cell(&[AUTO_ACCEPT]), Some("false"));
+    }
 }
 
 #[test]

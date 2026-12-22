@@ -6,16 +6,38 @@ use crate::verbs::Need;
 
 pub const PROGRAM: &str = n::BINARY;
 
-pub const WRITE: [&str; 1] = [n::O_KEY];
+pub const WRITE: [&str; 3] = [n::O_LEDGER, n::O_ROOT, n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 224] = [
+const NEEDS: [(&str, &[Need]); 248] = [
     (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
     (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
     (n::A_DRAW_KEY_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_FROM)]),
     (n::A_REST_MODE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_STATE)]),
+    (n::A_MSG_LINES, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT)]),
+    (n::A_MSG_LIST, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT)]),
+    (n::A_MSG_INBOX, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS])]),
+    (n::A_MSG_STATUS, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS])]),
+    (n::A_MSG_READ, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_LINE)]),
+    (n::A_MSG_SEND, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_LINE), Need::Flag(n::O_TEXT)]),
+    (n::A_MSG_SEND_FILE, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_LINE), Need::Flag(n::O_FILE)]),
+    (n::A_MSG_RESEND, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_MESSAGE)]),
+    (n::A_MSG_FETCH, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_MESSAGE), Need::Flag(n::O_OUT)]),
+    (n::A_MSG_MUTE, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_STATE)]),
+    (n::A_MSG_RECEIVING, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_STATE)]),
+    (n::A_MSG_SETTINGS, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_STATE)]),
+    (n::A_MSG_INBOX_ADD, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_URL)]),
+    (n::A_MSG_INBOX_REMOVE, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_URL)]),
+    (n::A_MSG_FILES_ADD, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_URL)]),
+    (n::A_MSG_FILES_REMOVE, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_URL)]),
+    (n::A_EV_LIST, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT)]),
+    (n::A_EV_SAVE, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_DIR)]),
+    (n::A_EV_ADD, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::OneOf(&[n::O_FILE, n::O_FROM, n::O_MANIFEST])]),
+    (n::A_EV_DROP, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_KEY, n::O_AS]), Need::Flag(n::O_CASE), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_MANIFEST)]),
     (n::A_REST_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BASE)]),
     (n::A_REST_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BASE)]),
+    (n::A_LOG_INDEX_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_URL)]),
+    (n::A_LOG_INDEX_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_URL)]),
     (n::A_LOG_ASKS, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ASKS)]),
     (n::A_CHAIN_LIST, &[Need::Flag(n::O_DATA)]),
     (n::A_CHAIN_TEST, &[Need::Flag(n::O_DATA), Need::OneOf(&[n::O_PRESET, n::O_CHAIN])]),
@@ -24,6 +46,7 @@ const NEEDS: [(&str, &[Need]); 224] = [
     (n::A_CHAIN_ALIGN, &[Need::Flag(n::O_DATA)]),
     (n::A_CHAIN_BRIDGE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AMOUNT)]),
     (n::A_CHAIN_BRIDGE_LIST, &[Need::Flag(n::O_DATA)]),
+    (n::A_CHAIN_BRIDGE_NEXT, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ID)]),
     (n::A_ADDRBOOK_LIST, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
     (n::A_ADDRBOOK_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS), Need::Flag(n::O_LABEL)]),
     (n::A_ADDRBOOK_RENAME, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS), Need::Flag(n::O_LABEL)]),
@@ -40,13 +63,13 @@ const NEEDS: [(&str, &[Need]); 224] = [
     (n::V_KEYBINDING, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::AnyOf(&[n::O_EFFECTIVE, n::O_NOW])]),
     (n::V_DISPATCH, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_BODY)]),
     (n::V_ANCHOR_PENDING, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_ROOT), Need::Flag(n::O_RPC)]),
-    (n::V_AUDIT, &[Need::Flag(n::O_ROOT), Need::Flag(n::O_RPC)]),
+    (n::V_AUDIT, &[Need::Flag(n::O_ROOT)]),
     (n::V_PROOFKIT, &[Need::Flag(n::O_KIT)]),
     (n::V_SHOW, &[Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_ROOT)]),
     (n::V_VERIFY, &[Need::Flag(n::O_ENTRY)]),
     (n::V_EXPORT, &[Need::Flag(n::O_ROOT), Need::Flag(n::O_DATA), Need::Flag(n::O_OUT)]),
     (n::V_IMPORT, &[Need::Flag(n::O_ROOT), Need::Flag(n::O_BUNDLE), Need::Flag(n::O_DATA)]),
-    (n::V_KIT_FETCH, &[Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_TX), Need::Flag(n::O_ENTRY), Need::Flag(n::O_REGISTRY), Need::Flag(n::O_ROOT), Need::Flag(n::O_RPC)]),
+    (n::V_KIT_FETCH, &[Need::OneOf(&[n::O_DATA, n::O_LEDGER]), Need::Flag(n::O_TX), Need::Flag(n::O_ENTRY), Need::Flag(n::O_REGISTRY), Need::Flag(n::O_ROOT)]),
     (n::KEY_NEW, &[Need::Flag(n::O_SEAT), Need::Flag(n::O_MNEMONIC_OUT), Need::Flag(n::O_DATA)]),
     (n::KEY_IMPORT, &[Need::OneOf(&[n::O_MNEMONIC_FILE, n::O_KEYSTORE]), Need::Flag(n::O_SEAT), Need::Flag(n::O_DATA)]),
     (n::KEY_EXPORT, &[Need::Flag(n::O_ADDRESS), Need::Flag(n::O_OUT), Need::Flag(n::O_KEYSTORE_PASSPHRASE_FILE), Need::Flag(n::O_DATA)]),
@@ -54,6 +77,7 @@ const NEEDS: [(&str, &[Need]); 224] = [
     (n::KEY_DELETE, &[Need::Flag(n::O_ADDRESS), Need::Flag(n::O_DATA)]),
     (n::VAULT_STATUS, &[Need::Flag(n::O_DATA)]),
     (n::VAULT_BACKUP, &[Need::Flag(n::O_DATA), Need::Flag(n::O_DIR), Need::Flag(n::O_NOW), Need::Flag(n::O_BACKUP_PASSWORD_FILE)]),
+    (n::VAULT_INIT, &[Need::Flag(n::O_PASSCODE_FILE)]),
     (n::P_NOTE_SIGN, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::Flag(n::O_DATA), Need::Flag(n::O_CASE), Need::Flag(n::O_DEADLINE), Need::Flag(n::O_PROTOCOL), Need::Flag(n::O_SCOPE), Need::Flag(n::O_VERIFIER), Need::Flag(n::O_OUT), Need::AnyOf(&[n::O_ISSUED, n::O_NOW])]),
     (n::P_NOTE_CHECK, &[Need::Flag(n::O_NOTE)]),
     (n::P_NOTE_ENTRY, &[Need::Flag(n::O_NOTE)]),
@@ -64,7 +88,7 @@ const NEEDS: [(&str, &[Need]); 224] = [
     (n::P_PAIR, &[Need::Flag(n::O_NOTE), Need::Flag(n::O_REPORT), Need::Flag(n::O_CURRENT)]),
     (n::P_REFUSAL_SIGN, &[Need::OneOf(&[n::O_KEY, n::O_VAULT]), Need::Flag(n::O_NOTE), Need::Flag(n::O_PASS), Need::AnyOf(&[n::O_AT, n::O_NOW])]),
     (n::P_REFUSAL_CHECK, &[Need::Flag(n::O_REFUSAL)]),
-    (n::P_PAIR_REFUSAL, &[Need::Flag(n::O_NOTE), Need::Flag(n::O_PASS), Need::Flag(n::O_REFUSAL), Need::Flag(n::O_CURRENT)]),
+    (n::P_PAIR_REFUSAL, &[Need::Flag(n::O_REFUSAL), Need::Flag(n::O_CURRENT)]),
     (n::P_QR_ENCODE, &[Need::Flag(n::O_PASS), Need::Flag(n::O_NOTE)]),
     (n::P_QR_DECODE, &[Need::Flag(n::O_PAYLOAD)]),
     (n::P_DOOR, &[Need::Flag(n::O_NOTE)]),
@@ -236,7 +260,7 @@ const NEEDS: [(&str, &[Need]); 224] = [
 ];
 
 
-const OWN_ACCEPTS: [(&str, &[&str], &[&str]); 70] = [
+const OWN_ACCEPTS: [(&str, &[&str], &[&str]); 71] = [
     (n::V_INIT, crate::v1::INIT.single, crate::v1::INIT.multi),
     (n::V_AMANAH, crate::v1::AMANAH.single, crate::v1::AMANAH.multi),
     (n::V_JUDGMENT, crate::v1::JUDGMENT.single, crate::v1::JUDGMENT.multi),
@@ -262,6 +286,7 @@ const OWN_ACCEPTS: [(&str, &[&str], &[&str]); 70] = [
     (n::KEY_DELETE, crate::v1::KEY_DELETE_SPEC.single, crate::v1::KEY_DELETE_SPEC.multi),
     (n::VAULT_STATUS, crate::v6::STATUS.single, crate::v6::STATUS.multi),
     (n::VAULT_BACKUP, crate::v6::BACKUP.single, crate::v6::BACKUP.multi),
+    (n::VAULT_INIT, crate::v6::BUILD.single, crate::v6::BUILD.multi),
     (n::P_NOTE_SIGN, crate::papers::NOTE_SIGN.single, crate::papers::NOTE_SIGN.multi),
     (n::P_NOTE_CHECK, crate::papers::NOTE_ONLY.single, crate::papers::NOTE_ONLY.multi),
     (n::P_NOTE_ENTRY, crate::papers::NOTE_ONLY.single, crate::papers::NOTE_ONLY.multi),
@@ -306,7 +331,7 @@ const OWN_ACCEPTS: [(&str, &[&str], &[&str]); 70] = [
     (n::V_CONTRACT, &[], &[]),
     (n::V_HAND_OVER, &[n::O_LEDGER, n::O_OUT], &[]),
     (n::V_TAKE_OVER, &[n::O_LEDGER, n::O_HANDOFF], &[]),
-    (n::V_MCP, &[n::O_KEY, n::O_PROXY], &[n::O_RPC]),
+    (n::V_MCP, &[n::O_KEY, n::O_PROXY, n::O_PASSCODE_FILE], &[n::O_RPC]),
 ];
 
 const fn same(a: &str, b: &str) -> bool {
@@ -357,9 +382,32 @@ pub static REPEATED: std::sync::LazyLock<Vec<(&'static str, &'static str)>> =
 
 pub const BY_HAND: [&str; 1] = [n::V_SUCCESSION];
 
-pub const KEYED_TOO: [&str; 0] = [];
+pub static KEYED_TOO: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
+    ACCEPTS
+        .iter()
+        .map(|(verb, _, _, _)| *verb)
+        .filter(|verb| !crate::desk_own::READS.contains(verb))
+        .filter(|verb| crate::verbs::accepts(verb, false).is_some_and(|f| f.contains(&n::O_KEY) && !WRITE.iter().all(|w| f.contains(w))))
+        .collect()
+});
 
 pub const DATA: &str = n::O_DATA;
+
+pub const PASSCODE_FILE: &str = n::O_PASSCODE_FILE;
+
+pub const LOG_INDEX: &str = n::O_LOG_INDEX;
+
+pub(crate) fn reads_through(flags: &[&str]) -> bool {
+    flags.contains(&n::O_RPC)
+}
+
+pub const BUILD: &str = n::VAULT_INIT;
+
+const NO_VAULT: [&str; 2] = [n::V_INIT, n::A_VAULT_BACKUP_PEEK];
+
+pub(crate) fn opens_vault(verb: &str, flags: &[&str]) -> bool {
+    !NO_VAULT.contains(&verb) && verb != BUILD && flags.iter().any(|f| *f == n::O_LEDGER || *f == DATA || *f == n::O_VAULT) && !flags.contains(&PASSCODE_FILE)
+}
 
 pub static HOMED_NEEDS: std::sync::LazyLock<Vec<(&'static str, Vec<Need>)>> =
     std::sync::LazyLock::new(|| crate::verbs::HOME.iter().map(|(v, _)| (*v, crate::verbs::required(v, true).to_vec())).collect());
@@ -370,7 +418,7 @@ pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 186] = [
+pub(crate) const ALL_FLAGS: [&str; 195] = [
     n::O_QUERY,
     n::O_AMOUNT,
     n::O_TO_CHAIN,
@@ -380,6 +428,12 @@ pub(crate) const ALL_FLAGS: [&str; 186] = [
     n::O_BOOK_ADDRESS,
     n::O_FIX,
     n::O_STATE,
+    n::O_LINE,
+    n::O_MESSAGE,
+    n::O_AFTER,
+    n::O_COUNT,
+    n::O_UNREAD,
+    n::O_THROUGH,
     n::O_REST_KEY_FILE,
     n::O_ASKS,
     n::O_CARRY,
@@ -402,6 +456,7 @@ pub(crate) const ALL_FLAGS: [&str; 186] = [
     n::O_RULES,
     n::O_MNEMONIC_OUT,
     n::O_MNEMONIC_FILE,
+    n::O_PASSCODE_FILE,
     n::O_KEYSTORE,
     n::O_ADDRESS,
     n::O_BACKUP_PASSWORD_FILE,
@@ -512,6 +567,8 @@ pub(crate) const ALL_FLAGS: [&str; 186] = [
     n::O_UNITS_TEXT,
     n::O_BUILD,
     n::O_BASE,
+    n::O_URL,
+    n::O_LOG_INDEX,
     n::O_RECEIPT,
     n::O_RECEIPT_OUT,
     n::O_GUILD,
@@ -641,7 +698,7 @@ pub(crate) fn dispatch(a: &Args) -> Answer {
     if a.verb() == n::V_ANCHOR && !a.homed() {
         let home = a.one(n::O_LEDGER).and_then(|l| crate::cmd::path(std::ffi::OsStr::new(&l)).ok()).filter(|p| crate::sealed::is_home(&p.display().to_string()));
         if let Some(ledger) = home {
-            for f in crate::verbs::accepts(n::V_ANCHOR, false).unwrap_or_default().into_iter().filter(|f| *f != n::O_LEDGER) {
+            for f in crate::verbs::accepts(n::V_ANCHOR, false).unwrap_or_default().into_iter().filter(|f| *f != n::O_LEDGER && *f != PASSCODE_FILE) {
                 if a.one(f).is_some() || !a.many(f).is_empty() {
                     out::misuse(Reason::Args, out::Subject::flag(f), out::Said::HomeSettingsSay);
                 }

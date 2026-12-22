@@ -4,7 +4,7 @@ use alloy_primitives::{Address, B256, U256};
 use alloy_sol_types::{SolCall, SolEvent};
 use galeed::hexform;
 use galeed::json::Value;
-use galeed_chain::consensus::{at_head, SOURCING_AGREED, SOURCING_SINGLE};
+use galeed_chain::consensus::{at_head, SOURCING_AGREED};
 use galeed_chain::endpoints::Endpoints;
 use galeed_chain::endpoints::Nodes;
 
@@ -72,7 +72,7 @@ fn call(rpc: &Nodes, eps: &Endpoints, chain: u64, company: &str, data: &[u8], wh
 pub const SHAPE: &str = "shape";
 
 fn weaker(a: &'static str, b: &'static str) -> &'static str {
-    if a == SOURCING_SINGLE || b == SOURCING_SINGLE { SOURCING_SINGLE } else { SOURCING_AGREED }
+    galeed_chain::logs::weaker(a, b)
 }
 
 pub fn views(rpc: &Nodes, eps: &Endpoints, chain: u64, company: &str, who: &[u8; 20]) -> Result<Views, Unread> {
@@ -195,10 +195,7 @@ fn read_event(rpc: &Nodes, eps: &Endpoints, chain: u64, company: &str, sig: &str
     let topic0 = hexform::encode(&crate::abi::topic0(sig));
     let filter = event_filter(company, sig, &subject.0);
     let got = galeed_chain::logs::logs(rpc, eps, chain, &filter, subject.1, from, None, &mut |_, _| {}).map_err(|e| Unread { what, reading: logs_reading(&e), who: logs_who(&e) })?;
-    if got.sourcing != SOURCING_AGREED {
-        return Err(Unread { what, reading: got.sourcing.to_string(), who: Vec::new() });
-    }
-    *sourcing = weaker(*sourcing, got.sourcing);
+    *sourcing = weaker(*sourcing, got.said());
     got.logs
         .iter()
         .map(|log| Log::of(log).filter(|l| l.address.eq_ignore_ascii_case(company) && l.topics.first().is_some_and(|t| t.eq_ignore_ascii_case(&topic0))).ok_or(Unread { what, reading: SHAPE.to_string(), who: Vec::new() }))
@@ -376,6 +373,7 @@ fn word32(s: &str) -> Option<[u8; 32]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use galeed_chain::consensus::SOURCING_SINGLE;
 
     #[test]
     fn the_declared_members_are_the_package_signatures() {
@@ -434,6 +432,57 @@ mod tests {
         known.extend(rest(&format!(r#"["{}"]"#, word(7))));
         let ev = events(&rows(known), &eps, 1, company, 5, &Mine { hashes: &[mine], ids: &[7] }).expect("按号问");
         assert_eq!(ev.proposed.len(), 1);
+    }
+
+    #[test]
+    fn events_one_site_answers_read_as_single_source_and_events_two_sites_answer_apart_do_not_read() {
+        let company = "0x00000000000000000000000000000000000000c0";
+        let word = |n: u64| format!("0x{n:064x}");
+        let addr_word = |a: &str| format!("0x{:0>64}", a.trim_start_matches("0x"));
+        let t0 = |sig: &str| hexform::encode(&crate::abi::topic0(sig));
+        let mine = [0x11u8; 32];
+        let proposer = "0x00000000000000000000000000000000000000aa";
+        let proposed = |id: u64| {
+            let data = format!("0x{}{}{}{}{}", "33".repeat(32), hexform::encode(&mine).trim_start_matches("0x"), format!("{:064x}", 100u64), format!("{:064x}", 200u64), format!("{:064x}", 0u64));
+            format!(r#"{{"address":"{company}","topics":["{}","{}","{}"],"data":"{data}","blockNumber":"0x6","transactionHash":"0x{}"}}"#, t0(PROPOSED), word(id), addr_word(proposer), "ab".repeat(32))
+        };
+        let q = |sig: &str, t1: Option<String>| {
+            let topics = match t1 {
+                Some(t) => format!(r#"["{}",{t}]"#, t0(sig)),
+                None => format!(r#"["{}"]"#, t0(sig)),
+            };
+            format!(r#"[{{"address":"{company}","fromBlock":"0x5","toBlock":"0x9","topics":{topics}}}]"#)
+        };
+        let read = |s: &str| galeed::json::read_open(s.as_bytes()).unwrap();
+        let ids = format!(r#"["{}"]"#, word(7));
+        let asked = |first: u64| {
+            vec![
+                (q(PROPOSED, None), format!("[{}]", proposed(first))),
+                (q(OBJECTED, Some(ids.clone())), "[]".to_string()),
+                (q(EXECUTED, Some(ids.clone())), "[]".to_string()),
+                (q(DISMISSED, Some(format!(r#"["{}"]"#, addr_word(proposer)))), "[]".to_string()),
+            ]
+        };
+        let head = || -> Vec<(&str, Value, Result<Value, Value>)> { vec![("eth_blockNumber", Value::Arr(vec![]), Ok(Value::Str("0x9".into()))), ("eth_chainId", Value::Arr(vec![]), Ok(Value::Str("0x1".into())))] };
+        let answers = |pairs: Vec<(String, String)>| {
+            let mut ex = head();
+            ex.extend(pairs.iter().map(|(p, a)| ("eth_getLogs", read(p), Ok(read(a)))));
+            ex
+        };
+        let refusing = || {
+            let mut ex = head();
+            ex.extend(asked(7).iter().map(|(p, _)| ("eth_getLogs", read(p), Err(read(r#"{"code":3,"message":"refused"}"#)))));
+            ex
+        };
+        let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
+        let mine_only = Mine { hashes: &[mine], ids: &[] };
+        let one = galeed_chain::endpoints::Nodes::answering("company-one", &[("a", answers(asked(7))), ("b", refusing())]);
+        let ev = events(&one, &eps, 1, company, 5, &mine_only).expect("one site that answers is read; victim: one whose company page read nothing while one public node refused its logs");
+        assert_eq!((ev.sourcing, ev.proposed.iter().map(|p| p.id).collect::<Vec<_>>()), (SOURCING_SINGLE, vec![7]), "the events of the site that answered, marked single-source");
+        let both = galeed_chain::endpoints::Nodes::answering("company-both", &[("a", answers(asked(7))), ("b", answers(asked(7)))]);
+        assert_eq!(events(&both, &eps, 1, company, 5, &mine_only).expect("both answer").sourcing, SOURCING_AGREED, "two sites alike read as agreed");
+        let apart = galeed_chain::endpoints::Nodes::answering("company-apart", &[("a", answers(asked(7))), ("b", answers(asked(8)))]);
+        assert!(events(&apart, &eps, 1, company, 5, &mine_only).is_err(), "two sites that answer apart are not read");
     }
 
     #[test]

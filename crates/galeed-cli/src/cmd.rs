@@ -174,6 +174,27 @@ pub fn read_refused(reason: Reason, e: &galeed_venue::read::ReadError, mut more:
     }
 }
 
+pub fn code_read(c: galeed_anchor::codehash::CodeCheck, unread: Option<&str>, more: Vec<(&str, Value)>) -> Result<galeed_anchor::codehash::CodeCheck, Value> {
+    if c.ok() || !matches!(c, galeed_anchor::codehash::CodeCheck::Unavailable { .. }) {
+        return Ok(c);
+    }
+    let mut m = vec![(names::K_CODE_HASH, c.face())];
+    m.extend(more);
+    Err(match unread {
+        Some(token) => refused_by(Reason::Read, token, m),
+        None => refused(Reason::Read, m),
+    })
+}
+
+pub fn registry_code(c: galeed_anchor::codehash::CodeCheck) -> Result<Value, Value> {
+    let c = code_read(c, Some(names::REGISTRY_CHECK_UNREAD), Vec::new())?;
+    if c.ok() {
+        Ok(c.face())
+    } else {
+        Err(refused(Reason::CodeHash, vec![(names::K_CODE_HASH, c.face())]))
+    }
+}
+
 pub fn no_randomness(e: &std::io::Error) -> Value {
     refused(Reason::Random, vec![(names::K_DETAIL, s(&e.to_string()))])
 }
@@ -234,7 +255,11 @@ impl Spec {
         if self.multi.contains(&names::O_RPC) && !single.contains(&names::O_PROXY) {
             single.push(names::O_PROXY);
         }
-        (single, self.multi.to_vec())
+        let mut multi: Vec<&'static str> = self.multi.to_vec();
+        if crate::verbs_own::reads_through(&multi) && !multi.contains(&names::O_LOG_INDEX) {
+            multi.push(names::O_LOG_INDEX);
+        }
+        (single, multi)
     }
 }
 
@@ -737,5 +762,62 @@ mod over_asks_tests {
         let other = refused(Reason::Read, vec![(names::K_DETAIL, s("http://a.test/: eth_getLogs {\"code\":-32012}"))]);
         assert_ne!(answer(Ok(other)).told, Some(out::over_asks_line()), "a refusal of another kind");
         assert!(out::over_asks_line().contains(galeed_glue::book::OVER_ASKS_NEXT_WORDS.1) || out::over_asks_line().contains(galeed_glue::book::OVER_ASKS_NEXT_WORDS.0));
+    }
+}
+
+#[cfg(test)]
+mod code_read_tests {
+    use super::*;
+    use galeed_anchor::codehash::CodeCheck;
+
+    #[test]
+    fn a_code_that_could_not_be_read_is_answered_as_unread_and_only_one_read_as_differing_or_absent_as_a_mismatch() {
+        let unread = CodeCheck::Unavailable { reading: galeed_chain::consensus::SOURCING_SINGLE.into(), who: vec![("rpc-2".into(), "rate limit exceeded".into())] };
+        let refused = registry_code(unread).expect_err("unread is refused");
+        assert_eq!((refused.get(names::K_REASON).and_then(Value::as_str), exit_of(&refused).code()), (Some("E_UNREACHABLE"), 4), "victim: one told the registry's code does not match while a node did not answer: {refused:?}");
+        assert_eq!(refused.get(names::K_TOKEN).and_then(Value::as_str), Some(names::REGISTRY_CHECK_UNREAD));
+        assert_eq!(galeed_chain::consensus::who_in(&refused), vec![("rpc-2".to_string(), "rate limit exceeded".to_string())], "the node and its words carried");
+        for c in [CodeCheck::Differs { want: [1; 32], got: [2; 32] }, CodeCheck::NoCode] {
+            let refused = registry_code(c.clone()).expect_err("a mismatch is refused");
+            assert_eq!((refused.get(names::K_REASON).and_then(Value::as_str), exit_of(&refused).code()), (Some("E_CODE_HASH"), 1), "{c:?}");
+        }
+        assert!(registry_code(CodeCheck::Match { code_hash: [3; 32] }).is_ok());
+    }
+
+    #[test]
+    fn every_code_check_in_the_command_line_is_judged_by_the_one_place() {
+        let mouths = [format!("codehash::{}(", "verify"), format!("{}(&net.wire", "identity"), format!("CodeCheck::{} {{", "Unavailable")];
+        let seams = [format!("{}(", "code_read"), format!("{}(", "registry_code")];
+        let opens = |t: &str| ["fn ", "pub fn ", "pub(crate) fn ", "pub(super) fn "].iter().any(|p| t.starts_with(p));
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("cmd.rs");
+        let (mut checks, mut bare) = (0, Vec::new());
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(&d).expect("a source folder").flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    dirs.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") || p == here {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).expect("a source file");
+                let lines: Vec<&str> = text.lines().collect();
+                for (i, l) in lines.iter().enumerate() {
+                    if !mouths.iter().any(|m| l.contains(m.as_str())) {
+                        continue;
+                    }
+                    checks += 1;
+                    let start = (0..=i).rev().find(|j| opens(lines[*j].trim_start())).unwrap_or(0);
+                    let end = (i + 1..lines.len()).find(|j| opens(lines[*j].trim_start())).unwrap_or(lines.len());
+                    if !lines[start..end].iter().any(|x| seams.iter().any(|s| x.contains(s.as_str()))) {
+                        bare.push(format!("{}:{}", p.display(), i + 1));
+                    }
+                }
+            }
+        }
+        assert!(checks >= 7, "the code checks are found: {checks}");
+        assert!(bare.is_empty(), "victim: a script told a contract's code does not match, a refusal it never asks again, when the code could not be read: {bare:?}");
     }
 }

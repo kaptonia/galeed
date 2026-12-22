@@ -14,10 +14,10 @@ fn check_tail_as(shell: &mut Shell, wanted: bool, every: bool) -> Result<Spawned
     for seat in row.seats() {
         let (Some(root), Some(addr)) = (row.home(seat), row.address(seat)) else { continue };
         let Ok(h) = crate::home::Home::open(&root) else { continue };
-        if !every && matches!(crate::restorex::read(&h), Ok(None)) {
+        let is_open = open.as_deref().map(|o| crate::home::same_place(o, &root)).unwrap_or(false);
+        if !every && !(is_open && shell.tail_wanted) && matches!(crate::restorex::read(&h), Ok(None)) {
             continue;
         }
-        let is_open = open.as_deref().map(|o| crate::home::same_place(o, &root)).unwrap_or(false);
         let own_net = if is_open { Ok(false) } else { crate::settings::Settings::read(&h).map(|s| s.chain_id().is_some()) };
         match own_net {
             Ok(false) => {

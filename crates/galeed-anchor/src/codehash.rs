@@ -52,7 +52,7 @@ pub fn verify(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &[u8; 20], w
     galeed::marks::mark(galeed::marks::Feature::A2);
     let reading = at_head(rpc, eps, chain_id, CODE_METHOD, vec![Value::Str(hexform::encode(address))]);
     let Some(code) = reading.agreed_value().and_then(Value::as_str).and_then(hex_bytes) else {
-        return CodeCheck::Unavailable { reading: reading.kind().to_string(), who: reading.who() };
+        return CodeCheck::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() };
     };
     if code.is_empty() {
         return CodeCheck::NoCode;

@@ -15,7 +15,10 @@ const NOT_REFUSALS: [(&str, &str); 12] = [
     ("expires", "答里的键名(面板一行的到期),只由面板行读,不作拒名"),
 ];
 
-const UNREACHED: [(&str, &str); 10] = [
+const OWN_FACE: [(&str, &str); 1] = [("seated-at-unread", "分成页那一行的缘由栏自己有句(RefWhySeatedAt)")];
+
+const UNREACHED: [(&str, &str); 11] = [
+    ("some-undone", "几个对象没办成而缘由不一时由命令行合成的总名(codes_own::undone 只被命令行各动词的答调用);窗上每一笔各说自己的那一名"),
     ("desktop", "命令行经门问桌面而桌面不答时由命令行自己答(cmd::Reason::Desktop);桌面不跑门的客户端,窗上不产生这一名"),
     ("on-desktop", "命令行对只许在桌面上做的动词答的理由;桌面上那一键自己做,窗上不产生这一名"),
     ("queued", "命令行经门锚定而桌面设为只入队列时由命令行答;窗上说的是锚定队列自己的那一句"),
@@ -45,6 +48,86 @@ fn arm_words(src: &str, func: &str) -> Vec<String> {
 
 fn said_by_the_outlet(name: &str) -> bool {
     crate::actions::refusal_key(name).is_some() || Key::of_said(name).is_some() || Known::of_name(name).is_some_and(|k| k.sentence() != Key::RefusalOther)
+}
+
+type Consts = std::collections::BTreeMap<String, Vec<(String, String)>>;
+
+fn sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+    for e in std::fs::read_dir(dir).expect("the sources").flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            sources(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            let stem = match p.file_stem().and_then(|x| x.to_str()) {
+                Some("mod") => p.parent().and_then(|x| x.file_name()).and_then(|x| x.to_str()).unwrap_or_default().to_string(),
+                stem => stem.unwrap_or_default().to_string(),
+            };
+            out.push((stem, std::fs::read_to_string(&p).expect("read")));
+        }
+    }
+}
+
+fn consts_of(files: &[(String, String)]) -> Consts {
+    let mut out = Consts::new();
+    for (stem, src) in files {
+        for l in src.lines() {
+            let l = l.trim();
+            let Some(rest) = l.strip_prefix("pub const ").or_else(|| l.strip_prefix("pub(crate) const ")).or_else(|| l.strip_prefix("const ")) else { continue };
+            if let Some((name, v)) = rest.split_once(": &str = \"").and_then(|(n, v)| Some((n, v.split_once("\";")?.0))) {
+                out.entry(name.to_string()).or_default().push((stem.clone(), v.to_string()));
+            }
+        }
+    }
+    out
+}
+
+const REFUSING: [&str; 8] = ["Refusal::named(", "refused(", "rule(", "Err(", "bad(", "nowhere(", "fail(", "return Some("];
+
+fn given_as_refusals(files: &[(String, String)], consts: &Consts) -> Vec<String> {
+    let mut out = Vec::new();
+    for (stem, src) in files {
+        let src = src.split("\nmod tests {").next().unwrap_or_default();
+        for r in REFUSING {
+            for after in src.split(r).skip(1) {
+                let after = ["&", "crate::lang::with_detail(", "with_detail("].iter().fold(after, |a, p| a.strip_prefix(p).unwrap_or(a));
+                let path: String = after.chars().take_while(|c| c.is_alphanumeric() || *c == '_' || *c == ':').collect();
+                let mut parts = path.rsplit("::");
+                let (Some(name), module) = (parts.next(), parts.next()) else { continue };
+                if name.len() < 3 || name.chars().any(|c| c.is_ascii_lowercase()) {
+                    continue;
+                }
+                let module = match module {
+                    Some("n") => "names",
+                    Some(m) => m,
+                    None => stem.as_str(),
+                };
+                let Some(all) = consts.get(name) else { continue };
+                let here: Vec<&(String, String)> = all.iter().filter(|(m, _)| m == module).collect();
+                let here = if here.is_empty() { all.iter().collect() } else { here };
+                out.extend(here.into_iter().map(|(_, v)| v.clone()));
+            }
+        }
+    }
+    out.retain(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.'));
+    out.sort();
+    out.dedup();
+    out
+}
+
+#[test]
+fn every_name_the_desk_refuses_by_has_its_sentence_whatever_its_constant_is_called() {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("the crates").to_path_buf();
+    let (mut app, mut below) = (Vec::new(), Vec::new());
+    sources(&crates.join("app/src"), &mut app);
+    for c in ["galeed-cli", "galeed-venue", "galeed-chain", "galeed-papers", "galeed-glue", "galeed-roster", "galeed-casepost"] {
+        sources(&crates.join(c).join("src"), &mut below);
+    }
+    let consts = consts_of(&[app.clone(), below].concat());
+    let names = given_as_refusals(&app, &consts);
+    assert!(names.len() > 200 && names.contains(&galeed_cli::names::D_PAST_WINDOW.to_string()), "the reading of the sources: {}", names.len());
+    let own_table = |n: &str| ["door.why:", "quality.carried:"].iter().any(|t| crate::lang_own::FAMILIES.iter().find(|(p, _, _)| p == t).expect("a page's own table").1.iter().any(|(x, _)| *x == n));
+    let missing: Vec<&String> = names.iter().filter(|n| !said_by_the_outlet(n) && !own_table(n) && !NOT_REFUSALS.iter().chain(UNREACHED.iter()).chain(OWN_FACE.iter()).any(|(r, _)| r == n)).collect();
+    assert!(missing.is_empty(), "victim: whoever is refused by one of these and shown an unknown cause: {} {missing:?}", names.len());
 }
 
 #[test]

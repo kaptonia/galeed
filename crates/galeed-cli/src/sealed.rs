@@ -35,9 +35,26 @@ pub struct Opened {
 pub const TAKE_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 pub const TAKE_BACK_STEP: std::time::Duration = std::time::Duration::from_millis(100);
 
+const UNFOUND: &str = "\u{0}machine unfound\u{0}";
+
+fn unfound(e: &galeed_os::machine::Unread) -> String {
+    let (token, detail) = unread_word(e);
+    format!("{UNFOUND}{token}\u{0}{detail}")
+}
+
 pub fn refused(t: &Trouble) -> Answer {
+    if let (Code::CredentialMissing, Some(rest)) = (t.code, t.tail.strip_prefix(UNFOUND)) {
+        let (token, detail) = rest.split_once('\u{0}').unwrap_or((rest, ""));
+        let token = ["NO_HOME", "NOT_ABSOLUTE", "POINTER_SHAPE", "POINTER_UNREAD"].into_iter().find(|w| *w == token).unwrap_or("NO_HOME");
+        return no_machine((token, detail.to_string()));
+    }
     if let Some(a) = crate::named::credential(t) {
         return a;
+    }
+    if let Some(said) = passcode_said(t.code) {
+        if let Some((reason, _)) = crate::codes_own::desk_reason(&word(t.code)) {
+            return out::denied(reason, vec![(Key::Detail, s(&t.tail))]).telling(said.text().to_string());
+        }
     }
     let members = vec![(Key::Token, s(&word(t.code))), (Key::Detail, s(&t.tail))];
     match t.code {
@@ -61,6 +78,46 @@ pub fn word(c: Code) -> String {
         out.push(ch.to_ascii_uppercase());
     }
     out
+}
+
+fn passcode_said(c: Code) -> Option<Said> {
+    match c {
+        Code::PinWrong => Some(Said::PinWrong),
+        Code::LockedOut => Some(Said::LockedOut),
+        Code::KeyboxMissing => Some(Said::NoVault),
+        _ => None,
+    }
+}
+
+static PASSCODE: std::sync::OnceLock<crate::secretfile::Secret> = std::sync::OnceLock::new();
+
+pub fn hold_passcode(p: crate::secretfile::Secret) {
+    let _ = PASSCODE.set(p);
+}
+
+pub fn passcode() -> Option<&'static str> {
+    PASSCODE.get().map(|p| p.expose())
+}
+
+pub fn vault_account(machine: &Path) -> Result<String, Trouble> {
+    let listing = std::fs::read_dir(machine).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => Trouble::new(Code::KeyboxMissing, machine.display().to_string()),
+        _ => Trouble::io(&e, &machine.display().to_string()),
+    })?;
+    let mut found: Vec<String> = listing.filter_map(Result::ok).filter_map(|e| e.file_name().to_str().and_then(galeed_seal::places::keybox_file_account).map(str::to_string)).collect();
+    found.sort();
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(Trouble::new(Code::KeyboxMissing, machine.display().to_string())),
+        _ => Err(Trouble::new(Code::KeyboxShape, found.join(" "))),
+    }
+}
+
+fn opened_by_passcode(machine: &Path, pin: &str) -> Result<String, Trouble> {
+    let account = vault_account(machine)?;
+    let vault = Vault::new(machine.to_path_buf(), galeed_seal::places::keybox_file_for(&account), galeed_seal::places::keybox_lock_file_for(&account));
+    keybox::unlock(&vault, pin)?;
+    Ok(account)
 }
 
 struct Unlocked {
@@ -88,26 +145,85 @@ pub fn by_credential<T>(now: u64, open: impl FnOnce(u64, Option<&str>) -> Result
     got.unwrap_or_else(|| Err(Trouble::new(Code::CredentialPassMissing, String::new())))
 }
 
-fn unlocked(now: u64) -> Result<Unlocked, Trouble> {
-    let machine = galeed_os::machine::here().map(|(m, _)| m).map_err(|_| Trouble::new(Code::CredentialMissing, String::new()))?;
-    let account = galeed_seal::credential::find(&machine)?;
-    let mk = by_credential(now, |now, pass| galeed_seal::credential::open(&machine, &account, now, pass))?;
-    let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
-    keybox::hold_master(&mk);
+fn unlocked(now: u64, home: &Path) -> Result<Unlocked, Trouble> {
+    let machine = crate::desk::machine_of(home).map_err(|e| Trouble::new(Code::CredentialMissing, unfound(&e)))?;
+    let account = match passcode() {
+        Some(pin) => opened_by_passcode(&machine, pin)?,
+        None => {
+            let account = galeed_seal::credential::find(&machine)?;
+            let mk = by_credential(now, |now, pass| galeed_seal::credential::open(&machine, &account, now, pass))?;
+            let mk: [u8; 32] = mk.bytes().try_into().map_err(|_| Trouble::new(Code::CredentialShape, account.clone()))?;
+            keybox::hold_master(&mk);
+            let vault = Vault::new(machine.clone(), galeed_seal::places::keybox_file_for(&account), galeed_seal::places::keybox_lock_file_for(&account));
+            if !keybox::master_is_this(&vault)? {
+                galeed_seal::credential::remove(&machine, &account)?;
+                return Err(Trouble::new(Code::CredentialShape, format!("{} master", galeed_seal::credential::path(&machine, &account).display())));
+            }
+            account
+        }
+    };
     let vault = Vault::new(machine.clone(), galeed_seal::places::keybox_file_for(&account), galeed_seal::places::keybox_lock_file_for(&account));
-    if !keybox::master_is_this(&vault)? {
-        galeed_seal::credential::remove(&machine, &account)?;
-        return Err(Trouble::new(Code::CredentialShape, format!("{} master", galeed_seal::credential::path(&machine, &account).display())));
-    }
     let local = keybox::local_key()?;
     let names = keybox::name_key()?;
     galeed_chain::action::keep_in(std::sync::Arc::new(galeed_send::checked::Logs(galeed_send::checked::Sealed(machine.clone()))));
     Ok(Unlocked { machine, account, vault, local, names })
 }
 
-pub fn machine_here() -> Result<PathBuf, Trouble> {
-    let (m, _) = galeed_os::machine::here().map_err(|_| Trouble::new(Code::MachineShape, String::new()))?;
-    std::fs::create_dir_all(&m).map_err(|e| Trouble::io(&e, &m.display().to_string()))?;
+pub struct EntryOpener {
+    now: u64,
+    keys: Option<(LocalKey, NameKey)>,
+    pub locked: Option<Trouble>,
+}
+
+impl EntryOpener {
+    pub fn new(now: u64) -> EntryOpener {
+        EntryOpener { now, keys: None, locked: None }
+    }
+
+    pub fn open(&mut self, at: &Path, raw: &[u8]) -> Result<Vec<u8>, Trouble> {
+        if let Some(t) = &self.locked {
+            return Err(t.clone());
+        }
+        let ledger = at.parent().unwrap_or(at);
+        let home = ledger.parent().unwrap_or(ledger);
+        let (local, names) = match self.keys.take() {
+            Some(k) => k,
+            None => match unlocked(self.now, home) {
+                Ok(u) => (u.local, u.names),
+                Err(t) => {
+                    self.locked = Some(t.clone());
+                    return Err(t);
+                }
+            },
+        };
+        let name = at.file_name().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
+        let opened = env::read_label(home, &local).and_then(|label| env::open_with(&local, &Expect { owner: label.map(|l| Owner::Home(l.number)), doc: Doc::Entry, rel: None }, raw, &name, Some(&names)));
+        self.keys = Some((local, names));
+        opened
+    }
+}
+
+fn unread_word(e: &galeed_os::machine::Unread) -> (&'static str, String) {
+    use galeed_os::machine::Unread;
+    match e {
+        Unread::NoHome => ("NO_HOME", galeed_os::HOME_VAR.to_string()),
+        Unread::NotAbsolute(p) => ("NOT_ABSOLUTE", p.display().to_string()),
+        Unread::PointerShape(p) => ("POINTER_SHAPE", p.display().to_string()),
+        Unread::Pointer(p, err) => ("POINTER_UNREAD", format!("{}: {err}", p.display())),
+    }
+}
+
+fn no_machine((token, detail): (&'static str, String)) -> Answer {
+    out::denied(Reason::NoMachine, vec![(Key::Token, s(token)), (Key::Detail, s(&detail))]).telling(Said::NoMachine.text().to_string())
+}
+
+pub fn machine_dir() -> Result<PathBuf, Answer> {
+    galeed_os::machine::here().map(|(m, _)| m).map_err(|e| no_machine(unread_word(&e)))
+}
+
+pub fn machine_here() -> Result<PathBuf, Answer> {
+    let m = machine_dir()?;
+    std::fs::create_dir_all(&m).map_err(|e| refused(&Trouble::io(&e, &m.display().to_string())))?;
     Ok(m)
 }
 
@@ -119,7 +235,7 @@ pub fn open(ledger: &str, now: u64) -> Result<Opened, Trouble> {
     crate::seam();
     let ledger_dir = PathBuf::from(ledger);
     let home = home_of(ledger);
-    let Unlocked { machine, account, vault, local, names } = unlocked(now)?;
+    let Unlocked { machine, account, vault, local, names } = unlocked(now, &home)?;
     let lock = take_lock(&home, &machine)?;
     if let Ok(folder) = galeed_os::data_dir() {
         let _ = galeed_os::machine::settle_pointer(&folder, &machine);
@@ -157,7 +273,7 @@ pub struct Reading {
 pub fn read(ledger: &str, now: u64) -> Result<Reading, Trouble> {
     crate::seam();
     let home = home_of(ledger);
-    let Unlocked { machine, account, local, names, .. } = unlocked(now)?;
+    let Unlocked { machine, account, local, names, .. } = unlocked(now, &home)?;
     this_machines(&home, &machine)?;
     let label = env::read_label(&home, &local)?.ok_or_else(|| Trouble::new(Code::LocalSeal, env::label_path(&home).display().to_string()))?;
     let items = galeed_seal::ledger::Ledger::open(Path::new(ledger))?.pile(&keys(&local, &names, &label.number))?.items;
@@ -227,6 +343,11 @@ fn ground_of(local: &LocalKey, names: &NameKey, home: &Path, number: &str, _mach
             let v = galeed::json::parse(&plain).map_err(|t| Trouble::new(Code::SettingsShape, format!("{rel}: {t:?}")))?;
             let g = crate::chain::ground_of(&v);
             galeed_chain::action::take_asks_cap(g.log_asks.unwrap_or(galeed_chain::action::ASKS_DEFAULT));
+            let table = galeed_send::node::index_table(&g);
+            if !galeed_chain::action::reads_logs_set() {
+                galeed_send::node::read_index_table(table.clone());
+            }
+            galeed_send::node::read_index_table_by_default(table);
             Ok(g)
         }
     }

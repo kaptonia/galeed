@@ -30,21 +30,12 @@ pub fn opens_first(desk: &crate::state::Shell, to: crate::roles::Role) -> bool {
     desk.seated.is_none_or(|held| held[i]) && !desk.seat_ready(to.as_str())
 }
 
-fn seat_of(r: crate::roles::Role) -> &'static str {
-    crate::state::SEATS.into_iter().find(|s| *s == r.as_str()).unwrap_or(crate::state::SEATS[0])
-}
 
-pub fn follow(shell: &mut crate::shell::Shell) {
-    take_over_asked(shell);
-    let asked = watch_asked(shell);
-    #[cfg(test)]
-    PROBES.with(|n| n.set(n.get() + usize::from(asked.lock)));
-    land_watch(shell, crate::desk_watch::look(asked));
-    follow_held(shell);
-}
+pub use crate::deskcore::deskwin::follow;
 
 pub fn follow_frame(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
     take_over_asked(shell);
+    take_up_landed(ctx, shell);
     watch_turn(ctx, shell);
     if let Some(w) = shell.desk.watch_landed.take() {
         land_watch(shell, *w);
@@ -52,220 +43,12 @@ pub fn follow_frame(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
     follow_held(shell);
 }
 
-fn follow_held(shell: &mut crate::shell::Shell) {
-    crate::kept::hold();
-    read_key_code(shell);
-    use crate::action::Applied;
-    if let Some(id) = shell.desk.identity_asked.take() {
-        if !matches!(crate::action::apply(shell, crate::action::Action::SwitchIdentity { id: id.clone() }), Applied::Started(crate::task::Kind::Seat) | Applied::IdentitySwitched { .. } | Applied::IdentityKept { .. }) {
-            shell.desk.fail(crate::actions::Refusal::named(crate::lang::with_detail(ENTER_REFUSED, &id)));
-        }
-    }
-    if let Some(role) = shell.desk.enter_asked.take() {
-        let got = crate::action::apply(shell, crate::action::Action::SwitchRole { to: role });
-        if shell.settings.role != role && got != Applied::Started(crate::task::Kind::Seat) {
-            shell.desk.fail(crate::actions::Refusal::named(crate::lang::with_detail(ENTER_REFUSED, role.as_str())));
-        }
-    }
-    let code = family_code(shell);
-    let open = shell.unlocked();
-    let seat = shell.identities.as_ref().and_then(|r| r.now()).map_or_else(|| seat_of(shell.settings.role), |(_, s)| seat_of(s));
-    let auto_anchor = shell.settings.auto_anchor;
-    let seated = shell.identities.as_ref().and_then(|r| r.now()).map(|(row, _)| crate::roles::Role::ALL.map(|s| row.address(s).is_some()));
-    let rekeying = shell.tasks.in_flight(crate::task::Kind::Vault);
-    let lock_pending = shell.lock_pending;
-    let unfetched = shell.unfetched.is_some();
-    let rooted = shell.rooted;
-    let home = shell.home.as_ref().map(|h| h.root().to_path_buf());
-    let d = &mut shell.desk;
-    d.vault_open = Some(open);
-    d.rekeying = rekeying;
-    d.unfetched = unfetched;
-    d.home_rooted = rooted;
-    d.seated = seated;
-    d.auto_anchor = auto_anchor;
-    if !open {
-        if lock_pending {
-            d.seat = seat;
-            return;
-        }
-        if d.vault.is_some() || d.seat_key.is_some() {
-            d.lock();
-        }
-        d.table_unread = false;
-        d.seat = seat;
-        return;
-    }
-    if d.vault.is_none() && !d.table_unread {
-        d.seat = seat;
-        d.opened();
-        if d.vault.is_none() {
-            d.table_unread = true;
-            d.fail(crate::actions::Refusal::named(crate::lang::with_detail(crate::amanah::R_UNREADABLE, "keys")));
-        }
-    }
-    if d.seat != seat {
-        d.seat = seat;
-        d.read_opened();
-        d.refresh();
-        d.seat_key = None;
-    }
-    let key = shell.anchor.map(|a| a.hex());
-    if key != d.seat_key {
-        match key {
-            Some(k) => match d.set_current(&k) {
-                Ok(()) => d.current_refused = None,
-                Err(r) if d.current_refused.as_deref() != Some(k.as_str()) => {
-                    d.current_refused = Some(k);
-                    d.fail(r);
-                }
-                Err(_) => {}
-            },
-            None => d.seat_key = None,
-        }
-    }
-    d.edits_follow(home);
-    if code != d.family_code {
-        d.family_code = code;
-        if d.vault.is_some() {
-            d.reread();
-        }
-        d.read_opened();
-    }
-    note_landed(shell);
-    hand_over(shell);
-    mark_followed(shell);
-}
+pub(crate) use crate::deskcore::deskwin::follow_held;
 
-fn register_landed(shell: &mut crate::shell::Shell, stamps: Vec<(crate::register::Watch, Option<crate::reads::Stamp>)>, listed: Option<Result<crate::identity::Registry, crate::fault::Fault>>) {
-    let Some(listed) = listed else {
-        shell.desk.register_stamps = stamps;
-        return;
-    };
-    if !shell.unlocked() || shell.tasks.in_flight(crate::task::Kind::Seat) || shell.tasks.in_flight(crate::task::Kind::Vault) {
-        return;
-    }
-    shell.desk.register_stamps = stamps;
-    let reg = match listed {
-        Ok(r) => r,
-        Err(f) => {
-            shell.faults.push(f);
-            return;
-        }
-    };
-    let now = |r: &crate::identity::Registry| crate::identity::now_row(r).map(|(row, seat)| (row.id, seat));
-    let (held, fresh) = (shell.identities.as_ref().and_then(now), now(&reg));
-    if shell.identities.as_ref() == Some(&reg) {
-        return;
-    }
-    if held != fresh {
-        match (held, fresh) {
-            (Some((was, _)), Some((to, seat))) if was == to => shell.desk.enter_asked = Some(seat),
-            (Some(_), Some((to, _))) => shell.desk.identity_asked = Some(to),
-            _ => {}
-        }
-        return;
-    }
-    crate::register::forget_held();
-    let _ = crate::action::follow_register(shell);
-}
 
-fn mark_followed(shell: &mut crate::shell::Shell) {
-    let now = crate::desk_port::marks();
-    if shell.desk.marks_seen == now {
-        return;
-    }
-    shell.desk.marks_seen = now;
-    if let Some(home) = shell.home.as_ref() {
-        shell.unfetched = match crate::restorex::read(home) {
-            Ok(s) => s,
-            Err(_) => Some(crate::restorex::State::Unfetched),
-        };
-    }
-}
 
-fn hand_over(shell: &mut crate::shell::Shell) {
-    let appended = crate::desk_port::take_appended();
-    let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else { return };
-    let mine: Vec<(String, bool)> = appended.into_iter().filter(|(h, _, _)| *h == root).map(|(_, id, imported)| (id, imported)).collect();
-    let sending = crate::onchain::sending(shell);
-    if !mine.is_empty() {
-        shell.book_changed();
-        shell.stale_rows();
-        for (id, imported) in mine {
-            if imported || shell.queue.has(&id) || shell.queue.anchored_here(&id) {
-                continue;
-            }
-            if sending {
-                shell.desk.held.push((root.clone(), id));
-            } else {
-                let _ = crate::action::apply(shell, crate::action::Action::QueueEntry { id });
-            }
-        }
-    }
-    judge_held(shell, &root, sending);
-    let rows = shell.desk.ledger.as_ref().and_then(|l| l.rows().ok());
-    let first = shell.queue.chain;
-    let done: Vec<String> = rows.map(|rows| rows.iter().filter(|r| r.lamp == crate::ledger::Lamp::Ok && shell.queue.step_on(&r.entry_id, first).is_some()).map(|r| r.entry_id.clone()).collect()).unwrap_or_default();
-    if done.is_empty() {
-        return;
-    }
-    let Some(home) = shell.home.as_ref() else { return };
-    match crate::queue::settle(home, &done, true, None) {
-        Ok((0, q)) => shell.queue = q,
-        Ok((_, q)) => {
-            shell.queue = q;
-            shell.book_changed();
-            shell.stale_rows();
-        }
-        Err(f) => shell.desk.fail(crate::actions::Refusal::of(&f)),
-    }
-}
 
-fn judge_held(shell: &mut crate::shell::Shell, root: &std::path::Path, sending: bool) {
-    if !shell.desk.held.iter().any(|(h, _)| h == root) {
-        return;
-    }
-    if sending {
-        shell.desk.held_read = false;
-        return;
-    }
-    if !shell.desk.held_read {
-        shell.desk.held_read = true;
-        shell.book_changed();
-        shell.stale_rows();
-        return;
-    }
-    if shell.audit_stale() || shell.tasks.in_flight(crate::task::Kind::Audit) {
-        return;
-    }
-    shell.desk.held_read = false;
-    let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut shell.desk.held).into_iter().partition(|(h, _)| h == root);
-    shell.desk.held = others;
-    let held: Vec<String> = mine.into_iter().map(|(_, id)| id).collect();
-    let owed = match (crate::onchain::whole_reading(shell), shell.home.as_ref()) {
-        (Some(a), Some(home)) => crate::onchain::owed_at(home, &a.report, &held),
-        _ => held,
-    };
-    for id in owed {
-        if !shell.queue.has(&id) && !shell.queue.anchored_here(&id) {
-            let _ = crate::action::apply(shell, crate::action::Action::QueueEntry { id });
-        }
-    }
-}
 
-fn family_code(shell: &crate::shell::Shell) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (shell.book_mark, shell.rows_gen, shell.gas_epoch, shell.unlocked(), shell.anchor.map(|a| a.hex())).hash(&mut h);
-    shell.home.as_ref().map(|home| home.root().to_path_buf()).hash(&mut h);
-    format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", shell.settings, shell.machine, shell.endpoints, shell.queue, shell.identities, shell.handed, shell.pen).hash(&mut h);
-    h.finish()
-}
-
-pub(crate) fn mark_retakes(mark: Option<&str>, me: Option<&str>, held: Option<crate::lock::Mode>) -> bool {
-    mark.zip(me).is_some_and(|(m, me)| m == me) && held == Some(crate::lock::Mode::OtherMachine)
-}
 
 
 #[cfg(test)]
@@ -330,32 +113,9 @@ mod mark_tests {
     }
 }
 
-fn take_over_asked(shell: &mut crate::shell::Shell) {
-    if std::mem::take(&mut shell.desk.take_over_asked) {
-        let _ = crate::action::apply(shell, crate::action::Action::TakeWriter);
-        shell.desk.probe_now.set(true);
-    }
-}
+pub(crate) use crate::deskcore::deskwin::take_over_asked;
 
-fn watch_asked(shell: &mut crate::shell::Shell) -> crate::desk_watch::Asked {
-    let papers = shell.desk.account().and_then(|a| galeed_store::places::papers_dir(&shell.desk.data, &a));
-    let papers_seen = shell.desk.papers_stamps.as_ref().filter(|(at, _)| Some(at) == papers.as_ref()).map(|(_, s)| s.clone()).unwrap_or_default();
-    use crate::lock::Mode;
-    let root = shell.home.as_ref().map(|h| h.root().to_path_buf());
-    let writes = shell.lock.as_ref().is_some_and(|l| l.mode() == Mode::Writer);
-    let step = if writes { PROBE_WRITER } else { PROBE_READER };
-    let account = shell.desk.account();
-    let held_for = shell.desk.exit_held.as_ref().map(|(a, _)| a.clone());
-    let due = shell.desk.probe_now.replace(false)
-        || held_for.as_deref().map(str::to_ascii_lowercase) != account.as_deref().map(str::to_ascii_lowercase)
-        || shell.desk.lock_probed.as_ref().is_none_or(|(at, r)| *r != root || at.elapsed() >= step);
-    if due {
-        shell.desk.lock_probed = Some((std::time::Instant::now(), root.clone()));
-    }
-    let held = shell.lock.as_ref().map(|l| (l.mode(), l.holder().to_string(), l.mark_trouble().map(|f| f.tail().to_string())));
-    let settle_restore = due && std::mem::take(&mut shell.desk.restore_due);
-    crate::desk_watch::Asked { root, held, me: None, account, data: shell.desk.data.clone(), machine: shell.desk.machine.clone(), locked: shell.desk.locked(), seen: shell.desk.register_stamps.clone(), settle_restore, lock: due, papers, papers_seen }
-}
+pub(crate) use crate::deskcore::deskwin::watch_asked;
 
 pub const REGISTER_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -380,73 +140,14 @@ fn watch_turn(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
     });
 }
 
-fn land_watch(shell: &mut crate::shell::Shell, w: crate::desk_watch::Watched) {
-    let root = shell.home.as_ref().map(|h| h.root().to_path_buf());
-    if w.root != root {
-        shell.desk.probe_now.set(true);
-        return;
-    }
-    if let Some(l) = w.lock {
-        lock_landed(shell, l, root);
-    }
-    register_landed(shell, w.register, w.listed);
-    let papers = shell.desk.account().and_then(|a| galeed_store::places::papers_dir(&shell.desk.data, &a));
-    if let Some(at) = papers {
-        shell.desk.papers_stamps = Some((at, w.papers));
-        for moved in w.papers_moved {
-            shell.desk.reread_for(crate::desk_reads::Cause::Watched(moved));
-        }
-    }
-}
+pub(crate) use crate::deskcore::deskwin::land_watch;
 
-fn lock_landed(shell: &mut crate::shell::Shell, w: crate::desk_watch::LockLook, root: Option<std::path::PathBuf>) {
-    use crate::lock::Mode;
-    crate::kept::forget();
-    if w.restored {
-        shell.lock = None;
-        shell.desk.probe_now.set(true);
-        return;
-    }
-    let held = shell.lock.as_ref().map(|l| l.mode());
-    if held != w.held {
-        shell.desk.probe_now.set(true);
-        return;
-    }
-    if w.retake {
-        shell.lock = None;
-    }
-    if let Some(l) = w.took {
-        if shell.lock.as_ref().is_none_or(|l| l.mode() == Mode::Reader) {
-            crate::desk_trace::mark(galeed::marks::Feature::H3);
-            shell.lock = Some(l);
-        }
-    }
-    let (mode, holder, trouble) = match shell.lock.as_ref() {
-        Some(l) => (l.mode(), l.holder().to_string(), l.mark_trouble().map(|f| f.tail().to_string())),
-        None => (Mode::Reader, String::new(), None),
-    };
-    let pen_holds = (mode, holder.clone(), trouble.clone()) == w.pen_as;
-    shell.desk.pen_mode = mode;
-    shell.desk.pen_holder = holder;
-    shell.desk.pen_trouble = trouble;
-    shell.desk.pen_mark = w.mark;
-    shell.desk.pen_root = root;
-    shell.desk.pen_me = w.me;
-    shell.desk.exit_held = w.exit;
-    match w.pen {
-        Some(p) if pen_holds => shell.desk.pen_landed(p),
-        Some(_) => shell.desk.probe_now.set(true),
-        None => {}
-    }
-}
 
-pub const PROBE_READER: std::time::Duration = std::time::Duration::from_secs(2);
-pub const PROBE_WRITER: std::time::Duration = std::time::Duration::from_secs(10);
+pub use crate::deskcore::deskwin::PROBE_READER;
+pub use crate::deskcore::deskwin::PROBE_WRITER;
 
 #[cfg(test)]
-thread_local! {
-    pub static PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
+pub use crate::deskcore::deskwin::PROBES;
 
 
 pub fn chores(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
@@ -492,37 +193,12 @@ pub fn settings_from_disk(shell: &mut crate::shell::Shell) {
     }
 }
 
-fn note_landed(shell: &mut crate::shell::Shell) {
-    let key_file = shell.identities.as_ref().and_then(|r| r.now()).map(|(row, _)| row.backup_at.clone()).filter(|p| p.as_str() != crate::identity::NO_BACKUP_AT).unwrap_or_default();
-    let backup = shell.backup_made.as_ref().map(|(p, _)| p.clone());
-    let (now, data) = ((shell.clock)(), shell.desk.data.clone());
-    match shell.desk.noted_key.clone() {
-        None => shell.desk.noted_key = Some(key_file),
-        Some(seen) if seen != key_file && !key_file.is_empty() => {
-            let dir = std::path::Path::new(&key_file).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-            if let Err(e) = crate::actions::note_export(&data, &dir, now) {
-                shell.desk.fail(crate::actions::Refusal::named(e));
-            }
-            shell.desk.noted_key = Some(key_file);
-        }
-        Some(_) => {}
-    }
-    if let Some(path) = backup.filter(|p| shell.desk.noted_backup.as_ref() != Some(p)) {
-        if let Err(e) = crate::actions::note_backup(&data, std::path::Path::new(&path), now) {
-            shell.desk.fail(crate::actions::Refusal::named(e));
-        }
-        shell.desk.noted_backup = Some(path);
-    }
-}
 
 fn settle_restore(shell: &mut crate::shell::Shell) {
-    let flying = shell.tasks.in_flight(crate::task::Kind::Backup);
-    let landed = std::mem::replace(&mut shell.desk.backup_flying, flying) && !flying;
-    if flying || (shell.desk.restore_asked && !landed) {
+    if shell.tasks.in_flight(crate::task::Kind::Vault) || !crate::pen::restore_flies(false) {
         return;
     }
-    shell.desk.restore_asked = true;
-    shell.desk.restore_due = true;
+    shell.lock = None;
     shell.desk.probe_now.set(true);
 }
 
@@ -562,23 +238,10 @@ fn quit_waits(ctx: &egui::Context, d: &mut crate::state::Shell) {
     }
 }
 
-pub const QUIT_WAITS: &str = "desk.quit-waits";
+pub use crate::deskcore::deskwin::QUIT_WAITS;
 
-fn read_key_code(shell: &mut crate::shell::Shell) {
-    let n = shell.faults.len();
-    if shell.desk.family_faults_read > n {
-        shell.desk.family_faults_read = 0;
-    }
-    for i in shell.desk.family_faults_read..n {
-        if shell.faults[i].which() == Some(crate::fault::Known::KeyHasCode) {
-            let said = shell.faults[i].tail().to_string();
-            shell.desk.note_key_code(&said);
-        }
-    }
-    shell.desk.family_faults_read = n;
-}
 
-pub const ENTER_REFUSED: &str = "desk.enter-refused";
+pub use crate::deskcore::deskwin::ENTER_REFUSED;
 
 fn page_of(p: crate::shell::Page) -> Option<crate::state::Page> {
     use crate::shell::Page as F;
@@ -643,15 +306,7 @@ pub(super) fn sync_nav(desk: &mut crate::state::Shell, nav: &mut super::skeleton
     }
 }
 
-pub fn page_at(place: crate::nav::Place) -> Option<crate::state::Page> {
-    use crate::state::Page as D;
-    const PAGES: [D; 18] = [D::Home, D::Settings, D::Ledger, D::Alerts, D::Cases, D::Verdicts, D::Studio, D::Guild, D::Tools, D::Wallet, D::Review, D::Stats, D::Tasks, D::Pass, D::Report, D::Subs, D::Book, D::Wizard];
-    let same = |a: crate::nav::Place, b: crate::nav::Place| match (a, b) {
-        (crate::nav::Place::View(x, _), crate::nav::Place::View(y, _)) => x == y,
-        (a, b) => std::mem::discriminant(&a) == std::mem::discriminant(&b),
-    };
-    PAGES.into_iter().find(|p| same(page_place(*p), place))
-}
+pub use crate::deskcore::deskwin::page_at;
 
 pub(super) fn set_up_step() -> crate::nav::Step {
     crate::nav::Step::Genesis
@@ -667,30 +322,7 @@ pub(super) fn place_of(go: crate::state::Go) -> crate::nav::Place {
     }
 }
 
-fn page_place(page: crate::state::Page) -> crate::nav::Place {
-    use crate::nav::View as V;
-    use crate::state::Page as D;
-    let view = match page {
-        D::Home | D::Wizard => return crate::nav::Place::Home,
-        D::Settings => return crate::nav::Place::Settings(crate::nav::Section::Keys),
-        D::Ledger => V::Log,
-        D::Alerts => V::Alerts,
-        D::Cases => V::Cases,
-        D::Verdicts => V::Verdicts,
-        D::Studio => V::Studio,
-        D::Guild => V::Guild,
-        D::Tools => V::Tools,
-        D::Wallet => V::Wallet,
-        D::Review => V::Review,
-        D::Stats => V::Stats,
-        D::Tasks => V::Tasks,
-        D::Pass => V::Pass,
-        D::Report => V::Report,
-        D::Subs => V::Subs,
-        D::Book => V::Book,
-    };
-    crate::nav::Place::View(view, 0)
-}
+pub(crate) use crate::deskcore::deskwin::page_place;
 
 pub fn home(ui: &mut egui::Ui, shell: &mut crate::shell::Shell, now: f64) {
     let _ = now;
@@ -714,40 +346,57 @@ pub fn continued_ledger(shell: &crate::shell::Shell) -> Option<String> {
     Some(home.display().to_string())
 }
 
-pub fn pending_seat(shell: &mut crate::shell::Shell) -> Option<Result<Option<String>, String>> {
+pub const STANDING_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
+
+pub(crate) fn standing_key(who: &str, line: &crate::publish::Wire) -> String {
+    format!("{who}|{}|{}|{}", line.chain_id, line.registry.to_ascii_lowercase(), line.endpoint)
+}
+
+pub fn standing_now(shell: &mut crate::shell::Shell) -> Option<Result<crate::moves::Standing, String>> {
     let who = shell.anchor?.hex().to_ascii_lowercase();
     let d = &mut shell.desk;
     let line = d.line_first();
-    let key = format!("{who}|{}|{}|{}", line.chain_id, line.registry.to_ascii_lowercase(), line.endpoint);
-    if let Some((k, got)) = &d.declared {
-        if *k == key {
-            return Some(got.clone());
-        }
-    }
+    let key = standing_key(&who, &line);
+    let land = |got: Result<crate::moves::Standing, String>| Some((key.clone(), got, std::time::Instant::now()));
     match d.declaring.take() {
-        Some((k, job)) if k == key && !job.is_finished() => {
-            d.declaring = Some((k, job));
-            return None;
-        }
-        Some((k, job)) if k == key => {
-            let got = job.join().unwrap_or_else(|p| Err(crate::desk_task::panic_said(p.as_ref())));
-            d.declared = Some((key, got.clone()));
-            return Some(got);
-        }
+        Some((k, job)) if k == key && !job.is_finished() => d.declaring = Some((k, job)),
+        Some((k, job)) if k == key => d.declared = land(job.join().unwrap_or_else(|p| Err(crate::desk_task::panic_said(p.as_ref())))),
         _ => {}
     }
-    let wire = line;
-    let asked = who;
-    match crate::desk_task::start_named("declared", move || crate::moves::declared_to(&wire, &asked)) {
-        Ok(job) => {
-            d.declaring = Some((key, job));
-            None
+    let known = d.declared.as_ref().filter(|(k, _, _)| *k == key).map(|(_, got, at)| (got.clone(), at.elapsed() >= STANDING_AGAIN));
+    if d.declaring.is_none() && known.as_ref().is_none_or(|(got, old)| *old && !matches!(got, Ok(crate::moves::Standing::Current { .. }))) {
+        let (wire, asked) = (line, who);
+        match crate::desk_task::start_named("standing", move || crate::moves::stands_in(&wire, &asked)) {
+            Ok(job) => d.declaring = Some((key, job)),
+            Err(e) => {
+                let got = Err(e.to_string());
+                d.declared = land(got.clone());
+                return Some(got);
+            }
         }
-        Err(e) => {
-            let got = Err(e.to_string());
-            d.declared = Some((key, got.clone()));
-            Some(got)
+    }
+    known.map(|(got, _)| got)
+}
+
+pub(super) fn take_up_landed(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
+    let judge = crate::window::desk::signs_entries(shell.settings.role);
+    if !shell.unlocked() || shell.desk.key().is_none() || !shell.desk.seat_unopened(judge) || shell.desk.worker.busy() || shell.tasks.in_flight(crate::task::Kind::Seat) || shell.tasks.in_flight(crate::task::Kind::Vault) {
+        return;
+    }
+    let got = standing_now(shell);
+    ctx.request_repaint_after(if got.is_none() { std::time::Duration::from_millis(200) } else { STANDING_AGAIN });
+    let Some(Ok(crate::moves::Standing::Current { keys })) = got else { return };
+    if shell.desk.taken_up == keys.last().cloned() {
+        return;
+    }
+    shell.desk.taken_up = keys.last().cloned();
+    match crate::moves::take_seat(&shell.desk.data, &keys) {
+        Ok(()) => {
+            shell.desk.follow_register();
+            shell.desk.read_opened();
+            shell.desk.toast.say(crate::lang::t(crate::lang::Key::SettingsRotateDone));
         }
+        Err(e) => shell.desk.fail(crate::actions::Refusal::named(e)),
     }
 }
 
@@ -768,8 +417,7 @@ pub fn acts(ui: &mut egui::Ui, shell: &mut crate::shell::Shell, page: crate::she
     for act in acts.iter().rev() {
         match act {
             crate::window::desk::Act::Key { label, code, kind } => {
-                let key = if matches!(kind, galeed_ui::button::Role::Guide) { crate::window::desk::keys::write_key } else { crate::window::desk::keys::key };
-                if key(ui, label, *kind, !busy).clicked() {
+                if crate::window::desk::head_key(ui, label, *kind, !busy).clicked() {
                     hit = Some((*code, 0));
                 }
             }
@@ -884,7 +532,7 @@ pub(super) fn dropped(win: &mut super::Win, path: &str, now: f64) {
             let _ = open_read_drop(s, kind, path);
         }
         DropKind::Pack => {
-            s.pack_path = path.to_string();
+            s.pack.pick(path.to_string());
             s.go(crate::state::Page::Verdicts);
             match crate::verdict::pack_submission(&at, &s.submissions).map(crate::verdict::submission_key) {
                 Some(k) => s.push(crate::desk_nav::Frame::Submission(k)),
@@ -899,13 +547,8 @@ pub(super) fn dropped(win: &mut super::Win, path: &str, now: f64) {
                 s.fail(crate::actions::Refusal::named(galeed_cli::names::R_NO_KEY.to_string()));
                 return;
             };
-            match crate::window::desk::desk::picked_import(&s.desk.import_note, "").and_then(|(bytes, audit)| crate::desk_action::import_dispatch(s, me, bytes, audit).map_err(crate::actions::Refusal::named)) {
-                Ok(row) => {
-                    s.refusal = None;
-                    s.toast.say(t(Key::DeskImported));
-                    s.desk.import_note.clear();
-                    s.push(crate::desk_nav::Frame::Task(row.note.hash));
-                }
+            match crate::window::desk::desk::picked_import(&s.desk.import_note, "") {
+                Ok((bytes, audit)) => crate::window::desk::desk::take_in(None, s, me, bytes, move || Ok(audit)),
                 Err(r) => s.fail(r),
             }
         }
@@ -1055,6 +698,14 @@ mod held_tests {
 #[path = "../../tests/window_desk/desk_window_settled_tests.rs"]
 mod settled_tests;
 
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_window_takeup_tests.rs"]
+mod takeup_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_window_genesis_tests.rs"]
+pub(crate) mod genesis_tests;
+
 pub fn page_shown(ctx: &egui::Context, place: Option<crate::nav::Place>, page: crate::state::Page) {
     let at = egui::Id::new("win.page-shown");
     if ctx.data(|d| d.get_temp::<(Option<crate::nav::Place>, crate::state::Page)>(at)) != Some((place, page)) {
@@ -1084,3 +735,6 @@ mod settings_again_tests {
         sh.commit_settings(|_| {}).expect("a save after the reread keeps every chain and is taken");
     }
 }
+
+#[cfg(test)]
+pub(crate) use crate::deskcore::deskwin::{hand_over, mark_retakes};

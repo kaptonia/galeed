@@ -29,6 +29,7 @@ pub(super) fn task_key(k: crate::task::Kind) -> Key {
         Kind::ChainCheck => Key::TaskChainCheck,
         Kind::ChainReads => Key::TaskChainReads,
         Kind::ChainGas => Key::TaskChainGas,
+        Kind::Genesis => Key::WizGenesisTitle,
     }
 }
 
@@ -122,6 +123,7 @@ impl Win {
             P::Cancel => Action::CancelUpdate,
             P::AutoCheck(on) => Action::SetUpdateCheck { on },
             P::AutoFetch(on) => Action::SetUpdateFetch { on },
+            P::Small(on) => Action::SetUpdateSmall { on },
         };
         if quiet {
             let _ = apply(&mut self.shell, a);
@@ -256,7 +258,7 @@ impl Win {
                 let ready = still.is_empty() && !busy;
                 let k = key::Key::new(t(Key::ConsentGo), Role::Primary).enabled(ready).phase(if busy { Phase::Busy { frac: None } } else { Phase::Idle });
                 go = key::show(ui, k.why(&still)).clicked() && ready;
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, !busy).clicked();
+                close = foot_cancel(ui, !busy);
             },
         );
         if close || (out.esc && !busy) {
@@ -278,7 +280,12 @@ impl Win {
 
     pub(super) fn own_key_rows(&self, row: Option<&crate::identity::Row>, seat: crate::roles::Role) -> Vec<(&'static str, Val)> {
         let _ = (row, seat);
-        Vec::new()
+        self.shell.anchor.map(|a| vec![(t(Key::IdAddress), Val::mono(a.hex()))]).unwrap_or_default()
+    }
+
+    pub(super) fn own_id_address(&self, row: Option<&crate::identity::Row>, seat: crate::roles::Role) -> Option<crate::key::Address> {
+        let signing = self.shell.anchor?;
+        Some(row.and_then(|r| r.address(seat)).unwrap_or(signing))
     }
 
     pub(super) fn own_details(&self, seated: bool, seat: crate::roles::Role) -> Vec<(&'static str, Val)> {
@@ -296,7 +303,11 @@ impl Win {
     }
 
     pub(super) fn own_hold(&self, a: &Action) -> Option<crate::fault::Fault> {
-        self.shell.desk.hold_back(a)
+        let held = self.shell.desk.hold_back(a);
+        if held.is_none() && matches!(a, Action::RestoreBackup { .. }) {
+            crate::pen::restore_flies(true);
+        }
+        held
     }
 
     pub(super) fn own_network_pick(&self) -> String {
@@ -325,7 +336,8 @@ impl Win {
                 self.shell.desk.choosing_custom = true;
                 self.chain_sheet_open(None);
                 self.ux.chain_tab = self.own_chain_presets().len();
-                self.typed.chain_cells = crate::chainpages::blank(&self.own_chain_contracts().into_iter().map(|(_, a)| a).collect::<Vec<_>>());
+                let cells = crate::chainpages::blank(&self.own_chain_contracts().into_iter().map(|(_, a)| a).collect::<Vec<_>>());
+                self.chain_cells_put(super::chainpages::CellsAt::Sheet, cells);
             }
             self.ux.id_network = name;
         }
@@ -474,9 +486,10 @@ impl Win {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum OwnChainPress {
     Bridge(u64, u64),
+    BridgeNext(String),
     Copied,
 }
 
@@ -508,8 +521,8 @@ impl Win {
         self.shell.settings.chains.iter().filter(|c| c.standing.anchors()).map(|c| (c.chain_id, chain_called(c.chain_id, c.name.as_deref()), rank_of(c.standing))).collect()
     }
 
-    pub(super) fn own_chain_fixed(&self) -> bool {
-        self.shell.settings.test_mode() || self.shell.settings.bare() || self.shell.home.is_none()
+    pub(super) fn own_chain_fixed(&self, chain: u64) -> bool {
+        self.shell.settings.bare() || self.shell.home.is_none() || (self.shell.settings.test_mode() && crate::deploy::listed(chain))
     }
 
     pub(super) fn own_chain_tag(&self, chain: u64) -> Option<(String, PillTone)> {
@@ -551,6 +564,18 @@ impl Win {
         self.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default()
     }
 
+    pub(super) fn own_chain_log_indexes(&self, chain: u64) -> Vec<(String, bool)> {
+        self.shell.settings.chain(chain).map(|c| c.log_indexes.iter().map(|u| (u.clone(), crate::chainx::log_index_in_use(c, u))).collect()).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_log_index_add(&self, chain: u64, url: &str) -> Action {
+        Action::AddLogIndex { chain: chain.to_string(), url: url.to_string() }
+    }
+
+    pub(super) fn own_chain_log_index_remove(&self, chain: u64, url: &str) -> Action {
+        Action::RemoveLogIndex { chain: chain.to_string(), url: url.to_string() }
+    }
+
     pub(super) fn own_chain_rest(&self, chain: u64) -> Option<Vec<(String, String, String)>> {
         if !self.shell.settings.rest_on {
             return None;
@@ -561,6 +586,20 @@ impl Win {
 
     pub(super) fn own_chain_registry(&self, chain: u64) -> Vec<(String, String)> {
         self.shell.settings.chain(chain).map(|c| vec![(t(Key::SetRegistry).to_string(), galeed::hexform::encode(&c.registry))]).unwrap_or_default()
+    }
+
+    pub(super) fn own_chain_head_fixed(&self, chain: u64) -> bool {
+        head_fixed(self.own_chain_fixed(chain), self.own_chain_homeable(chain), self.own_chain_removable(chain).is_ok())
+    }
+
+    pub(super) fn own_chain_homeable(&self, chain: u64) -> bool {
+        let _ = chain;
+        false
+    }
+
+    pub(super) fn own_chain_home(&self, chain: u64) -> Action {
+        let _ = chain;
+        Action::Show(self.shell.page)
     }
 
     pub(super) fn own_chain_removable(&self, chain: u64) -> Result<(), String> {
@@ -621,6 +660,7 @@ impl Win {
     pub(super) fn own_chain_pressed(&mut self, p: OwnChainPress, now: f64) {
         match p {
             OwnChainPress::Bridge(from, to) => self.bridge_open(from, to),
+            OwnChainPress::BridgeNext(id) => self.bridge_next(id),
             OwnChainPress::Copied => self.toasts.say(t(Key::SaidCopied), Tone::Note, now),
         }
     }
@@ -642,7 +682,7 @@ impl Win {
             return Some(t(Key::NetRpcSpace).to_string());
         }
         let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
-        let e = match crate::chainx::typed(&format!("{chain}={text}")) {
+        let e = match crate::endpoints::typed_node(&format!("{chain}={text}")) {
             Ok(e) => e,
             Err(w) => return Some(w),
         };
@@ -676,7 +716,7 @@ impl Win {
     }
 
     pub(super) fn own_chain_saved(&self, r: &Applied) -> bool {
-        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. })
+        matches!(r, Applied::Endpoints(_) | Applied::RestAdded { .. } | Applied::RestKeyed { .. } | Applied::LogIndexAdded { .. })
     }
 
     pub(super) fn own_chain_contracts(&self) -> Vec<(String, String)> {
@@ -685,6 +725,7 @@ impl Win {
 
     pub(super) fn own_chain_presets(&self) -> Vec<(String, Vec<String>)> {
         crate::deploy::of_kind(crate::deploy::Kind::Preset)
+            .filter(|d| !self.own_chain_fixed(d.chain_id))
             .filter(|d| self.shell.settings.chain(d.chain_id).is_none_or(|c| !c.standing.anchors()))
             .map(|d| (t(d.label).to_string(), crate::own::preset_cells(d)))
             .collect()
@@ -743,6 +784,10 @@ impl Win {
         if cell(cp::NODES).split_whitespace().any(|u| galeed_net::parse(u).is_none()) {
             return Some((cp::NODES, said(f)));
         }
+        let chain = cell(cp::CHAIN).trim().parse::<u64>().unwrap_or_default();
+        if let Some(e) = cell(cp::INDEXES).split_whitespace().find_map(|u| crate::action::log_index_refused(chain, u)) {
+            return Some((cp::INDEXES, said(&e)));
+        }
         None
     }
 
@@ -750,15 +795,15 @@ impl Win {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
         if self.shell.desk.choosing_custom {
-            return Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) };
+            return Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) };
         }
-        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
+        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
     }
 
     pub(super) fn own_chain_write(&self, cells: &[String]) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
-        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
+        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
     }
 }
 
@@ -806,17 +851,7 @@ pub(crate) fn carry_asked(s: &crate::state::Shell) -> Option<crate::align::Given
     (!s.carry.as_ref().is_some_and(crate::align::Carry::started)).then(|| carry_given(s))
 }
 
-pub(crate) fn why_said(why: &str) -> String {
-    let (name, detail) = match why.split_once(crate::lang::DETAIL_JOIN) {
-        Some((h, d)) => (h, Some(d)),
-        None => (why, None),
-    };
-    let head = crate::desk_fault::Fault::of(name.to_string()).human();
-    match detail {
-        Some(d) if !d.is_empty() => format!("{head}:{d}"),
-        _ => head,
-    }
-}
+pub(crate) use crate::deskcore::why_said;
 
 impl Win {
     pub(super) fn own_seat_now(&self) -> Option<crate::align::Seat> {
@@ -908,7 +943,7 @@ impl Win {
                 f.panel(ui, |ui| {
                     fields::stack(ui, |ui, st| {
                         let look = fields::Look { mono: true, bad: err.is_some(), ..Default::default() };
-                        let line = err.as_deref().map(|e| (e, true));
+                        let line = err.as_ref().map(|e| (e.spoken(), true));
                         let typed = self.typed.node_new.entry(chain).or_default();
                         let (resp, hit) = st.field(ui, t(Key::NetRpcAdd), None, line, |ui, w| fields::joined(ui, typed, "https://\u{2026}", w, look, Some(|ui: &mut egui::Ui| fields::inner_key(ui, t(Key::ReadNetAdd), None).clicked())));
                         if resp.changed() {
@@ -927,8 +962,9 @@ impl Win {
             return None;
         }
         let typed = self.typed.node_new.get(&chain).cloned().unwrap_or_default();
-        if let Some(e) = self.own_chain_node_refused(chain, &typed, nodes) {
-            self.ux.node_err.insert(chain, e);
+        if self.own_chain_node_refused(chain, &typed, nodes).is_some() {
+            let said = crate::lang::both_of(|| self.own_chain_node_refused(chain, &typed, nodes).unwrap_or_default());
+            self.ux.node_err.insert(chain, said);
             return None;
         }
         self.typed.node_new.remove(&chain);
@@ -961,10 +997,10 @@ impl Win {
         let gas = p.gas.map(|w| gas_said(Some(chain), &super::common::eth_held(w))).unwrap_or_default();
         match (pre, got) {
             (Pre::Nodes, Ok(())) => (Mark::Ok, fill1(Key::CarryPreNodesOk, &p.nodes.to_string())),
-            (Pre::Gas, Ok(())) => (Mark::Ok, fill2(Key::CarryPreGasOk, name, &gas)),
+            (Pre::Gas, Ok(())) => (Mark::Ok, crate::lang_own::fill_named(Key::CarryPreGasOk, &[name, &gas], &[0])),
             (_, Ok(())) => (Mark::Ok, t(pre_rows(pre).1).to_string()),
             (Pre::Nodes, Err(w)) if w.split(crate::lang::DETAIL_JOIN).next() == Some(crate::align::R_FEW_NODES) => (Mark::Bad, fill1(Key::CarryPreNodesFew, &p.nodes.to_string())),
-            (Pre::Gas, Err(w)) if w == crate::align::R_NO_GAS => (Mark::Bad, fill1(Key::CarryPreGasNone, name)),
+            (Pre::Gas, Err(w)) if w == crate::align::R_NO_GAS => (Mark::Bad, crate::lang_own::fill_chain(Key::CarryPreGasNone, name)),
             (_, Err(w)) => (Mark::Bad, why_said(w)),
         }
     }
@@ -998,8 +1034,8 @@ impl Win {
         let unfinished = cy.unfinished();
         let need_view = !run_view && !cy.asked && need.as_ref().is_some_and(|n| n.shown);
         let editable = !running && !cy.done() && !cy.asked && !need_view;
-        let title = if cy.done() { fill1(Key::SaidRestAdded, &name) } else { fill1(Key::CarryTitle, &name) };
-        let sub = if need_view { fill1(Key::NeedSub, &name) } else { String::new() };
+        let title = if cy.done() { fill1(Key::SaidRestAdded, &name) } else { crate::lang_own::fill_chain(Key::CarryTitle, &name) };
+        let sub = if need_view { crate::lang_own::fill_chain(Key::NeedSub, &name) } else { String::new() };
         let settings = self.shell.settings.clone();
         let from = self.shell.desk.tokens();
         let given = need.as_ref().map(|n| n.given()).unwrap_or_default();
@@ -1034,7 +1070,7 @@ impl Win {
                     launch = crate::window::desk::studio::need_cards(ui, &mut me.shell.desk);
                 } else if cy.asked {
                     if let Some(p) = &cy.plan {
-                        paint::text(ui, &fill1(Key::CarryIntro, &name), Type::Note, c(C::Ink2));
+                        paint::text(ui, &crate::lang_own::fill_chain(Key::CarryIntro, &name), Type::Note, c(C::Ink2));
                         let mut seen: Vec<u64> = Vec::new();
                         for fee in &p.fees {
                             if !seen.contains(&fee.chain) {
@@ -1056,7 +1092,7 @@ impl Win {
                         let widths = Self::fee_widths(ui, &every);
                         for (chain, rows) in tables {
                             let label = if chain == cy.record.chain_id { name.clone() } else { chain_label(&settings, chain) };
-                            Self::fee_table(ui, &format!("carry-fees-{chain}"), &fill1(Key::CarryOn, &label), rows, true, widths);
+                            Self::fee_table(ui, &format!("carry-fees-{chain}"), &crate::lang_own::fill_chain(Key::CarryOn, &label), rows, true, widths);
                         }
                         Self::fee_table(ui, "carry-fees-total", "", vec![total_row], false, widths);
                         if let Some(why) = &p.refused {
@@ -1065,13 +1101,13 @@ impl Win {
                         if !p.left.is_empty() {
                             card::form(ui, |ui, f| {
                                 let shown: Vec<String> = p.left.iter().map(|a| need.as_ref().and_then(|n| n.name_of(a)).map_or_else(|| crate::ledgerx::short(a), str::to_string)).collect();
-                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryLeft, &p.left.len().to_string()), &fill2(Key::CarryLeftSays, &name, &shown.join(", ")), card::Value::None, |_| ());
+                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryLeft, &p.left.len().to_string()), &crate::lang_own::fill_named(Key::CarryLeftSays, &[&name, &shown.join(", ")], &[0]), card::Value::None, |_| ());
                             });
                         }
                         if !p.quotes_left.is_empty() {
                             card::form(ui, |ui, f| {
                                 let shown: Vec<String> = p.quotes_left.iter().map(|q| crate::tokens::label_in(&from, &q.token).unwrap_or_else(|| crate::ledgerx::short(&q.token))).collect();
-                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryQuotesLeft, &p.quotes_left.len().to_string()), &fill2(Key::CarryQuotesLeftSays, &name, &shown.join(", ")), card::Value::None, |_| ());
+                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryQuotesLeft, &p.quotes_left.len().to_string()), &crate::lang_own::fill_named(Key::CarryQuotesLeftSays, &[&name, &shown.join(", ")], &[0]), card::Value::None, |_| ());
                             });
                         }
                     }
@@ -1101,22 +1137,22 @@ impl Win {
                         done = page::Page::new().primary(ui, t(Key::WizFinish)).1.clicked();
                     } else if unfinished && !running {
                         resume = page::Page::new().primary(ui, t(Key::TenureContinue)).1.clicked();
-                        cancel = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
+                        cancel = foot_leave(ui, t(Key::ToastClose), true);
                     } else {
-                        cancel = key::key(ui, t(Key::ToastClose), Role::Secondary, true).clicked();
+                        cancel = foot_leave(ui, t(Key::ToastClose), true);
                     }
                 } else if need_view {
                     let can = me.shell.desk.need.as_ref().is_some_and(|n| n.can_go(need_reading));
                     need_next = key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(can)).clicked();
-                    need_back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
+                    need_back = foot_leave(ui, t(Key::OldDataBack), true);
                 } else if cy.asked {
                     let fresh = cy.plan.as_ref().is_some_and(|p| p.ready() && p.given == given);
                     go = key::show(ui, key::Key::new(t(Key::CarryGo), Role::Primary).enabled(fresh && !reading)).clicked();
-                    back = key::key(ui, t(Key::OldDataBack), Role::Secondary, true).clicked();
+                    back = foot_leave(ui, t(Key::OldDataBack), true);
                 } else {
                     let ready = cy.plan.as_ref().is_some_and(|p| p.ready());
                     next = key::show(ui, key::Key::new(t(Key::WizardNext), Role::Primary).enabled(ready && !reading)).clicked();
-                    cancel = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    cancel = foot_cancel(ui, true);
                 }
             },
         );
@@ -1264,7 +1300,7 @@ impl Win {
         }
         let Some(half) = crate::align::half_added(&self.shell.settings).cloned() else { return };
         let mut open = false;
-        card::form(ui, |ui, f| open = f.go(ui, &fill1(Key::CarryTitle, &label_of(&half)), "", true, "").clicked());
+        card::form(ui, |ui, f| open = f.go(ui, &crate::lang_own::fill_chain(Key::CarryTitle, &label_of(&half)), "", true, "").clicked());
         if open {
             self.carry_open(ui.ctx(), half);
         }
@@ -1370,6 +1406,7 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::SetCliDesktop { .. }
         | Action::SetUpdateCheck { .. }
         | Action::SetUpdateFetch { .. }
+        | Action::SetUpdateSmall { .. }
         | Action::CancelUpdate
         | Action::CliAloneOff
         | Action::SendAsked { .. }
@@ -1378,8 +1415,64 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::SetRestMode { .. }
         | Action::AddRest { .. }
         | Action::RemoveRest { .. }
+        | Action::AddLogIndex { .. }
+        | Action::RemoveLogIndex { .. }
         | Action::RemoveChain { .. }
         | Action::ListChains
         | Action::CliPassDrop { .. } => return None,
     })
+}
+
+pub fn head_fixed(fixed: bool, homeable: bool, removable: bool) -> bool {
+    fixed || !(homeable || removable)
+}
+
+#[cfg(test)]
+mod head_tests {
+    #[test]
+    fn a_chain_head_offers_its_menu_only_when_something_in_it_can_be_pressed() {
+        assert!(super::head_fixed(false, false, false), "victim: one opening a menu whose only row is greyed out");
+        assert!(!super::head_fixed(false, true, false));
+        assert!(!super::head_fixed(false, false, true));
+        assert!(super::head_fixed(true, true, true), "test mode gives no menu");
+    }
+}
+
+pub fn probe_add_network(ctx: &egui::Context, shell: Shell, cells: Vec<String>, retyped: &[(&str, &str)], width: f32, height: f32) -> (Shell, Vec<Vec<String>>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Network), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    win.chain_sheet_open(None);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut run = |win: &mut Win, events: Vec<egui::Event>| -> Vec<Drawn> {
+        let mut out = egui::FullOutput::default();
+        for events in [events, Vec::new(), Vec::new(), Vec::new()] {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
+            out = ctx.run_ui(input, |ui| win.draw(ui));
+        }
+        texts_of(&out)
+    };
+    let words = |drawn: &[Drawn]| drawn.iter().map(|d| d.text.clone()).collect::<Vec<_>>();
+    let mut said = vec![words(&run(&mut win, Vec::new()))];
+    win.ux.chain_tab = win.own_chain_presets().len();
+    win.chain_cells_put(super::chainpages::CellsAt::Sheet, cells);
+    let mut drawn = run(&mut win, Vec::new());
+    said.push(words(&drawn));
+    for (from, to) in retyped {
+        if let Some(at) = drawn.iter().find(|d| d.text == *from).map(|d| d.rect.left_center() + egui::vec2(2.0, 0.0)) {
+            let press = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+            let _ = run(&mut win, vec![egui::Event::PointerMoved(at), press(true)]);
+            let _ = run(&mut win, vec![press(false)]);
+            let _ = run(&mut win, vec![key(egui::Key::A, egui::Modifiers::COMMAND)]);
+            drawn = run(&mut win, vec![if to.is_empty() { key(egui::Key::Backspace, egui::Modifiers::NONE) } else { egui::Event::Text(to.to_string()) }]);
+        }
+        said.push(words(&drawn));
+    }
+    (win.shell, said)
 }

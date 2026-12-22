@@ -4,7 +4,7 @@ use galeed_cli::cmd::{self, Misuse, Opts, Verb};
 use galeed_cli::codes::Reason;
 use galeed_cli::names as n;
 
-pub const VERBS: [&str; 37] = [
+pub const VERBS: [&str; 39] = [
     n::A_SELF_CHECK,
     n::A_HOME_MEASURE,
     n::A_SEAT_SWITCH,
@@ -38,6 +38,8 @@ pub const VERBS: [&str; 37] = [
     n::A_REST_MODE,
     n::A_REST_ADD,
     n::A_REST_REMOVE,
+    n::A_LOG_INDEX_ADD,
+    n::A_LOG_INDEX_REMOVE,
     n::A_LOG_ASKS,
     n::A_CHAIN_LIST,
     n::A_CHAIN_TEST,
@@ -144,13 +146,15 @@ fn read(verb: &str, o: &Opts) -> Result<Action, Misuse> {
             },
         },
         n::A_REST_REMOVE => Action::RemoveRest { chain: said_chain(o)?, base: text(n::O_BASE)? },
+        n::A_LOG_INDEX_ADD => Action::AddLogIndex { chain: said_chain(o)?, url: text(n::O_URL)? },
+        n::A_LOG_INDEX_REMOVE => Action::RemoveLogIndex { chain: said_chain(o)?, url: text(n::O_URL)? },
         n::A_LOG_ASKS => Action::SetLogAsks { n: int(n::O_ASKS)? },
         n::A_CHAIN_LIST => Action::ListChains,
         n::A_CHAIN_TEST => {
             let c = chain_cells(o)?;
             let at = |i: usize| c.get(i).cloned().unwrap_or_default();
             let k = crate::chainpages::CONTRACTS;
-            Action::CheckChain { name: at(crate::chainpages::NAME), chain: at(crate::chainpages::CHAIN), from_block: at(crate::chainpages::FROM), nodes: at(crate::chainpages::NODES), rest: String::new(), registry: at(k), revocations: String::new(), book: at(k + 1) }
+            Action::CheckChain { name: at(crate::chainpages::NAME), chain: at(crate::chainpages::CHAIN), from_block: at(crate::chainpages::FROM), nodes: at(crate::chainpages::NODES), rest: String::new(), log_indexes: at(crate::chainpages::INDEXES), registry: at(k), revocations: String::new(), book: at(k + 1) }
         }
         n::A_CHAIN_REMOVE => Action::RemoveChain { chain: text(n::O_CHAIN)? },
         n::A_FACE_CONSENT => {
@@ -190,9 +194,10 @@ pub fn chain_cells(o: &Opts) -> Result<Vec<String>, Misuse> {
         nodes.push(url);
     }
     let tabled = crate::deploy::KNOWN.iter().find(|d| Some(d.chain_id) == id && o.get(n::O_REGISTRY).is_none()).map(|d| d.from_block.to_string());
-    let mut cells = vec![text(n::O_NAME)?.unwrap_or_default(), chain, text(n::O_FROM_BLOCK)?.or(tabled).unwrap_or_default(), nodes.join("\n"), String::new()];
+    let mut cells = vec![text(n::O_NAME)?.unwrap_or_default(), chain, text(n::O_FROM_BLOCK)?.or(tabled).unwrap_or_default(), nodes.join("\n"), String::new(), String::new()];
     cells.push(text(n::O_REGISTRY)?.unwrap_or_else(|| crate::own::prefilled(crate::own::Contract::Registry, id)));
     cells.push(text(n::O_BOOK_ADDRESS)?.unwrap_or_else(|| crate::own::prefilled(crate::own::Contract::Book, id)));
+    cells[crate::chainpages::INDEXES] = crate::own::index_prefilled(&cells);
     Ok(cells)
 }
 
@@ -229,6 +234,8 @@ pub fn chains_face(shell: &crate::shell::Shell) -> Value {
                     (n::K_REGISTRY, cmd::s(&galeed::hexform::encode(&c.registry))),
                     (n::K_BOOK, crate::own::Contract::Book.at(c).map_or(Value::Null, |b| cmd::s(&galeed::hexform::encode(&b)))),
                     (n::K_NODES, Value::Arr(c.nodes.iter().map(|u| cmd::s(u)).collect())),
+                    (n::K_LOG_INDEXES, Value::Arr(c.log_indexes.iter().map(|u| cmd::s(&galeed_net::sayable(u))).collect())),
+                    (n::K_LOG_INDEXES_IDLE, Value::Arr(c.log_indexes.iter().filter(|u| !crate::chainx::log_index_in_use(c, u)).map(|u| cmd::s(&galeed_net::sayable(u))).collect())),
                 ];
                 if let Some((_, v)) = shell.chain_reads.iter().find(|(x, _)| *x == c.chain_id) {
                     m.push((n::K_CONTRACTS, verdicts_face(v)));
@@ -270,6 +277,8 @@ pub fn fill(shell: &crate::shell::Shell, a: Action) -> Result<Action, crate::fau
         Action::EstimateGas { .. } => Action::EstimateGas { count: crate::onchain::batch_count_here(shell) },
         Action::AddRest { chain, base, key } => Action::AddRest { chain: home_chain(chain)?, base, key },
         Action::RemoveRest { chain, base } => Action::RemoveRest { chain: home_chain(chain)?, base },
+        Action::AddLogIndex { chain, url } => Action::AddLogIndex { chain: home_chain(chain)?, url },
+        Action::RemoveLogIndex { chain, url } => Action::RemoveLogIndex { chain: home_chain(chain)?, url },
         other => other,
     })
 }
@@ -373,7 +382,12 @@ fn audit_basis(verb: &'static str, o: &Opts) -> Verb {
 }
 
 pub fn basis_answer(verb: &str, shell: &mut crate::shell::Shell, chain: &str, registry: &str, from: &str) -> Value {
-    match crate::action::set_basis_now(shell, chain, registry, from) {
+    let got = crate::action::set_basis_now(shell, chain, registry, from);
+    basis_said(verb, shell, got)
+}
+
+pub fn basis_said(verb: &str, shell: &crate::shell::Shell, got: Result<u64, crate::fault::Fault>) -> Value {
+    match got {
         Ok(_) => done_answer(verb, shell, "Basis"),
         Err(f) => answer_of(verb, shell, &Applied::Trouble(f)),
     }
@@ -427,6 +441,12 @@ pub fn run(verb: &'static str, o: &Opts) -> Option<Verb> {
     }
     let got = apply_waiting(&mut shell, a, Some(Started { landed: &landed, faults }));
     let answer = answer_taken(verb, &shell, &got);
+    if verb == n::A_TAKE_WRITER && matches!(got, Taken::Said(Applied::Homed { .. })) {
+        if shell.unfetched.is_some() {
+            let _ = apply_waiting(&mut shell, Action::CheckTail { every: false }, None);
+        }
+        return Some(Ok(crate::cli_build::told_over(answer, shell.unfetched.as_ref())));
+    }
     if verb == n::A_SEAT_OPEN && refused(&answer) && shell.settings.role != before {
         let _ = apply_waiting(&mut shell, Action::SwitchRole { to: before }, None);
     }
@@ -452,6 +472,7 @@ pub fn refused(answer: &Value) -> bool {
 pub enum Taken {
     Said(Applied),
     Done(String),
+    NotYet(String, String),
     Failed(crate::fault::Fault),
 }
 
@@ -471,9 +492,25 @@ pub fn taken(shell: &mut crate::shell::Shell, kind: crate::task::Kind, landed: &
         return Some(Taken::Said(s));
     }
     Some(match &own?.result {
-        Ok(done) => Taken::Done(name_of(done)),
+        Ok(done) => match not_yet(done) {
+            Some(tx) => Taken::NotYet(name_of(done), tx),
+            None => Taken::Done(name_of(done)),
+        },
         Err(f) => Taken::Failed(f.clone()),
     })
+}
+
+fn not_yet_answer(v: Value, tx: &str) -> Value {
+    cmd::with(cmd::refusing(v, Reason::Receipt, None), n::K_TX_HASH, cmd::s(tx))
+}
+
+fn not_yet(done: &crate::task::Done) -> Option<String> {
+    use crate::task::Done;
+    match done {
+        Done::Submitted { tx, .. } => Some(tx.clone()),
+        Done::Anchored { tx, state, voided: false, .. } if crate::action::receipt_of(state).is_none() => Some(tx.clone()),
+        _ => None,
+    }
 }
 
 fn failed_within(done: &crate::task::Done) -> Option<crate::fault::Fault> {
@@ -491,6 +528,7 @@ pub fn answer_taken(verb: &str, shell: &crate::shell::Shell, t: &Taken) -> Value
     match t {
         Taken::Said(a) => answer_of(verb, shell, a),
         Taken::Done(name) => done_answer(verb, shell, name),
+        Taken::NotYet(name, tx) => not_yet_answer(done_answer(verb, shell, name), tx),
         Taken::Failed(f) => answer_of(verb, shell, &Applied::Trouble(f.clone())),
     }
 }
@@ -614,5 +652,26 @@ mod tests {
         for k in [Known::TxNotOut, Known::CapBelow, Known::PriceNotAbove, Known::PriceUnread, Known::ResendsSpent] {
             assert_eq!(failed_within(&unbumped(Fault::known(k, "0xt".to_string()))).and_then(|f| f.which()), Some(k), "{k:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod not_yet_tests {
+    use super::*;
+    use crate::task::Done;
+
+    fn anchored(state: &str) -> Done {
+        Done::Anchored { tx: "0xt".into(), chain: 1, confirmed: false, state: state.into(), sent: 1, dropped: 0, queue: Vec::new(), gas: None, calldata: String::new(), stuck: None, voided: false, waited: 9, whole: None, unbumped: None }
+    }
+
+    #[test]
+    fn an_anchor_sent_and_not_yet_confirmed_is_refused_as_not_yet_and_keeps_what_was_applied_and_the_transaction() {
+        assert_eq!(not_yet(&anchored("")), Some("0xt".to_string()), "sent, no receipt heard: not done yet");
+        assert_eq!(not_yet(&anchored("status 1 · block 9")), None, "a receipt with a block: done");
+        let v = not_yet_answer(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_APPLIED, cmd::s("Anchored"))]), "0xt");
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_TX_NOT_YET"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), galeed_cli::codes::Exit::Unanswered, "{v:?}");
+        assert_eq!((v.get(n::K_APPLIED), v.get(n::K_TX_HASH)), (Some(&cmd::s("Anchored")), Some(&cmd::s("0xt"))), "{v:?}");
     }
 }

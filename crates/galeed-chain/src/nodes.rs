@@ -220,6 +220,16 @@ pub fn undeployed(chain_id: u64, address: &str) -> bool {
 }
 
 
+static FLOORS: Mutex<BTreeMap<(u64, String), u64>> = Mutex::new(BTreeMap::new());
+
+pub fn build_floor(chain_id: u64, address: &str, block: u64) {
+    FLOORS.lock().unwrap_or_else(|e| e.into_inner()).insert((chain_id, address.to_ascii_lowercase()), block);
+}
+
+pub fn floor_of(chain_id: u64, address: &str) -> Option<u64> {
+    FLOORS.lock().unwrap_or_else(|e| e.into_inner()).get(&(chain_id, address.to_ascii_lowercase())).copied()
+}
+
 pub fn build_start(chain_id: u64) -> u64 {
     BUILD_STARTS.lock().unwrap_or_else(|e| e.into_inner()).get(&chain_id).copied().unwrap_or(0)
 }
@@ -396,11 +406,14 @@ fn asks_the_chain(method: &str) -> bool {
 }
 
 impl Awaiting {
-    fn kept<R>(&mut self, method: &str, ask: impl FnOnce(&mut (dyn Endpoint + Send)) -> Result<R, Trouble>) -> Result<R, Trouble> {
-        self.0.asking();
-        let got = self.0.waited(self.1.as_mut()).and_then(|()| ask(self.1.as_mut()));
-        self.0.asked(got.as_ref().err().is_some_and(|t| crate::oneread::passes_over(method, t)));
-        got
+    fn kept<R>(&mut self, ask: impl FnOnce(&mut (dyn Endpoint + Send)) -> Result<R, Trouble>) -> Result<R, Trouble> {
+        let _early = self.0.asking();
+        self.in_chain()?;
+        ask(self.1.as_mut())
+    }
+
+    fn in_chain(&mut self) -> Result<(), Trouble> {
+        self.0.waited(self.1.as_mut()).inspect_err(|t| crate::fates::out(&self.1.place(), t))
     }
 }
 
@@ -409,26 +422,23 @@ impl Endpoint for Awaiting {
         if asks_the_chain(method) {
             return self.1.call(method, params);
         }
-        self.kept(method, |ep| ep.call(method, params))
+        self.kept(|ep| ep.call(method, params))
     }
     fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
         if asks_the_chain(method) {
             return self.1.call_within(method, params, within);
         }
-        self.kept(method, |ep| ep.call_within(method, params, within))
+        self.kept(|ep| ep.call_within(method, params, within))
     }
     fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
         if asks.iter().any(|(m, _)| asks_the_chain(m)) {
             return self.1.call_batch(asks);
         }
-        let first = asks.first().map(|(m, _)| *m).unwrap_or_default();
-        self.0.asking();
-        let got = match self.0.waited(self.1.as_mut()) {
+        let _early = self.0.asking();
+        match self.in_chain() {
             Err(t) => Some(Err(t)),
             Ok(()) => self.1.call_batch(asks),
-        };
-        self.0.asked(matches!(&got, Some(Err(t)) if crate::oneread::passes_over(first, t)));
-        got
+        }
     }
     fn waits_out_limits(&self, method: &str) -> bool {
         self.1.waits_out_limits(method)
@@ -453,6 +463,7 @@ struct Held {
     open: Box<Open>,
     nodes: Mutex<BTreeMap<String, Node>>,
     left: Mutex<BTreeMap<String, Trouble>>,
+    taped: crate::tape_proofs::TapeProofs,
 }
 
 #[derive(Clone)]
@@ -462,7 +473,15 @@ pub struct Nodes {
 
 impl Nodes {
     pub fn new(open: impl Fn(&str) -> (String, Result<Box<dyn Endpoint + Send>, Trouble>) + Send + Sync + 'static) -> Nodes {
-        Nodes { held: Arc::new(Held { open: Box::new(open), nodes: Mutex::new(BTreeMap::new()), left: Mutex::new(BTreeMap::new()) }) }
+        Nodes::with_proofs(crate::tape_proofs::TapeProofs::default(), open)
+    }
+
+    fn with_proofs(taped: crate::tape_proofs::TapeProofs, open: impl Fn(&str) -> (String, Result<Box<dyn Endpoint + Send>, Trouble>) + Send + Sync + 'static) -> Nodes {
+        Nodes { held: Arc::new(Held { open: Box::new(open), nodes: Mutex::new(BTreeMap::new()), left: Mutex::new(BTreeMap::new()), taped }) }
+    }
+
+    pub fn proofs_on_tape(&self) -> &crate::tape_proofs::TapeProofs {
+        &self.held.taped
     }
 
     pub fn live() -> Nodes {
@@ -598,10 +617,7 @@ impl Nodes {
                 .collect()
         };
         if !again.is_empty() && method != crate::rpc::BROADCAST {
-            let pause = crate::patience::waited(AGAIN_AFTER);
-            if !pause.is_zero() {
-                std::thread::sleep(pause);
-            }
+            crate::action::step_aside(crate::patience::waited(AGAIN_AFTER));
             let names: Vec<String> = again.iter().map(|i| got[*i].0.clone()).collect();
             let before: Vec<(String, Option<Result<W, Trouble>>)> = viewed(&got).into_iter().filter(|(n, a)| a.is_some() && !names.contains(n)).collect();
             let more = |view: &View<'_>| {
@@ -730,7 +746,8 @@ impl Nodes {
         }
         let replays = Mutex::new(replays);
         let tag = tag.to_string();
-        Ok(Nodes::new(move |name| {
+        let taped = crate::tape_proofs::TapeProofs::of(&crate::tape_proofs::sections_of(recording));
+        Ok(Nodes::with_proofs(taped, move |name| {
             let place = format!("{tag}#{name}");
             match replays.lock().unwrap_or_else(|e| e.into_inner()).remove(name) {
                 Some(r) => (place, Ok(Box::new(r) as Box<dyn Endpoint + Send>)),
@@ -1161,19 +1178,19 @@ mod tests {
     #[test]
     fn a_question_a_rest_row_does_not_serve_leaves_it_asked_for_the_rest_of_the_round() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let n = Nodes::new(|name| (format!("t71-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(|name| (format!("t112-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
         let eps = crate::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
         let p = Value::Arr(vec![]);
         let _round = crate::phase::open();
         let first = crate::consensus::load_bearing(&n, &eps, 1, "eth_getCode", &p);
         assert!(matches!(&first, crate::consensus::Reading::SingleSource { .. }), "{first:?}");
-        assert!(crate::phase::passed_over("t71-b").is_none(), "不答这一问不算节点有病");
+        assert!(crate::phase::passed_over("t112-b").is_none(), "不答这一问不算节点有病");
         let later = crate::consensus::load_bearing(&n, &eps, 1, "eth_call", &p);
         assert!(later.green(), "它答得了的下一问照问照比:{later:?}");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::NoKey { node: "b".into() })));
-        assert!(crate::phase::passed_over("t71-b").is_none(), "这里没钥的 REST 行不跳过");
+        assert!(crate::phase::passed_over("t112-b").is_none(), "这里没钥的 REST 行不跳过");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() })));
-        assert!(crate::phase::passed_over("t71-b").is_some(), "断了的路照跳过");
+        assert!(crate::phase::passed_over("t112-b").is_some(), "断了的路照跳过");
     }
 
     struct Held3 {

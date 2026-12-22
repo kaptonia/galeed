@@ -109,6 +109,35 @@ pub fn lines(roles: &[String], o: &Outcome, show: &dyn Fn(&crate::money::Raw) ->
     out
 }
 
+pub fn heading(roles: &[String], o: &Outcome) -> Option<String> {
+    use crate::lang::{fill1, t, Key};
+    let shares: Vec<u128> = roles.iter().enumerate().map(|(i, _)| o.shares.get(i).and_then(|h| crate::money::Raw::of(h).value())).collect::<Option<_>>()?;
+    let total = shares.iter().try_fold(0u128, |a, b| a.checked_add(*b))?;
+    if total == 0 {
+        return None;
+    }
+    let getting: Vec<usize> = (0..shares.len()).filter(|i| shares[*i] != 0).collect();
+    if let [only] = getting.as_slice() {
+        return Some(match roles[*only].as_str() {
+            ROLE_BUYER => t(Key::OutcomeAllRefundBuyer).to_string(),
+            ROLE_SELLER => t(Key::OutcomeAllPaySeller).to_string(),
+            other => fill1(Key::OutcomeAllTo, &role_word(other)),
+        });
+    }
+    let tenths = |n: u128| n.checked_mul(1000).map_or_else(|| n / (total / 1000).max(1), |m| m / total);
+    Some(
+        getting
+            .iter()
+            .map(|i| {
+                let p = tenths(shares[*i]);
+                let pct = if p % 10 == 0 { format!("{}%", p / 10) } else { format!("{}.{}%", p / 10, p % 10) };
+                format!("{} {pct}", fill1(Key::OutcomeRoleGets, &role_word(&roles[*i])))
+            })
+            .collect::<Vec<_>>()
+            .join(crate::verdict::LABEL_SEP),
+    )
+}
+
 pub fn one_line(roles: &[String], o: &Outcome, show: &dyn Fn(&crate::money::Raw) -> String) -> String {
     lines(roles, o, show).into_iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(" · ")
 }
@@ -185,5 +214,24 @@ mod tests {
         assert!(matches!(refused, Miss::NotAnswered(_)) && matches!(shape, Miss::NotAnswered(_)), "场所回退或答形不解归场所不答");
         assert_ne!(unread.word(), refused.word(), "两句不同");
         assert!(!unread.reason().is_empty() && !refused.reason().is_empty(), "各带拒名");
+    }
+
+    #[test]
+    fn a_rung_heading_says_only_where_the_money_goes() {
+        use crate::lang::{fill1, Key};
+        let roles = vec![ROLE_BUYER.to_string(), ROLE_SELLER.to_string()];
+        let split = |b: &str, s: &str| Outcome { shares: vec![b.into(), s.into()], ..outcome() };
+        crate::lang::set(crate::lang::Lang::Zh);
+        assert_eq!(heading(&roles, &split("0x3e8", "0x0")).as_deref(), Some(crate::lang::t(Key::OutcomeAllRefundBuyer)), "全额归买家");
+        assert_eq!(heading(&roles, &split("0", "1000")).as_deref(), Some(crate::lang::t(Key::OutcomeAllPaySeller)), "全额归卖家");
+        let half = heading(&roles, &split("500", "500")).unwrap();
+        assert!(half.matches("50%").count() == 2 && !half.contains("0x"), "两方各得一半,不带金额与地址:{half}");
+        let third = heading(&roles, &split("1", "2")).unwrap();
+        assert!(third.contains("33.3%") && third.contains("66.6%"), "{third}");
+        let other = vec![ROLE_BUYER.to_string(), "escrowagent".to_string(), ROLE_SELLER.to_string()];
+        let to_other = heading(&other, &Outcome { shares: vec!["0".into(), "9".into(), "0".into()], ..outcome() }).unwrap();
+        assert_eq!(to_other, fill1(Key::OutcomeAllTo, "escrowagent"));
+        assert_eq!(heading(&roles, &split("0", "0")), None, "没有钱可分:行题只写阶");
+        assert_eq!(heading(&roles, &Outcome { shares: vec!["7".into()], ..outcome() }), None, "份额读不全:行题只写阶");
     }
 }

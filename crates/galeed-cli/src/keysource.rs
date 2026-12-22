@@ -73,10 +73,17 @@ pub fn open_data(o: &Opts) -> Result<Option<Value>, Misuse> {
     if let Err(refusal) = vault_own::port().open_data(at) {
         return Ok(Some(refusal));
     }
+    if o.get(n::O_PROXY).is_none() {
+        galeed_chain::body::read_choice(machine_route);
+    }
     match data.filter(|d| vault.is_some() && vault_own::port().holds_vault(d)) {
         Some(d) => Ok(vault_own::port().open_data(&d).err()),
         None => Ok(None),
     }
+}
+
+fn machine_route() -> galeed_chain::body::Choice {
+    vault_own::port().machine_proxy()
 }
 
 pub fn read_head(data: &std::path::Path) -> Result<vault_own::Head, Value> {
@@ -131,6 +138,9 @@ pub fn unlock(data: &std::path::Path) -> Result<(), Value> {
     let head = read_head(data)?;
     if let Some(refusal) = deny_locked(&head) {
         return Err(refusal);
+    }
+    if let Some(pin) = passcode_given() {
+        return vault_own::port().unlock(pin.as_bytes());
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     crate::sealed::by_credential(now, |now, pass| Ok(vault_own::port().unlock_credential(now, pass))).unwrap_or_else(|t| Err(crate::sealed::refused(&t).value))
@@ -300,3 +310,8 @@ mod tests {
         }
     }
 }
+
+fn passcode_given() -> Option<&'static str> {
+    crate::sealed::passcode()
+}
+

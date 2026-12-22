@@ -63,7 +63,7 @@ impl Win {
                     Some(w) => (fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w))), Tone::Note),
                     None => (t(Key::SaidChainNone).to_string(), Tone::Bad),
                 },
-                Ok(Done::Reconciled { complete, entries, .. }) => (fill2(Key::SaidReconciled, &entries.to_string(), t(if complete { Key::DraftWalkClean } else { Key::DraftWalkFindings })), if complete { Tone::Note } else { Tone::Bad }),
+                Ok(Done::Reconciled { complete, entries, .. }) => (fill2(Key::SaidReconciled, &entries.to_string(), t(if complete { Key::DraftWalkClean } else { Key::DraftWalkFindings })), if complete { Tone::Alert } else { Tone::Bad }),
                 Ok(Done::Audited { label, complete, entries, fragment, .. }) => {
                     let (said, fine) = self.own_audit_said(&label);
                     (fill3(Key::SaidAudited, &said, &entries.to_string(), &crate::auditx::basis_said(&fragment)), if complete || fine { Tone::Note } else { Tone::Bad })
@@ -79,7 +79,7 @@ impl Win {
                 Ok(Done::CliPath(_)) => continue,
                 Ok(Done::Gas { .. }) | Ok(Done::Copied { .. }) | Ok(Done::Seated(_)) => continue,
                 Ok(Done::Peeked(_)) | Ok(Done::Looked(_)) | Ok(Done::Regained { .. }) | Ok(Done::Kept(_)) | Ok(Done::Updated(_)) => continue,
-                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::ChainsGas { .. }) => continue,
+                Ok(Done::ChainChecked { .. }) | Ok(Done::ChainRead { .. }) | Ok(Done::ChainsRead(_)) | Ok(Done::ChainGas { .. }) | Ok(Done::ChainsGas { .. }) | Ok(Done::GenesisAsked(_)) => continue,
                 Ok(Done::GatePassed { .. }) => continue,
                 Ok(Done::FetchConflict { .. }) => continue,
                 Ok(Done::TailChecked { .. }) => continue,

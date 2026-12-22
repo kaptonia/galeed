@@ -94,7 +94,7 @@ pub enum ScanError {
     Unread { what: &'static str },
     ChainMismatch { want: u64, said: u64 },
     OutsideBasis,
-    NotBorne { what: &'static str, reading: String, who: Vec<(String, String)> },
+    NotBorne { what: &'static str, reading: String, who: Vec<(String, String)>, unread: Vec<(String, String)> },
     ReceiptUnreadable { tx: String },
     PastHead { chain_id: u64, to_block: u64, head: u64 },
     Undeployed { chain_id: u64 },
@@ -154,7 +154,7 @@ impl ScanError {
                 ("ok".to_string(), Value::Bool(false)),
                 ("reason".to_string(), Value::Str(UNDEPLOYED.to_string())),
             ]),
-            ScanError::NotBorne { what, reading, who } => {
+            ScanError::NotBorne { what, reading, who, .. } => {
                 let mut m = vec![
                     ("ok".to_string(), Value::Bool(false)),
                     ("reading".to_string(), Value::Str(reading.clone())),
@@ -168,6 +168,14 @@ impl ScanError {
             }
         }
     }
+}
+
+pub fn not_borne(what: &'static str, reading: &galeed_chain::consensus::Reading) -> ScanError {
+    let unread = match reading {
+        galeed_chain::consensus::Reading::Unavailable { .. } => reading.who_said(),
+        _ => Vec::new(),
+    };
+    ScanError::NotBorne { what, reading: reading.kind().to_string(), who: reading.who(), unread }
 }
 
 fn hex_qty(n: u64) -> String {
@@ -186,7 +194,7 @@ fn read(rpc: &Ask<'_>, eps: &Endpoints, chain_id: u64, method: &str, params: Val
             *weakest = SOURCING_SINGLE;
             Ok(v.clone())
         }
-        _ => Err(ScanError::NotBorne { what, reading: reading.kind().to_string(), who: reading.who() }),
+        _ => Err(not_borne(what, &reading)),
     }
 }
 
@@ -443,11 +451,11 @@ fn registry_form(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, out: &mut Vec<Found
     query.push(("topics".to_string(), Value::Arr(topics)));
     let from = w.from_block;
     let got = window_logs(rpc, eps, w, &query, subject, from)?;
-    if got.sourcing == SOURCING_SINGLE {
+    if got.sourcing == SOURCING_SINGLE && !got.logs_only {
         *weakest = SOURCING_SINGLE;
         rpc.heard_silence([format!("{}:{}", LOGS_SILENT, w.chain_id)]);
-        rpc.heard_why(&got.unread);
     }
+    rpc.heard_why(&got.unread);
     let logs = got.logs;
     if let Some(k) = &rpc.kept {
         k.following(w.chain_id, &logs);
@@ -541,9 +549,9 @@ fn read_ahead(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, addresses: &[String], 
         return;
     }
     let codes: Vec<galeed_chain::proved::Ask> = codes.into_iter().map(|c| (verdict::CODE_METHOD.to_string(), c)).chain(receipts).collect();
-    let channels: Vec<Box<dyn galeed_chain::rpc::Endpoint + Send>> = rpc.nodes.channels(bearing(eps, chain).of(chain)).into_iter().map(|(_, ep)| ep).collect();
-    galeed_chain::proved::read_ahead_all(
-        channels,
+    galeed_chain::proved::read_ahead_on(
+        rpc.nodes,
+        bearing(eps, chain).of(chain),
         chain,
         &wants,
         std::sync::Arc::new(move |_, ep: &mut dyn galeed_chain::rpc::Endpoint| {
@@ -597,10 +605,9 @@ fn window_logs(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, query: &[(String, Val
     let ask = |q: &[(String, Value)]| {
         let mut asked = || {
             galeed_chain::logs::logs(rpc.nodes, &bearing(eps, w.chain_id), w.chain_id, q, subject, from, Some(w.to_block), &mut |_, _| {}).map_err(|e| match e {
-                galeed_chain::logs::LogsError::Unread { reading, .. } => ScanError::NotBorne { what: "logs", reading: reading.kind().to_string(), who: reading.who() },
+                galeed_chain::logs::LogsError::Unread { reading, .. } => not_borne("logs", &reading),
                 galeed_chain::logs::LogsError::Head(h) => {
-                    let reading = h.reading();
-                    ScanError::NotBorne { what: "logs", reading: reading.kind().to_string(), who: reading.who() }
+                    not_borne("logs", &h.reading())
                 }
                 galeed_chain::logs::LogsError::Undeployed { chain_id } => ScanError::Undeployed { chain_id },
                 galeed_chain::logs::LogsError::Unnarrowed | galeed_chain::logs::LogsError::Unnamed | galeed_chain::logs::LogsError::Unwritten => ScanError::Unread { what: "logs" },
@@ -674,10 +681,12 @@ fn window_logs(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, query: &[(String, Val
             return Ok(got.clone());
         }
     }
-    let mut whole = galeed_chain::logs::Got { logs: Vec::new(), sourcing: galeed_chain::consensus::SOURCING_AGREED, unread: Vec::new() };
+    let mut whole = galeed_chain::logs::Got { logs: Vec::new(), sourcing: galeed_chain::consensus::SOURCING_AGREED, unread: Vec::new(), logs_only: true, indexed: true };
     for (_, got) in answers {
         if got.sourcing != galeed_chain::consensus::SOURCING_AGREED {
             whole.sourcing = got.sourcing;
+            whole.logs_only &= got.logs_only;
+            whole.indexed &= got.indexed;
         }
         whole.logs.extend(got.logs);
         whole.unread.extend(got.unread);
@@ -690,7 +699,7 @@ fn window_logs(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, query: &[(String, Val
 fn split_by_sender(got: galeed_chain::logs::Got, mine: &[String]) -> galeed_chain::logs::Got {
     let own: Vec<String> = mine.iter().map(|a| sender_topic(a)).collect();
     let logs = got.logs.into_iter().filter(|l| matches!(l.get("topics"), Some(Value::Arr(t)) if t.get(SENDER_POSITION).and_then(Value::as_str).is_some_and(|t1| own.iter().any(|o| o.eq_ignore_ascii_case(t1))))).collect();
-    galeed_chain::logs::Got { logs, sourcing: got.sourcing, unread: got.unread }
+    galeed_chain::logs::Got { logs, sourcing: got.sourcing, unread: got.unread, logs_only: got.logs_only, indexed: got.indexed }
 }
 
 
@@ -995,15 +1004,15 @@ mod tests {
                 Ok(galeed_chain::wire::parse(self.0.as_bytes()).expect("json"))
             }
             fn name(&self) -> String {
-                "t50".into()
+                "t91".into()
             }
             fn place(&self) -> String {
-                "t50".into()
+                "t91".into()
             }
         }
         let asked = Arc::new(AtomicUsize::new(0));
         let (o, a2) = (object.clone(), asked.clone());
-        let n = Nodes::new(move |name| (format!("t50-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(move |name| (format!("t91-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
         (n, asked, hexform::encode(&hash))
     }
 
@@ -1062,7 +1071,7 @@ mod tests {
             ScanError::OutsideBasis,
             ScanError::ReceiptUnreadable { tx: String::new() },
             ScanError::PastHead { chain_id: 1, to_block: 2, head: 1 },
-            ScanError::NotBorne { what: "logs", reading: String::new(), who: Vec::new() },
+            ScanError::NotBorne { what: "logs", reading: String::new(), who: Vec::new(), unread: Vec::new() },
             ScanError::Undeployed { chain_id: 1 },
         ];
         for e in &all {
@@ -1155,5 +1164,25 @@ mod ahead_tests {
             assert!(got.iter().any(|(x, m, k)| x == n && m == RECEIPT_METHOD && *k == 2), "{n}:两笔回执一批:{got:?}");
             assert!(got.iter().any(|(x, m, k)| x == n && m == verdict::CODE_METHOD && *k == 2), "{n}:两个类目发出者的码一批,各家各问:{got:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod unread_named_tests {
+    use super::*;
+    use galeed_chain::consensus::Reading;
+    use galeed_chain::errors::ChainError;
+    use galeed_chain::judge::Missing;
+    use galeed_chain::rpc::Trouble;
+
+    #[test]
+    fn a_node_whose_address_carries_a_path_and_a_query_is_named_by_scheme_host_and_port_alone() {
+        let at = "https://node.example.test:8545/v2/secret-path?apikey=secret-query";
+        let reading = Reading::Unavailable { errors: vec![ChainError::of(at, Missing::Trouble(Trouble::Node(r#"{"code":-32000,"message":"history not available"}"#.into())))] };
+        let ScanError::NotBorne { unread, .. } = not_borne("tx", &reading) else { panic!("not borne") };
+        let said: String = unread.iter().map(|(node, words)| format!("{node}: {words}")).collect();
+        assert!(said.contains("history not available"), "the node's own words: {said}");
+        assert!(said.contains("https://node.example.test:8545"), "named by scheme, host and port: {said}");
+        assert!(!said.contains("secret-path") && !said.contains("secret-query"), "victim: one who pastes the refusal to others and hands out the node's key with it: {said}");
     }
 }

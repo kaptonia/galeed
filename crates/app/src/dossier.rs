@@ -22,6 +22,7 @@ pub struct FileCheck {
     pub name: String,
     pub kit: bool,
     pub produced: bool,
+    pub sha256: Option<String>,
 }
 
 pub fn disk_path(name: &str) -> Option<String> {
@@ -32,6 +33,7 @@ pub fn disk_path(name: &str) -> Option<String> {
 pub fn dossier_name(name: &str) -> Option<String> {
     disk_path(name)?;
     let flat = escaped(name);
+    let flat = if flat == crate::verdict::MANIFEST_FILE { format!("%{:02X}{}", flat.as_bytes()[0], &flat[1..]) } else { flat };
     Some(if flat.len() <= DOSSIER_NAME_CAP { flat } else { format!("%h-{}", galeed::hexform::encode(&galeed::cryptox::sha256(name.as_bytes())).trim_start_matches("0x")) })
 }
 
@@ -102,11 +104,10 @@ pub fn files_produced(files: &[galeed_evidence::FileItem], at: &Path, layout: La
     files
         .iter()
         .map(|f| {
-            let produced = layout
-                .place(f.name())
-                .and_then(|rel| galeed_store::local::read(&at.join(rel)).ok())
-                .is_some_and(|b| b.len() as u64 == f.bytes() && galeed::hexform::encode(&galeed::cryptox::sha256(&b)) == f.sha256().to_ascii_lowercase());
-            FileCheck { name: f.name().to_string(), kit: is_kit(f.name()), produced }
+            let read = layout.place(f.name()).and_then(|rel| galeed_store::local::read(&at.join(rel)).ok());
+            let sha256 = read.as_ref().map(|b| galeed::hexform::encode(&galeed::cryptox::sha256(b)));
+            let produced = read.as_ref().zip(sha256.as_ref()).is_some_and(|(b, h)| b.len() as u64 == f.bytes() && *h == f.sha256().to_ascii_lowercase());
+            FileCheck { name: f.name().to_string(), kit: is_kit(f.name()), produced, sha256 }
         })
         .collect()
 }
@@ -227,22 +228,62 @@ const BOOK_AT: &str = "at";
 const BOOK_CURRENT: &str = "current";
 
 pub fn keep_current(data: &Path, addr: &str, case_id: &str, manifest: &str, current: &[(String, String)]) -> Result<(), String> {
-    let path = book_path(data, addr).ok_or_else(|| addr.to_string())?;
-    let Some(Value::Obj(mut top)) = crate::kept::load(Some(&path))? else { return Ok(()) };
+    change_book(data, addr, |rows| {
+        if let Some(Value::Obj(m)) = rows.iter_mut().find(|r| row_is(r, case_id, manifest)) {
+            put(m, BOOK_CURRENT, current_of(current));
+        }
+    })
+}
+
+fn current_of(current: &[(String, String)]) -> Value {
     let mut by_note: Vec<(String, Value)> = current.iter().map(|(n, c)| (n.to_ascii_lowercase(), Value::Str(c.to_ascii_lowercase()))).collect();
     by_note.sort_by(|a, b| a.0.cmp(&b.0));
     by_note.dedup_by(|a, b| a.0 == b.0);
-    if let Some((_, Value::Arr(rows))) = top.iter_mut().find(|(k, _)| k == ROWS_KEY) {
-        for r in rows.iter_mut() {
-            let here = r.get(BOOK_CASE).and_then(Value::as_str) == Some(case_id) && r.get(BOOK_MANIFEST).and_then(Value::as_str) == Some(manifest);
-            if let (true, Value::Obj(m)) = (here, r) {
-                m.retain(|(k, _)| k != BOOK_CURRENT);
-                m.push((BOOK_CURRENT.to_string(), Value::Obj(by_note.clone())));
-                m.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Obj(by_note)
+}
+
+fn row_is(r: &Value, case_id: &str, manifest: &str) -> bool {
+    r.get(BOOK_CASE).and_then(Value::as_str) == Some(case_id) && r.get(BOOK_MANIFEST).and_then(Value::as_str) == Some(manifest)
+}
+
+fn put(m: &mut Vec<(String, Value)>, key: &str, v: Value) {
+    m.retain(|(k, _)| k != key);
+    m.push((key.to_string(), v));
+    m.sort_by(|a, b| a.0.cmp(&b.0));
+}
+
+const BOOK_TRIES: usize = 24;
+
+pub fn change_book(data: &Path, addr: &str, mut f: impl FnMut(&mut Vec<Value>)) -> Result<(), String> {
+    let path = book_path(data, addr).ok_or_else(|| addr.to_string())?;
+    if let Some(parent) = path.parent() {
+        galeed_store::local::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut rest = 1u64;
+    for _ in 0..BOOK_TRIES {
+        let seen = galeed_store::local::read_opt(&path).map_err(|e| crate::kept::said_of(&e))?;
+        let mut top: Vec<(String, Value)> = match seen.as_deref().map(json::read_open) {
+            None => Vec::new(),
+            Some(Some(Value::Obj(m))) => m,
+            Some(_) => return Err(crate::kept::UNREADABLE.to_string()),
+        };
+        let mut rows = match top.iter().find(|(k, _)| k == ROWS_KEY) {
+            Some((_, Value::Arr(a))) => a.clone(),
+            _ => Vec::new(),
+        };
+        f(&mut rows);
+        put(&mut top, ROWS_KEY, Value::Arr(rows));
+        let bytes = json::canonical(&Value::Obj(top)).map_err(|t| t.name().to_string())?;
+        match galeed_store::local::write_onto(&path, seen.as_deref(), &bytes) {
+            Ok(()) => return Ok(()),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::AlreadyExists) => {
+                std::thread::sleep(std::time::Duration::from_millis(rest));
+                rest = (rest * 2).min(64);
             }
+            Err(e) => return Err(e.to_string()),
         }
     }
-    crate::kept::rewrite(&path, &Value::Obj(top))
+    Err(crate::kept::UNREADABLE.to_string())
 }
 
 pub fn currents_kept(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Vec<(String, String)> {
@@ -280,20 +321,82 @@ pub fn registered(data: &Path, addr: &str) -> Vec<(String, String, u64)> {
         .collect()
 }
 
-pub fn register(data: &Path, addr: &str, case_id: &str, manifest: &str, at: u64) -> Result<(), String> {
-    let path = book_path(data, addr).ok_or_else(|| addr.to_string())?;
-    let mut rows: Vec<Value> = match crate::kept::load(Some(&path))? {
-        Some(v) => match v.get(ROWS_KEY) {
-            Some(Value::Arr(a)) => a.clone(),
-            _ => Vec::new(),
-        },
-        None => Vec::new(),
-    };
-    rows.retain(|r| !(r.get(BOOK_CASE).and_then(Value::as_str) == Some(case_id) && r.get(BOOK_MANIFEST).and_then(Value::as_str) == Some(manifest)));
-    rows.push(Value::Obj(vec![(BOOK_AT.to_string(), Value::Int(at)), (BOOK_CASE.to_string(), Value::Str(case_id.to_string())), (BOOK_MANIFEST.to_string(), Value::Str(manifest.to_string()))]));
-    crate::kept::rewrite(&path, &Value::Obj(vec![(ROWS_KEY.to_string(), Value::Arr(rows))]))
+fn book_row(case_id: &str, manifest: &str, at: u64) -> Value {
+    Value::Obj(vec![(BOOK_AT.to_string(), Value::Int(at)), (BOOK_CASE.to_string(), Value::Str(case_id.to_string())), (BOOK_MANIFEST.to_string(), Value::Str(manifest.to_string()))])
 }
 
+fn registers(rows: &mut Vec<Value>, row: Value) {
+    rows.push(row);
+}
+
+
+pub fn register(data: &Path, addr: &str, case_id: &str, manifest: &str, at: u64) -> Result<(), String> {
+    change_book(data, addr, |rows| {
+        rows.retain(|r| !row_is(r, case_id, manifest));
+        registers(rows, book_row(case_id, manifest, at));
+    })
+}
+
+const BOOK_BY: &str = "by";
+const BOOK_REFUSED: &str = "refused";
+
+pub fn refused(data: &Path, addr: &str, case_id: &str, manifest: &str, said: &str) -> Result<(), String> {
+    change_book(data, addr, |rows| {
+        if let Some(Value::Obj(m)) = rows.iter_mut().find(|r| row_is(r, case_id, manifest)) {
+            put(m, BOOK_REFUSED, Value::Str(said.to_string()));
+        }
+    })
+}
+
+pub fn unregister(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Result<bool, String> {
+    let mut gone = false;
+    change_book(data, addr, |rows| {
+        let before = rows.len();
+        rows.retain(|r| !row_is(r, case_id, manifest));
+        gone = rows.len() < before;
+    })?;
+    Ok(gone)
+}
+
+pub fn landed(data: &Path, addr: &str, case_id: &str, manifest: &str, by: Option<&str>, at: u64) -> Result<(), String> {
+    change_book(data, addr, |rows| {
+        let was = rows.iter().position(|r| row_is(r, case_id, manifest)).map(|i| rows.remove(i));
+        let kept = |k: &str| was.as_ref().and_then(|w| w.get(k)).cloned();
+        let mut row = book_row(case_id, manifest, at);
+        if let Value::Obj(m) = &mut row {
+            if let Some(c) = kept(BOOK_CURRENT).filter(|c| matches!(c, Value::Obj(x) if !x.is_empty())) {
+                put(m, BOOK_CURRENT, c);
+            }
+            if let Some(b) = by.map(|b| Value::Str(b.to_ascii_lowercase())).or_else(|| kept(BOOK_BY)) {
+                put(m, BOOK_BY, b);
+            }
+        }
+        registers(rows, row);
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registered {
+    pub case: String,
+    pub manifest: String,
+    pub at: u64,
+    pub by: Option<String>,
+    pub refused: Option<String>,
+}
+
+pub fn registered_by(data: &Path, addr: &str) -> Vec<Registered> {
+    let Ok(Some(v)) = crate::kept::load(book_path(data, addr).as_deref()) else { return Vec::new() };
+    let Some(Value::Arr(rows)) = v.get(ROWS_KEY) else { return Vec::new() };
+    rows.iter()
+        .filter_map(|r| {
+            let at = match r.get(BOOK_AT) {
+                Some(Value::Int(n)) => *n,
+                _ => return None,
+            };
+            Some(Registered { case: r.get(BOOK_CASE)?.as_str()?.to_string(), manifest: r.get(BOOK_MANIFEST)?.as_str()?.to_string(), at, by: r.get(BOOK_BY).and_then(Value::as_str).map(str::to_string), refused: r.get(BOOK_REFUSED).and_then(Value::as_str).map(str::to_string) })
+        })
+        .collect()
+}
 
 pub fn holdings(data: &Path, addr: &str, rows: &[crate::ledger::Row]) -> Vec<Held> {
     let body = rows

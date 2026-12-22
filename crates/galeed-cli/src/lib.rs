@@ -45,6 +45,7 @@ pub mod v7;
 pub mod vault_own;
 pub mod sealed;
 pub mod sealedsend;
+pub mod secretfile;
 pub mod verbs;
 pub mod verbs_own;
 pub mod zikaron;

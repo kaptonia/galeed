@@ -52,6 +52,13 @@ impl Reading {
         }
     }
 
+    pub fn who_said(&self) -> Vec<(String, String)> {
+        match self {
+            Reading::SingleSource { errors, .. } | Reading::Unavailable { errors } => errors.iter().filter(|e| !e.endpoint.is_empty()).map(|e| (named_place(&e.endpoint), e.tail())).collect(),
+            _ => self.who(),
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Reading::Agreed { .. } => SOURCING_AGREED,
@@ -97,6 +104,10 @@ impl Reading {
         }
         Value::Obj(m)
     }
+}
+
+fn named_place(endpoint: &str) -> String {
+    galeed_net::parse(endpoint).map_or_else(|| endpoint.to_string(), |t| t.sayable())
 }
 
 pub fn summary(v: &Value) -> String {
@@ -186,6 +197,9 @@ fn judged(nodes: &Nodes, urls: &[String], method: &str, params: &Value) -> Readi
     loop {
         let all = nodes.ask(urls, method, params);
         let (answers, aside): (Vec<_>, Vec<_>) = all.into_iter().partition(|(u, _)| !unheard(&nodes.place(u)));
+        for (u, _) in &aside {
+            crate::fates::out(&nodes.place(u), &chain_pending());
+        }
         if !aside.is_empty() && !answers.iter().any(|(_, a)| a.is_ok()) && aside.iter().any(|(_, a)| a.is_ok()) {
             if let Ok(j) = crate::judge_own::judge(method, params, aside.clone()) {
                 let endpoint = j.sources.first().cloned().unwrap_or_default();
@@ -206,16 +220,12 @@ fn judged(nodes: &Nodes, urls: &[String], method: &str, params: &Value) -> Readi
         }
         match judged {
             Ok(j) if method == TX_METHOD && j.value == Value::Null && round < behind_pauses.len() => {
-                if !behind_pauses[round].is_zero() {
-                    std::thread::sleep(behind_pauses[round]);
-                }
+                crate::action::step_aside(behind_pauses[round]);
                 round += 1;
             }
             Ok(j) => return reading_of(j),
             Err(NoReading::NotYet { .. }) if round < split_pauses.len() => {
-                if !split_pauses[round].is_zero() {
-                    std::thread::sleep(split_pauses[round]);
-                }
+                crate::action::step_aside(split_pauses[round]);
                 round += 1;
             }
             Err(NoReading::NotYet { .. }) => return split(method, params, answers),
@@ -327,12 +337,7 @@ fn caught_up(nodes: &Nodes, block: u64, answers: &mut [(String, Result<W, Troubl
 }
 
 pub fn head_again(nodes: &Nodes, names: &[String], pause: std::time::Duration) -> Vec<(String, Result<W, Trouble>)> {
-    let pause = crate::patience::waited(pause);
-    if !pause.is_zero() {
-        std::thread::sleep(pause);
-    }
-    crate::action::new_head();
-    nodes.ask_every(names, HEAD_METHOD, &Value::Arr(Vec::new()))
+    crate::action::after_a_beat(crate::patience::waited(pause), || nodes.ask_every(names, HEAD_METHOD, &Value::Arr(Vec::new())))
 }
 
 
@@ -350,10 +355,30 @@ pub fn at_head(nodes: &Nodes, eps: &Endpoints, chain_id: u64, method: &str, para
         Ok((head, _)) => {
             let mut p = params;
             p.push(block_tag(head));
-            load_bearing(nodes, eps, chain_id, method, &Value::Arr(p))
+            let p = Value::Arr(p);
+            let mut reading = load_bearing(nodes, eps, chain_id, method, &p);
+            for pause in BEHIND_PAUSES {
+                if !pinned_behind(nodes, method, &p, &reading) {
+                    break;
+                }
+                crate::action::step_aside(crate::patience::waited(pause));
+                reading = load_bearing(nodes, eps, chain_id, method, &p);
+            }
+            reading
         }
         Err(e) => e.reading(),
     }
+}
+
+fn pinned_behind(nodes: &Nodes, method: &str, params: &Value, reading: &Reading) -> bool {
+    match reading {
+        Reading::SingleSource { errors, .. } => !errors.is_empty() && errors.iter().all(|e| e.trouble().is_some_and(crate::said::block_not_there) && crate::patience::past_it(&mut nodes.node(&e.endpoint), method, params)),
+        _ => false,
+    }
+}
+
+pub fn pinned_wait_most() -> std::time::Duration {
+    BEHIND_PAUSES.iter().sum()
 }
 
 fn lagging(gap: u64) -> bool {
@@ -389,7 +414,7 @@ impl Served {
     }
 }
 
-const CHAIN_NOT_IN: &str = "节点的链号还没答到";
+const CHAIN_NOT_IN: &str = "节点尚未返回链号";
 
 pub fn chain_pending() -> Trouble {
     Trouble::Transport(crate::rpc::Broke::Said(CHAIN_NOT_IN.to_string()))
@@ -400,8 +425,15 @@ pub struct Line {
     run: u64,
     state: std::sync::Mutex<Asked>,
     came: std::sync::Condvar,
-    flying: std::sync::atomic::AtomicUsize,
-    failed: std::sync::atomic::AtomicBool,
+    early: std::sync::atomic::AtomicUsize,
+}
+
+pub struct Early(std::sync::Arc<Line>);
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        self.0.early.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 #[derive(Clone)]
@@ -411,9 +443,19 @@ enum Asked {
     In(Result<u64, Trouble>),
 }
 
+impl Asked {
+    fn again(&self) -> bool {
+        match self {
+            Asked::Open => true,
+            Asked::In(Err(t)) => crate::oneread::passes_over(CHAIN_ID_METHOD, t),
+            _ => false,
+        }
+    }
+}
+
 impl Line {
     fn new(want: Option<u64>, run: u64) -> std::sync::Arc<Line> {
-        std::sync::Arc::new(Line { want, run, state: std::sync::Mutex::new(Asked::Out), came: std::sync::Condvar::new(), flying: std::sync::atomic::AtomicUsize::new(0), failed: std::sync::atomic::AtomicBool::new(false) })
+        std::sync::Arc::new(Line { want, run, state: std::sync::Mutex::new(Asked::Out), came: std::sync::Condvar::new(), early: std::sync::atomic::AtomicUsize::new(0) })
     }
 
     fn set(&self, to: Asked) {
@@ -428,23 +470,21 @@ impl Line {
         }
     }
 
-    fn open(&self) -> bool {
-        matches!(*self.state.lock().unwrap_or_else(|e| e.into_inner()), Asked::Open)
+    fn again(&self) -> bool {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).again()
     }
 
-    pub fn asking(&self) {
-        self.flying.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
-
-    pub fn asked(&self, failed: bool) {
-        if failed {
-            self.failed.store(true, std::sync::atomic::Ordering::SeqCst);
+    pub fn asking(self: &std::sync::Arc<Line>) -> Option<Early> {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(&*state, Asked::In(Ok(_))) {
+            return None;
         }
-        self.flying.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.early.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(Early(self.clone()))
     }
 
     fn sound(&self) -> bool {
-        matches!(self.now(), Some(Ok(_))) && self.flying.load(std::sync::atomic::Ordering::SeqCst) == 0 && !self.failed.load(std::sync::atomic::Ordering::SeqCst)
+        matches!(self.now(), Some(Ok(_))) && self.early.load(std::sync::atomic::Ordering::SeqCst) == 0
     }
 
     pub fn fits(&self) -> bool {
@@ -453,6 +493,9 @@ impl Line {
 
     pub fn waited(&self, ep: &mut dyn crate::rpc::Endpoint) -> Result<(), Trouble> {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if g.again() {
+            *g = Asked::Open;
+        }
         let said = loop {
             match g.clone() {
                 Asked::In(r) => break r,
@@ -520,7 +563,7 @@ pub fn chain_ids_for(nodes: &Nodes, names: &[String], want: Option<u64>) -> Vec<
     let mut asked: std::collections::BTreeMap<String, Served> = std::collections::BTreeMap::new();
     let mut unknown: Vec<String> = Vec::new();
     for n in names.iter().filter(|n| !known.contains_key(&nodes.place(n))) {
-        match line_of(&nodes.place(n)).filter(|l| !l.open()) {
+        match line_of(&nodes.place(n)).filter(|l| !l.again()) {
             Some(l) => {
                 let s = match l.now() {
                     Some(Ok(c)) => Served::Said(c),
@@ -554,6 +597,11 @@ pub fn chain_ids_for(nodes: &Nodes, names: &[String], want: Option<u64>) -> Vec<
             channels,
             move |(_, mut ep, line): (String, Box<dyn crate::rpc::Endpoint + Send>, std::sync::Arc<Line>)| {
                 let got = chain_of(ep.as_mut(), run);
+                match &got {
+                    Some(Ok(_)) => crate::fates::answered(&ep.place()),
+                    Some(Err(t)) => crate::fates::heard(&ep.place(), CHAIN_ID_METHOD, &Err(t)),
+                    None => {}
+                }
                 line.set(match &got {
                     Some(r) => Asked::In(r.clone()),
                     None => Asked::Open,
@@ -587,7 +635,7 @@ pub fn chain_ids_for(nodes: &Nodes, names: &[String], want: Option<u64>) -> Vec<
         }
     }
     let known = known_now();
-    names
+    let served: Vec<(String, Served)> = names
         .iter()
         .map(|n| {
             let s = match known.get(&nodes.place(n)) {
@@ -596,7 +644,21 @@ pub fn chain_ids_for(nodes: &Nodes, names: &[String], want: Option<u64>) -> Vec<
             };
             (n.clone(), s)
         })
-        .collect()
+        .collect();
+    if let Some(w) = want {
+        kept_out(nodes, &served, w);
+    }
+    served
+}
+
+pub fn kept_out(nodes: &Nodes, served: &[(String, Served)], chain_id: u64) {
+    for (name, s) in served {
+        match s {
+            Served::Said(c) if *c != chain_id => crate::fates::out(&nodes.place(name), &wrong_chain(chain_id, *c)),
+            Served::Silent(t) => crate::fates::out(&nodes.place(name), t),
+            _ => {}
+        }
+    }
 }
 
 fn chain_of(ep: &mut dyn crate::rpc::Endpoint, run: u64) -> Option<Result<u64, Trouble>> {
@@ -727,6 +789,104 @@ mod tests {
         assert!(matches!(at_head(&n, &eps(), 1, "eth_getCode", vec![Value::Str("0xab".into())]), Reading::Unavailable { .. }));
     }
 
+    struct NotYetThen {
+        misses: usize,
+        asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl crate::rpc::Endpoint for NotYetThen {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            if method == HEAD_METHOD {
+                return Ok(crate::wire::parse(b"\"0x9\"").unwrap());
+            }
+            let n = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if n < self.misses {
+                return Err(Trouble::Node(r#"{"code":-32000,"message":"block not found"}"#.into()));
+            }
+            Ok(crate::wire::parse(b"\"0x60\"").unwrap())
+        }
+        fn name(&self) -> String {
+            "b".into()
+        }
+        fn place(&self) -> String {
+            "b".into()
+        }
+    }
+
+    struct Steady;
+
+    impl crate::rpc::Endpoint for Steady {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            Ok(crate::wire::parse(if method == HEAD_METHOD { b"\"0x9\"" as &[u8] } else { b"\"0x60\"" }).unwrap())
+        }
+        fn name(&self) -> String {
+            "a".into()
+        }
+        fn place(&self) -> String {
+            "a".into()
+        }
+    }
+
+    #[test]
+    fn a_pinned_block_one_node_has_not_got_yet_is_waited_for_and_one_source_still_carries_nothing() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let read = |misses: usize| {
+            let run = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let seen = asked.clone();
+            let n = Nodes::new(move |name| {
+                let ep: Box<dyn crate::rpc::Endpoint + Send> = if name == "a" { Box::new(Steady) } else { Box::new(NotYetThen { misses, asked: seen.clone() }) };
+                (format!("pinned-{run}#{name}"), Ok(ep))
+            });
+            (at_head(&n, &eps(), 1, "eth_getCode", vec![Value::Str("0xab".into())]), asked.load(std::sync::atomic::Ordering::SeqCst))
+        };
+        let (got, _) = read(4);
+        assert!(matches!(&got, Reading::Agreed { value, endpoints: 2 } if *value == Value::Str("0x60".into())), "victim: one saving a registry through a node a block behind, refused at once: {got:?}");
+        let (got, asked) = read(usize::MAX);
+        assert!(matches!(got, Reading::SingleSource { .. }), "a node that never has the block leaves one source, never two agreeing: {got:?}");
+        assert!(!got.green(), "one source carries nothing");
+        assert!(asked > BEHIND_PAUSES.len(), "asked again through the wait table: {asked}");
+        assert_eq!(pinned_wait_most(), std::time::Duration::from_millis(15_750), "the wait has a ceiling");
+    }
+
+    struct Down {
+        asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl crate::rpc::Endpoint for Down {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            if method == HEAD_METHOD {
+                return Ok(crate::wire::parse(b"\"0x9\"").unwrap());
+            }
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() }))
+        }
+        fn name(&self) -> String {
+            "b".into()
+        }
+        fn place(&self) -> String {
+            "b".into()
+        }
+    }
+
+    #[test]
+    fn a_pinned_read_with_one_node_down_is_not_waited_for() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let run = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = asked.clone();
+        let n = Nodes::new(move |name| {
+            let ep: Box<dyn crate::rpc::Endpoint + Send> = if name == "a" { Box::new(Steady) } else { Box::new(Down { asked: seen.clone() }) };
+            (format!("pinned-down-{run}#{name}"), Ok(ep))
+        });
+        let got = at_head(&n, &eps(), 1, "eth_getCode", vec![Value::Str("0xab".into())]);
+        assert!(matches!(got, Reading::SingleSource { .. }), "{got:?}");
+        let pinned_asks = asked.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(pinned_asks <= 2, "victim: one with a node down, every pinned read held back through the wait table: asked {pinned_asks} times");
+    }
+
     struct Flaky {
         name: String,
         down: bool,
@@ -834,7 +994,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t81_tests {
+mod t122_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -886,7 +1046,7 @@ mod t81_tests {
         let counted = c_heads.clone();
         let n = Nodes::new(move |name| {
             let (behind, heads) = if name == "c" { (usize::MAX, counted.clone()) } else { (0, Arc::new(AtomicUsize::new(0))) };
-            (format!("t100-two-{name}"), Ok(Box::new(Behind { name: name.to_string(), behind, low: 8, high: 9, heads }) as Box<dyn crate::rpc::Endpoint + Send>))
+            (format!("t141-two-{name}"), Ok(Box::new(Behind { name: name.to_string(), behind, low: 8, high: 9, heads }) as Box<dyn crate::rpc::Endpoint + Send>))
         });
         let three = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b","c"]}]}"#).unwrap();
         let places: Vec<String> = three.of(1).iter().map(|u| n.place(u)).collect();
@@ -903,7 +1063,7 @@ mod t81_tests {
     fn a_node_a_few_hundred_milliseconds_behind_is_not_slept_two_seconds_for() {
         assert!(BEHIND_PAUSES[0] <= std::time::Duration::from_millis(250), "追头从短拍起:{:?}", BEHIND_PAUSES[0]);
         assert!(BEHIND_PAUSES.iter().sum::<std::time::Duration>() >= std::time::Duration::from_secs(12), "各拍之和仍过一个公共链块时");
-        let (n, b_heads) = nodes("t65-behind", 1, 8, 9);
+        let (n, b_heads) = nodes("t106-behind", 1, 8, 9);
         let places: Vec<String> = eps().of(1).iter().map(|u| n.place(u)).collect();
         crate::phase::note_landed(1, &places, 9);
         let (h, r) = head_block(&n, &eps(), 1).expect("both reach it");
@@ -920,7 +1080,7 @@ mod t81_tests {
         let got = crate::send::confirm_each(&mut [&mut a, &mut b], &[5u8; 32], std::time::Duration::from_secs(30), &[]);
         assert!(matches!(got, crate::send::Confirm::Included { block_number: 11, .. }), "{got:?}");
         assert_eq!(b_heads.load(Ordering::SeqCst), 0, "头一家给出之后,第二家不先问头,当拍问回执");
-        let (n, read_heads) = nodes("t65-whole", 1, 10, 11);
+        let (n, read_heads) = nodes("t106-whole", 1, 10, 11);
         let places: Vec<String> = eps().of(1).iter().map(|u| n.place(u)).collect();
         crate::phase::note_landed(1, &places, 11);
         let (h, r) = head_block(&n, &eps(), 1).expect("both reach it");
@@ -1003,7 +1163,7 @@ mod t81_tests {
     #[test]
     fn the_chain_step_has_enough_with_two_places_and_keeps_a_late_answer() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, asked) = saying(&[("t51-a", Some(1), 0), ("t51-b", Some(1), 0), ("t51-c", Some(1), 2000)]);
+        let (n, names, asked) = saying(&[("t92-a", Some(1), 0), ("t92-b", Some(1), 0), ("t92-c", Some(1), 2000)]);
         let started = std::time::Instant::now();
         let got = chain_ids_for(&n, &names, Some(1));
         assert!(started.elapsed() < std::time::Duration::from_millis(1500), "the slow node not waited for: {:?}", started.elapsed());
@@ -1011,13 +1171,13 @@ mod t81_tests {
         std::thread::sleep(std::time::Duration::from_millis(2300));
         let again = chain_ids_for(&n, &names, Some(1));
         assert_eq!(again[2].1, Served::Said(1), "the late answer kept as it came");
-        assert_eq!(asked["t51-c"].load(Ordering::SeqCst), 1, "asked once, never again");
+        assert_eq!(asked["t92-c"].load(Ordering::SeqCst), 1, "asked once, never again");
     }
 
     #[test]
     fn a_node_set_aside_while_its_chain_answer_was_late_is_heard_once_the_answer_comes() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, _) = saying(&[("t4-a", Some(1), 0), ("t4-b", Some(1), 0), ("t4-c", Some(1), 1500)]);
+        let (n, names, _) = saying(&[("t5-a", Some(1), 0), ("t5-b", Some(1), 0), ("t5-c", Some(1), 1500)]);
         let got = chain_ids_for(&n, &names, Some(1));
         assert_eq!(got[2].1, Served::Pending, "{got:?}");
         let late = n.place(&names[2]);
@@ -1031,13 +1191,13 @@ mod t81_tests {
     #[test]
     fn a_node_whose_chain_question_never_went_is_asked_it_once_next_time() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, asked) = saying(&[("t54-c", Some(1), 0)]);
+        let (n, names, asked) = saying(&[("t95-c", Some(1), 0)]);
         let line = Line::new(Some(1), RUN.load(Ordering::SeqCst));
         line.set(Asked::Open);
-        LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(n.place("t54-c"), line);
+        LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(n.place("t95-c"), line);
         let got = chain_ids_for(&n, &names, Some(1));
         assert_eq!(got[0].1, Served::Said(1), "{got:?}");
-        assert_eq!(asked["t54-c"].load(Ordering::SeqCst), 1, "asked once, never twice");
+        assert_eq!(asked["t95-c"].load(Ordering::SeqCst), 1, "asked once, never twice");
     }
 
     #[test]
@@ -1096,7 +1256,7 @@ mod t81_tests {
                 "b" => (std::time::Duration::ZERO, "\"0x61\"", Arc::new(AtomicUsize::new(0))),
                 _ => (std::time::Duration::ZERO, "\"0x60\"", Arc::new(AtomicUsize::new(0))),
             };
-            (format!("t53-{name}"), Ok(crate::endpoints::remembering(&format!("t53-{name}"), Box::new(NoBatch(name.to_string(), pause, code, chain)))))
+            (format!("t94-{name}"), Ok(crate::endpoints::remembering(&format!("t94-{name}"), Box::new(NoBatch(name.to_string(), pause, code, chain)))))
         });
         let names: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         let got = chain_ids_for(&n, &names, Some(1));
@@ -1112,10 +1272,176 @@ mod t81_tests {
     fn a_node_that_limits_is_asked_once_in_an_action() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let _action = crate::action::open(None);
-        let (n, names, asked) = saying(&[("t52-a", Some(1), 0), ("t52-b", Some(1), 0), ("t52-c", None, 0)]);
+        let (n, names, asked) = saying(&[("t93-a", Some(1), 0), ("t93-b", Some(1), 0), ("t93-c", None, 0)]);
         let got = chain_ids_for(&n, &names, Some(1));
         assert!(matches!(got[2].1, Served::Silent(_) | Served::Pending), "{got:?}");
         let _ = chain_ids_for(&n, &names, Some(1));
-        assert!(asked["t52-c"].load(Ordering::SeqCst) <= 1, "asked once in the action: {}", asked["t52-c"].load(Ordering::SeqCst));
+        assert!(asked["t93-c"].load(Ordering::SeqCst) <= 1, "asked once in the action: {}", asked["t93-c"].load(Ordering::SeqCst));
+    }
+
+    #[derive(Default)]
+    struct Told {
+        chain_held: std::sync::Mutex<bool>,
+        came: std::sync::Condvar,
+        limits: AtomicUsize,
+        chain_limits: AtomicUsize,
+        down: std::sync::atomic::AtomicBool,
+    }
+
+    struct Scripted {
+        name: String,
+        told: Arc<Told>,
+    }
+
+    impl crate::rpc::Endpoint for Scripted {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            let limited = || Err(Trouble::Node("{\"code\":-32005,\"message\":\"rate limit exceeded\"}".into()));
+            let once = |n: &AtomicUsize| n.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |x| x.checked_sub(1)).is_ok();
+            if method == CHAIN_ID_METHOD {
+                let mut held = self.told.chain_held.lock().unwrap();
+                while *held {
+                    held = self.told.came.wait(held).unwrap();
+                }
+                return if once(&self.told.chain_limits) { limited() } else { Ok(crate::wire::parse(b"\"0x1\"").unwrap()) };
+            }
+            if self.told.down.load(Ordering::SeqCst) {
+                return Err(Trouble::Transport(crate::rpc::Broke::Closed { node: self.name.clone() }));
+            }
+            if once(&self.told.limits) {
+                return limited();
+            }
+            Ok(crate::wire::parse(b"\"0x01\"").unwrap())
+        }
+        fn name(&self) -> String {
+            self.name.clone()
+        }
+        fn place(&self) -> String {
+            self.name.clone()
+        }
+    }
+
+    struct Window {
+        nodes: Nodes,
+        names: Vec<String>,
+        told: Vec<Arc<Told>>,
+    }
+
+    impl Window {
+        fn open(tag: &str, late: &[usize]) -> Window {
+            crate::patience::set_waits(Some(std::time::Duration::ZERO));
+            let names: Vec<String> = ["a", "b", "c"].iter().map(|x| format!("{tag}-{x}")).collect();
+            let told: Vec<Arc<Told>> = names.iter().map(|_| Arc::new(Told::default())).collect();
+            for i in late {
+                *told[*i].chain_held.lock().unwrap() = true;
+            }
+            let table: std::collections::BTreeMap<String, Arc<Told>> = names.iter().cloned().zip(told.iter().cloned()).collect();
+            let nodes = Nodes::new(move |name| (name.to_string(), Ok(Box::new(Scripted { name: name.to_string(), told: table[name].clone() }) as Box<dyn crate::rpc::Endpoint + Send>)));
+            Window { nodes, names, told }
+        }
+
+        fn read(&self, on: &[usize], method: &str) -> Reading {
+            let _act = crate::action::open(None);
+            let _round = crate::phase::open();
+            let names: Vec<String> = on.iter().map(|i| self.names[*i].clone()).collect();
+            let listed: Vec<String> = names.iter().map(|n| format!("\"{n}\"")).collect();
+            let eps = Endpoints::from_json(format!("{{\"formatVersion\":1,\"chains\":[{{\"chainId\":1,\"endpoints\":[{}]}}]}}", listed.join(",")).as_bytes()).unwrap();
+            let _ = chain_ids_for(&self.nodes, &names, Some(1));
+            load_bearing(&self.nodes, &eps, 1, method, &Value::Arr(vec![]))
+        }
+
+        fn chain_comes(&self, i: usize) {
+            *self.told[i].chain_held.lock().unwrap() = false;
+            self.told[i].came.notify_all();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !line_of(&self.names[i]).is_some_and(|l| l.fits()) && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
+    fn two(r: &Reading) -> bool {
+        matches!(r, Reading::Agreed { endpoints: 2, .. })
+    }
+
+    #[test]
+    fn a_node_limited_once_after_its_late_chain_answer_vouches_again_on_a_table_of_three() {
+        let w = Window::open("t80-three", &[2]);
+        assert!(two(&w.read(&[0, 1, 2], "eth_call")), "a and b are enough; c has not said its chain");
+        assert!(unheard("t80-three-c"), "c is noted as not having said its chain");
+        w.chain_comes(2);
+        w.told[1].down.store(true, Ordering::SeqCst);
+        assert!(two(&w.read(&[0, 1, 2], "eth_getBalance")), "its chain in, c vouches with a");
+        w.told[2].limits.store(9, Ordering::SeqCst);
+        assert!(matches!(w.read(&[0, 1, 2], "eth_getCode"), Reading::SingleSource { .. }), "the one read c was limited on is a's alone");
+        w.told[2].limits.store(0, Ordering::SeqCst);
+        let later = w.read(&[0, 1, 2], "eth_getTransactionCount");
+        assert!(two(&later), "victim: a desk left open, told for good that one node vouches while two agree: {later:?}");
+    }
+
+    #[test]
+    fn a_node_limited_once_after_its_late_chain_answer_vouches_again_on_a_table_of_two() {
+        let w = Window::open("t80-two", &[2]);
+        let _ = w.read(&[0, 1, 2], "eth_call");
+        assert!(unheard("t80-two-c"));
+        w.chain_comes(2);
+        w.told[2].limits.store(9, Ordering::SeqCst);
+        assert!(matches!(w.read(&[0, 2], "eth_getCode"), Reading::SingleSource { .. }));
+        w.told[2].limits.store(0, Ordering::SeqCst);
+        let later = w.read(&[0, 2], "eth_getBalance");
+        assert!(two(&later), "{later:?}");
+    }
+
+    #[test]
+    fn a_node_limited_on_the_chain_question_itself_is_asked_it_again_in_the_next_action() {
+        let w = Window::open("t80-chain", &[]);
+        w.told[1].chain_limits.store(9, Ordering::SeqCst);
+        let first = w.read(&[0, 1], "eth_call");
+        assert!(matches!(first, Reading::SingleSource { .. }), "{first:?}");
+        w.told[1].chain_limits.store(0, Ordering::SeqCst);
+        let later = w.read(&[0, 1], "eth_getBalance");
+        assert!(two(&later), "one limit on the chain question does not leave the node out for as long as the desk is open: {later:?}");
+    }
+
+    #[test]
+    fn a_question_sent_before_the_chain_answer_leaves_the_node_aside_until_it_is_back() {
+        let w = Window::open("t80-early", &[2]);
+        let _ = w.read(&[0, 1, 2], "eth_call");
+        let line = line_of("t80-early-c").expect("its line");
+        let early = line.asking().expect("counted: the chain answer is not in");
+        w.chain_comes(2);
+        assert!(unheard("t80-early-c"), "a question sent before the chain answer is still out: its node does not vouch yet");
+        w.told[1].down.store(true, Ordering::SeqCst);
+        {
+            let _act = crate::action::open(None);
+            let _round = crate::phase::open();
+            let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["t80-early-a","t80-early-b","t80-early-c"]}]}"#).unwrap();
+            let alone = load_bearing(&w.nodes, &eps, 1, "eth_getBalance", &Value::Arr(vec![]));
+            assert!(matches!(alone, Reading::SingleSource { .. }), "{alone:?}");
+            let unread: Vec<String> = crate::logs::unread_of(&w.nodes, &eps, 1).into_iter().filter(|e| e.said().1.contains(CHAIN_NOT_IN)).map(|e| e.endpoint).collect();
+            assert_eq!(unread, ["t80-early-c"], "the node set aside is named, with the reason");
+        }
+        assert!(line.asking().is_none(), "a question sent since the chain answer is not one of them");
+        drop(early);
+        assert!(!unheard("t80-early-c"), "back, whatever it said: heard");
+    }
+
+    #[test]
+    fn a_node_kept_out_is_named_unread_in_every_action_and_not_only_in_the_one_that_first_asked_it() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let (nodes, names, _) = saying(&[("t81-ok", Some(1), 0), ("t81-other", Some(5), 0), ("t81-limits", None, 0)]);
+        let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["t81-ok","t81-other","t81-limits"]}]}"#).unwrap();
+        let mut said = Vec::new();
+        for _ in 0..2 {
+            let _act = crate::action::open(None);
+            let _round = crate::phase::open();
+            let _ = chain_ids_for(&nodes, &names, Some(1));
+            let read = load_bearing(&nodes, &eps, 1, HEAD_METHOD, &Value::Arr(vec![]));
+            assert!(matches!(read, Reading::SingleSource { .. }), "{read:?}");
+            let unread = crate::logs::unread_of(&nodes, &eps, 1);
+            said.push(unread.iter().map(|e| (e.endpoint.clone(), e.said().1)).collect::<Vec<_>>());
+        }
+        assert_eq!(said[0].iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["t81-other", "t81-limits"], "each node kept out, by name: {said:?}");
+        assert_eq!(said[0], said[1], "victim: whoever reads through an open desk and is not told which node gave nothing: {said:?}");
     }
 }

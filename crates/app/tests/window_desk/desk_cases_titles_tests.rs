@@ -39,9 +39,11 @@ fn the_case_search_finds_a_case_by_its_note() {
     let case = format!("0x{}", "c4".repeat(32));
     let x = watch::Seat { case_id: case.clone(), parties: vec![a.clone()], ..watch::Seat::default() };
     let labels = vec![(case.clone(), "某店的退货".to_string()), (a.clone(), "买家".to_string())];
-    let hay = hay_of(&labels, &x);
-    let hay: Vec<&str> = hay.iter().map(String::as_str).collect();
-    assert!(crate::sift::words(&hay, "退货"), "按标题搜得到:{hay:?}");
-    assert!(crate::sift::words(&hay, "买家"), "按当事人名照旧");
-    assert!(!crate::sift::words(&hay, "别的"));
+    let place = format!("0x{}", "44".repeat(20));
+    let item = watch::Item { contract: place.clone(), ..watch::Item::default() };
+    let found = |q: &str| crate::sift::held(crate::clock::Zone::Utc, || hay_of(&labels, &x, Some(&item)), None, q, "", "");
+    assert!(found("退货"), "按标题搜得到");
+    assert!(found("买家"), "按当事人名照旧");
+    assert!(found(&case) && found(&place) && found(&a), "完整案号、完整场所地址、当事人地址");
+    assert!(!found("别的"));
 }

@@ -199,6 +199,7 @@ fn a_receipts_reread_waits_for_the_run_it_overtook() {
 fn a_seat_not_opened_is_pointed_to_the_home_banner() {
     let (_t, mut s, _) = judge(35);
     crate::lang::set(crate::lang::Lang::Zh);
+    s.home_rooted = true;
     assert_eq!(crate::window::wizard_own::finished_words(&s, false), Key::WizFinished, "判官席本就开着");
     s.seat = crate::roles::Role::Guild.as_str();
     let unopened = !s.seat_ready(s.seat);
@@ -322,4 +323,18 @@ fn a_complaint_file_is_previewed_before_it_is_received() {
     assert!(rows.iter().any(|(k, v)| k == t(Key::ComplaintsComplainant) && v.contains(t(Key::RoleBuyer))), "{rows:?}");
     assert!(rows.iter().any(|(k, v)| k == t(Key::ComplaintsAttachPass) && v == "通行单.pdf"), "{rows:?}");
     assert!(rows.iter().any(|(_, v)| v == "判官不回话"));
+}
+
+#[test]
+fn a_judge_who_skipped_the_ledger_is_told_the_seat_is_not_open_as_the_banner_says() {
+    let (_t, mut s, _) = judge(36);
+    crate::lang::set(crate::lang::Lang::Zh);
+    s.home_rooted = false;
+    s.unfetched = false;
+    s.pen_elsewhere = None;
+    assert!(s.seat_unopened(true), "the banner's judgment: the judge's seat has no ledger");
+    assert_eq!(crate::window::wizard_own::finished_words(&s, false), Key::WizFinishedSeatOnHome, "the wizard's last words and the home banner take the one judgment; victim: a judge who skipped making the ledger and read two opposite lines on one screen");
+    s.home_rooted = true;
+    assert!(!s.seat_unopened(true));
+    assert_eq!(crate::window::wizard_own::finished_words(&s, false), Key::WizFinished);
 }

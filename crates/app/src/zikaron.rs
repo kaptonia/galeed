@@ -103,7 +103,7 @@ pub fn mark_words(r: &Read) -> (String, Vec<String>) {
             if *differs {
                 notes.push(t(Key::ZikaronMarkDiffersClaim).to_string());
             }
-            filln(Key::ZikaronMarkVerified, &[&join(chains, &|c| chain_label(c))])
+            crate::lang_own::fill_chain(Key::ZikaronMarkVerified, &join(chains, &|c| chain_label(c)))
         }
         Mark::Claimed { chain } => {
             notes.push(t(Key::ZikaronMarkHint).to_string());

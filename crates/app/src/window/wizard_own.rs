@@ -6,6 +6,7 @@ use galeed_ui::sheetparts as parts;
 enum LedgerWay {
     Continue(String),
     Accede(String),
+    Taken,
     Reading,
     Fresh { unread: bool },
 }
@@ -15,13 +16,19 @@ impl Win {
         if let Some(home) = crate::window::desk_window::continued_ledger(&self.shell) {
             return LedgerWay::Continue(home);
         }
-        match crate::window::desk_window::pending_seat(&mut self.shell) {
+        match crate::window::desk_window::standing_now(&mut self.shell) {
             None if self.shell.anchor.is_some() => LedgerWay::Reading,
-            None => LedgerWay::Fresh { unread: false },
-            Some(Ok(Some(holder))) => LedgerWay::Accede(holder),
-            Some(Ok(None)) => LedgerWay::Fresh { unread: false },
+            None | Some(Ok(crate::moves::Standing::Outside)) => LedgerWay::Fresh { unread: false },
+            Some(Ok(crate::moves::Standing::Awaited { holder })) => LedgerWay::Accede(holder),
+            Some(Ok(crate::moves::Standing::Current { .. })) => LedgerWay::Taken,
             Some(Err(_)) => LedgerWay::Fresh { unread: true },
         }
+    }
+
+    fn take_up_from(&mut self, holder: String, now: f64) {
+        self.wizard_exit(now);
+        crate::window::desk::settings::rotate_key(&mut self.shell.desk);
+        self.shell.desk.accede_holder = holder;
     }
 
     pub(super) fn own_wiz_card(&mut self, ui: &mut egui::Ui, st: &mut fields::Stack, o: OwnStep, now: f64) {
@@ -36,7 +43,7 @@ impl Win {
                     self.ux.wiz_tab = i;
                     self.ux.wiz_trouble = None;
                     self.ux.wiz_empty.clear();
-                    self.typed.wiz_cells = tabs.get(i).map(|(_, c)| c.clone()).unwrap_or_default();
+                    self.chain_cells_put(super::chainpages::CellsAt::Wizard, tabs.get(i).map(|(_, c)| c.clone()).unwrap_or_default());
                 } else if o.changed {
                     self.ux.wiz_trouble = None;
                     self.ux.wiz_empty.clear();
@@ -92,6 +99,7 @@ impl Win {
                             pressed = Some(way.clone());
                         }
                     }
+                    LedgerWay::Taken => {}
                     LedgerWay::Reading | LedgerWay::Fresh { .. } => {
                         if way == (LedgerWay::Fresh { unread: true }) {
                             let _ = f.info(ui, t(Key::WizBookUnread), card::Show::Mark(Mark::Warn, ""));
@@ -103,19 +111,30 @@ impl Win {
                     Some(LedgerWay::Continue(home)) => {
                         let _ = self.act(Action::OpenHome { root: home }, now);
                     }
-                    Some(LedgerWay::Accede(holder)) => {
-                        self.wizard_exit(now);
-                        crate::window::desk::settings::rotate_key(&mut self.shell.desk);
-                        self.shell.desk.accede_holder = holder;
-                    }
+                    Some(LedgerWay::Accede(holder)) => self.take_up_from(holder, now),
                     _ => {}
                 }
+                self.stage_line(ui, crate::task::Kind::Genesis);
                 if adopt {
                     self.ux.dir_sheet = Some(settings::DirSheet::Adopt);
                 }
             }
             OwnStep::Genesis => {
+                let way = self.ledger_way();
+                if let LedgerWay::Accede(holder) = way {
+                    let mut take = false;
+                    galeed_ui::fields::rows(ui, |ui, f| take = f.go(ui, t(Key::SettingsRotateFaceTake), "", true, "").clicked());
+                    if take {
+                        self.take_up_from(holder, now);
+                    }
+                    return;
+                }
                 paint::text(ui, t(Key::WizOpenSeatSays), Type::Note, c(C::Ink2));
+                if way == (LedgerWay::Fresh { unread: true }) {
+                    galeed_ui::fields::rows(ui, |ui, f| {
+                        let _ = f.info(ui, t(Key::WizBookUnread), card::Show::Mark(Mark::Warn, ""));
+                    });
+                }
             }
             OwnStep::Gas => self.gas_step_card(ui),
         }
@@ -167,8 +186,9 @@ impl Win {
                 }
                 let role = self.shell.settings.role;
                 let way = self.ledger_way();
-                let fresh = role != crate::roles::Role::Judge || matches!(way, LedgerWay::Fresh { .. });
-                if page::Guide::key(ui, t(crate::nav::Step::Genesis.title_for(role)), self.shell.home.is_some() && fresh).clicked() {
+                let fresh = matches!(way, LedgerWay::Fresh { .. });
+                let asking = self.shell.tasks.in_flight(crate::task::Kind::Genesis);
+                if page::Guide::key(ui, t(crate::nav::Step::Genesis.title_for(role)), self.shell.home.is_some() && fresh && !asking).clicked() {
                     self.ux.confirm_genesis = true;
                 }
                 (None, false)
@@ -221,7 +241,7 @@ impl Win {
         self.ux.wiz_trouble = None;
         self.ux.wiz_empty.clear();
         self.ux.wiz_tab = tabs.len() - 1;
-        self.typed.wiz_cells = tabs.last().map(|(_, c)| c.clone()).unwrap_or_default();
+        self.chain_cells_put(super::chainpages::CellsAt::Wizard, tabs.last().map(|(_, c)| c.clone()).unwrap_or_default());
     }
 
     pub(super) fn genesis_sheet(&mut self, ctx: &egui::Context, now: f64) {
@@ -253,7 +273,7 @@ impl Win {
             },
             |ui, _me| {
                 go = page::Pen::new().press(ui, if judge { t(Key::WizGenesisTitle) } else { title }, true).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -271,7 +291,7 @@ impl Win {
 
 pub fn finished_words(desk: &crate::state::Shell, open_seat: bool) -> Key {
     let role = crate::roles::Role::ALL.into_iter().find(|r| r.as_str() == desk.seat).unwrap_or(crate::roles::Role::Judge);
-    let unopened = role != crate::roles::Role::Judge && desk.key().is_some() && !desk.seat_ready(desk.seat);
+    let unopened = desk.seat_unopened(crate::window::desk::signs_entries(role));
     match (unopened, open_seat) {
         (true, true) => Key::WizOpenSeatSkippedOnHome,
         (true, false) => Key::WizFinishedSeatOnHome,

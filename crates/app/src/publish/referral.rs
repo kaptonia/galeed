@@ -258,9 +258,9 @@ pub fn declare(data: &Path, who: &crate::account::Signer, w: &Wire, ask: &Declar
         Ok(x) => x,
         Err(e) => return bad(e),
     };
-    let now = match galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id).seconds {
-        Some(t) => t,
-        None => return bad(super::CHAIN_UNREAD.to_string()),
+    let now = match super::chain_now(&net, &eps, w.chain_id) {
+        Ok(t) => t,
+        Err(why) => return bad(why),
     };
     let own = match own_issued(data, address, w.chain_id).map(|i| seen_on(i, w.chain_id)) {
         Ok(i) => i,
@@ -292,9 +292,9 @@ pub fn add_client(data: &Path, who: &crate::account::Signer, w: &Wire, ask: &Cli
         Ok(x) => x,
         Err(e) => return bad(e),
     };
-    let now = match galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id).seconds {
-        Some(t) => t,
-        None => return bad(super::CHAIN_UNREAD.to_string()),
+    let now = match super::chain_now(&net, &eps, w.chain_id) {
+        Ok(t) => t,
+        Err(why) => return bad(why),
     };
     let own = match own_issued(data, address, w.chain_id).map(|i| seen_on(i, w.chain_id)) {
         Ok(i) => i,
@@ -379,9 +379,9 @@ pub fn guild_send(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &
         Ok(a) => crate::roster::written_address(&a),
         Err(e) => return bad(e),
     };
-    let now = match galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id).seconds {
-        Some(t) => t,
-        None => return bad(super::CHAIN_UNREAD.to_string()),
+    let now = match super::chain_now(&net, &eps, w.chain_id) {
+        Ok(t) => t,
+        Err(why) => return bad(why),
     };
     let own = match guild_issued_now(&net, &eps, w.chain_id, &w.registry, &at) {
         Ok(i) => i,
@@ -535,7 +535,7 @@ pub struct Figures {
 pub fn judge_figures(data: &Path, who: &crate::account::Signer, w: &Wire, draft: &Draft) -> Result<Figures, String> {
     let address = who.account();
     let (net, eps) = registry_net(w)?;
-    let now = galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id).seconds.ok_or_else(|| super::CHAIN_UNREAD.to_string())?;
+    let now = super::chain_now(&net, &eps, w.chain_id)?;
     let own = seen_on(own_issued(data, address, w.chain_id)?, w.chain_id);
     let body = match draft {
         Draft::Declaration(ask) => {
@@ -559,7 +559,7 @@ pub fn judge_figures(data: &Path, who: &crate::account::Signer, w: &Wire, draft:
 pub fn guild_figures(data: &Path, guild: &str, w: &Wire, draft: &Draft) -> Result<Figures, String> {
     let (net, eps) = registry_net(w)?;
     let at = crate::roster::written_address(&crate::roster::on_chain(data, guild, None)?);
-    let now = galeed_chain::chaintime::chain_time(&net.wire, &eps, w.chain_id).seconds.ok_or_else(|| super::CHAIN_UNREAD.to_string())?;
+    let now = super::chain_now(&net, &eps, w.chain_id)?;
     let own = guild_issued_now(&net, &eps, w.chain_id, &w.registry, &at)?;
     let bytes = match draft {
         Draft::Declaration(ask) => rf::declaration_doc(&at, now, &terms_of(ask, w.chain_id, now, &own)?, Some(&ask.note_md)),
@@ -954,8 +954,8 @@ pub fn account_seats(data: &Path, addr: &str, net: &Net, eps: &Endpoints, chain:
     galeed_chain::chaintime::times_ahead(&net.wire, eps, chain, &mine.iter().filter_map(|inst| inst.block).collect::<Vec<u64>>());
     for inst in mine {
         let case = hex32_bytes(&inst.case_id).ok_or_else(|| super::CHAIN_UNREAD.to_string())?;
-        let face = galeed_venue::read::seat_of(&net.wire, eps, chain, contract, &case, inst.seat).map_err(|e| super::read_failure(&e))?.value.face();
-        let seat = crate::watch::Seat { at: contract.to_ascii_lowercase(), seat: inst.seat, block: inst.block, ..crate::watch::Seat::of(&face, &inst.case_id) };
+        let read = galeed_venue::read::seat_of(&net.wire, eps, chain, contract, &case, inst.seat).map_err(|e| super::read_failure(&e))?.value;
+        let seat = crate::watch::Seat { at: contract.to_ascii_lowercase(), seat: inst.seat, block: inst.block, ..crate::watch::Seat::of(&read, &inst.case_id) };
         let at = seat.block.and_then(|b| galeed_cli::papers::kept_block_time(net, eps, chain, b, std::slice::from_ref(&inst.log)));
         let facts = seat_facts(chain, &seat, &code, &covs, at);
         let issued = issued_for(&facts.track, &own, &from, chain);
@@ -1160,7 +1160,7 @@ pub fn verify(net: &Net, eps: &Endpoints, chain: u64, registry: &str, issuer: &s
         let accounts: Vec<(String, String, String)> = faces
             .iter()
             .filter_map(|(at, case, s)| galeed_venue::read::seat_of(&net.wire, eps, chain, at, case, *s).ok())
-            .map(|f| crate::watch::Seat::of(&f.value.face(), ""))
+            .map(|f| crate::watch::Seat::of(&f.value, ""))
             .map(|seat| (contract.clone(), seat.judge, seat.token))
             .collect();
         galeed_venue::read::accounts_together(&net.wire, eps, chain, &accounts);
@@ -1220,11 +1220,11 @@ fn verify_seat(net: &Net, eps: &Endpoints, chain: u64, registry: &str, who: &Iss
         cmd::obj(m)
     };
     let Some(case) = hex32_bytes(&inst.case_id) else { return base(&pr::Verdict::Undetermined(super::CHAIN_UNREAD.into()), vec![]) };
-    let face = match galeed_venue::read::seat_of(&net.wire, eps, chain, contract, &case, inst.seat) {
-        Ok(f) => f.value.face(),
+    let read = match galeed_venue::read::seat_of(&net.wire, eps, chain, contract, &case, inst.seat) {
+        Ok(f) => f.value,
         Err(e) => return base(&pr::Verdict::Undetermined(super::read_failure(&e)), vec![]),
     };
-    let seat = crate::watch::Seat { at: contract.to_string(), seat: inst.seat, block: inst.block, ..crate::watch::Seat::of(&face, &inst.case_id) };
+    let seat = crate::watch::Seat { at: contract.to_string(), seat: inst.seat, block: inst.block, ..crate::watch::Seat::of(&read, &inst.case_id) };
     let judge = seat.judge.to_ascii_lowercase();
     let covs = ledgers.entry(judge.clone()).or_insert_with(|| judge_covs(net, eps, chain, registry, &judge));
     let covs = match covs {
@@ -1397,16 +1397,16 @@ pub fn cases_of(sh: &mut crate::state::Shell, w: &Wire) -> Result<Cases, String>
     let was = sh.desk.reading_only;
     sh.desk.reading_only = true;
     if set.len() > 1 && set.contains(&w.chain_id) {
-        crate::window::desk::cases::read_chain(sh);
+        crate::deskcore::cases::read_chain(sh);
     } else {
-        crate::window::desk::cases::read_chain_over(sh, w.clone());
+        crate::deskcore::cases::read_chain_over(sh, w.clone());
     }
     sh.desk.reading_only = was;
     let unqueried = sh.cases_unqueried.saturating_sub(sh.cases_unqueried_off);
     if unqueried > 0 {
         return Err(crate::lang::with_detail(crate::desk_fault::Name::ChainUnreadable.as_str(), unqueried));
     }
-    if let Some(why) = sh.chain_says.clone().filter(|w| sh.seats.is_empty() && !crate::window::desk::cases::is_state(w)) {
+    if let Some(why) = sh.chain_says.clone().filter(|w| sh.seats.is_empty() && !crate::deskcore::cases::is_state(w)) {
         return Err(why);
     }
     let Some(addr) = sh.account() else { return Err(crate::ledger::REFUSED_KEY.to_string()) };
@@ -1612,7 +1612,7 @@ mod tests {
 
     #[test]
     fn an_unread_ledger_keeps_the_client_note_on_the_seats_own_road() {
-        let data = std::env::temp_dir().join(format!("gd-t47-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gd-t88-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let judge = "0x00000000000000000000000000000000000000e1";
         let ask = || ClientAsk { declaration: format!("0x{}", "01".repeat(32)), client: "0x00000000000000000000000000000000000000c1".into(), until: Some(900), strict: false };

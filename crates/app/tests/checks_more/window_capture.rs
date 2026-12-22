@@ -52,7 +52,7 @@ fn texts_in(s: &egui::Shape, out: &mut Frame) {
 
 impl egui::Plugin for Capture {
     fn debug_name(&self) -> &'static str {
-        "t2-capture"
+        "t3-capture"
     }
 
     fn input_hook(&mut self, _input: &mut egui::RawInput) {
@@ -285,7 +285,7 @@ thread_local! {
 fn press_during_check(lands: Lands) -> (app::shell::Shell, Frame, Vec<String>) {
     let ctx = egui::Context::default();
     let mut shell = probe_shell(&ctx);
-    let at = std::env::temp_dir().join(format!("gl-t2-resend-{}", std::process::id()));
+    let at = std::env::temp_dir().join(format!("gl-t3-resend-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&at);
     super::seated(&mut shell, &at);
     let _ = app::action::apply(&mut shell, app::action::Action::OpenHome { root: at.display().to_string() });

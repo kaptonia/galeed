@@ -342,3 +342,167 @@ fn every_path_flag_of_every_desk_verb_lands_under_home() {
     println!("### 新-G4-13: {pairs} pairs run, {} past misuse: {reached:?}", reached.len());
     assert!(landed.is_dir(), "what the runs wrote landed under HOME");
 }
+
+fn chain_row(v: &Value, chain: u64) -> Option<Value> {
+    match v {
+        Value::Obj(m) if m.iter().any(|(k, x)| k == "chain" && *x == Value::Int(chain)) => Some(v.clone()),
+        Value::Obj(m) => m.iter().find_map(|(_, x)| chain_row(x, chain)),
+        Value::Arr(a) => a.iter().find_map(|x| chain_row(x, chain)),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_home_on_its_fixed_network_adds_a_log_index_to_the_chain_it_added_naming_no_seat() {
+    if !galeed_cli::chain::FIXED {
+        return;
+    }
+    let b = Bench::new("t59");
+    let judge = b.made();
+    b.open();
+    const ADDED: u64 = 11_155_420;
+    let home = app::endpoints::family_home(&b.data, &judge).expect("the judge's home");
+    let mut s = app::settings::Settings::read(&home).expect("its settings");
+    let first = s.chain_id().expect("the network it was made on");
+    let (node_asked, index_asked) = (std::sync::Arc::new(std::sync::Mutex::new(Vec::new())), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+    let node = answering(ADDED, node_asked.clone());
+    s.put_chain(galeed_seal::ground::Chain { nodes: vec![node.clone()], ..galeed_seal::ground::Chain::new(ADDED, galeed_seal::ground::Standing::Earlier, galeed_cli::chain::registry_bytes(), 1) });
+    s.write(&home).expect("the chain added to the home");
+    let index = answering(ADDED, index_asked.clone());
+    let index = index.as_str();
+    let (c, v, err) = b.on("log-index-add", &["--chain", &ADDED.to_string(), "--url", index]);
+    assert_eq!((c, v.get("ok")), (0, Some(&Value::Bool(true))), "victim: one whose home on the fixed network added a chain and could not give it a log index: {v:?} {err}");
+    let back = app::settings::Settings::read(&home).expect("its settings");
+    assert!(back.chain(ADDED).is_some_and(|c| c.log_indexes.iter().any(|u| u.starts_with(index))), "kept on the added chain");
+    let (_, listed, _) = b.on("chain-list", &[]);
+    let row = chain_row(&listed, ADDED).expect("the added chain listed");
+    let said = |k: &str| row.get(k).map(json::canonical_text).unwrap_or_default();
+    assert!(said("logIndexes").contains(index.trim_start_matches("http://")) && !said("logIndexesIdle").contains(index.trim_start_matches("http://")), "the index is in use on the added chain: {row:?}");
+    let read = {
+        let _action = galeed_chain::action::open(None);
+        let w = app::endpoints::chain_line(&b.data, &judge, ADDED).expect("the added chain's line");
+        let (net, eps) = app::publish::net_with_wire(&w).expect("the line opens");
+        let filter = vec![("address".to_string(), Value::Str(format!("0x{}", "ab".repeat(20)))), (galeed_chain::logs::TOPICS.to_string(), Value::Arr(vec![Value::Str(format!("0x{}", "aa".repeat(32))), Value::Str(format!("0x{}", "bb".repeat(32)))]))];
+        galeed_chain::logs::logs(&net.wire, &eps, ADDED, &filter, galeed_chain::logs::Subject::At(1), 1, Some(50), &mut |_, _| {}).map(|r| r.sourcing).map_err(|e| format!("{e:?}"))
+    };
+    for args in [vec!["token-add", "--chain", "11155420", "--token", "0x00000000000000000000000000000000000000a7", "--label", "T", "--decimals", "6"], vec!["token-decimals", "--chain", "11155420", "--token", "0x00000000000000000000000000000000000000a7", "--decimals", "6"], vec!["token-remove", "--chain", "11155420", "--token", "0x00000000000000000000000000000000000000a7"], vec!["rest-add", "--chain", "11155420", "--base", "https://rest.example"], vec!["rest-remove", "--chain", "11155420", "--base", "https://rest.example"], vec!["dues-list", "--as", &judge, "--chain", "11155420"], vec!["token-list", "--root", &judge, "--chain", "11155420"]] {
+        let got = b.on(args[0], &args[1..]);
+        eprintln!("SAME-FORM {args:?} -> {} {:?}", got.0, got.1);
+        assert_ne!(got.1.get("token").and_then(Value::as_str), Some(galeed_cli::chain::R_NETWORK_FIXED), "a verb on the chain the home added is not taken for another network: {args:?} {:?}", got.1);
+    }
+    assert!(index_asked.lock().unwrap().iter().any(|m| m == "eth_getLogs"), "a log question on the added chain asks the index given: index {:?}, node {:?}, {read:?}", index_asked.lock().unwrap(), node_asked.lock().unwrap());
+    let (c, v, _) = b.on("log-index-remove", &["--chain", &ADDED.to_string(), "--url", index]);
+    assert_eq!((c, v.get("ok")), (0, Some(&Value::Bool(true))), "the index is taken away again: {v:?}");
+    assert!(app::settings::Settings::read(&home).expect("its settings").chain(ADDED).is_some_and(|c| c.log_indexes.is_empty()), "gone from the added chain");
+    let (c, v, _) = b.on("log-index-add", &["--chain", "424242", "--url", index]);
+    assert_eq!((c != 0, v.get("token").and_then(Value::as_str)), (true, Some("CHAIN_NOT_ADDED")), "a chain never added is refused as such: {v:?}");
+    let (c, v, _) = b.on("registry-save", &["--root", &judge, "--chain", &first.to_string(), "--registry", "0x00000000000000000000000000000000000000a7"]);
+    assert_eq!((c != 0, v.get("token").and_then(Value::as_str)), (true, Some(galeed_cli::chain::R_NETWORK_FIXED)), "the network stays fixed: {v:?}");
+}
+
+fn answering(chain: u64, asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>) -> String {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind");
+    let url = format!("http://127.0.0.1:{}", l.local_addr().expect("addr").port());
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let asked = asked.clone();
+            std::thread::spawn(move || {
+                let mut s = s;
+                let mut raw = Vec::new();
+                let mut buf = [0u8; 8192];
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let Some(i) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
+                    let head = String::from_utf8_lossy(&raw[..i]).to_string();
+                    let len: usize = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                    if raw.len() >= i + 4 + len {
+                        break raw[i + 4..i + 4 + len].to_vec();
+                    }
+                };
+                let (asks, batch) = match json::parse(&body).unwrap_or(Value::Null) {
+                    Value::Arr(a) => (a, true),
+                    one => (vec![one], false),
+                };
+                let out: Vec<String> = asks
+                    .iter()
+                    .map(|q| {
+                        let method = q.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
+                        let id = q.get("id").map(json::canonical_text).unwrap_or_else(|| "1".to_string());
+                        asked.lock().unwrap().push(method.clone());
+                        let member = match method.as_str() {
+                            "eth_chainId" => format!("\"result\":\"0x{chain:x}\""),
+                            "eth_blockNumber" => "\"result\":\"0x64\"".to_string(),
+                            "eth_getLogs" => "\"result\":[]".to_string(),
+                            "eth_getCode" => "\"result\":\"0x60\"".to_string(),
+                            _ => "\"result\":null".to_string(),
+                        };
+                        format!("{{\"id\":{id},\"jsonrpc\":\"2.0\",{member}}}")
+                    })
+                    .collect();
+                let text = if batch { format!("[{}]", out.join(",")) } else { out.concat() };
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len()).as_bytes());
+            });
+        }
+    });
+    url
+}
+
+#[test]
+fn a_command_on_a_home_reads_the_chain_through_the_proxy_the_machine_keeps_unless_told_otherwise() {
+    let b = Bench::new("machineproxy");
+    let root = b.made();
+    let closed = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let way = format!("http://127.0.0.1:{closed}");
+    let got = b.on("proxy-set", &["--way", &way]);
+    assert!(ok(&got), "proxy-set: {got:?}");
+    let chain = galeed_cli::chain::first().id;
+    let basis = b.file("basis.json", &format!("{{\"chains\":[{{\"chainId\":{chain},\"fromBlock\":0,\"registries\":[\"{}\"],\"senders\":[],\"toBlock\":4}}]}}", galeed_cli::chain::REGISTRY.to_ascii_lowercase()));
+    let read = ["--root", root.as_str(), "--basis", basis.as_str(), "--rpc", "http://192.0.2.1:8545"];
+    let via = |got: &(i32, Value, String)| got.2.contains("via proxy");
+    let homed = b.on("audit", &read);
+    eprintln!("homed {homed:?}");
+    assert!(via(&homed) && homed.2.contains("PROXY"), "带家的命令行读链走机器上存的代理,连不上代理即具名答连不上代理,不直连节点:{homed:?}");
+    let mut told = read.to_vec();
+    told.extend(["--proxy", "none"]);
+    let direct = b.on("audit", &told);
+    eprintln!("direct {direct:?}");
+    assert!(!via(&direct) && direct.2.contains("eth_chainId"), "--proxy none 明给即直连,不取机器那一份:{direct:?}");
+    let d = b.data.to_str().unwrap();
+    let mut locked = vec!["audit", "--data", d];
+    locked.extend(read);
+    let credited = b.run(&locked);
+    eprintln!("credited {credited:?}");
+    assert!(via(&credited), "不给 --vault 而机器上有凭据,照样读得出机器设置,走它存的代理:{credited:?}");
+    sealed_machine::without_credential(&b.data);
+    let locked = b.run(&locked);
+    eprintln!("locked {locked:?}");
+    assert!(!via(&locked), "库没开即读不出机器设置,照旧跟系统:{locked:?}");
+    let mut homeless = vec!["audit"];
+    homeless.extend(read);
+    let alone = b.run(&homeless);
+    eprintln!("alone {alone:?}");
+    assert!(!via(&alone), "没有家的命令行照旧跟系统,不读机器那一份:{alone:?}");
+}
+
+#[test]
+fn a_refusal_bundle_is_checked_on_the_command_line_as_the_record_in_it_is() {
+    let b = Bench::new("refusal-bundle");
+    let part = |name: &str| std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/papers-pair").join(name)).expect("the papers corpus pair cases");
+    let (note, pass, refusal) = (part("p021_refusal_paired_note.json"), part("p022_refusal_paired_pass.json"), part("p023_refusal_paired_refusal.json"));
+    std::fs::write(b.root.join("alone.json"), &refusal).unwrap();
+    std::fs::write(b.root.join("bundle.json"), galeed_cli::papers::refusal_bundle(&note, &pass, &refusal).unwrap()).unwrap();
+    let check = |name: &str| b.run(&["papers-refusal-check", "--refusal", name]);
+    let (alone, bundled) = (check("alone.json"), check("bundle.json"));
+    assert_eq!((alone.0, alone.1.get("ok")), (0, Some(&Value::Bool(true))), "{alone:?}");
+    assert_eq!(bundled, alone, "victim: one handed the bundle the window exports, whom the command line told it is no such paper");
+    b.file("broken.json", r#"{"note":"0x11","refusal":"0x22"}"#);
+    let broken = check("broken.json");
+    assert_eq!((broken.0, broken.1.get("ok")), (1, Some(&Value::Bool(false))), "a bundle missing a paper is refused: {broken:?}");
+}

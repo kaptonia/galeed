@@ -39,6 +39,13 @@ pub fn guild_of(logs: &ro::Logs, guild: &str) -> Reading {
     guild_card_at(logs, at)
 }
 
+pub fn standing_card(logs: &ro::Logs, guild: &str) -> Reading {
+    match crate::roster::record_standing(logs, guild, ro::Kind::Guildcard) {
+        Some(p) => guild_card_at(&ro::Logs { publications: vec![p.clone()], ..ro::Logs::default() }, p.emitter.clone()),
+        None => Reading::None,
+    }
+}
+
 fn guild_card_at(logs: &ro::Logs, at: String) -> Reading {
     match ro::guild_card_of(logs, &at) {
         ro::CardReading::Card { word, block_number, document } => Reading::Card { at, name: document.name.clone(), home: document.home.clone(), note_md: document.note_md.clone(), word, block: block_number },
@@ -49,9 +56,13 @@ fn guild_card_at(logs: &ro::Logs, at: String) -> Reading {
 }
 
 pub fn read_guild(w: &crate::publish::Wire, guild: &str) -> Result<Reading, String> {
+    read_guild_and_standing(w, guild).map(|(now, _)| now)
+}
+
+pub fn read_guild_and_standing(w: &crate::publish::Wire, guild: &str) -> Result<(Reading, Reading), String> {
     let (net, eps) = crate::publish::net_with_wire(w)?;
     let (logs, _) = galeed_cli::v4::identity_logs(&net, &eps, w.chain_id, &w.registry.trim().to_lowercase(), 0, &[guild.trim().to_ascii_lowercase()]).map_err(|face| crate::roster::reason_of(&face))?;
-    Ok(guild_of(&logs, guild))
+    Ok((guild_of(&logs, guild), standing_card(&logs, guild)))
 }
 
 pub fn face(r: &Reading, who: &'static str) -> Vec<(&'static str, galeed::json::Value)> {

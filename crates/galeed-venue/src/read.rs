@@ -33,11 +33,7 @@ impl<T> Sourced<T> {
 }
 
 pub fn weaker(a: &'static str, b: &'static str) -> &'static str {
-    if a == SOURCING_SINGLE || b == SOURCING_SINGLE {
-        SOURCING_SINGLE
-    } else {
-        SOURCING_AGREED
-    }
+    galeed_chain::logs::weaker(a, b)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -259,7 +255,7 @@ pub fn events_observed(rpc: &Nodes, eps: &Endpoints, chain_id: u64, q: &LogQuery
 fn logs_between(rpc: &Nodes, eps: &Endpoints, chain_id: u64, q: &LogQuery, from: u64, to: Option<u64>, on_ask: &mut dyn FnMut(u64, Option<u64>)) -> Result<Sourced<Logs>, ReadError> {
     let filter = events_filter(q);
     let got = galeed_chain::logs::logs(rpc, eps, chain_id, &filter, q.subject.subject(), from, to, on_ask).map_err(|e| logs_error("logs", e))?;
-    let v = Sourced { value: Value::Arr(got.logs), sourcing: got.sourcing };
+    let v = Sourced { sourcing: got.said(), value: Value::Arr(got.logs) };
     match v.value {
         Value::Arr(logs) => {
             let n = logs.len();
@@ -450,16 +446,16 @@ pub fn discover_ahead(rpc: &Nodes, eps: &Endpoints, chain_id: u64, asks: &[(&str
 fn discovery_logs(rpc: &Nodes, eps: &Endpoints, chain_id: u64, judge: &str, at: Option<&str>, from_block: u64) -> Result<Sourced<Vec<Value>>, ReadError> {
     let filter = discovery_filter(judge, at);
     let got = galeed_chain::logs::logs(rpc, eps, chain_id, &filter, galeed_chain::logs::Subject::At(1), from_block, None, &mut |_, _| {}).map_err(|e| logs_error("discovery", e))?;
-    Ok(Sourced { value: got.logs, sourcing: got.sourcing })
+    Ok(Sourced { sourcing: got.said(), value: got.logs })
 }
 
 fn logs_error(what: &'static str, e: galeed_chain::logs::LogsError) -> ReadError {
     use galeed_chain::logs::LogsError as E;
     match e {
-        E::Unread { reading, .. } => ReadError::Unread { what, reading: reading.kind().to_string(), who: reading.who() },
+        E::Unread { reading, .. } => ReadError::Unread { what, reading: reading.kind().to_string(), who: reading.who_said() },
         E::Head(h) => {
             let reading = h.reading();
-            ReadError::Unread { what: HEAD, reading: reading.kind().to_string(), who: reading.who() }
+            ReadError::Unread { what: HEAD, reading: reading.kind().to_string(), who: reading.who_said() }
         }
         E::Unnarrowed | E::Unnamed | E::Unwritten => ReadError::Shape { what },
         E::Undeployed { chain_id } => ReadError::Undeployed { what, chain_id },
@@ -852,7 +848,7 @@ pub fn panels_frozen(rpc: &Nodes, eps: &Endpoints, chain_id: u64, guilds: &[Stri
     let n = got.logs.len();
     let rows: Vec<FrozenPanel> = got.logs.iter().filter_map(frozen_row).filter(|r| guilds.iter().any(|g| g.eq_ignore_ascii_case(&r.guild))).collect();
     let bad = n - rows.len();
-    Ok(Sourced { value: (rows, bad), sourcing: got.sourcing })
+    Ok(Sourced { value: (rows, bad), sourcing: got.said() })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -950,7 +946,7 @@ pub fn engaged_ahead(rpc: &Nodes, eps: &Endpoints, chain_id: u64, root: &str, as
 pub fn engaged(rpc: &Nodes, eps: &Endpoints, chain_id: u64, book: &str, root: &str, terms: &[u8; 32], from_block: u64) -> Result<Sourced<Vec<EngagedPanel>>, ReadError> {
     let filter = engaged_filter(book, root, terms).ok_or(ReadError::Shape { what: "engaged" })?;
     let got = galeed_chain::logs::logs(rpc, eps, chain_id, &filter, galeed_chain::logs::Subject::At(1), from_block, None, &mut |_, _| {}).map_err(|e| logs_error("engaged", e))?;
-    Ok(Sourced { value: got.logs.iter().filter_map(engaged_row).collect(), sourcing: got.sourcing })
+    Ok(Sourced { sourcing: got.said(), value: got.logs.iter().filter_map(engaged_row).collect() })
 }
 
 fn refused_as(e: ReadError, said: &'static str) -> ReadError {
@@ -1218,7 +1214,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t80_ahead_tests {
+mod t121_ahead_tests {
     use super::*;
     use galeed_chain::rpc::{Ask, Batched, Endpoint, Trouble};
     use galeed_chain::wire::W;

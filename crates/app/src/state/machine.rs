@@ -73,7 +73,7 @@ impl Shell {
         let Some(who) = self.signer() else { return Err(crate::actions::Refusal::ScreenLocked) };
         let wire = crate::served::wire_of(&self.data, &from).map_err(crate::actions::Refusal::named)?;
         let to = crate::moves::NewKey::Held(crate::account::Signer::of(&self.data, &to));
-        Ok(crate::work::Job::Desk { data: self.data.clone(), signer: who, what: crate::work::DeskJob::ServiceMigrate { wire, to, at: crate::window::desk::now(), out: None, steps } })
+        Ok(crate::work::Job::Desk { data: self.data.clone(), signer: who, what: crate::work::DeskJob::ServiceMigrate { wire, to, at: crate::deskcore::now(), out: None, steps } })
     }
 
     pub(super) fn bed_and_seed(&mut self, address: &str) {
@@ -138,7 +138,7 @@ impl Shell {
     pub fn wallet_refresh(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
         self.wallet_run_after();
         self.gas_read_async(None, pressed);
-        crate::window::desk::cases::read_chain_then(self, ctx, pressed, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
+        crate::deskcore::cases::read_chain_then(self, ctx, pressed, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
     }
 
     pub fn wallet_read_async(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
@@ -210,7 +210,7 @@ impl Shell {
                             state_name: shown.2,
                             holder,
                             seats: list,
-                            read_at: crate::window::desk::now(),
+                            read_at: crate::deskcore::now(),
                         });
                         fresh.extend(rows.last().map(crate::wallet::key_of));
                     }
@@ -227,7 +227,7 @@ impl Shell {
                 let signing = s.wallet_reg.now.as_ref().map(|(k, _)| k.clone());
                 s.wallet_prefs_change(&addr, |p| {
                     crate::wallet::settle_marks(p, &rows, &gone, signing.as_deref());
-                    pushed = crate::wallet::note_read(p, &rows, crate::window::desk::now());
+                    pushed = crate::wallet::note_read(p, &rows, crate::deskcore::now());
                 });
                 s.wallet_rows = rows;
                 s.wallet_pushed = pushed;
@@ -313,7 +313,7 @@ impl Shell {
         }
         self.wallet_prefs_change(&me, |p| {
             p.registering.retain(|m| m.key != key);
-            p.registering.push(crate::wallet::Registering { key: key.to_string(), tx: String::new(), at: crate::window::desk::now() });
+            p.registering.push(crate::wallet::Registering { key: key.to_string(), tx: String::new(), at: crate::deskcore::now() });
         });
         self.wallet_reg.now = Some((key.to_string(), auto));
         if auto {
@@ -452,10 +452,10 @@ mod wallet_read_tests {
             (p.remind_secs, p.auto_register)
         };
         cli(&s, Set::RemindSecs(3 * 86_400));
-        crate::window::desk::wallet::set_auto_register(&mut s, false).unwrap();
+        crate::deskcore::wallet::set_auto_register(&mut s, false).unwrap();
         assert_eq!(disk(&s), (3 * 86_400, false), "victim: a judge whose reminder, set on the command line, the window's switch set back");
         cli(&s, Set::AutoRegister(true));
-        crate::window::desk::wallet::save_remind(&mut s, 5 * 86_400);
+        crate::deskcore::wallet::save_remind(&mut s, 5 * 86_400);
         assert_eq!(disk(&s), (5 * 86_400, true), "victim: a judge whose switch, set on the command line, the window's reminder set back");
         cli(&s, Set::AutoRegister(false));
         s.wallet_prefs_change(&addr, |p| p.registering.retain(|_| true));

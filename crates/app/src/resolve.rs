@@ -95,6 +95,7 @@ pub fn offered_read(data: &std::path::Path, address: &str, wire: &crate::publish
 pub enum Frozen {
     Hit(Hit),
     NotOffered(Hit),
+    GuildCopy,
     Unknown,
 }
 
@@ -112,6 +113,7 @@ pub fn frozen(index: &[Indexed], amanah_hash: &str) -> Frozen {
         galeed_cli::v3::Frozen::Named(v) => Frozen::Hit(as_hit(Key::Entry, v)),
         galeed_cli::v3::Frozen::Pool(v) => Frozen::Hit(as_hit(Key::Text, v)),
         galeed_cli::v3::Frozen::NotOffered(v) => Frozen::NotOffered(as_hit(Key::Entry, v)),
+        galeed_cli::v3::Frozen::GuildCopy(_) => Frozen::GuildCopy,
         galeed_cli::v3::Frozen::Unknown => Frozen::Unknown,
     }
 }
@@ -120,7 +122,14 @@ pub fn frozen(index: &[Indexed], amanah_hash: &str) -> Frozen {
 pub fn hit(index: &[Indexed], amanah_hash: &str) -> Option<Hit> {
     match frozen(index, amanah_hash) {
         Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
-        Frozen::Unknown => None,
+        Frozen::GuildCopy | Frozen::Unknown => None,
+    }
+}
+
+pub fn missed(index: &[Indexed], amanah_hash: &str) -> &'static str {
+    match frozen(index, amanah_hash) {
+        Frozen::GuildCopy => SAYS_GUILD_COPY,
+        _ => SAYS_NO_HIT,
     }
 }
 
@@ -217,6 +226,7 @@ pub struct Resolved {
     pub case_id: String,
     pub seat: u64,
     pub hit: Option<Hit>,
+    pub guild_copy: bool,
     pub not_offered: bool,
     pub covenant: Option<Value>,
     pub quote_type: Option<String>,
@@ -228,7 +238,19 @@ pub struct Resolved {
 
 impl Resolved {
     pub fn ready_to_rule(&self) -> bool {
-        self.hit.is_some() && !self.quote.disagrees() && self.accept != Accept::Differs
+        self.not_ready().is_none()
+    }
+
+    pub fn not_ready(&self) -> Option<&'static str> {
+        if self.hit.is_none() {
+            return Some(if self.guild_copy { SAYS_GUILD_COPY } else { SAYS_NO_HIT });
+        }
+        match (&self.quote, self.accept) {
+            (Quote::NoShare, _) => Some(SAYS_NO_SHARE),
+            (Quote::Differs { .. }, _) => Some(SAYS_QUOTE),
+            (_, Accept::Differs) => Some(SAYS_ACCEPT),
+            _ => None,
+        }
     }
 
     pub fn note(&self) -> Option<&'static str> {
@@ -237,7 +259,7 @@ impl Resolved {
 
     pub fn says(&self) -> Option<&'static str> {
         if self.hit.is_none() {
-            return Some(SAYS_NO_HIT);
+            return Some(if self.guild_copy { SAYS_GUILD_COPY } else { SAYS_NO_HIT });
         }
         if self.chain.is_none() {
             return Some(SAYS_NO_CHAIN);
@@ -251,7 +273,18 @@ impl Resolved {
     }
 }
 
+pub fn not_to_rule(accepted: u64, state_name: &str, r: Option<&Resolved>) -> Option<crate::lang::Key> {
+    if accepted == 0 || galeed_venue::seat::is_final(state_name) {
+        return Some(crate::lang::Key::CasesDetailNotToRule);
+    }
+    match r {
+        None => Some(crate::lang::Key::CasesDetailRuleReading),
+        Some(r) => r.not_ready().map(|says| crate::lang::Key::of_said(says).unwrap_or(crate::lang::Key::CasesDetailNotToRule)),
+    }
+}
+
 pub const SAYS_NO_HIT: &str = "resolve.no-hit";
+pub const SAYS_GUILD_COPY: &str = galeed_cli::names::R_GUILD_COPY;
 pub const SAYS_NOT_OFFERED: &str = "resolve.version-not-offered";
 pub const SAYS_NO_CHAIN: &str = "resolve.no-chain";
 pub const SAYS_NO_SHARE: &str = "resolve.no-share";
@@ -284,9 +317,10 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
     let token = s(field::TOKEN);
     let word = frozen(index, &s(field::AMANAH_HASH));
     let not_offered = matches!(word, Frozen::NotOffered(_));
+    let guild_copy = matches!(word, Frozen::GuildCopy);
     let got = match word {
         Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
-        Frozen::Unknown => None,
+        Frozen::GuildCopy | Frozen::Unknown => None,
     };
     let own = got.as_ref().and_then(|h| index.iter().find(|i| i.entry_id == h.entry_id));
     let pool = own.is_some_and(|i| i.track != galeed_cli::names::TRACK_PERSONAL);
@@ -309,6 +343,7 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
         quote: quote_check(&shares, chain_id, contract, code_hash, &token, &s(field::QUOTE_HASH), &keys),
         accept: accept_check(n(field::ACCEPTED), &mode),
         hit: got,
+        guild_copy,
         not_offered,
         covenant: if pool { covenant.cloned() } else { None },
         quote_type: quote_type.map(str::to_string),
@@ -426,6 +461,8 @@ mod tests {
         assert_eq!(hit(&ix, &sha("b")).map(|h| (h.key, h.track)), Some((Key::Text, GUILD.to_string())));
         assert_eq!(hit(&ix, &sha("a")), None, "a named seat freezes the entry id, never the text");
         assert_eq!(hit(&ix, "0xe2"), None, "a pool copy's entry id is no pool word");
+        assert!(matches!(frozen(&ix, "0xe2"), Frozen::GuildCopy), "a seat named under the guild copy's entry id: named, not unknown");
+        assert_eq!((missed(&ix, "0xe2"), missed(&ix, "0xOTHER")), (SAYS_GUILD_COPY, SAYS_NO_HIT), "a guild copy is not the judge's own offer; a word nowhere in the ledger stays no-hit");
         let unoffered = index_of(false);
         assert!(matches!(frozen(&unoffered, "0xe1"), Frozen::NotOffered(h) if h.entry_id == "0xe1" && h.version == 1), "no document offered it: marked");
         assert_eq!(hit(&unoffered, "0xe1").map(|h| h.version), Some(1), "an unoffered version the ledger carries is the seat's version");
@@ -543,11 +580,41 @@ mod tests {
     }
 
     #[test]
+    fn a_grey_ruling_key_always_says_why_and_the_same_judgement_opens_the_verdict_page() {
+        let ok = Resolved {
+            case_id: "0xc".into(),
+            seat: 0,
+            not_offered: false, guild_copy: false, covenant: None, quote_type: None, extra_type: None, hit: Some(Hit { key: Key::Text, entry_id: "0xe1".into(), version: 1, track: "personal".into() }),
+            chain: Some(1),
+            quote: Quote::Agrees,
+            accept: Accept::Agrees,
+        };
+        let live = galeed_venue::seat::STATES[1];
+        assert_eq!(not_to_rule(1, live, Some(&ok)), None, "ready: the key is on");
+        let shapes = [
+            (0, live, Some(ok.clone())),
+            (1, galeed_venue::seat::STATES[3], Some(ok.clone())),
+            (1, live, None),
+            (1, live, Some(Resolved { hit: None, ..ok.clone() })),
+            (1, live, Some(Resolved { quote: Quote::NoShare, ..ok.clone() })),
+            (1, live, Some(Resolved { accept: Accept::Differs, ..ok.clone() })),
+        ];
+        for (accepted, state, r) in shapes {
+            let why = not_to_rule(accepted, state, r.as_ref());
+            let words = why.map(|k| crate::lang::t(k).to_string()).unwrap_or_default();
+            assert!(!words.trim().is_empty(), "victim: a judge facing a grey 撰写判词 with no reason ({accepted}, {state}, {r:?})");
+            if let Some(r) = &r {
+                assert_eq!(r.ready_to_rule(), r.not_ready().is_none(), "one judgement");
+            }
+        }
+    }
+
+    #[test]
     fn a_case_enters_the_ruling_queue_only_when_all_three_agree() {
         let ok = Resolved {
             case_id: "0xc".into(),
             seat: 0,
-            not_offered: false, covenant: None, quote_type: None, extra_type: None, hit: Some(Hit { key: Key::Text, entry_id: "0xe1".into(), version: 1, track: "personal".into() }),
+            not_offered: false, guild_copy: false, covenant: None, quote_type: None, extra_type: None, hit: Some(Hit { key: Key::Text, entry_id: "0xe1".into(), version: 1, track: "personal".into() }),
             chain: Some(1),
             quote: Quote::Agrees,
             accept: Accept::Agrees,

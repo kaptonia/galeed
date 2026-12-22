@@ -30,7 +30,7 @@ pub fn home_flags(verb: &str) -> Option<Vec<&'static str>> {
 }
 
 
-pub const READS: [&str; 10] = [n::A_ADDRBOOK_LIST, n::V_AMANAH_RESOLVE, n::ZK_FIND_VERB, n::ZK_KITS_VERB, n::A_PAYOUT_READ, n::R_DUES_VERB, n::V_REFERRAL_LIST, n::V_PAYOUT_CASES, n::V_PAYOUT_VERIFY, n::V_DUES_LIST];
+pub const READS: [&str; 11] = [n::A_MSG_STATUS, n::A_ADDRBOOK_LIST, n::V_AMANAH_RESOLVE, n::ZK_FIND_VERB, n::ZK_KITS_VERB, n::A_PAYOUT_READ, n::R_DUES_VERB, n::V_REFERRAL_LIST, n::V_PAYOUT_CASES, n::V_PAYOUT_VERIFY, n::V_DUES_LIST];
 
 pub fn writes_home(verb: &str) -> bool {
     home_flags(verb).is_some() && !READS.contains(&verb)
@@ -100,6 +100,9 @@ enum Place {
 
 fn place_of(verb: &str, flag: &str) -> Option<Place> {
     use Place::*;
+    if n::A_MSG_VERBS.contains(&verb) && matches!(flag, n::O_CHECK | n::O_TEXT) {
+        return None;
+    }
     let by_verb = match (flag, verb) {
         (n::O_AMANAH, n::V_AUDIT | n::V_VENUE_ACCEPT_AUTO | n::V_VENUE_COMMIT) => Some(File),
         (n::O_CASE, n::P_NOTE_SIGN) => Some(File),
@@ -109,6 +112,7 @@ fn place_of(verb: &str, flag: &str) -> Option<Place> {
         (n::O_STATEMENT, n::V_RESIGNATION | n::V_VENUE_RESIGN | n::V_JUDGE_SUCCEED) => Some(File),
         (n::O_VENUE, n::V_AMANAH | n::V_COVENANT_PUBLISH) => Some(File),
         (n::O_FROM, n::A_OPEN_SEALED) => Some(Either),
+        (n::O_FROM, n::A_EV_ADD) => Some(Folder),
         (n::O_FILE, n::A_CASE_PACK) => Some(Folder),
         (n::O_FILE, n::A_LEDGER_RETRIEVE) => Some(Either),
         (n::O_FILE, n::A_SEAT_REPORT_SEND) => return None,

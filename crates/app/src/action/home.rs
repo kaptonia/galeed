@@ -77,6 +77,9 @@ pub(super) fn take_writer(shell: &mut Shell) -> Result<(String, crate::lock::Mod
     let as_seat = opened_as(home.root());
     let as_seat = as_seat.as_ref().map(|(i, s)| (i.as_str(), *s));
     crate::local::check_label(home.root(), as_seat, false)?;
+    if crate::pen::before_taking_over(home)? {
+        (shell.unfetched, shell.tail_asked) = (Some(crate::restorex::State::Unfetched), None);
+    }
     lock.take_over(home)?;
     let label = crate::local::check_label(home.root(), as_seat, true);
     if let Err(f) = label {
@@ -234,6 +237,7 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
         if took_network {
             tail_if_due(shell);
         }
+        super::chain::fill_log_indexes(shell);
     }
     let _ = remeasure(shell);
     backfill_root(shell);

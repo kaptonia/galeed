@@ -166,7 +166,7 @@ fn addr_of(v: &Value) -> Option<[u8; 20]> {
     Some(a)
 }
 
-fn h32(v: &W) -> Option<[u8; 32]> {
+pub(super) fn h32(v: &W) -> Option<[u8; 32]> {
     let b = hexform::decode(v.as_str()?)?;
     if b.len() != 32 {
         return None;
@@ -589,6 +589,10 @@ fn registry_record(
         hash,
         verdict,
     }))
+}
+
+pub(super) fn by_hash(h: &[u8; 32]) -> Value {
+    Value::Arr(vec![Value::Str(hexform::encode(h))])
 }
 
 pub fn dedupe(anchors: Vec<AnchorRec>) -> Vec<AnchorRec> {

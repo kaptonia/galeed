@@ -273,18 +273,26 @@ pub fn set_manual(data: &Path, chain: u64, address: &str, decimals: &str) -> Res
 }
 
 pub fn fill_pending(data: &Path, chain: u64, read: &dyn Fn(&str) -> Reading) -> Result<usize, String> {
+    fill_pending_unread(data, chain, read).map(|(settled, _)| settled)
+}
+
+pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Reading) -> Result<(usize, usize), String> {
     let mut now = list(data, chain);
-    let mut settled = 0;
+    let (mut settled, mut unread) = (0, 0);
     for r in now.iter_mut().filter(|r| r.decimals_source == global::DECIMALS_PENDING) {
-        if let Reading::Decimals(d, single) = read(&r.address) {
-            (r.decimals, r.decimals_source, r.single_source) = (Some(d), global::DECIMALS_CHAIN.to_string(), single);
-            settled += 1;
+        match read(&r.address) {
+            Reading::Decimals(d, single) => {
+                (r.decimals, r.decimals_source, r.single_source) = (Some(d), global::DECIMALS_CHAIN.to_string(), single);
+                settled += 1;
+            }
+            Reading::Unreachable => unread += 1,
+            Reading::NoCode | Reading::NoDecimals => {}
         }
     }
     if settled > 0 {
         write(data, chain, now)?;
     }
-    Ok(settled)
+    Ok((settled, unread))
 }
 
 pub fn remove(data: &Path, chain: u64, address: &str) -> Result<(), String> {
@@ -638,7 +646,7 @@ mod tests {
         let chains: std::collections::BTreeSet<u64> = added.iter().map(|(c, _)| *c).collect();
         assert_eq!(chains, [BASE, HYPER_EVM, ARBITRUM_ONE, POLYGON_POS, AVALANCHE_C, X_LAYER, MONAD].into_iter().collect(), "七条链");
         assert!(added.iter().all(|(_, l)| ["USDT", "USDC", "EURC", "WETH", "WBTC"].contains(l)), "标签只用五个词:{added:?}");
-        let d = tmp("t28");
+        let d = tmp("t29");
         let arb: Vec<String> = list(&d, ARBITRUM_ONE).iter().map(|r| r.label.clone()).collect();
         assert_eq!(arb, vec!["USDC", "USDT", "WETH"], "链表外的链(家里添了即读这一张)列出它的预置行");
         assert!(list(&d, ARBITRUM_ONE).iter().all(|r| r.chain == ARBITRUM_ONE && r.decimals_source == global::DECIMALS_FACTORY));

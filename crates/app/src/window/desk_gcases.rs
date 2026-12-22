@@ -68,11 +68,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(m) = s.gcases.member.clone() {
         rows.retain(|r| r.member.eq_ignore_ascii_case(&m));
         let mut all = false;
-        galeed_ui::card::card(ui, |ui| {
-            galeed_ui::card::form(ui, |ui, fm| {
-                fm.row_with(ui, None, &fill1(Key::GcasesOnly, &super::gstats::member_name(s, &m)), "", galeed_ui::card::Value::None, |ui| {
-                    all = crate::window::desk::keys::key(ui, t(Key::GcasesAll), galeed_ui::button::Role::Secondary, true).clicked();
-                });
+        galeed_ui::card::form(ui, |ui, fm| {
+            fm.row_with(ui, None, &fill1(Key::GcasesOnly, &super::gstats::member_name(s, &m)), "", galeed_ui::card::Value::None, |ui| {
+                all = crate::window::desk::keys::key(ui, t(Key::GcasesAll), galeed_ui::button::Role::Secondary, true).clicked();
             });
         });
         ui.add_space(galeed_ui::tokens::CARD_GAP);

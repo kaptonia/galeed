@@ -580,7 +580,14 @@ pub enum Unheld {
 }
 
 pub fn work_lock(what: &std::path::Path, within: Option<std::time::Duration>) -> Result<galeed_os::LockFile, Unheld> {
-    lock_at(work_lock_path(what), what, within)
+    let at = canonical_of(what);
+    if galeed_store::local::root_of(&at).is_some() {
+        return lock_at(work_lock_path(what), what, within);
+    }
+    match galeed_os::LockFile::open(galeed_os::Options::new().read(true), &at).ok().filter(|_| at.is_dir()) {
+        Some(l) => wait_for(l, what, within, Unheld::Unmade(at.clone())),
+        None => lock_at(galeed_store::layout::lock_beside(&at).ok_or_else(|| Unheld::Unmade(at.clone()))?, what, within),
+    }
 }
 
 pub fn record_lock(what: &std::path::Path, within: Option<std::time::Duration>) -> Result<galeed_os::LockFile, Unheld> {
@@ -592,7 +599,11 @@ fn lock_at(at: PathBuf, what: &std::path::Path, within: Option<std::time::Durati
     let dir = at.parent().ok_or_else(unmade)?;
     std::fs::create_dir_all(dir).map_err(|_| unmade())?;
     let l = galeed_os::LockFile::open(galeed_os::owner_only(galeed_os::Options::new().read(true).write(true).create(true)), &at).map_err(|_| unmade())?;
-    let Some(within) = within else { return if galeed_os::lock_wait(l.file()) { Ok(l) } else { Err(unmade()) } };
+    wait_for(l, what, within, unmade())
+}
+
+fn wait_for(l: galeed_os::LockFile, what: &std::path::Path, within: Option<std::time::Duration>, unmade: Unheld) -> Result<galeed_os::LockFile, Unheld> {
+    let Some(within) = within else { return if galeed_os::lock_wait(l.file()) { Ok(l) } else { Err(unmade) } };
     let until = std::time::Instant::now() + within;
     loop {
         if galeed_os::lock_now(l.file()) {
@@ -828,13 +839,13 @@ pub mod checked {
     }
 
     #[cfg(test)]
-    mod t84_tests {
+    mod t125_tests {
         use super::*;
         use galeed_scan::kept::Record as _;
 
         #[test]
         fn two_readings_at_once_keep_both_and_a_failed_save_is_said() {
-            let dir = std::env::temp_dir().join(format!("gc-t46-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("gc-t87-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let at = dir.join(FILE);
@@ -889,7 +900,7 @@ mod work_lock_tests {
 
     #[test]
     #[cfg(unix)]
-    fn a_ledger_whose_grandparent_takes_no_writes_is_locked_beside_itself() {
+    fn a_plain_ledger_is_locked_on_the_folder_itself_the_lock_the_stores_writers_take() {
         use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!("galeed-work-lock-up-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -897,10 +908,14 @@ mod work_lock_tests {
         std::fs::create_dir_all(&ledger).unwrap();
         std::fs::set_permissions(root.join("locked"), std::fs::Permissions::from_mode(0o555)).unwrap();
         let got = work_lock(&ledger, Some(std::time::Duration::from_millis(200)));
+        assert!(got.is_ok(), "the folder itself is locked: {:?}", got.err());
+        let other = galeed_store::ledger::LedgerDir::open(&ledger).unwrap();
+        let held = std::fs::File::open(canonical_of(&ledger)).unwrap();
+        assert!(!galeed_os::lock_now(&held), "the lock is the one the store's writers take on the folder itself, so a writer of the store waits for it");
+        drop(got);
+        assert!(other.hold().holds(), "and takes it once let go");
         std::fs::set_permissions(root.join("locked"), std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(got.is_ok(), "locked beside the folder: {:?}", got.err());
-        assert!(!work_lock_path(&ledger).starts_with(canonical_of(&ledger)), "never inside the folder it guards");
-        assert_eq!(work_lock_path(&ledger), canonical_of(&root).join("locked/held/.ledger.galeed-lock"));
+        assert!(std::fs::read_dir(root.join("locked/held")).unwrap().count() == 1, "nothing written beside the folder");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

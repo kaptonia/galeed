@@ -10,7 +10,7 @@ pub fn complete() -> &'static str {
 }
 
 pub fn whole(label: &str, asked: usize, unanswered: &[String]) -> bool {
-    galeed_send::keep::whole(label, asked, unanswered.len())
+    galeed_send::keep::whole(label, asked, !unanswered.is_empty())
 }
 
 pub struct Verdict {
@@ -144,7 +144,7 @@ pub fn root_of(items: &[Vec<u8>]) -> Result<String, Fault> {
     found.dedup();
     match found.len() {
         1 => Ok(found.remove(0)),
-        0 => Err(Fault::known(Known::NoGenesis, "这本账里没有创世条目".to_string())),
+        0 => Err(Fault::known(Known::NoGenesis, crate::lang::both_of(|| crate::fault::spoken(crate::fault::translate(Known::NoGenesis))))),
         n => Err(Fault::known(Known::ForkedRoot, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail079, &[&(n).to_string()])))),
     }
 }
@@ -311,7 +311,7 @@ pub fn scan_agreed_bytes_picked(eps: &[Endpoint], basis_bytes: &[u8], facts: Fac
     }?;
     let said = |w: &[galeed_send::Why]| w.iter().map(crate::chainx::said_of).collect::<Vec<String>>();
     Ok(match got {
-        galeed_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: a.fragment, unanswered: said(&a.unanswered), unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
+        galeed_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: a.fragment, unanswered: if a.partial { said(&a.unanswered) } else { Vec::new() }, unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
         galeed_send::agree::Scan::NoLabel { report, unanswered, asked } => Scan::NoLabel { report, unanswered: said(&unanswered), asked },
     })
 }
@@ -400,3 +400,14 @@ mod pen_tests {
     }
 }
 
+
+#[cfg(test)]
+mod no_root_words {
+    #[test]
+    fn a_ledger_with_no_creation_entry_is_said_in_both_languages_by_the_one_table() {
+        let f = super::root_of(&[]).expect_err("no root");
+        let (zh, en) = crate::fault::translate(crate::fault::Known::NoGenesis);
+        assert_eq!((f.tail_in(crate::lang::Lang::Zh), f.tail_in(crate::lang::Lang::En)), (zh, en), "the words of the one table, in each language");
+        assert!(!f.tail_in(crate::lang::Lang::Zh).contains("创世"), "the word the first page never shows is not said");
+    }
+}

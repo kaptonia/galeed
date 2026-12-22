@@ -225,7 +225,7 @@ pub fn pdf(issued: &Issued, note: &crate::inbox::Note, layout: Layout, zone: cra
 }
 
 pub const WHY_PAYLOAD: &str = "payload-cap";
-const WHY_CARD_LONG: &str = "card-too-long";
+pub const WHY_CARD_LONG: &str = "card-too-long";
 
 fn wrap(line: &str, size: f32, width: f32) -> Vec<String> {
     let cap = (width / (size * 0.5)).floor().max(2.0) as usize;

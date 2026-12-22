@@ -27,7 +27,8 @@ pub mod key {
     pub const NAMES_ME: &str = "namesMe";
     pub const SINCE: &str = "since";
     pub const FIRST_LISTED: &str = "firstListed";
-    pub const MIGRATED: &str = "migrated";
+    pub const CURRENT: &str = "current";
+    pub const OWED: &str = "owed";
     pub const SOURCING: &str = "sourcing";
 }
 
@@ -49,6 +50,8 @@ impl State {
         State::ALL.into_iter().find(|x| x.name() == s)
     }
 }
+
+pub const K_OWED_UNREAD: &str = "owedUnread";
 
 pub const R_NOT_AN_INVITATION: &str = "subscription-not-an-invitation";
 pub const R_NOT_FOR_ME: &str = "subscription-not-for-me";
@@ -218,9 +221,79 @@ fn strs_of(v: Option<&Value>) -> Option<Vec<String>> {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Owed {
+    #[default]
+    Nothing,
+    List(Vec<String>),
+    Unread(String),
+}
+
+impl Owed {
+    pub fn list(&self) -> Option<&[String]> {
+        match self {
+            Owed::List(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn unread(&self) -> Option<&str> {
+        match self {
+            Owed::Unread(why) => Some(why),
+            _ => None,
+        }
+    }
+
+    fn holds(&self, element: &str) -> bool {
+        self.unread().is_some() || self.list().is_some_and(|l| l.iter().any(|x| x == element))
+    }
+
+    fn face(&self) -> Option<Value> {
+        match self {
+            Owed::Nothing => None,
+            Owed::List(l) => Some(Value::Obj(vec![(key::SERVES.to_string(), strs(l))])),
+            Owed::Unread(why) => Some(Value::Obj(vec![(key::TOKEN.to_string(), Value::Str(why.clone()))])),
+        }
+    }
+
+    fn of_face(v: Option<&Value>) -> Owed {
+        let Some(v) = v else { return Owed::Nothing };
+        match (strs_of(v.get(key::SERVES)), v.get(key::TOKEN).and_then(Value::as_str)) {
+            (Some(l), _) => Owed::List(l),
+            (None, Some(why)) => Owed::Unread(why.to_string()),
+            _ => Owed::Nothing,
+        }
+    }
+}
+
+pub fn owed_of(before: &[Said]) -> Owed {
+    match before.iter().find(|s| **s != Said::None) {
+        None => Owed::Nothing,
+        Some(Said::Service(l)) if l.is_empty() => Owed::Nothing,
+        Some(Said::Service(l)) => Owed::List(l.clone()),
+        Some(_) => Owed::Unread(R_LIST_UNREAD.to_string()),
+    }
+}
+
+fn owed_on(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, registry: &str, me: &str, said: &Said, moved: bool) -> Owed {
+    if *said != Said::None {
+        return Owed::Nothing;
+    }
+    let read = || -> Result<Vec<Said>, Value> {
+        let keys = galeed_cli::v4::keys_before(net, eps, chain, me, moved)?;
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(galeed_cli::service::readings(net, eps, chain, registry, &keys)?.0.iter().map(Said::of).collect())
+    };
+    read().map_or_else(|face| Owed::Unread(named_of(&face)), |before| owed_of(&before))
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
     pub said: Said,
+    pub current: String,
+    pub owed: Owed,
     pub read_at: u64,
     pub sourcing: String,
     pub elements: Vec<Element>,
@@ -228,6 +301,10 @@ pub struct Listed {
 }
 
 impl Listed {
+    pub fn signed_by(&self, key: Option<&str>) -> bool {
+        key.is_some_and(|k| k.eq_ignore_ascii_case(&self.current))
+    }
+
     pub fn since_of(&self, element: &str) -> Option<u64> {
         self.since.iter().find(|(a, _)| a == element).map(|(_, t)| *t)
     }
@@ -353,20 +430,24 @@ pub fn listed(data: &Path, verifier: &str) -> Option<Listed> {
         _ => 0,
     };
     let sourcing = l.get(key::SOURCING).and_then(Value::as_str).unwrap_or_default().to_string();
-    Some(Listed { said: Said::of_face(l.get(key::VERDICT)?)?, read_at, sourcing, elements, since })
+    let current = l.get(key::CURRENT).and_then(Value::as_str).unwrap_or_default().to_string();
+    Some(Listed { said: Said::of_face(l.get(key::VERDICT)?)?, current, owed: Owed::of_face(l.get(key::OWED)), read_at, sourcing, elements, since })
 }
 
-fn keep_listed(data: &Path, verifier: &str, l: &Listed) -> Result<(), String> {
+pub(crate) fn keep_listed(data: &Path, verifier: &str, l: &Listed) -> Result<(), String> {
     let mut since: Vec<(String, Value)> = l.since.iter().map(|(a, t)| (a.clone(), Value::Int(*t))).collect();
     since.sort_by(|a, b| a.0.cmp(&b.0));
-    let v = Value::Obj(vec![
+    let mut m = vec![
+        (key::CURRENT.to_string(), Value::Str(l.current.clone())),
         (key::ELEMENTS.to_string(), Value::Arr(l.elements.iter().map(element_face).collect())),
         (key::FIRST_LISTED.to_string(), Value::Obj(since)),
         (key::READ_AT.to_string(), Value::Int(l.read_at)),
         (key::SOURCING.to_string(), Value::Str(l.sourcing.clone())),
         (key::VERDICT.to_string(), l.said.face()),
-    ]);
-    put(data, verifier, key::LISTED, Some(v))
+    ];
+    m.extend(l.owed.face().map(|o| (key::OWED.to_string(), o)));
+    m.sort_by(|a, b| a.0.cmp(&b.0));
+    put(data, verifier, key::LISTED, Some(Value::Obj(m)))
 }
 
 pub fn wire_of(data: &Path, verifier: &str) -> Result<crate::publish::Wire, String> {
@@ -392,6 +473,7 @@ fn refresh_on(data: &Path, verifier: &str, net: &galeed_cli::net::Net, eps: &gal
     };
     let (reading, _, read_sourcing) = galeed_cli::service::reading(net, eps, chain, registry, &me).map_err(|f| named_of(&f))?;
     let said = Said::of(&reading);
+    let owed = owed_on(net, eps, chain, registry, &me, &said, crate::moves::record_of(data, verifier).len() > 1);
     let (mut elements, rows_sourcing) = galeed_cli::service::elements(net, eps, chain, registry, &me, said.serves(), galeed_cli::v4::Whole::Served).map_err(|f| named_of(&f))?;
     let before = listed(data, verifier);
     for e in before.as_ref().map(|l| l.elements.clone()).unwrap_or_default() {
@@ -400,14 +482,14 @@ fn refresh_on(data: &Path, verifier: &str, net: &galeed_cli::net::Net, eps: &gal
         }
     }
     let mut since = before.map(|l| l.since).unwrap_or_default();
-    since.retain(|(a, _)| said.serves().contains(a) || !matches!(said, Said::Service(_) | Said::None));
+    since.retain(|(a, _)| said.serves().contains(a) || owed.holds(a) || !matches!(said, Said::Service(_) | Said::None));
     for a in said.serves() {
         if !since.iter().any(|(x, _)| x == a) {
             since.push((a.clone(), now));
         }
     }
     let sourcing = galeed_venue::read::weaker(read_sourcing, rows_sourcing).to_string();
-    let l = Listed { said, read_at: now, sourcing, elements, since };
+    let l = Listed { said, current: me.to_ascii_lowercase(), owed, read_at: now, sourcing, elements, since };
     keep_listed(data, verifier, &l)?;
     galeed::marks::mark(galeed::marks::Feature::R5);
     Ok(l)
@@ -460,6 +542,11 @@ fn registry_of(registry: &str) -> Result<([u8; 20], [u8; 32]), String> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn publish(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, line: &crate::publish::Line, chain: u64, registry: &str, change: &Change, at: u64) -> Value {
+    publish_with(data, verifier, key, line, chain, registry, change, None, at)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_with(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, line: &crate::publish::Line, chain: u64, registry: &str, change: &Change, carried: Option<Vec<String>>, at: u64) -> Value {
     let (net, eps) = match line.open(chain) {
         Ok(x) => x,
         Err(e) => return refused(&e),
@@ -478,7 +565,15 @@ pub fn publish(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, line
             return refused(&r);
         }
     }
-    let list = match planned(&now_said, change, owed(data, verifier).as_deref()) {
+    let owed_now = match (change, carried) {
+        (Change::Again, None) => match owed_on(&net, &eps, chain, registry, &me, &now_said, crate::moves::record_of(data, verifier).len() > 1) {
+            Owed::Nothing => None,
+            Owed::List(l) => Some(l),
+            Owed::Unread(why) => return refused(&why),
+        },
+        (_, carried) => carried,
+    };
+    let list = match planned(&now_said, change, owed_now.as_deref()) {
         Ok(l) => l,
         Err(r) => return refused(&r),
     };
@@ -488,9 +583,6 @@ pub fn publish(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, line
         match change {
             Change::Accept(from) => {
                 let _ = settle_invitation(data, verifier, from);
-            }
-            Change::Again => {
-                let _ = put(data, verifier, key::MIGRATED, None);
             }
             _ => {}
         }
@@ -514,12 +606,17 @@ fn unpublished(logs: &galeed_roster::Logs, from: &str) -> bool {
 }
 
 pub fn owed(data: &Path, verifier: &str) -> Option<Vec<String>> {
-    strs_of(book(data, verifier).ok()?.get(key::MIGRATED)?.get(key::SERVES))
+    listed(data, verifier)?.owed.list().map(<[String]>::to_vec)
+}
+
+fn read_after_move(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, registry: &str, now: u64) {
+    let Err(why) = refresh(data, household, line, chain, registry, now) else { return };
+    let was = listed(data, household).unwrap_or(Listed { said: Said::Unread { token: why.clone(), index: None }, current: String::new(), owed: Owed::Nothing, read_at: now, sourcing: String::new(), elements: Vec::new(), since: Vec::new() });
+    let _ = keep_listed(data, household, &Listed { owed: Owed::Unread(why), ..was });
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn migrate(data: &Path, household: &str, key: &galeed::cryptox::Privkey, new: &crate::moves::NewKey, line: &crate::publish::Line, chain: u64, registry: &str, now: u64, step: &dyn Fn(u8)) -> Value {
-    let _ = now;
+fn migrate(data: &Path, household: &str, key: &galeed::cryptox::Privkey, new: &crate::moves::NewKey, line: &crate::publish::Line, chain: u64, registry: &str, step: &dyn Fn(u8), carried_list: &mut Vec<String>) -> Value {
     let from = galeed::hexform::encode(&key.address());
     if new.address().is_some_and(|a| galeed_cli::succession::to_itself(&from, &a)) {
         return refused(crate::tenure::R_CYCLE);
@@ -542,18 +639,12 @@ pub fn migrate(data: &Path, household: &str, key: &galeed::cryptox::Privkey, new
         Ok(x) => x,
         Err(e) => return refused(&e),
     };
-    let list = match galeed_cli::service::reading(&net, &eps, chain, registry, &from) {
+    *carried_list = match galeed_cli::service::reading(&net, &eps, chain, registry, &from) {
         Ok((r, _, _)) => Said::of(&r).serves().to_vec(),
         Err(face) => return face,
     };
     step(1);
     let mut face = galeed_cli::v4::move_record(&net, &eps, chain, &from, Some(key), &taker.taker());
-    if !crate::moves::declared(&face) {
-        return face;
-    }
-    if let Err(e) = put(data, household, key::MIGRATED, Some(Value::Obj(vec![(key::FROM.to_string(), Value::Str(from.clone())), (key::SERVES.to_string(), strs(&list))]))) {
-        return galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(e));
-    }
     if !crate::moves::stands(&face) {
         return face;
     }
@@ -586,7 +677,8 @@ fn not_landed(face: &Value) -> Option<String> {
 
 #[allow(clippy::too_many_arguments)]
 pub fn rotate(data: &Path, household: &str, old_key: &galeed::cryptox::Privkey, new: &crate::moves::NewKey, line: &crate::publish::Line, chain: u64, registry: &str, at: u64, step: &dyn Fn(u8)) -> (bool, String, Value) {
-    let face = migrate(data, household, old_key, new, line, chain, registry, at, step);
+    let mut list = Vec::new();
+    let face = migrate(data, household, old_key, new, line, chain, registry, step, &mut list);
     if !crate::moves::stands(&face) {
         return (false, named_of(&face), face);
     }
@@ -595,20 +687,34 @@ pub fn rotate(data: &Path, household: &str, old_key: &galeed::cryptox::Privkey, 
         return (false, says, face);
     }
     if face.get(galeed::answer::REFUSED).is_some() {
+        read_after_move(data, household, line, chain, registry, at);
         return (true, to, face);
     }
     let signer = match new {
         crate::moves::NewKey::Held(s) => s.again(data),
-        crate::moves::NewKey::Request(_) | crate::moves::NewKey::Declared(_) => crate::account::Signer::of(data, &to),
+        crate::moves::NewKey::Request(_) | crate::moves::NewKey::Declared(_) => {
+            read_after_move(data, household, line, chain, registry, at);
+            return (true, to, Value::Obj(vec![(crate::publish::K_AFTER.to_string(), owed_elsewhere()), ("move".to_string(), face)]));
+        }
     };
     let new_key = |_: &str| crate::publish::signing_key(data, &signer).map_err(|r| r.name());
     step(2);
-    let again = again_under(data, household, &to, new_key, line, chain, registry, at);
+    let again = again_under(data, household, &to, new_key, line, chain, registry, list, at);
+    if !ok(&again) {
+        read_after_move(data, household, line, chain, registry, at);
+    }
     let resigned = match crate::publish::signing_key(data, &signer) {
         Ok(k) => resign_landed(data, household, &k, line),
         Err(r) => refused(&r.name()),
     };
-    (true, to, Value::Obj(vec![("again".to_string(), again), ("move".to_string(), face), ("resigned".to_string(), resigned)]))
+    (true, to, Value::Obj(vec![("again".to_string(), again), ("move".to_string(), face), (K_RESIGNED.to_string(), resigned)]))
+}
+
+pub const K_RESIGNED: &str = "resigned";
+
+pub fn owed_elsewhere() -> Value {
+    let kinds = [galeed_papers::doc::Kind::Service.literal(), galeed_papers::doc::Kind::Report.literal()];
+    Value::Obj(vec![(crate::tenure::K_REPUBLISH.to_string(), Value::Arr(kinds.iter().map(|k| Value::Str(k.to_string())).collect()))])
 }
 
 pub fn resign_landed(data: &Path, household: &str, key: &galeed::cryptox::Privkey, line: &crate::publish::Line) -> Value {
@@ -624,9 +730,9 @@ pub fn resign_landed(data: &Path, household: &str, key: &galeed::cryptox::Privke
 
 
 #[allow(clippy::too_many_arguments)]
-fn again_under(data: &Path, household: &str, to: &str, new_key: impl FnOnce(&str) -> Result<galeed::cryptox::Privkey, String>, line: &crate::publish::Line, chain: u64, registry: &str, at: u64) -> Value {
+fn again_under(data: &Path, household: &str, to: &str, new_key: impl FnOnce(&str) -> Result<galeed::cryptox::Privkey, String>, line: &crate::publish::Line, chain: u64, registry: &str, list: Vec<String>, at: u64) -> Value {
     match new_key(to) {
-        Ok(k) => publish(data, household, &k, line, chain, registry, &Change::Again, at),
+        Ok(k) => publish_with(data, household, &k, line, chain, registry, &Change::Again, Some(list), at),
         Err(r) => refused(&r),
     }
 }
@@ -676,6 +782,20 @@ pub fn employers(l: &Listed) -> Vec<String> {
     out
 }
 
+fn cited_scope(l: &Listed) -> Vec<String> {
+    let Some(owed) = l.owed.list() else { return employers(l) };
+    let mut out: Vec<String> = owed
+        .iter()
+        .flat_map(|a| match l.elements.iter().find(|e| e.element == *a) {
+            Some(e) => e.guild_judges.clone().unwrap_or_else(|| e.addrs.clone()),
+            None => vec![a.clone()],
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cited {
     pub case: Value,
@@ -689,7 +809,7 @@ pub fn cited(data: &Path, verifier: &str) -> Result<(Vec<String>, Vec<Cited>), S
 }
 
 pub fn cited_of(listed: Option<&Listed>, notes: &[crate::inbox::Note], held: impl Fn(&str) -> Option<Option<u64>>) -> (Vec<String>, Vec<Cited>) {
-    let scope = listed.map(employers).unwrap_or_default();
+    let scope = listed.map(cited_scope).unwrap_or_default();
     let mut out: Vec<Cited> = Vec::new();
     for (judge, pile) in crate::inbox::piles_of(notes) {
         if !in_scope(&scope, &judge) {
@@ -746,7 +866,7 @@ mod tests {
 
     #[test]
     fn inviting_the_same_verifier_again_lands_beside_the_last_invitation() {
-        let dir = std::env::temp_dir().join(format!("gl-t72-invite-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t113-invite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let v = "0x2222222222222222222222222222222222222222";
@@ -782,7 +902,35 @@ mod tests {
     }
 
     fn listed_of(serves: &[&str], elements: Vec<Element>) -> Listed {
-        Listed { said: Said::Service(serves.iter().map(|a| a.to_string()).collect()), read_at: 1, sourcing: "agreed".into(), elements, since: Vec::new() }
+        Listed { said: Said::Service(serves.iter().map(|a| a.to_string()).collect()), current: String::new(), owed: Owed::Nothing, read_at: 1, sourcing: "agreed".into(), elements, since: Vec::new() }
+    }
+
+    #[test]
+    fn owed_is_what_the_nearest_key_before_that_ever_spoke_left_standing() {
+        let list = |a: &[&str]| Said::Service(a.iter().map(|x| x.to_string()).collect());
+        let unread = || Said::Unread { token: "E_KIND".into(), index: None };
+        for (before, want) in [
+            (vec![], Owed::Nothing),
+            (vec![Said::None, Said::None], Owed::Nothing),
+            (vec![Said::None, list(&[J])], Owed::List(vec![J.into()])),
+            (vec![list(&[J]), list(&[G])], Owed::List(vec![J.into()])),
+            (vec![list(&[]), list(&[J])], Owed::Nothing),
+            (vec![unread(), list(&[J])], Owed::Unread(R_LIST_UNREAD.into())),
+            (vec![Said::Mismatch], Owed::Unread(R_LIST_UNREAD.into())),
+        ] {
+            assert_eq!(owed_of(&before), want, "{before:?}");
+            assert_eq!(Owed::of_face(want.face().as_ref()), want, "kept as read");
+        }
+    }
+
+    #[test]
+    fn what_the_served_judges_cited_stays_listed_until_the_new_key_publishes() {
+        let was = listed_of(&[G, J], vec![element(G, &[G], Some(&[J2])), element(J, &[J], None)]);
+        let moved = Listed { said: Said::None, owed: Owed::List(vec![G.into(), J.into()]), ..was.clone() };
+        assert_eq!(cited_scope(&moved), cited_scope(&was), "victim: a verifier whose cited records vanish with the key change");
+        assert_eq!(cited_scope(&was), employers(&was));
+        assert!(cited_scope(&Listed { owed: Owed::Nothing, ..moved.clone() }).is_empty(), "nobody served, nothing owed");
+        assert_eq!(cited_scope(&Listed { elements: Vec::new(), ..moved }), vec![J.to_string(), G.to_string()].into_iter().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>(), "a home that never read them: by the addresses listed");
     }
 
     #[test]
@@ -798,7 +946,7 @@ mod tests {
         let l = listed_of(&[G], vec![guild.clone()]);
         assert_eq!(employers(&l), vec![J.to_string()]);
         assert_eq!(guilds_listing(&l, &[J.into()]), vec![G.to_string()]);
-        let removed = Listed { said: Said::Service(vec![]), read_at: 2, sourcing: "agreed".into(), elements: vec![guild], since: Vec::new() };
+        let removed = Listed { said: Said::Service(vec![]), current: String::new(), owed: Owed::Nothing, read_at: 2, sourcing: "agreed".into(), elements: vec![guild], since: Vec::new() };
         assert!(pairings(&removed, &[G.into()]).is_empty(), "移除即不在役");
         assert!(employers(&removed).is_empty());
     }

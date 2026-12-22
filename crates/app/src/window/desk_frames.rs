@@ -5,6 +5,20 @@ pub struct Painter {
     stood: crate::state::Page,
 }
 
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_frame_rules.rs"]
+pub(crate) mod rules;
+
+#[cfg(test)]
+thread_local! {
+    static ON_FRAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn off_the_window() {
+    assert!(!ON_FRAME.with(std::cell::Cell::get), "victim: a person whose window stops answering while a node is waited on: the chain is asked on the window thread");
+}
+
 const SETTLE_FRAMES: usize = 26;
 const QUIET_FRAMES: usize = 50;
 
@@ -121,7 +135,16 @@ impl Painter {
     pub fn frame(&mut self, ctx: &egui::Context, raw: egui::RawInput) -> egui::FullOutput {
         crate::window::desk_clicks::one_place(ctx, &raw);
         let win = &mut self.win;
-        ctx.run_ui(raw, |ui| win.draw(ui))
+        #[cfg(test)]
+        ON_FRAME.with(|x| x.set(true));
+        let out = ctx.run_ui(raw, |ui| win.draw(ui));
+        #[cfg(test)]
+        {
+            ON_FRAME.with(|x| x.set(false));
+            rules::no_card_in_a_card(ctx, &out);
+            let _ = rules::leaving_keys_stand_apart_at_the_left(ctx, &out);
+        }
+        out
     }
 
     pub fn press(&mut self, ctx: &egui::Context, size: egui::Vec2, t: &mut f64, a: crate::action::Action, lock: bool, cap: usize) -> (Option<String>, Option<galeed_ui::toast::Tone>, Option<egui::FullOutput>) {

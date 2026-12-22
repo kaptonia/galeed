@@ -59,23 +59,13 @@ impl Win {
         let mut keys = Keys::default();
         let out = sheet::show(ctx, sheet::Spec::new(id, width), &mut keys, body, |ui, k| {
             let mut hit = None;
-            for (i, (label, role, on)) in k.go.iter().enumerate() {
-                if key::key(ui, label, *role, *on).clicked() {
+            for (i, (label, role, on)) in k.go.iter().chain(&k.left).enumerate() {
+                let leaving = i >= k.go.len() || own_parts::leaves(label).is_some();
+                if if leaving { foot_leave(ui, label, *on) } else { key::key(ui, label, *role, *on).clicked() } {
                     hit = Some(i);
                 }
             }
-            let back = !k.cancel.is_empty() && key::key(ui, &k.cancel, Role::Secondary, true).clicked();
-            if !k.left.is_empty() {
-                let n = k.go.len();
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    for (i, (label, role, on)) in k.left.iter().enumerate() {
-                        if key::key(ui, label, *role, *on).clicked() {
-                            hit = Some(n + i);
-                        }
-                    }
-                });
-            }
-            (hit, back)
+            (hit, !k.cancel.is_empty() && foot_leave(ui, &k.cancel, true))
         });
         (out.body, out.foot.0, out.foot.1 || out.esc)
     }

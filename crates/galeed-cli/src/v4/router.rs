@@ -71,11 +71,10 @@ pub fn router_deploy_on(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, t
         }
         cmd::obj(m)
     };
-    let judged = |net: &Net| match codehash::verify(&net.wire, eps, chain, &at, &want) {
+    let judged = |net: &Net| match cmd::code_read(codehash::verify(&net.wire, eps, chain, &at, &want), None, vec![(n::K_ROUTER, cmd::s(&at_text))])? {
         c if c.ok() => Ok(Some(want)),
         codehash::CodeCheck::NoCode => Ok(None),
-        c @ codehash::CodeCheck::Differs { .. } => Err(cmd::refused_by(crate::codes::Reason::Panel, n::PANEL_ROUTER_CODE_HASH, vec![(n::K_ROUTER, cmd::s(&at_text)), (n::K_CODE_HASH, c.face())])),
-        c => Err(cmd::refused(crate::codes::Reason::Read, vec![(n::K_ROUTER, cmd::s(&at_text)), (n::K_CODE_HASH, c.face())])),
+        c => Err(cmd::refused_by(crate::codes::Reason::Panel, n::PANEL_ROUTER_CODE_HASH, vec![(n::K_ROUTER, cmd::s(&at_text)), (n::K_CODE_HASH, c.face())])),
     };
     match judged(net) {
         Ok(Some(h)) => return answer(false, &h, None),

@@ -10,7 +10,7 @@ pub type Row = (&'static str, Verb, bool);
 use galeed_cli::names as n;
 use Verb::{ClientOnly, Cli, Itself};
 
-pub const CLIENT_ONLY: [&str; 54] = [
+pub const CLIENT_ONLY: [&str; 55] = [
     "Show",
     "Quit",
     "NewIdentity",
@@ -65,9 +65,10 @@ pub const CLIENT_ONLY: [&str; 54] = [
     "OpenUpdate",
     "SetUpdateCheck",
     "SetUpdateFetch",
+    "SetUpdateSmall",
 ];
 
-pub const FAMILY: [Row; 87] = [
+pub const FAMILY: [Row; 90] = [
     ("Show", ClientOnly, false),
     ("SelfCheck", Cli(n::A_SELF_CHECK), false),
     ("Measure", Cli(n::A_HOME_MEASURE), false),
@@ -113,6 +114,8 @@ pub const FAMILY: [Row; 87] = [
     ("SetLogAsks", Cli(n::A_LOG_ASKS), false),
     ("AddRest", Cli(n::A_REST_ADD), false),
     ("RemoveRest", Cli(n::A_REST_REMOVE), false),
+    ("AddLogIndex", Cli(n::A_LOG_INDEX_ADD), false),
+    ("RemoveLogIndex", Cli(n::A_LOG_INDEX_REMOVE), false),
     ("AddChain", Cli(n::A_CHAIN_ADD), false),
     ("ChooseChain", ClientOnly, false),
     ("CheckChain", Cli(n::A_CHAIN_TEST), false),
@@ -154,10 +157,13 @@ pub const FAMILY: [Row; 87] = [
     ("OpenUpdate", ClientOnly, false),
     ("SetUpdateCheck", ClientOnly, false),
     ("SetUpdateFetch", ClientOnly, false),
+    ("SetUpdateSmall", ClientOnly, false),
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 195] = [
+pub const DESK: [Row; 199] = [
+    ("Read.CasePost", Cli(n::A_MSG_LIST), false),
+    ("Read.CasePostSend", Cli(n::A_MSG_SEND), false),
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
     ("HandOver", Cli(n::A_ACCOUNT_HAND_OVER), false),
     ("TakeNext", ClientOnly, false),
@@ -190,6 +196,7 @@ pub const DESK: [Row; 195] = [
     ("Sign.Request", Cli(n::A_SUCCESSION_REQUEST), false),
     ("Sign.Sweep", Cli(n::A_SUCCESSION_SWEEP), true),
     ("Sign.Bridge", Cli(n::A_CHAIN_BRIDGE), true),
+    ("Sign.BridgeNext", Cli(n::A_CHAIN_BRIDGE_NEXT), true),
     ("Sign.WriteSuccession", Cli(n::V_SUCCESSION), false),
     ("Sign.SetPayout", Cli(n::V_VENUE_PAYOUT), true),
     ("Sign.Withdraw", Cli(n::V_VENUE_WITHDRAW), true),
@@ -289,6 +296,7 @@ pub const DESK: [Row; 195] = [
     ("Read.KitFetch", Cli(n::V_KIT_FETCH), false),
     ("Read.ArchiveAudit", Cli(n::V_AUDIT), false),
     ("Read.ReportPair", Cli(n::P_PAIR), false),
+    ("Read.RefusalPair", Cli(n::P_PAIR_REFUSAL), false),
     ("Read.InboxScan", ClientOnly, false),
     ("Read.ReferralList", Cli(n::V_REFERRAL_LIST), false),
     ("Read.PayoutCases", Cli(n::V_PAYOUT_CASES), false),

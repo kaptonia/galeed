@@ -17,6 +17,34 @@ pub mod ledger {
         LedgerDir::open_or_create(root)
     }
 
+    pub struct Writing {
+        dir: LedgerDir,
+        _held: galeed_store::ledger::Held,
+    }
+
+    impl std::ops::Deref for Writing {
+        type Target = LedgerDir;
+        fn deref(&self) -> &LedgerDir {
+            &self.dir
+        }
+    }
+
+    pub fn open_to_write(root: &str) -> Result<Writing, Trouble> {
+        Ok(held(open(root)?))
+    }
+
+    pub fn create_to_write(root: &str) -> Result<Writing, Trouble> {
+        Ok(held(open_or_create(root)?))
+    }
+
+    fn held(dir: LedgerDir) -> Writing {
+        let held = dir.hold();
+        if !held.holds() {
+            crate::out::tell(crate::out::Said::NoWriterLock.text());
+        }
+        Writing { dir, _held: held }
+    }
+
     pub fn append(dir: &LedgerDir, entry: &galeed::entry::Entry, bytes: &[u8]) -> Result<Stored, Trouble> {
         crate::seam();
         let hex = galeed::hexform::encode(&entry.id);

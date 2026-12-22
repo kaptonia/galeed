@@ -1,5 +1,11 @@
 use super::*;
 
+pub(crate) const LEAVING: [Key; 7] = [Key::CfBack, Key::ToastClose, Key::IdDoClose, Key::OldDataBack, Key::WizPrev, Key::WizLater, Key::WizExitGo];
+
+pub(crate) fn leaves(label: &str) -> Option<usize> {
+    LEAVING.iter().position(|k| t(*k) == label)
+}
+
 pub(super) fn details(ui: &mut egui::Ui, id_salt: &str, rows: &[(&str, Val)]) {
     fold::fold(ui, id_salt, t(Key::SetEvidence), |ui| kv::kv(ui, rows));
 }
@@ -50,7 +56,7 @@ impl Win {
             },
             |ui, _cell| {
                 save = key::show(ui, key::Key::new(t(Key::DoSetAuditEvery), Role::Primary).enabled(typed.is_some_and(|n| n != saved))).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         ui.ctx().data_mut(|d| d.insert_temp(text_id, cell));

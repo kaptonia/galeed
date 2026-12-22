@@ -106,7 +106,8 @@ fn the_engaged_page_says_when_it_landed_and_nothing_without_a_block() {
     let secs = 1_800_000_000u64;
     w.p.shell().desk.moments.put(chain, 4321, crate::blocktime::Moment { secs, single: false });
     for (block, shown) in [(Some(4321u64), true), (None, false)] {
-        let at = block.map_or_else(String::new, |b| format!(r#""block":{b},"#));
+        let receipt = block.map(|b| galeed::json::read_open(format!(r#"{{"blockNumber":"0x{b:x}","status":"0x1"}}"#).as_bytes()).expect("a receipt as a node gives it"));
+        let at = format!(r#""block":{},"#, galeed::json::canonical_text(&galeed_cli::v4::landed_block(receipt.as_ref())));
         let row = format!(r#"{{"engagements":[{{{at}"book":"{book}","expires":1900000000,"kind":"engage","members":["0x{m}"],"route":"eoa"}}]}}"#, m = "7e".repeat(20));
         galeed_store::local::write(&file, row.as_bytes()).expect("写承接档");
         crate::kept::forget();

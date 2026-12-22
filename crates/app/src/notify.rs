@@ -12,6 +12,7 @@ pub enum Go {
     Verdicts,
     Ledger,
     Studio,
+    Messages,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,10 +24,23 @@ pub struct Note {
 }
 
 pub const COMMITTED_PREFIX: &str = "committed:";
+pub const MESSAGE_PREFIX: &str = "msg:";
+
+pub fn message_note(chain: u64, venue: &str, case: &str, line: &str, seq: u64, words: &str) -> Note {
+    Note { key: format!("{MESSAGE_PREFIX}{chain}:{venue}:{case}:{line}:{seq}"), title: crate::lang::t(crate::lang::Key::MsgTab).to_string(), body: words.to_string(), go: Go::Messages }
+}
+
+pub fn message_case(key: &str) -> Option<(u64, String, String)> {
+    let mut parts = key.strip_prefix(MESSAGE_PREFIX)?.split(':');
+    Some((parts.next()?.parse().ok()?, parts.next()?.to_string(), parts.next()?.to_string()))
+}
 
 pub fn target_of(key: &str) -> Go {
     if key.starts_with(COMMITTED_PREFIX) {
         return Go::Verdicts;
+    }
+    if key.starts_with(MESSAGE_PREFIX) {
+        return Go::Messages;
     }
     match key.split(':').next().unwrap_or_default() {
         "unanchored" | "anchor" => Go::Ledger,
@@ -37,7 +51,7 @@ pub fn target_of(key: &str) -> Go {
 
 
 pub fn to_handle(key: &str) -> bool {
-    target_of(key) != Go::Nowhere
+    !matches!(target_of(key), Go::Nowhere | Go::Messages)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -21,7 +21,7 @@ fn the_node_cell_reads_an_address_as_the_command_line_does() {
         return;
     }
     vault_open();
-    let base = std::env::temp_dir().join(format!("gl-t43-cell-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("gl-t49-cell-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
@@ -59,7 +59,7 @@ fn a_lock_past_the_process_limit_is_refused_by_name_at_the_app() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("gl-t43-limit-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t49-limit-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir.join("home")).expect("a home");
     std::fs::create_dir_all(dir.join("fill")).expect("fill");
@@ -71,7 +71,15 @@ fn a_lock_past_the_process_limit_is_refused_by_name_at_the_app() {
     let said = format!("{} {}", refused.said(), refused.tail());
     assert!(said.contains(&format!("more than {} held at once", galeed_os::LOCKS_MAX)), "{said}");
     drop(fills.pop());
-    assert_eq!(app::lock::take(&home).expect("taken once one is let go").mode(), app::lock::Mode::Writer);
+    let short = app::lock::take(&home).err().expect("refused while only one is free: a writer holds two");
+    let said = format!("{} {}", short.said(), short.tail());
+    assert!(said.contains(&format!("more than {} held at once", galeed_os::LOCKS_MAX)), "{said}");
+    match galeed_seal::writer::open_window(home.root()).expect("the one let go is still free") {
+        galeed_seal::writer::Window::Present(w) => drop(w),
+        galeed_seal::writer::Window::Elsewhere { holder, .. } => panic!("the refused take kept the window: {holder}"),
+    }
+    drop(fills.pop());
+    assert_eq!(app::lock::take(&home).expect("taken once two are let go").mode(), app::lock::Mode::Writer);
     drop(fills);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -83,7 +91,7 @@ fn a_lock_let_go_while_children_start_is_taken_again_as_a_writer() {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("gl-t43-lock-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t49-lock-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let home = app::home::Home::open_or_create(&dir).expect("a home");
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

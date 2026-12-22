@@ -154,7 +154,7 @@ pub fn retired_key(data: &Path, key: &str) -> Option<Option<String>> {
     Some(held_here(&office).then_some(office))
 }
 
-fn held_here(key: &str) -> bool {
+pub fn held_here(key: &str) -> bool {
     crate::key::Address::parse(key).is_some_and(|a| crate::keybox::present(&crate::places::key_slot(&a)).unwrap_or(false))
 }
 
@@ -227,9 +227,13 @@ pub fn house(household: &str, key: &str) -> Result<bool, String> {
         }
         crate::desk_port::taken_as(&h.hex(), seat.as_str()).map_err(said)?;
         if seat != Role::Judge {
-            crate::desk_port::open_unsigned(&h.hex()).map_err(said)?;
+            return crate::desk_port::open_unsigned(&h.hex()).map_err(said);
         }
-        Ok(())
+        let laid = crate::home::Home::bare(home.clone());
+        if crate::ledgerx::rooted(&laid) {
+            return Ok(());
+        }
+        crate::restorex::mark(&laid).map_err(said)
     })();
     if let Err(why) = given {
         let id = h.hex();
@@ -317,6 +321,25 @@ pub fn settle_landed(data: &Path, household: &str, from: &str, to: &str) -> Resu
 }
 
 
+pub fn take_seat(data: &Path, keys: &[String]) -> Result<(), String> {
+    let [root, .., holder, key] = keys else {
+        return match keys {
+            [holder, key] => take_from(data, holder, holder, key, keys),
+            _ => Err(n::R_REQUEST_FORM.to_string()),
+        };
+    };
+    take_from(data, root, holder, key, keys)
+}
+
+fn take_from(data: &Path, root: &str, holder: &str, key: &str, keys: &[String]) -> Result<(), String> {
+    one_record(data, key, holder)?;
+    let household = crate::account::root_of(data, root);
+    settle_landed(data, &household, holder, key)?;
+    galeed_store::identity::keep_record(data, &household, keys)?;
+    crate::account::forget();
+    Ok(())
+}
+
 pub fn request(data: &Path, who: &Signer, line: &crate::publish::Line, chain: u64, holder: &str, out: &Path) -> Result<Vec<u8>, String> {
     one_record(data, who.key(), holder)?;
     let key = crate::publish::signing_key(data, who).map_err(|r| r.name())?;
@@ -403,9 +426,11 @@ pub fn own_current(data: &Path, household: &str, w: Option<&crate::publish::Wire
 }
 
 
-pub fn declared_to(w: &crate::publish::Wire, key: &str) -> Result<Option<String>, String> {
+pub use galeed_cli::v4::Standing;
+
+pub fn stands_in(w: &crate::publish::Wire, key: &str) -> Result<Standing, String> {
     let (net, eps) = crate::publish::net_with_wire(w)?;
-    galeed_cli::v4::declared_to(&net, &eps, w.chain_id, key).map_err(|v| String::from_utf8_lossy(&galeed::json::canonical(&v).unwrap_or_default()).into_owned())
+    galeed_cli::v4::stands_in(&net, &eps, w.chain_id, key).map_err(|v| String::from_utf8_lossy(&galeed::json::canonical(&v).unwrap_or_default()).into_owned())
 }
 
 pub fn own_current_here(data: &Path, household: &str) -> galeed_papers::current::Current {
@@ -436,7 +461,7 @@ fn company_accede(data: &Path, account: &str, cm: &crate::company::Setting, key:
         return galeed::answer::refused(&m.text(), vec![]);
     }
     match galeed_cli::v4::company::gathered(&c.take()) {
-        Ok(call) => crate::company::export(data, account, cm, Some(key), net, eps, chain, galeed_cli::v4::company::part_accede(call, holder, &cm.company), crate::company::Ask::Export, crate::window::desk::now()),
+        Ok(call) => crate::company::export(data, account, cm, Some(key), net, eps, chain, galeed_cli::v4::company::part_accede(call, holder, &cm.company), crate::company::Ask::Export, crate::deskcore::now()),
         Err(refusal) => refusal,
     }
 }

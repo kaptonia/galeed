@@ -2,90 +2,15 @@ use galeed_ui::palette::{c, C};
 use crate::lang::{t, fill1, with_detail, Key};
 use crate::desk_nav::Frame;
 use crate::state::{Page, Shell};
-use crate::work::{DeskDone, DeskJob};
+use crate::work::DeskJob;
 use galeed::json::Value;
 use galeed_ui::own::table::{Cell, Col};
 use galeed_ui::palette::Tone;
 use crate::ledger::Lamp;
 
-#[derive(Clone, Debug, Default)]
-pub struct Desk {
-    pub tasks_tab: usize,
-    pub report_tab: usize,
-    pub import_note: String,
-    pub import_audit: String,
-    pub refusal_file: String,
-    pub refusal_check: Option<crate::dispatching::PaperCheck>,
-    pub report_file: String,
-    pub report_check: Option<crate::dispatching::PaperCheck>,
-    pub referral: crate::window::desk::referral::Page,
-    pub reason: String,
-    pub abandon_open: bool,
-    pub refusal_pass: String,
-    pub refusal_photos: String,
-    pub refusal_place: String,
-    pub refusal_order: String,
-    pub refusal_at: String,
-    pub pass_note: Option<String>,
-    pub pass_until: String,
-    pub pass_order: String,
-    pub pass_two: bool,
-    pub pass_order2: String,
-    pub pass_dir: String,
-    pub report_note: Option<String>,
-    pub body: String,
-    pub note_md: String,
-    pub kit_pick: KitPick,
-    pub kit_dir: String,
-    pub kits_shown: Option<crate::zikaron::Shown>,
-    pub items: Vec<(String, String)>,
-    pub recipient: String,
-    pub report_dir: String,
-    pub editing: Option<String>,
-    pub proto_name: String,
-    pub proto_scene: String,
-    pub proto_text: String,
-    pub proto_items: String,
-    pub request_file: String,
-    pub request_to: String,
-    pub last: Option<DeskDone>,
-    pub task_q: String,
-    pub blocked_note: Option<String>,
-    pub blocked_confirm: bool,
-    pub pass_q: String,
-    pub mirror_q: String,
-    pub pass_confirm: bool,
-    pub pass_done: bool,
-    pub sign_confirm: bool,
-    pub flow_q: String,
-    pub subs_remove: Option<String>,
-    pub scanned: std::collections::BTreeSet<String>,
-    pub scan_failed: std::collections::BTreeSet<String>,
-    pub reading_only: bool,
-}
+pub use crate::deskcore::desk::Desk;
 
-impl Desk {
-    pub fn took(&mut self, d: &DeskDone) {
-        if d.what == crate::work::DeskWhat::Abandon && d.ok {
-            self.abandon_open = false;
-            self.reason.clear();
-        }
-        if d.what == crate::work::DeskWhat::Pass && d.ok {
-            self.pass_confirm = false;
-            self.pass_done = true;
-        }
-        if d.what == crate::work::DeskWhat::Refusal && d.ok {
-            self.blocked_confirm = false;
-            self.refusal_place.clear();
-            self.refusal_order.clear();
-            self.refusal_photos.clear();
-            self.refusal_at.clear();
-        }
-        self.last = Some(d.clone());
-    }
-}
-
-pub const DISPATCH_UNPICKED: &str = "dispatch-unpicked";
+pub use crate::deskcore::desk::DISPATCH_UNPICKED;
 const SLOT_SIGN: u8 = 3;
 pub const REPORT_INCOMPLETE: &str = "desk-report-incomplete";
 
@@ -118,13 +43,7 @@ pub fn scan_landing_of(hash: String, got: Result<(), galeed::json::Value>) -> cr
     })
 }
 
-pub fn leave_failed_scans(s: &mut Shell, on: Option<&str>) {
-    let gone: Vec<String> = s.desk.scan_failed.iter().filter(|h| on != Some(h.as_str())).cloned().collect();
-    for h in gone {
-        s.desk.scan_failed.remove(&h);
-        s.desk.scanned.remove(&h);
-    }
-}
+pub use crate::deskcore::desk::leave_failed_scans;
 
 fn start(ctx: &egui::Context, s: &mut Shell, what: DeskJob) {
     crate::desk_action::apply(s, Some(ctx), crate::desk_action::Action::Desk { what });
@@ -148,6 +67,14 @@ fn case_name(case: &Value) -> String {
         Some(c) => with_detail(t(Key::ColCase), format!("{} · {}", short(c), short(id))),
         None => with_detail(t(Key::ColCase), short(id)),
     }
+}
+
+fn note_hay<'a>(s: &Shell, labels: &'a [(String, String)], me: &str, note: &crate::inbox::Note) -> crate::sift::Hay<'a> {
+    crate::sift::Hay::of(labels).case(&note.case).full(&note.judge).shown([case_name(&note.case), procedure_name(s, me, note), note.scope_md.clone()])
+}
+
+fn cite_hay<'a>(labels: &'a [(String, String)], c: &crate::served::Cited) -> crate::sift::Hay<'a> {
+    crate::sift::Hay::of(labels).case(&c.case).full(&c.judge).shown([case_name(&c.case)])
 }
 
 fn verdict_tone(v: &str) -> (galeed_ui::palette::Tone, Key) {
@@ -295,7 +222,8 @@ fn task_table(ui: &mut egui::Ui, s: &mut Shell, me: &str, queue: &[crate::inbox:
     let done = reported(s, me);
     let zone = s.zone();
     let (from, to) = days.map_or(("", ""), |d| (d.0.as_str(), d.1.as_str()));
-    let shown: Vec<&crate::inbox::InRow> = queue.iter().filter(|r| crate::sift::keep(zone, &[&r.note.judge, &case_name(&r.note.case), &r.note.scope_md], held_at(s, &r.note).secs(), &s.desk.task_q, from, to)).collect();
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+    let shown: Vec<&crate::inbox::InRow> = queue.iter().filter(|r| crate::sift::held(zone, || note_hay(s, &labels, me, &r.note), held_at(s, &r.note).secs(), &s.desk.task_q, from, to)).collect();
     let mut cols = vec![
         Col::new(t(Key::IdSeatAuthor)),
         Col::new(t(Key::ColCase)),
@@ -306,7 +234,6 @@ fn task_table(ui: &mut egui::Ui, s: &mut Shell, me: &str, queue: &[crate::inbox:
     if days.is_some() {
         cols.insert(2, Col::new(t(Key::ColOnChain)));
     }
-    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let row_of = |r: &crate::inbox::InRow| {
         let (tone, key) = task_state(&done, &r.note, now);
         let (rtone, rword, _) = relation_word(&s.note_relation(&r.note.hash), &[]);
@@ -379,35 +306,18 @@ pub fn tasks(ui: &mut egui::Ui, s: &mut Shell) {
             Err(e) if !s.desk.import_audit.trim().is_empty() => return s.fail(crate::actions::Refusal::named(e)),
             _ => {}
         }
-        let (bytes, audit) = match picked_import(&s.desk.import_note, &s.desk.import_audit) {
-            Ok(x) => x,
-            Err(r) => {
-                s.fail(r);
-                return;
-            }
-        };
-        match crate::desk_action::import_dispatch(s, me.to_string(), bytes, audit) {
-            Ok(row) => {
-                s.refusal = None;
-                s.toast.say(t(Key::DeskImported));
-                s.desk.import_note.clear();
-                s.desk.import_audit.clear();
-                s.push(Frame::Task(row.note.hash));
-            }
-            Err(e) => s.fail(crate::actions::Refusal::named(e)),
+        match picked_import(&s.desk.import_note, &s.desk.import_audit) {
+            Ok((bytes, audit)) => take_in(Some(ui.ctx()), s, me.to_string(), bytes, move || Ok(audit)),
+            Err(r) => s.fail(r),
         }
     }
 }
 
-fn import_archive(ctx: &egui::Context, s: &mut Shell, me: String, archive: crate::audit::Archive) {
-    let bytes = match picked_import(&s.desk.import_note, "") {
-        Ok((b, _)) => b,
-        Err(r) => return s.fail(r),
-    };
-    let wire = s.line_first();
-    crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::ArchiveAudit, move || {
-        let got = crate::audit::archive_input(&archive, &wire);
-        Box::new(move |s: &mut Shell| match got.and_then(|input| crate::desk_action::import_dispatch(s, me, bytes, Some(input))) {
+pub fn take_in(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, me: String, bytes: Vec<u8>, audit: impl FnOnce() -> Result<Option<Value>, String> + Send + 'static) {
+    let data = s.data.clone();
+    crate::desk_action::read(s, ctx, true, crate::desk_task::Read::ArchiveAudit, move || {
+        let got = crate::inbox::mine(&data, &me, &bytes, None).and_then(|_| audit()).map(|a| (a, crate::moves::own_current_here(&data, &me)));
+        Box::new(move |s: &mut Shell| match got.and_then(|(audit, current)| crate::desk_action::import_dispatch(s, me, bytes, audit, current)) {
             Ok(row) => {
                 s.refusal = None;
                 s.toast.say(t(Key::DeskImported));
@@ -418,6 +328,15 @@ fn import_archive(ctx: &egui::Context, s: &mut Shell, me: String, archive: crate
             Err(e) => s.fail(crate::actions::Refusal::named(e)),
         })
     });
+}
+
+fn import_archive(ctx: &egui::Context, s: &mut Shell, me: String, archive: crate::audit::Archive) {
+    let bytes = match picked_import(&s.desk.import_note, "") {
+        Ok((b, _)) => b,
+        Err(r) => return s.fail(r),
+    };
+    let wire = s.line_first();
+    take_in(Some(ctx), s, me, bytes, move || crate::audit::archive_input(&archive, &wire).map(Some));
 }
 
 pub fn paper_token_words(tok: &str) -> Key {
@@ -454,11 +373,11 @@ pub fn paper_rows(c: &crate::dispatching::PaperCheck) -> Vec<(String, String)> {
 
 fn refusal_check_card(ui: &mut egui::Ui, s: &mut Shell, me: &str) {
     let mut go = false;
-    let rows = s.desk.refusal_check.as_ref().map(paper_rows).unwrap_or_default();
+    let rows = s.desk.refusal_doc.concluded().map(paper_rows).unwrap_or_default();
     crate::window::desk::common::section(ui, t(Key::RefusalCheckTitle), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             fm.row_with(ui, None, t(Key::DeskBlockedOne), "", galeed_ui::card::Value::None, |ui| {
-                super::pick_inline(ui, &mut s.desk.refusal_file, crate::platform::Pick::File, t(Key::PickNone));
+                super::pick_said(ui, &mut s.desk.refusal_doc, |ui, slot| super::pick_inline(ui, slot, crate::platform::Pick::File, t(Key::PickNone)));
             });
             for (k, v) in &rows {
                 fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
@@ -466,22 +385,26 @@ fn refusal_check_card(ui: &mut egui::Ui, s: &mut Shell, me: &str) {
         });
     });
     crate::window::desk::common::keys_row(ui, |ui| {
-        if crate::window::desk::keys::key(ui, t(Key::DoorCheck), galeed_ui::button::Role::Secondary, !s.desk.refusal_file.trim().is_empty()).clicked() {
+        if crate::window::desk::keys::key(ui, t(Key::DoorCheck), galeed_ui::button::Role::Secondary, s.desk.refusal_doc.chosen() && !s.worker.busy()).clicked() {
             go = true;
         }
     });
-    if go {
-        match crate::desk_action::read_picked(&s.desk.refusal_file) {
-            Ok(raw) => {
-                let current = match crate::moves::own_current_here(&s.data, me) {
-                    galeed_papers::current::Current::Unresolved => galeed_papers::current::Current::Key(s.seat_key.clone().unwrap_or_default()),
-                    known => known,
-                };
-                s.desk.refusal_check = Some(crate::dispatching::refusal_check(&s.data, me, &raw, &current));
-            }
-            Err(r) => s.fail(r),
-        }
+    if !go {
+        return;
     }
+    let turn = s.desk.refusal_doc.ask();
+    let raw = match crate::desk_action::read_picked(s.desk.refusal_doc.path()) {
+        Ok(b) => b,
+        Err(r) => return s.fail(r),
+    };
+    let (data, me, key, wire) = (s.data.clone(), me.to_string(), s.seat_key.clone().unwrap_or_default(), s.line_first());
+    crate::desk_action::read(s, Some(ui.ctx()), true, crate::desk_task::Read::RefusalPair, move || {
+        let got = crate::dispatching::refusal_check(&data, &me, &raw, |note| crate::dispatching::verifier_current(&data, &me, &key, &wire, note));
+        Box::new(move |s: &mut Shell| match got {
+            Ok(c) => s.desk.refusal_doc.land(turn, c),
+            Err(e) => s.fail(crate::actions::Refusal::named(e)),
+        })
+    });
 }
 
 pub fn picked_import(note: &str, audit: &str) -> Result<(Vec<u8>, Option<Value>), crate::actions::Refusal> {
@@ -512,6 +435,10 @@ mod pages_measured;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_desk_cards_tests.rs"]
 mod cards_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_desk_refusal_check_tests.rs"]
+mod refusal_check_tests;
 
 fn report_pick_id() -> egui::Id {
     egui::Id::new(Key::DeskReportPick as usize)
@@ -556,7 +483,8 @@ fn note_picker(ctx: &egui::Context, bounds: egui::Rect, s: &Shell, me: &str, id:
         .zip(queue)
         .map(|((label, sub, trail, _), r)| galeed_ui::menu::Item::Row(galeed_ui::menu::Row { label, sub, trail, tick_right: r.note.hash == here, ..Default::default() }))
         .collect();
-    let keep = |i: usize, q: &str, from: &str, to: &str| shown.get(i).zip(queue.get(i)).is_some_and(|(row, r)| crate::sift::keep(zone, &[row.0.as_str(), row.1.as_str(), r.note.judge.as_str()], row.3, q, from, to));
+    let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+    let keep = |i: usize, q: &str, from: &str, to: &str| shown.get(i).zip(queue.get(i)).is_some_and(|(row, r)| crate::sift::held(zone, || note_hay(s, &labels, me, &r.note).shown([row.0.as_str(), row.1.as_str()]), row.3, q, from, to));
     super::with_dates(zone, |dates| {
         let spec = galeed_ui::pick::Spec { hint, empty, w: crate::window::desk::dims::PICK_WIDE_W, dates: Some(dates) };
         galeed_ui::pick::show_from(ctx, None, id, anchor, bounds, crate::window::desk::common::opens_left(ctx, anchor), &spec, &items, &keep)
@@ -904,9 +832,9 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
     let zone = s.zone();
     let (from, to) = super::search_row(ui, zone, "desk.pass.q", &mut s.desk.pass_q, t(Key::DeskBlockedPickSearch));
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let shown: Vec<&crate::inbox::InRow> = queue.iter().copied().filter(|r| crate::sift::keep(zone, &[&r.note.judge, &case_name(&r.note.case), &procedure_name(s, &me, &r.note)], held_at(s, &r.note).secs(), &s.desk.pass_q, &from, &to)).collect();
-    let cols = [Col::new(t(Key::IdSeatAuthor)), Col::new(t(Key::ColCase)), Col::new(t(Key::DeskTaskProcedure)), Col::new(t(Key::ColOnChain)), Col::new(t(Key::DispatchDeadlineAt))];
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+    let shown: Vec<&crate::inbox::InRow> = queue.iter().copied().filter(|r| crate::sift::held(zone, || note_hay(s, &labels, &me, &r.note), held_at(s, &r.note).secs(), &s.desk.pass_q, &from, &to)).collect();
+    let cols = [Col::new(t(Key::IdSeatAuthor)), Col::new(t(Key::ColCase)), Col::new(t(Key::DeskTaskProcedure)), Col::new(t(Key::ColOnChain)), Col::new(t(Key::DispatchDeadlineAt))];
     let row_of = |i: usize| {
         let r = shown[i];
         vec![crate::window::desk::cases::party_cell(&labels, &r.note.judge), Cell::Text(case_name(&r.note.case)), Cell::Note(procedure_name(s, &me, &r.note)), Cell::Mono(super::chain_at(zone, held_at(s, &r.note))), Cell::Mono(due(&r.note, now, zone)), Cell::Empty]
@@ -942,6 +870,14 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
             let shut = f.terms.as_ref().is_some_and(|(_, to, _)| *to >= now) && f.signer.as_ref().is_some_and(|k| *k != current);
             (note.clone(), f.terms.clone(), shut, pair.clone())
         })
+        .filter(|(note, terms, _, _)| {
+            let of = held.and_then(|i| i.find(note));
+            let hay = || match of {
+                Some(n) => note_hay(s, &labels, &me, n),
+                None => crate::sift::Hay::of(&labels).full(note),
+            };
+            crate::sift::held(zone, || hay().shown(terms.iter().map(|(_, _, order)| order.clone())), of.and_then(|n| held_at(s, n).secs()), &s.desk.pass_q, &from, &to)
+        })
         .collect();
     let row_of = |i: usize| {
         let (note, terms, shut, pair) = &rows[i];
@@ -949,7 +885,7 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
         let case = held.and_then(|i| i.find(note)).map(|n| case_name(&n.case)).unwrap_or_else(|| short(note));
         vec![Cell::Mono(if order.is_empty() { "—".to_string() } else { order }), Cell::Text(case), Cell::Mono(window), Cell::Text(if pair.is_empty() { "1" } else { "2" }.to_string()), Cell::Text(if *shut { t(Key::DeskPassShut).to_string() } else { String::new() })]
     };
-    let generation = crate::window::desk::common::gen_of(s, rows.len());
+    let generation = crate::window::desk::common::gen_of(s, (&s.desk.pass_q, &from, &to, rows.len()));
     let mut again: Option<usize> = None;
     crate::window::desk::common::section(ui, &fill1(Key::DeskPassIssued, &(all.len()).to_string()), "", |ui| {
         again = crate::window::desk::common::past_table(ui, "desk.pass.issued", &cols, generation, rows.len(), row_of, true, t(Key::DeskPassIssuedNone), &[]).0.filter(|i| rows.get(*i).is_some_and(|r| r.2));
@@ -1556,21 +1492,28 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let rows = (*s.served_rows()).clone().unwrap_or_default();
     let listed = (*s.served_listed()).clone();
-    let owed = (*s.served_owed()).clone();
+    let owed = listed.as_ref().map(|l| l.owed.clone()).unwrap_or_default();
+    let here = listed.as_ref().is_some_and(|l| l.signed_by(s.key()));
     let (_, cited) = (*s.served_cited()).clone().unwrap_or_default();
     let inbox = s.inbox();
     let notes: &[crate::inbox::Note] = inbox.as_ref().as_ref().map(|i| i.notes.as_slice()).unwrap_or(&[]);
     let mut change: Option<crate::served::Change> = None;
     let mut reread = false;
-    if let Some(list) = &owed {
+    if let Some(why) = owed.unread() {
+        super::common::fault_line(ui, &with_detail(t(Key::DeskSubsMigratedUnread), super::refusal_sentence(&crate::actions::Refusal::named(why.to_string()))));
+    }
+    if let Some(list) = owed.list() {
         galeed_ui::card::card(ui, |ui| {
             galeed_ui::width::then(ui, |ui| {
-                    if crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::DeskSubsMigratedGo), true).clicked() {
+                    if here && crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::DeskSubsMigratedGo), true).clicked() {
                         change = Some(crate::served::Change::Again);
                     }
                 }, |ui, _| (|ui: &mut egui::Ui| {
                     galeed_ui::paint::text(ui, &(fill1(Key::DeskSubsMigrated, &(list.len()).to_string())), galeed_ui::tokens::Type::Body, c(C::Ink));
                 })(ui)).1;
+            if let Some(l) = listed.as_ref().filter(|_| !here) {
+                galeed_ui::paint::text(ui, &fill1(Key::DeskSubsMigratedElsewhere, &short(&l.current)), galeed_ui::tokens::Type::Body, c(C::Ink2));
+            }
         });
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
@@ -1579,7 +1522,7 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
             let verdict = crate::window::desk::member(crate::lang::Key::of_desk_subs_said(&(l.said.verdict()))).to_string();
             let verdict = l.said.token().map_or(verdict.clone(), |tok| with_detail(&verdict, tok));
             let line = format!("{verdict} · {}", with_detail(t(Key::DeskSubsReadAt), crate::clock::time_text(l.read_at, s.zone())));
-            if l.sourcing == galeed_chain::consensus::SOURCING_SINGLE { format!("{line} · {}", t(Key::DoorSingleSource)) } else { line }
+            crate::lang_own::sourcing_said(&l.sourcing, Key::DoorSingleSource).map_or(line.clone(), |k| format!("{line} · {}", t(k)))
         }
         None => t(Key::DeskSubsReadNever).to_string(),
     };
@@ -1679,7 +1622,7 @@ pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
     crate::window::desk::common::section(ui, t(Key::DeskMirror), "", |ui| {
         let (from, to) = super::search_row(ui, zone, "desk.mirror.q", &mut s.desk.mirror_q, t(Key::DeskMirrorSearch));
         ui.add_space(galeed_ui::tokens::S2);
-        let shown: Vec<_> = cited.iter().filter(|c| crate::sift::keep(zone, &[&case_name(&c.case), &c.judge], cite_at(c).secs(), &s.desk.mirror_q, &from, &to)).collect();
+        let shown: Vec<_> = cited.iter().filter(|c| crate::sift::held(zone, || cite_hay(&labels, c), cite_at(c).secs(), &s.desk.mirror_q, &from, &to)).collect();
         let generation = crate::window::desk::common::gen_of(s, (&s.desk.mirror_q, &from, &to, shown.len()));
         crate::window::desk::common::rows(ui, "desk.mirror", &cols, true, false, t(Key::DeskMirrorNone), generation, shown.len(), |i| {
             let c = shown[i];
@@ -1803,15 +1746,9 @@ pub fn about<'a>(last: Option<&'a crate::work::DeskDone>, note: Option<&str>) ->
 #[path = "../../tests/window_desk/desk_desk_about_tests.rs"]
 mod about_tests;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum KitPick {
-    #[default]
-    None,
-    Listed(String),
-    Dir,
-}
+pub use crate::deskcore::desk::KitPick;
 
-pub const KIT_GONE: &str = "report.kit-gone";
+pub use crate::deskcore::desk::KIT_GONE;
 
 pub fn kit_choice(pick: &KitPick, kits: &[Value], dir: &str) -> Result<crate::reports::Kit, &'static str> {
     match pick {
@@ -1843,3 +1780,11 @@ fn pair_words(element: &str, address: &str, labels: &[(String, String)]) -> Stri
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_desk_frames_tests.rs"]
 mod desk_desk_frames_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_desk_roster_move_tests.rs"]
+mod roster_move_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_desk_search_tests.rs"]
+mod search_tests;

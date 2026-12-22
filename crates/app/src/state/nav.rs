@@ -10,7 +10,7 @@ impl Shell {
     }
 
     pub fn go_place(&mut self, place: crate::nav::Place) {
-        let Some(page) = crate::window::desk_window::page_at(place) else { return };
+        let Some(page) = crate::deskcore::deskwin::page_at(place) else { return };
         if self.page != page && self.unsaved() {
             self.leave_ask = Some(super::Leave::Place(place));
             return;
@@ -43,10 +43,10 @@ impl Shell {
         match answer {
             super::LeaveAnswer::Cancel => return,
             super::LeaveAnswer::Save => {
-                if let Err(r) = self.save_draft_here() {
-                    self.fail(r);
-                    return;
-                }
+                return self.save_draft_then(None, Box::new(move |s, got| match got {
+                    Ok(()) => s.leave_for(ask),
+                    Err(r) => s.fail(r),
+                }));
             }
             super::LeaveAnswer::Discard => {
                 if self.seat == SEATS[1] {
@@ -56,13 +56,17 @@ impl Shell {
                 }
             }
         }
+        self.leave_for(ask);
+    }
+
+    fn leave_for(&mut self, ask: super::Leave) {
         match ask {
             super::Leave::Page(p) => {
                 self.go_now(p);
                 self.go_wanted = Some(super::Go::Page(p));
             }
             super::Leave::Place(place) => {
-                if let Some(page) = crate::window::desk_window::page_at(place) {
+                if let Some(page) = crate::deskcore::deskwin::page_at(place) {
                     self.go_place_now(page, place);
                 }
             }
@@ -103,10 +107,49 @@ impl Shell {
         self.roster.disk_moved = false;
     }
 
+    fn decimals_wanted(&self) -> Vec<(u64, String)> {
+        let hand = if self.seat == SEATS[1] { self.roster.draft.as_ref().map(|d| d.terms_draft.clone()) } else { self.draft.clone() };
+        let mut wanted: Vec<(u64, String)> = Vec::new();
+        if let Some(mut d) = hand {
+            let _ = d.settle_amounts(&mut |c, t| {
+                crate::money::action_decimals_by(&self.tokens_on(c), t, &mut || {
+                    let ask = (c, t.trim().to_ascii_lowercase());
+                    if !wanted.contains(&ask) && !self.decimals_asked.iter().any(|(k, _)| *k == ask) {
+                        wanted.push(ask);
+                    }
+                    galeed_cli::units::Asked::Decimals(galeed_cli::units::DECIMALS_MAX)
+                })
+            });
+        }
+        wanted
+    }
+
+    pub fn save_draft_then(&mut self, ctx: Option<&dyn crate::work::Window>, then: Box<dyn FnOnce(&mut Shell, Result<(), crate::actions::Refusal>) + Send>) {
+        let wanted = self.decimals_wanted();
+        let Some(addr) = self.account().filter(|_| !wanted.is_empty()) else {
+            let got = self.save_draft_here();
+            self.decimals_asked.clear();
+            return then(self, got);
+        };
+        let data = self.data.clone();
+        let started = crate::desk_action::read(self, ctx, true, crate::desk_task::Read::TokenFill, move || {
+            let got: Vec<((u64, String), galeed_cli::units::Asked)> = wanted.into_iter().map(|(c, t)| { let a = crate::money::ask_decimals(&data, &addr, c, &t); ((c, t), a) }).collect();
+            Box::new(move |s: &mut Shell| {
+                s.decimals_asked.extend(got);
+                s.save_draft_then(None, then);
+            })
+        });
+        if !started {
+            self.fail(crate::actions::Refusal::Busy);
+        }
+    }
+
     pub fn save_draft_here(&mut self) -> Result<(), crate::actions::Refusal> {
         let addr = self.account().ok_or_else(|| crate::actions::Refusal::named(galeed_cli::names::R_NO_KEY.to_string()))?;
         let data = self.data.clone();
-        let settled = |s: &Self, d: &mut crate::amanah::Draft| d.settle_amounts(&mut |c, t| crate::money::action_decimals(&data, &addr, &s.tokens_on(c), c, t)).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())));
+        let asked = self.decimals_asked.clone();
+        let answer = |c: u64, t: &str| asked.iter().find(|((x, k), _)| *x == c && k.eq_ignore_ascii_case(t.trim())).map_or_else(|| crate::money::ask_decimals(&data, &addr, c, t), |(_, a)| *a);
+        let settled = |s: &Self, d: &mut crate::amanah::Draft| d.settle_amounts(&mut |c, t| crate::money::action_decimals_by(&s.tokens_on(c), t, &mut || answer(c, t))).map_err(|(why, label)| crate::actions::Refusal::named(crate::lang::with_detail(why, label.name())));
         if self.seat == SEATS[1] {
             let in_hand = self.roster.draft.clone();
             self.follow_roster_disk();
@@ -127,6 +170,7 @@ impl Shell {
                 return Err(crate::actions::Refusal::named(crate::desk_action::drafts::R_COVENANT_MOVED.to_string()));
             }
             let Some(mut draft) = self.draft.clone() else { return Ok(()) };
+            draft = draft.by_acceptance();
             settled(self, &mut draft)?;
             crate::desk_action::save_judge_draft(self, addr.clone(), draft.clone()).map_err(crate::actions::Refusal::named)?;
             self.draft = Some(draft.clone());
@@ -141,7 +185,7 @@ impl Shell {
             self.nav.root(page);
         } else {
             if self.page == Page::Tasks {
-                crate::window::desk::desk::leave_failed_scans(self, None);
+                crate::deskcore::desk::leave_failed_scans(self, None);
             }
             self.page = page;
             self.nav.entered();
@@ -181,7 +225,7 @@ impl Shell {
         if page == Page::Wallet {
             self.wallet_run_after();
             if !self.cases_read {
-                crate::window::desk::cases::read_chain_then(self, None, false, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
+                crate::deskcore::cases::read_chain_then(self, None, false, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
             } else if !self.wallet_landed || self.wallet_chain_at < self.chain_now {
                 self.wallet_read_async(None, false)
             }

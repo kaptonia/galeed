@@ -89,7 +89,21 @@ pub fn learn(data: &Path, addr: &str, token: &str) {
     }
 }
 
+pub fn ask_decimals(data: &Path, addr: &str, chain: u64, token: &str) -> units::Asked {
+    let line = crate::endpoints::chain_line(data, addr, chain).unwrap_or_else(|| crate::endpoints::seat_line(data, addr));
+    match crate::tokens::read_chain(&line, token.trim()) {
+        crate::tokens::Reading::Decimals(d, _) => units::Asked::Decimals(d),
+        crate::tokens::Reading::NoDecimals => units::Asked::NoFunction,
+        crate::tokens::Reading::NoCode => units::Asked::NoContract,
+        crate::tokens::Reading::Unreachable => units::Asked::Unreached,
+    }
+}
+
 pub fn action_decimals(data: &Path, addr: &str, rows: &[TokenRow], chain: u64, token: &str) -> Result<u8, &'static str> {
+    action_decimals_by(rows, token, &mut || ask_decimals(data, addr, chain, token))
+}
+
+pub fn action_decimals_by(rows: &[TokenRow], token: &str, ask: &mut dyn FnMut() -> units::Asked) -> Result<u8, &'static str> {
     use galeed_store::global as g;
     let row = rows.iter().find(|r| r.address.eq_ignore_ascii_case(token.trim()));
     let source = match row.map(|r| r.decimals_source.as_str()) {
@@ -99,14 +113,7 @@ pub fn action_decimals(data: &Path, addr: &str, rows: &[TokenRow], chain: u64, t
         Some(g::DECIMALS_MANUAL) => units::Source::Typed,
         Some(_) => units::Source::Pending,
     };
-    let line = crate::endpoints::chain_line(data, addr, chain).unwrap_or_else(|| crate::endpoints::seat_line(data, addr));
-    let mut ask = || match crate::tokens::read_chain(&line, token.trim()) {
-        crate::tokens::Reading::Decimals(d, _) => units::Asked::Decimals(d),
-        crate::tokens::Reading::NoDecimals => units::Asked::NoFunction,
-        crate::tokens::Reading::NoCode => units::Asked::NoContract,
-        crate::tokens::Reading::Unreachable => units::Asked::Unreached,
-    };
-    units::action_decimals((source, row.and_then(|r| r.decimals)), &mut ask)
+    units::action_decimals((source, row.and_then(|r| r.decimals)), ask)
 }
 
 pub fn name(rows: &[TokenRow], token: &str) -> String {

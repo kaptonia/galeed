@@ -4,8 +4,14 @@ pub fn seat_write(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &
     seat_write_as(net, eps, chain, contract, key, call, seat_key).map(|(face, after, landed, _)| (face, after, landed))
 }
 
-fn seat_write_as(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &Privkey, call: &write::Write, seat_key: &SeatKey) -> Result<(Value, Option<Value>, bool, [u8; 20]), Value> {
-    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+struct Ready {
+    to: [u8; 20],
+    before: read::Sourced<galeed_venue::seat::Seat>,
+    current: String,
+    held: Option<Privkey>,
+}
+
+fn ready(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &Privkey, call: &write::Write, seat_key: &SeatKey) -> Result<Ready, Value> {
     let to: [u8; 20] = deployment::code_bytes(contract).and_then(|b| b.try_into().ok()).ok_or_else(|| cmd::refused(crate::codes::Reason::VenueRead, vec![]))?;
     let (case_id, seat_no) = call.seat_key();
     if let Ok((head, _)) = galeed_chain::consensus::head_block(&net.wire, eps, chain) {
@@ -30,8 +36,20 @@ fn seat_write_as(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &P
             cmd::refused_by(crate::codes::Reason::NotTheCurrentKey, n::R_ALREADY_SUCCEEDED, vec![(n::K_CURRENT, cmd::s(&current)), (n::K_JUDGE, cmd::s(&lower(&before.value.judge))), (n::K_SENDER, cmd::s(&given))])
         })?),
     };
+    net.key_gate(eps, chain, &held.as_ref().unwrap_or(key).address())?;
+    Ok(Ready { to, before, current, held })
+}
+
+pub fn seat_trial(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &Privkey, call: &write::Write, seat_key: &SeatKey) -> Result<(), Value> {
+    let r = ready(net, eps, chain, contract, key, call, seat_key)?;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    net.planned_gas(eps, chain, &r.held.as_ref().unwrap_or(key).address(), &r.to, &call.data(), &mut weakest).map(|_| ())
+}
+
+fn seat_write_as(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &Privkey, call: &write::Write, seat_key: &SeatKey) -> Result<(Value, Option<Value>, bool, [u8; 20]), Value> {
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    let Ready { to, before, current, held } = ready(net, eps, chain, contract, key, call, seat_key)?;
     let key = held.as_ref().unwrap_or(key);
-    net.key_gate(eps, chain, &key.address())?;
     let (plan, fees) = net.plan_fees(eps, chain, &key.address(), &to, &call.data(), &mut weakest)?;
     let receipt: RefCell<Option<Value>> = RefCell::new(None);
     let unsent: RefCell<Option<Value>> = RefCell::new(None);
@@ -111,7 +129,7 @@ pub fn after_venue_entry(
         Outcome::Unconfirmed => Some(crate::codes::Reason::Receipt),
         Outcome::Refused => Some(crate::codes::Reason::RefusedTx),
     };
-    cmd::obj(vec![
+    entered(cmd::obj(vec![
         (n::K_ANCHORED, Value::Bool(immediate)),
         (n::K_ANCHORED_HASH, anchored_hash),
         (n::K_COVERED, Value::Bool(cov.in_basis)),
@@ -122,7 +140,18 @@ pub fn after_venue_entry(
         (n::K_REASON, reason.map_or(Value::Null, |r| cmd::s(r.as_str()))),
         (n::K_SENT, sent),
         (n::B_TRACK, cmd::s(&cov.track)),
-    ])
+    ]))
+}
+
+pub fn entered(face: Value) -> Value {
+    let pending = face.get(n::K_PENDING).filter(|p| p.get(n::K_OK) == Some(&Value::Bool(false))).cloned();
+    match (face.get(n::K_OK) == Some(&Value::Bool(true)), pending) {
+        (true, Some(p)) => {
+            let reason = p.get(n::K_REASON).and_then(Value::as_str).and_then(crate::codes::reason_of).unwrap_or(crate::codes::Reason::Queue);
+            cmd::with(cmd::refusing(face, reason, None), n::K_LANDED, Value::Bool(true))
+        }
+        _ => face,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -266,5 +295,23 @@ mod tests {
         assert_eq!(dequeue(&dir, &[], Some(&anchored)), Ok(vec![c.clone()]), "captured: out; sent and not captured: waits");
         assert_eq!(read_queue(&path), Ok(vec![c]));
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod entered_tests {
+    use super::*;
+    use crate::codes::Exit;
+
+    #[test]
+    fn a_seat_step_that_landed_but_was_not_queued_for_anchoring_is_refused_by_the_queue_and_keeps_the_send() {
+        let sent = cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_TX_HASH, cmd::s("0xab"))]);
+        let v = entered(cmd::obj(vec![(n::K_ANCHORED, Value::Bool(false)), (n::K_OK, Value::Bool(true)), (n::K_PENDING, cmd::refused(crate::codes::Reason::Queue, vec![(n::K_ERROR, cmd::s("disk full"))])), (n::K_REASON, Value::Null), (n::K_SENT, sent.clone())]));
+        assert_eq!(v.get(n::K_OK), Some(&Value::Bool(false)), "{v:?}");
+        assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_PENDING_QUEUE"), "{v:?}");
+        assert_eq!(cmd::exit_of(&v), Exit::Denied, "{v:?}");
+        assert_eq!((v.get(n::K_LANDED), v.get(n::K_SENT)), (Some(&Value::Bool(true)), Some(&sent)), "{v:?}");
+        let queued = entered(cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_PENDING, Value::Bool(true))]));
+        assert_eq!(queued.get(n::K_OK), Some(&Value::Bool(true)), "{queued:?}");
     }
 }

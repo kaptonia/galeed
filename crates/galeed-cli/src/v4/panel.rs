@@ -50,7 +50,7 @@ pub fn router_gate(net: &Net, eps: &Endpoints, chain: u64, router: &[u8; 20], ta
         return Err(refuse(n::PANEL_ROUTER_NO_CODE, vec![]));
     }
     let Some(want) = router_code_hash() else { return Err(refuse(n::PANEL_ROUTER_CODE_HASH, vec![])) };
-    match codehash::verify(&net.wire, eps, chain, router, &want) {
+    match cmd::code_read(codehash::verify(&net.wire, eps, chain, router, &want), None, vec![(n::K_ROUTER, cmd::s(&at))])? {
         c if c.ok() => {}
         codehash::CodeCheck::NoCode => return Err(refuse(n::PANEL_ROUTER_NO_CODE, vec![])),
         c => return Err(refuse(n::PANEL_ROUTER_CODE_HASH, vec![(n::K_CODE_HASH, c.face())])),
@@ -90,6 +90,14 @@ pub fn row_chain(r: &Value, first: u64) -> u64 {
     int_at(r, n::K_CHAIN).filter(|c| *c != 0).unwrap_or(first)
 }
 
+
+pub fn landed_block(receipt: Option<&Value>) -> Value {
+    receipt.and_then(|r| r.get(n::L_BLOCK_NUMBER).cloned()).unwrap_or(Value::Null)
+}
+
+pub fn row_block(r: &Value) -> Option<u64> {
+    r.get(n::K_BLOCK).and_then(Value::as_str).and_then(|b| galeed_chain::chaintime::hex_quantity(&b.to_ascii_lowercase()))
+}
 
 pub fn landed_row(r: &Value) -> bool {
     r.get(n::K_BLOCK).is_some_and(|b| *b != Value::Null) || r.get(n::K_LANDED) == Some(&Value::Bool(true))

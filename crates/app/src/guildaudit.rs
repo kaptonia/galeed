@@ -39,7 +39,7 @@ pub fn options(data: &Path, guild: &str) -> Result<Options, String> {
 pub fn set_options(data: &Path, guild: &str, o: Options) -> Result<(), String> {
     if let Some(k) = &o.kits {
         if crate::doorcheck::kits_unread(k) {
-            return Err(crate::window::desk::doorcheck::R_KITS_UNREADABLE.to_string());
+            return Err(crate::deskcore::doorcheck::R_KITS_UNREADABLE.to_string());
         }
     }
     options(data, guild)?;
@@ -195,7 +195,7 @@ pub fn audit_member(wire: &crate::publish::Wire, member: &str) -> Result<Value, 
     if let Some(b) = before {
         galeed_cli::v4::reader_chains_put(b);
     }
-    let mut r = result_of(&c, crate::window::desk::now());
+    let mut r = result_of(&c, crate::deskcore::now());
     if let (false, Value::Obj(m)) = (wire.also().is_empty(), &mut r) {
         let rc = read_on.unwrap_or_else(|| galeed_cli::v4::ReaderChains { read: c.basis.as_ref().map(|b| galeed_cli::basisgen::chain_ids_of(std::slice::from_ref(b))).unwrap_or_default().into_iter().collect(), unread: Default::default() });
         if let Value::Obj(face) = rc.face() {
@@ -351,9 +351,9 @@ pub fn words(st: &State<Value, String>, seen: Option<usize>) -> String {
     match st {
         State::Unaudited | State::Before(_) => t(Key::BoardLabelUnaudited).to_string(),
         State::Auditing | State::Partial(_) => t(Key::AuditRunning).to_string(),
-        State::Failed(why) => crate::lang::fill1(Key::AuditFailedWhy, &crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(why.clone()))),
+        State::Failed(why) => crate::lang::fill1(Key::AuditFailedWhy, &crate::deskcore::refusal_sentence(&crate::actions::Refusal::named(why.clone()))),
         State::Done(r) => {
-            let label = r.get(res::LABEL).and_then(Value::as_str).map_or_else(|| "—".to_string(), |l| t(crate::window::desk::quality::label_key(l)).to_string());
+            let label = r.get(res::LABEL).and_then(Value::as_str).map_or_else(|| "—".to_string(), |l| t(crate::deskcore::quality::label_key(l)).to_string());
             let n = r.get(res::SEQ).and_then(|v| if let Value::Int(x) = v { Some(*x as usize) } else { None }).unwrap_or(0);
             let mut w = format!("{label} · {}", fill1(Key::AuditToN, &n.to_string()));
             if let Some(m) = seen.filter(|m| *m > n) {
@@ -383,7 +383,7 @@ pub fn cell_states() -> Vec<String> {
 }
 
 fn cell_label_key(label: &str) -> crate::lang::Key {
-    if label == galeed::audit::LABEL_UNPROVEN { crate::lang::Key::U3AuUnproven } else { crate::window::desk::quality::label_key(label) }
+    if label == galeed::audit::LABEL_UNPROVEN { crate::lang::Key::U3AuUnproven } else { crate::deskcore::quality::label_key(label) }
 }
 
 pub fn done(st: &State<Value, String>) -> bool {
@@ -467,7 +467,7 @@ mod tests {
         use galeed::json::Value;
         use galeed_send::behind::{Audits, Job, Key, State};
         let a: Audits<Value, String> = Audits::new(None);
-        let (k1, k2) = (Key::of(b"t91-panics", b"", b""), Key::of(b"t91-next", b"", b""));
+        let (k1, k2) = (Key::of(b"t132-panics", b"", b""), Key::of(b"t132-next", b"", b""));
         assert!(a.ask(k1, Job { keeper: None, work: super::guarded_with(|| panic!("审计的活崩了")) }));
         assert!(a.ask(k2, Job { keeper: None, work: super::guarded_with(|| Ok(Value::Str("done".into()))) }));
         assert_eq!(a.run(), 2, "两回都跑了");

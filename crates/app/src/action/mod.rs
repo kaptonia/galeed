@@ -126,9 +126,11 @@ pub enum Action {
     SetRestMode { on: bool },
     AddRest { chain: String, base: String, key: crate::secret::Secret },
     RemoveRest { chain: String, base: String },
-    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
-    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
-    CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, registry: String, revocations: String, book: String },
+    AddLogIndex { chain: String, url: String },
+    RemoveLogIndex { chain: String, url: String },
+    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
+    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
+    CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
     RemoveChain { chain: String },
     ReadChains,
     ReadChainGas,
@@ -136,6 +138,7 @@ pub enum Action {
     FaceConsent { identity: String, role: String, pin: crate::secret::Secret },
     CliPassAdd { note: String, pin: crate::secret::Secret },
     CliPassDrop { tag: String },
+    SetUpdateSmall { on: bool },
 }
 
 }
@@ -251,6 +254,7 @@ impl Action {
             | Action::SetCliDesktop { .. }
             | Action::SetUpdateCheck { .. }
             | Action::SetUpdateFetch { .. }
+            | Action::SetUpdateSmall { .. }
             | Action::SetCliAlone { .. }
             | Action::CliAloneOff
             | Action::AddRest { .. }
@@ -297,6 +301,8 @@ impl Action {
             | Action::SetLogAsks { .. }
             | Action::SetRestMode { .. }
             | Action::RemoveRest { .. }
+            | Action::AddLogIndex { .. }
+            | Action::RemoveLogIndex { .. }
             | Action::AddChain { .. }
             | Action::CheckChain { .. }
             | Action::ChooseChain { .. }
@@ -370,6 +376,8 @@ impl Action {
             | Action::SetRestMode { .. }
             | Action::AddRest { .. }
             | Action::RemoveRest { .. }
+            | Action::AddLogIndex { .. }
+            | Action::RemoveLogIndex { .. }
             | Action::ChooseNetwork { .. }
             | Action::AddChain { .. }
             | Action::CheckChain { .. }
@@ -385,7 +393,7 @@ impl Action {
             Action::QueueEntry { .. } | Action::SetAutoAnchor { .. } | Action::SetCliAnchor { .. } | Action::SendAsked { .. } => Feature::J1,
             Action::EstimateGas { .. } | Action::SendBatch { .. } | Action::BumpFee { .. } => Feature::J1,
             Action::SetLang { .. } | Action::SetZone { .. } => Feature::H6,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } => Feature::H1,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::SetUpdateSmall { .. } => Feature::H1,
             Action::ReadCliPath | Action::SetCliPath { .. } | Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => Feature::H6,
             Action::Desk(_) => Feature::H6,
             Action::SetAppearance { .. } => Feature::H0,
@@ -440,6 +448,7 @@ impl Action {
             Action::SetEndpoints { .. } => None,
             Action::SetLogAsks { .. } => None,
             Action::SetRestMode { .. } | Action::AddRest { .. } | Action::RemoveRest { .. } => None,
+            Action::AddLogIndex { .. } | Action::RemoveLogIndex { .. } => None,
             Action::AddChain { .. } | Action::CheckChain { .. } | Action::ListChains => None,
             Action::ChooseChain { .. } => None,
             Action::RemoveChain { .. } => None,
@@ -465,7 +474,7 @@ impl Action {
             Action::ReadCliPath => None,
             Action::SetCliPath { .. } => None,
             Action::SetCliDesktop { .. } | Action::SetCliAlone { .. } | Action::CliAloneOff | Action::CliPassAdd { .. } | Action::CliPassDrop { .. } => None,
-            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } => None,
+            Action::CheckUpdate | Action::FetchUpdate | Action::CancelUpdate | Action::OpenUpdate | Action::SetUpdateCheck { .. } | Action::SetUpdateFetch { .. } | Action::SetUpdateSmall { .. } => None,
             Action::FaceConsent { .. } => None,
             Action::SendAsked { .. } => None,
             Action::Desk(_) => None,
@@ -567,6 +576,8 @@ pub enum Applied {
     RestAdded { base: String },
     RestKeyed { base: String },
     RestRemoved { left: usize },
+    LogIndexAdded { url: String, added: bool },
+    LogIndexRemoved { left: usize },
     ChainsListed(usize),
     ChainRemoved { chain: u64 },
     Genesised { id: String, queued: usize, next: Next },
@@ -635,6 +646,9 @@ pub fn gate_landed(shell: &mut Shell, root: Option<std::path::PathBuf>, then: Ac
 pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     trace::mark(a.feature());
     shell.moved += 1;
+    if crate::casepost::leaves(a.name()) {
+        crate::casepost::leave(crate::deskcore::now());
+    }
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
     }
@@ -667,6 +681,13 @@ pub fn set_basis_now(shell: &mut Shell, chain: &str, registry: &str, from_block:
     match set_basis(shell, chain, registry, from_block)? {
         audit::Basis::Saved(c) => Ok(c),
     }
+}
+
+pub use self::audit::basis_question;
+
+pub fn basis_kept(shell: &mut Shell, chain: &str, registry: &str, from_block: &str) -> Result<u64, crate::fault::Fault> {
+    let audit::Basis::Saved(c) = audit::basis_answered(shell, chain, registry, from_block)?;
+    Ok(c)
 }
 
 pub fn apply_opened(shell: &mut Shell, a: Action, opened: crate::keybox::Opened) -> Applied {
@@ -779,6 +800,7 @@ pub fn landed(shell: &mut Shell, k: Kind, got: Result<Done, crate::fault::Fault>
     match (k, got) {
         (Kind::Gas, got) => gas_landed(shell, got),
         (Kind::Seat, got) => seat_landed(shell, got),
+        (Kind::Genesis, Ok(Done::GenesisAsked(r))) => genesis::landed(shell, r),
         (Kind::Migrate, Ok(Done::Copied { old, root })) => match migrate_landed(shell, &old, &root) {
             Ok(root) => Applied::Migrated { root },
             Err(f) => shell.trouble(f),
@@ -862,26 +884,21 @@ fn update_check(shell: &mut Shell) -> Applied {
     if !crate::update::may_go(shell.update.auto) {
         return Applied::Update(crate::update::Did::Nothing);
     }
-    if shell.tasks.in_flight(Kind::UpdateFetch) {
+    if shell.tasks.in_flight(Kind::UpdateFetch) || shell.tasks.in_flight(Kind::UpdateCheck) {
         return Applied::Refused(Kind::UpdateCheck);
     }
     let dir = match update_dir() {
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    let (src, here, stop) = (crate::update::source(), crate::update::here(), crate::own::update_stop(&shell.update));
+    let (src, here, takes_small, stop) = (crate::update::source(), crate::update::here(), shell.machine.takes_small(), shell.update.fresh_stop());
     match shell.tasks.spawn(Kind::UpdateCheck, move || {
-        let got = crate::update::check(&src, here, &stop, &crate::update::name_here);
+        let got = crate::update::check(&src, here, takes_small, &stop, &crate::update::name_here);
         let at = crate::when::wall_secs();
         crate::update::note_checked(&dir, at);
         Ok(Done::Updated(Box::new(crate::update::Landed::Checked { at, got })))
     }) {
-        Spawned::Started => {
-            if !matches!(shell.update.phase, crate::update::Phase::Ready(_)) {
-                shell.update.phase = crate::update::Phase::Checking;
-            }
-            Applied::Started(Kind::UpdateCheck)
-        }
+        Spawned::Started => Applied::Started(Kind::UpdateCheck),
         Spawned::InFlight => Applied::Refused(Kind::UpdateCheck),
     }
 }
@@ -894,7 +911,10 @@ pub fn update_fetch_of(shell: &mut Shell, release: crate::update::Release) -> Ap
         Ok(d) => d,
         Err(f) => return shell.trouble(f),
     };
-    let (src, stop, rel) = (crate::update::source(), crate::own::update_stop(&shell.update), release.clone());
+    if shell.tasks.in_flight(Kind::UpdateFetch) {
+        return Applied::Refused(Kind::UpdateFetch);
+    }
+    let (src, stop, rel) = (crate::update::source(), shell.update.fresh_stop(), release.clone());
     match shell.tasks.spawn(Kind::UpdateFetch, move || {
         let count = |done: u64, total: u64| crate::task::count(Kind::UpdateFetch, done >> 10, total >> 10);
         let stage = |at: u8| crate::task::stage_at(Kind::UpdateFetch, at);
@@ -917,16 +937,19 @@ fn update_fetch(shell: &mut Shell) -> Applied {
 }
 
 fn update_open(shell: &mut Shell) -> Applied {
-    let crate::update::Phase::Ready(r) = shell.update.phase.clone() else { return Applied::Update(crate::update::Did::Nothing) };
-    let did = crate::update::open_checked(&r, &crate::update::opener());
+    let (path, did) = match shell.update.phase.clone() {
+        crate::update::Phase::Ready(r) => (r.path.clone(), crate::update::open_checked(&r, &crate::update::opener())),
+        crate::update::Phase::Summed(r) => (r.path.clone(), crate::update::open_summed(&r, &crate::update::opener())),
+        _ => return Applied::Update(crate::update::Did::Nothing),
+    };
     match &did {
         crate::update::Did::Unmatched(_) => {
-            if let Some(dir) = r.path.parent() {
+            if let Some(dir) = path.parent() {
                 crate::update::clear(dir);
             }
             shell.update.phase = crate::update::Phase::Unknown;
         }
-        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(r.path.display().to_string())),
+        crate::update::Did::Nothing => return Applied::Update(crate::update::Did::Shown(path.display().to_string())),
         _ => {}
     }
     Applied::Update(did)
@@ -1246,24 +1269,32 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(left) => Applied::RestRemoved { left },
             Err(f) => shell.trouble(f),
         },
-        Action::AddChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
-            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+        Action::AddLogIndex { chain, url } => match archive::add_log_index(shell, &chain, &url) {
+            Ok((url, added)) => Applied::LogIndexAdded { url, added },
+            Err(f) => shell.trouble(f),
+        },
+        Action::RemoveLogIndex { chain, url } => match archive::remove_log_index(shell, &chain, &url) {
+            Ok(left) => Applied::LogIndexRemoved { left },
+            Err(f) => shell.trouble(f),
+        },
+        Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
             match chain::add_chain(shell, &cells) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::ChooseChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
-            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+        Action::ChooseChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
             match chain::choose_chain(shell, &cells) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::CheckChain { name, chain, from_block, nodes, rest, registry, revocations, book } => {
-            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, registry: &registry, revocations: &revocations, book: &book };
+        Action::CheckChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+            let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
             match chain::test_chain(shell, &cells) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
@@ -1293,10 +1324,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Err(f) => shell.trouble(f),
         },
 
-        Action::Genesis { statement } => match genesis(shell, &statement) {
-            Ok((id, n)) => Applied::Genesised { id, queued: n.queued, next: n.next },
-            Err(f) => shell.trouble(f),
-        },
+        Action::Genesis { statement } => genesis::asked_first(shell, statement),
         Action::ReadLedger => {
             let Some(root) = shell.home.as_ref().map(|h| h.root().to_path_buf()) else {
                 return shell.trouble(crate::fault::Fault::known(
@@ -1440,7 +1468,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Applied::Update(crate::update::Did::Cancelled)
         }
         Action::OpenUpdate => update_open(shell),
-        Action::SetUpdateCheck { on } => match crate::machine::update(|m| m.update_check = on) {
+        Action::SetUpdateCheck { on } => match crate::own::update_check_set(on) {
             Ok(m) => {
                 shell.machine = m;
                 Applied::Update(crate::update::Did::CheckSet(on))
@@ -1454,6 +1482,21 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             }
             Err(f) => shell.trouble(f),
         },
+        Action::SetUpdateSmall { on } => {
+            let was = shell.machine.takes_small();
+            match crate::machine::update(|m| m.update_small = Some(on)) {
+                Ok(m) => {
+                    shell.machine = m;
+                    if was != on {
+                        let checking = shell.tasks.in_flight(Kind::UpdateCheck);
+                        shell.update.relined(on, checking);
+                        shell.sweep_update();
+                    }
+                    Applied::Update(crate::update::Did::SmallSet(on))
+                }
+                Err(f) => shell.trouble(f),
+            }
+        }
         Action::SetCliAlone { lasts, .. } => match cli_alone_on(shell, lasts) {
             Ok(expires) => Applied::CliAloneSet(Some(expires)),
             Err(f) => shell.trouble(f),
@@ -1543,6 +1586,7 @@ mod tail;
 use self::archive::*;
 use self::rest::*;
 pub use self::rest::{add_refused, key_read_in};
+pub use self::archive::log_index_refused;
 use self::audit::*;
 use self::genesis::*;
 pub use self::home::*;

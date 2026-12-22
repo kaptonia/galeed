@@ -252,6 +252,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::duty::Item::ReportGate.name()", app::duty::Item::ReportGate.name().into()),
         ("app::duty::Item::ReportMissing.name()", app::duty::Item::ReportMissing.name().into()),
         ("app::duty::Item::ReportUncommitted.name()", app::duty::Item::ReportUncommitted.name().into()),
+        ("app::duty::Item::Owed.name()", app::duty::Item::Owed.name().into()),
         ("app::duty::Item::Served.name()", app::duty::Item::Served.name().into()),
         ("app::duty::Item::Unlisted.name()", app::duty::Item::Unlisted.name().into()),
         ("galeed_cli::names::SET_ZIKARON_DIR", galeed_cli::names::SET_ZIKARON_DIR.into()),
@@ -311,7 +312,19 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::local::PLACE_KEY_INFO", app::local::PLACE_KEY_INFO.into()),
         ("app::home::HOME_ENV", app::home::HOME_ENV.into()),
         ("galeed_os::DATA_VAR", galeed_os::DATA_VAR.into()),
+        ("galeed_cli::names::ASKS_OUT", galeed_cli::names::ASKS_OUT.into()),
+        ("galeed_net::LOOPBACK_ONLY_VAR", galeed_net::LOOPBACK_ONLY_VAR.into()),
         ("app::update::DIR", app::update::DIR.into()),
+        ("app::own::UPDATE_PACKAGES[0].name", app::own::UPDATE_PACKAGES[0].name.into()),
+        ("app::own::UPDATE_PACKAGES[1].name", app::own::UPDATE_PACKAGES[1].name.into()),
+        ("app::own::UPDATE_PACKAGES[2].name", app::own::UPDATE_PACKAGES[2].name.into()),
+        ("app::own::UPDATE_PACKAGES[3].name", app::own::UPDATE_PACKAGES[3].name.into()),
+        ("app::own::UPDATE_PACKAGES[4].name", app::own::UPDATE_PACKAGES[4].name.into()),
+        ("app::own::UPDATE_PACKAGES[5].name", app::own::UPDATE_PACKAGES[5].name.into()),
+        ("app::own::UPDATE_PACKAGES[6].name", app::own::UPDATE_PACKAGES[6].name.into()),
+        ("app::update::FILE", app::update::FILE.into()),
+        ("app::update::SUMS", app::update::SUMS.into()),
+        ("app::update::PART", app::update::PART.into()),
         ("app::own::UPDATE_REPO", app::own::UPDATE_REPO.into()),
         ("app::own::UPDATE_PUBLISHER", app::own::UPDATE_PUBLISHER.into()),
         ("app::own::UPDATE_REGISTRY", app::own::UPDATE_REGISTRY.into()),
@@ -321,6 +334,33 @@ fn places() -> Vec<(&'static str, String)> {
         ("galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.send", galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.send.into()),
         ("galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.log", galeed_ethbridge::table::OP_SEPOLIA_DEPOSIT.log.into()),
         ("galeed_ethbridge::table::L2_BRIDGE", galeed_ethbridge::table::L2_BRIDGE.into()),
+        ("galeed_ethbridge::table::BASE_DEPOSIT.send", galeed_ethbridge::table::BASE_DEPOSIT.send.into()),
+        ("galeed_ethbridge::table::BASE_DEPOSIT.log", galeed_ethbridge::table::BASE_DEPOSIT.log.into()),
+        ("galeed_ethbridge::table::ARB_DEPOSIT.send", galeed_ethbridge::table::ARB_DEPOSIT.send.into()),
+        ("galeed_ethbridge::table::OP_WITHDRAW.passer", galeed_ethbridge::table::OP_WITHDRAW.passer.into()),
+        ("galeed_ethbridge::table::OP_OLD_USDT", galeed_ethbridge::table::OP_OLD_USDT.into()),
+        ("galeed_chain::deploy::ROWS[0].log_indexes[0]", galeed_chain::deploy::ROWS[0].log_indexes[0].into()),
+        ("galeed_chain::deploy::ROWS[1].log_indexes[0]", galeed_chain::deploy::ROWS[1].log_indexes[0].into()),
+        ("galeed_chain::deploy::ROWS[2].log_indexes[0]", galeed_chain::deploy::ROWS[2].log_indexes[0].into()),
+        ("galeed_chain::known_index::ALSO[0].1[0]", galeed_chain::known_index::ALSO[0].1[0].into()),
+        ("galeed_casepost::KEY_INFO", galeed_casepost::KEY_INFO.into()),
+        ("galeed_casepost::PROTOCOL", galeed_casepost::PROTOCOL.into()),
+        ("galeed_casepost::BINDING_HEAD", galeed_casepost::BINDING_HEAD.into()),
+        ("galeed_casepost::KIND_LETTER", galeed_casepost::KIND_LETTER.to_string()),
+        ("galeed_casepost::KIND_BINDING", galeed_casepost::KIND_BINDING.to_string()),
+        ("galeed_casepost::KIND_WRAP", galeed_casepost::KIND_WRAP.to_string()),
+        ("galeed_casepost::KIND_INBOX", galeed_casepost::KIND_INBOX.to_string()),
+        ("galeed_casepost::KIND_FILES", galeed_casepost::KIND_FILES.to_string()),
+        ("galeed_casepost::table::DIRECTORY[0]", galeed_casepost::table::DIRECTORY[0].into()),
+        ("galeed_casepost::table::DIRECTORY[1]", galeed_casepost::table::DIRECTORY[1].into()),
+        ("galeed_casepost::table::DIRECTORY[2]", galeed_casepost::table::DIRECTORY[2].into()),
+        ("galeed_casepost::table::DIRECTORY[3]", galeed_casepost::table::DIRECTORY[3].into()),
+        ("galeed_casepost::table::FILES[0]", galeed_casepost::table::FILES[0].into()),
+        ("galeed_casepost::table::FILES[1]", galeed_casepost::table::FILES[1].into()),
+        ("app::casepost::DIR", app::casepost::DIR.into()),
+        ("app::casepost::FIELDS", app::casepost::FIELDS.into()),
+        ("app::casepost::SETTING", app::casepost::SETTING.into()),
+        ("app::casepost::STATIONS_VAR", app::casepost::STATIONS_VAR.into()),
     ]
 }
 
@@ -394,6 +434,11 @@ fn a_register_with_a_cross_role_literal_and_no_pair_is_refused() {
     assert!(said.contains("without a listed pair"), "{said}");
     let paired = br#"{"entries":[{"role":"magic","literal":"ZK1"},{"role":"form","literal":"ZK1"}],"pairs":[{"literal":"ZK1","roles":["form","magic"]}]}"#;
     assert_eq!(refused(paired), None, "listed as a pair, it passes");
+}
+
+#[test]
+fn the_flow_scan_span_is_the_registered_one() {
+    assert_eq!(galeed::literals::datum("flowScanSecs"), Some(galeed_ethbridge::table::FLOW_SCAN_SECS));
 }
 
 #[test]

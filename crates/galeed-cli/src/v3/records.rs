@@ -56,7 +56,7 @@ pub(super) fn anchor_pending(o: &Opts) -> Verb {
     let face = answered(anchored, &held, ok, queue_face);
     Ok(match why {
         Some(w) => cmd::refused_as(face, &w),
-        None => face,
+        None => v1::captured_all(face),
     })
 }
 
@@ -155,7 +155,20 @@ pub(crate) fn judgment_export(o: &Opts) -> Verb {
         Ok(sourcing) => sourcing,
         Err(refusal) => return Ok(refusal),
     };
-    Ok(crate::exit::says_sourcing(export_face(&cmd::read(o.req(n::O_ENTRY)?)?), gate))
+    Ok(crate::exit::says_sourcing(export_face(&entry_bytes(o, &root)?), gate))
+}
+
+fn entry_bytes(o: &Opts, root: &str) -> Result<Vec<u8>, cmd::Misuse> {
+    let given = o.req(n::O_ENTRY)?;
+    let text = given.to_string_lossy();
+    let id = text.trim().to_ascii_lowercase();
+    let named = id.strip_prefix("0x").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    if !named || cmd::path(given)?.is_file() {
+        return cmd::read(given);
+    }
+    let dir = ledger::dir(o, root)?;
+    let pile = galeed_store::local::pile(&dir).map_err(|_| cmd::Misuse::flag(n::O_ENTRY, crate::out::Said::Unreadable))?;
+    pile.items.into_iter().find(|b| hexform::encode(&cryptox::sha256(b)) == id).ok_or_else(|| cmd::Misuse::flag(n::O_ENTRY, crate::out::Said::Unreadable))
 }
 
 pub(super) fn disclaim_body(note: String, resignations: Vec<String>) -> Value {

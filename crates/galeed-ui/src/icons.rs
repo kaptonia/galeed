@@ -155,6 +155,7 @@ pub enum Glyph {
     Search,
     More,
     Calendar,
+    House(crate::page_marks::PageMark),
 }
 
 impl Glyph {
@@ -448,6 +449,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Vec<(f32, f32)> {
 
 pub fn glyph_path(k: Glyph) -> Vec<Vec<(f32, f32)>> {
     match k {
+        Glyph::House(m) => crate::page_marks::path(m),
         Glyph::Lock => { let mut v = vec![rounded(5.0, 11.0, 14.0, 10.0, 2.0)]; v.extend(svg("M8 11V7a4 4 0 0 1 8 0v4")); v },
         Glyph::Home => svg("M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"),
         Glyph::Ledger => vec![

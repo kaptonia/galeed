@@ -12,7 +12,7 @@ struct Bench {
 
 impl Bench {
     fn new(tag: &str) -> Bench {
-        let root = std::env::temp_dir().join(format!("gd-t70-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gd-t111-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("s.md"), "statement").unwrap();
@@ -84,7 +84,7 @@ fn two_accounts(b: &Bench) -> (String, String, String, PathBuf) {
 
 #[test]
 fn the_bare_take_writer_does_not_reach_the_account_refused() {
-    let b = Bench::new("t44-bare");
+    let b = Bench::new("t85-bare");
     let (v, first, _second, mark) = two_accounts(&b);
     let note = || b.run(&["annotation", "--root", &first, "--note-md", "note.md", "--data", &v, "--vault", &v, "--as", &first]);
     let got = note();
@@ -99,7 +99,7 @@ fn the_bare_take_writer_does_not_reach_the_account_refused() {
 
 #[test]
 fn take_writer_reaches_the_account_it_is_given() {
-    let b = Bench::new("t44-root");
+    let b = Bench::new("t85-root");
     let (v, first, _second, mark) = two_accounts(&b);
     let note = || b.run(&["annotation", "--root", &first, "--note-md", "note.md", "--data", &v, "--vault", &v, "--as", &first]);
     let got = note();
@@ -109,7 +109,8 @@ fn take_writer_reaches_the_account_it_is_given() {
     let took = b.run(&["take-writer", "--data", &v, "--vault", &v, "--root", &first]);
     assert_eq!(took.0, 0, "{took:?}");
     assert_ne!(std::fs::read_to_string(&mark).unwrap().trim(), "ffffffffffffffffffffffffffffffff", "这一户的写者标换成本机");
-    assert_eq!(note().0, 0, "这一户写得了");
+    let after = note();
+    assert_eq!((after.0, text(&after.1, "token")), (1, "LEDGER_NOT_FETCHED"), "到了这一户:不再说别的机器在写,只等与链核过末尾:{after:?}");
     let other = b.run(&["take-writer", "--data", &v, "--vault", &v, "--root", "0x0000000000000000000000000000000000000001"]);
     assert_ne!(other.0, 0, "没有这一户,具名拒:{other:?}");
 }

@@ -37,6 +37,7 @@ pub enum Read {
     KitFetch,
     ArchiveAudit,
     ReportPair,
+    RefusalPair,
     InboxScan,
     ReferralList,
     PayoutCases,
@@ -84,10 +85,12 @@ pub enum Read {
     TokenList,
     Bridge,
     BridgeTrial,
+    CasePost,
+    CasePostSend,
 }
 
 impl Read {
-    pub const ALL: [Read; 81] = [
+    pub const ALL: [Read; 84] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
@@ -122,6 +125,7 @@ impl Read {
         Read::KitFetch,
         Read::ArchiveAudit,
         Read::ReportPair,
+        Read::RefusalPair,
         Read::InboxScan,
         Read::ReferralList,
         Read::PayoutCases,
@@ -169,6 +173,8 @@ impl Read {
         Read::TokenList,
         Read::Bridge,
         Read::BridgeTrial,
+        Read::CasePost,
+        Read::CasePostSend,
     ];
 
     pub fn starts_now(self, pressed: bool, guild: bool, auto: impl FnOnce() -> bool) -> bool {
@@ -211,6 +217,7 @@ impl Read {
             Read::KitFetch => false,
             Read::ArchiveAudit => false,
             Read::ReportPair => false,
+            Read::RefusalPair => false,
             Read::InboxScan => false,
             Read::ReferralList => false,
             Read::PayoutCases => false,
@@ -258,6 +265,7 @@ impl Read {
             Read::TokenList => false,
             Read::Bridge => false,
             Read::BridgeTrial => false,
+            Read::CasePost | Read::CasePostSend => false,
         }
     }
 
@@ -297,6 +305,7 @@ impl Read {
             Read::KitFetch => "kit-fetch",
             Read::ArchiveAudit => "archive-audit",
             Read::ReportPair => "report-pair",
+            Read::RefusalPair => "refusal-pair",
             Read::InboxScan => "inbox-scan",
             Read::ReferralList => "referral-list",
             Read::PayoutCases => "payout-cases",
@@ -344,6 +353,8 @@ impl Read {
             Read::TokenList => "token-list",
             Read::Bridge => "chain-bridge",
             Read::BridgeTrial => "chain-bridge-trial",
+            Read::CasePost => "case-post",
+            Read::CasePostSend => "case-post-send",
         }
     }
 
@@ -384,6 +395,7 @@ impl Read {
             Read::KitFetch => Key::KitFetchAgain,
             Read::ArchiveAudit => Key::DeskImport,
             Read::ReportPair => Key::DoorCheck,
+            Read::RefusalPair => Key::DoorCheck,
             Read::InboxScan => Key::RailTasks,
             Read::ReferralList => Key::ToolsReferral,
             Read::PayoutCases => Key::ToolsReferral,
@@ -431,6 +443,7 @@ impl Read {
             Read::TokenList => Key::SettingsHomeTokens,
             Read::Bridge => Key::BridgeToOp,
             Read::BridgeTrial => Key::BridgeDepositKey,
+            Read::CasePost | Read::CasePostSend => Key::MsgTab,
         }
     }
 
@@ -438,10 +451,14 @@ impl Read {
         matches!(self, Read::ArchiveRestore | Read::ExitRetrieve)
     }
 
+    pub fn signs(self) -> bool {
+        matches!(self, Read::CasePostSend)
+    }
+
     pub fn writes(self) -> bool {
         matches!(
             self,
-            Read::ArchiveRestore | Read::ArchiveExport | Read::NoteExport | Read::AuditInput | Read::VerdictExport | Read::KitFetch | Read::HandOver | Read::CompanySave | Read::NotifySend | Read::SilenceDeliver | Read::RegistrySave | Read::ExitRetrieve | Read::RosterMembers | Read::ComplaintSix | Read::InboxScan
+            Read::ArchiveRestore | Read::ArchiveExport | Read::NoteExport | Read::AuditInput | Read::VerdictExport | Read::KitFetch | Read::HandOver | Read::CompanySave | Read::NotifySend | Read::SilenceDeliver | Read::RegistrySave | Read::ExitRetrieve | Read::RosterMembers | Read::ComplaintSix | Read::InboxScan | Read::CasePost | Read::CasePostSend
         )
     }
 }
@@ -541,7 +558,12 @@ pub fn start_named<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Sen
         return Err(std::io::Error::new(std::io::ErrorKind::OutOfMemory, "the system would not start a thread (pretended)"));
     }
     let (tx, got) = std::sync::mpsc::channel();
+    let action = galeed_chain::action::current().map(|a| a.worker());
     let hand = crate::task::start_named(&format!("{THREAD_HEAD}{name}"), move || {
+        let _action = match action {
+            Some(a) => galeed_chain::action::enter(a),
+            None => galeed_chain::action::open(None),
+        };
         let _ = tx.send(work());
     })?;
     Ok(Joined { hand, got })

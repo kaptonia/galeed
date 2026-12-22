@@ -94,7 +94,7 @@ pub(super) fn pick_path(ui: &mut egui::Ui, slot: &mut String, kind: crate::platf
 }
 
 pub(super) fn foot_pick(ui: &mut egui::Ui, salt: &str, kind: crate::platform::Pick) -> Option<String> {
-    let asked = ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, pick_label(kind), Role::Secondary, true).clicked()).inner;
+    let asked = foot_key(ui, pick_label(kind));
     path_answer(ui.ctx(), egui::Id::new(("galeed-foot-pick", salt)), asked, kind)
 }
 
@@ -169,8 +169,8 @@ impl Win {
         let b = crate::queue::last_batch(&self.shell.queue, self.shell.sent.as_ref())?;
         let count = |n: usize| fill1(Key::U3EntriesCount, &n.to_string());
         let (m, said) = match b.stands {
-            crate::queue::Stands::Awaited(n) => (Mark::Busy, format!("{} \u{b7} {}", count(n), t(Key::LampSubmitted))),
-            crate::queue::Stands::Included(n) => (Mark::Ok, format!("{} \u{b7} {}", count(n), t(Key::LampAnchored))),
+            crate::queue::Stands::Awaited(n) => (Mark::Busy, format!("{} \u{b7} {}", t(Key::LampSubmitted), count(n))),
+            crate::queue::Stands::Included(n) => (Mark::Ok, format!("{} \u{b7} {}", t(Key::LampAnchored), count(n))),
             crate::queue::Stands::Ended { confirmed, sent, dropped } => (if confirmed { Mark::Ok } else { Mark::Busy }, fill2(Key::U3SentSay, &sent.to_string(), &dropped.to_string())),
         };
         let _ = f.info(ui, t(Key::U3LastSend), card::Show::Mark(m, &said));
@@ -243,7 +243,7 @@ pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
         Kind::Archive => &[Key::DoMeasure],
         Kind::Backup => &[Key::BackupStageCollect, Key::BackupCipher, Key::SetPen, Key::BackupStageVerify],
         Kind::Chain => &[Key::StageReadChain],
-        Kind::Gate => &[Key::StageReadChain],
+        Kind::Gate | Kind::Genesis => &[Key::StageReadChain],
         Kind::ChainCheck => &[Key::StageConnect],
         _ => &[],
     }
@@ -382,8 +382,16 @@ pub(super) fn still_needs(items: &[(bool, Key)]) -> String {
     }
 }
 
-pub(super) fn foot_left(ui: &mut egui::Ui, text: &str) -> bool {
-    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| key::key(ui, text, Role::Secondary, true).clicked()).inner
+pub(super) fn foot_cancel(ui: &mut egui::Ui, on: bool) -> bool {
+    foot_leave(ui, t(Key::CfBack), on)
+}
+
+pub(super) fn foot_leave(ui: &mut egui::Ui, text: &str, on: bool) -> bool {
+    sheet::leave(ui, text, on).clicked()
+}
+
+pub(super) fn foot_key(ui: &mut egui::Ui, text: &str) -> bool {
+    key::key(ui, text, Role::Secondary, true).clicked()
 }
 
 pub(super) fn eth_cap(wei: u128) -> String {
@@ -504,5 +512,9 @@ mod amounts {
         assert_eq!(eth_cap(999_999_999_999_999_999), "1.0000");
         assert_eq!(eth_held(999_999_999_999_999_999), "0.9999");
     }
+}
+
+pub(super) fn spoken() -> (crate::lang::Lang, crate::when::Zone) {
+    (crate::lang::lang(), crate::when::zone())
 }
 

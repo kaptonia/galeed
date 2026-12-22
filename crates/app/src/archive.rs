@@ -426,7 +426,7 @@ fn handoff_in(data: &Path, addr: &str, file: &Path) -> Result<(Vec<Vec<u8>>, gal
 #[allow(clippy::too_many_arguments)]
 fn land_handoff(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str, root: &[u8; 32], pen_was: galeed_seal::handover::Pen, pen: galeed_seal::handover::Pen, checked: &Admitted) -> Result<Received, Refusal> {
     let (had, waited) = (crate::pen::mark_bytes(data, addr)?, crate::pen::is_pending(data, addr));
-    crate::pen::receive(lock, data, addr, machine)?;
+    let owes = crate::pen::receive(lock, data, addr, machine)?;
     let into = ledger_of(data, addr)?;
     let (mut entries, mut idempotent) = (0usize, 0usize);
     let landed = (|| -> Result<(), String> {
@@ -441,11 +441,11 @@ fn land_handoff(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str,
         crate::pen::set_pen(data, root, pen).map_err(|r| r.name().to_string())
     })();
     if let Err(why) = landed {
-        let unreturned = crate::pen::put_back(data, addr, had.as_deref()).is_err() || (waited && crate::pen::mark_pending(data, addr).is_err()) || crate::pen::set_pen(data, root, pen_was).is_err();
+        let unreturned = crate::pen::put_back(data, addr, had.as_deref()).is_err() || (waited && crate::pen::mark_pending(data, addr).is_err()) || crate::pen::set_pen(data, root, pen_was).is_err() || (owes && crate::pen::not_received(data, addr).is_err());
         return Err(Refusal::named(if unreturned { crate::lang::with_detail(&why, PEN_UNRETURNED) } else { why }));
     }
     crate::desk_trace::mark(galeed::marks::Feature::H3);
-    Ok(Received { entries, idempotent, head: head(data, addr)?, machine: machine.to_string() })
+    Ok(Received { entries, idempotent, head: head(data, addr)?, machine: machine.to_string(), account: addr.to_string() })
 }
 
 pub const R_MOVED_WHILE_EXPORTING: &str = "ledger-moved-while-exporting";
@@ -499,7 +499,7 @@ fn receive_now(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str, 
         }
     };
     let (had, waited) = (crate::pen::mark_bytes(data, addr)?, crate::pen::is_pending(data, addr));
-    crate::pen::receive(lock, data, addr, machine)?;
+    let owes = crate::pen::receive(lock, data, addr, machine)?;
     let pen_set = match (&root, pen_now) {
         (Some(r), Some(p)) => crate::pen::set_pen(data, r, p),
         _ => Ok(()),
@@ -513,13 +513,14 @@ fn receive_now(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str, 
         Err(e) => {
             let unreturned = crate::pen::put_back(data, addr, had.as_deref()).is_err()
                 || (waited && crate::pen::mark_pending(data, addr).is_err())
-                || matches!((&root, pen_was), (Some(r), Some(p)) if crate::pen::set_pen(data, r, p).is_err());
+                || matches!((&root, pen_was), (Some(r), Some(p)) if crate::pen::set_pen(data, r, p).is_err())
+                || (owes && crate::pen::not_received(data, addr).is_err());
             let why = e;
             return Err(Refusal::named(if unreturned { crate::lang::with_detail(&why, PEN_UNRETURNED) } else { why }));
         }
     };
     crate::desk_trace::mark(galeed::marks::Feature::H3);
-    Ok(Received { entries: got.entries, idempotent: got.idempotent, head: head(data, addr)?, machine: machine.to_string() })
+    Ok(Received { entries: got.entries, idempotent: got.idempotent, head: head(data, addr)?, machine: machine.to_string(), account: addr.to_string() })
 }
 
 pub const PEN_UNRETURNED: &str = "pen-unreturned";
@@ -604,6 +605,7 @@ pub struct Received {
     pub idempotent: usize,
     pub head: Head,
     pub machine: String,
+    pub account: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -13,6 +13,34 @@ pub trait Port: Send + Sync {
         let _ = (data, home, key, o);
         Ok(Ok(Vec::new()))
     }
+
+    fn home_doc_basis(&self, data: &std::path::Path, account: &str, chain: u64) -> Option<Result<Wide, galeed::json::Value>> {
+        let _ = (data, account, chain);
+        None
+    }
+
+    fn keep_doc(&self, data: &std::path::Path, account: &str, entry_id: &str, doc: &[u8]) -> Result<(), String> {
+        let _ = (data, account, entry_id, doc);
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wide {
+    pub basis: galeed::json::Value,
+    pub issued: u64,
+    pub rows: Vec<crate::net::Row>,
+}
+
+pub fn home_doc_basis(data: &std::path::Path, account: &str, chain: u64) -> Option<Result<Wide, galeed::json::Value>> {
+    PORT.get().and_then(|p| p.home_doc_basis(data, account, chain))
+}
+
+pub fn keep_doc(data: &std::path::Path, account: &str, entry_id: &str, doc: &[u8]) -> Result<(), String> {
+    match PORT.get() {
+        Some(p) => p.keep_doc(data, account, entry_id, doc),
+        None => Ok(()),
+    }
 }
 
 static PORT: OnceLock<&'static dyn Port> = OnceLock::new();
@@ -44,11 +72,11 @@ pub(crate) fn by_app(verb: &'static str, o: &Opts) -> Verb {
 }
 
 macro_rules! app_verbs {
-    ($( $f:ident = $name:path { single: [$($s:expr),* $(,)?], multi: [$($m:expr),* $(,)?] } ;)*) => {
+    ($( $f:ident = $name:path { single: [$($s:expr),* $(,)?], multi: [$($m:expr),* $(,)?] $(, dirs: [$($d:expr),* $(,)?])? } ;)*) => {
         $( fn $f(o: &Opts) -> Verb { by_app($name, o) } )*
 
         pub const ROWS: &[(&str, &Spec, crate::rows_own::Run)] = &[
-            $( ($name, &Spec { single: &[$($s,)* n::O_VAULT], multi: &[$($m),*], dirs: &[n::O_KIT_DIR] }, $f) ),*
+            $( ($name, &Spec { single: &[$($s,)* n::O_VAULT], multi: &[$($m),*], dirs: &[n::O_KIT_DIR $($(, $d)*)?] }, $f) ),*
         ];
     };
 }
@@ -147,7 +175,7 @@ app_verbs! {
     notices = n::A_NOTICES { single: [n::O_DATA, n::O_ROOT], multi: [] };
     admission = n::A_ADMISSION { single: [n::O_CARRY, n::O_DATA, n::O_GUILD, n::O_CANDIDATE, n::O_CONCLUSION, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_KITS], multi: [n::O_RPC] };
     duty = n::A_DUTY { single: [n::O_DATA, n::O_AS, n::O_KEY], multi: [] };
-    cases = n::A_CASES { single: [n::O_DATA, n::O_AS, n::O_KEY], multi: [] };
+    cases = n::A_CASES { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_REPLAY, n::O_RECORD], multi: [] };
     dispatch_pointer = n::A_DISPATCH_POINTER { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_POINTER], multi: [] };
     successions = n::A_SUCCESSIONS { single: [n::O_DATA, n::O_AS, n::O_KEY], multi: [] };
     subscriptions = n::A_SUBSCRIPTIONS { single: [n::O_DATA, n::O_AS, n::O_KEY], multi: [] };
@@ -200,8 +228,30 @@ app_verbs! {
     router_set = n::A_ROUTER_SET { single: [n::O_DATA, n::O_ROOT, n::O_ROUTER], multi: [] };
     draw_key_set = n::A_DRAW_KEY_SET { single: [n::O_DATA, n::O_ROOT, n::O_FROM], multi: [] };
     rest_mode = n::A_REST_MODE { single: [n::O_DATA, n::O_STATE], multi: [] };
+    judge_message_lines = n::A_MSG_LINES { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_CHECK, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_list = n::A_MSG_LIST { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_LINE, n::O_AFTER, n::O_COUNT, n::O_UNREAD, n::O_MESSAGE, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_inbox = n::A_MSG_INBOX { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_status = n::A_MSG_STATUS { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CHECK], multi: [] };
+    judge_message_read = n::A_MSG_READ { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_LINE, n::O_THROUGH, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_send = n::A_MSG_SEND { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_LINE, n::O_TEXT, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_send_file = n::A_MSG_SEND_FILE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_LINE, n::O_FILE, n::O_TEXT, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_resend = n::A_MSG_RESEND { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_MESSAGE, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_message_fetch = n::A_MSG_FETCH { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_MESSAGE, n::O_OUT, n::O_REPLAY, n::O_RECORD], multi: [], dirs: [n::O_OUT] };
+    judge_message_mute = n::A_MSG_MUTE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_STATE], multi: [] };
+    judge_message_receiving = n::A_MSG_RECEIVING { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_STATE, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_settings_messages = n::A_MSG_SETTINGS { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_STATE], multi: [] };
+    judge_settings_inbox_add = n::A_MSG_INBOX_ADD { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_URL], multi: [] };
+    judge_settings_inbox_remove = n::A_MSG_INBOX_REMOVE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_URL], multi: [] };
+    judge_settings_files_add = n::A_MSG_FILES_ADD { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_URL], multi: [] };
+    judge_settings_files_remove = n::A_MSG_FILES_REMOVE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_URL], multi: [] };
+    judge_evidence_list = n::A_EV_LIST { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_REPLAY, n::O_RECORD], multi: [] };
+    judge_evidence_save = n::A_EV_SAVE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_MANIFEST, n::O_DIR, n::O_REPLAY, n::O_RECORD], multi: [], dirs: [n::O_DIR] };
+    judge_evidence_add = n::A_EV_ADD { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_VERIFIER, n::O_FROM, n::O_MANIFEST, n::O_REPLAY, n::O_RECORD], multi: [n::O_FILE], dirs: [n::O_FROM] };
+    judge_evidence_drop = n::A_EV_DROP { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CASE, n::O_CONTRACT, n::O_CHAIN, n::O_MANIFEST, n::O_REPLAY, n::O_RECORD], multi: [] };
     rest_add = n::A_REST_ADD { single: [n::O_DATA, n::O_CHAIN, n::O_BASE, n::O_REST_KEY_FILE], multi: [] };
     rest_remove = n::A_REST_REMOVE { single: [n::O_DATA, n::O_CHAIN, n::O_BASE], multi: [] };
+    log_index_add = n::A_LOG_INDEX_ADD { single: [n::O_DATA, n::O_CHAIN, n::O_URL], multi: [] };
+    log_index_remove = n::A_LOG_INDEX_REMOVE { single: [n::O_DATA, n::O_CHAIN, n::O_URL], multi: [] };
     log_asks = n::A_LOG_ASKS { single: [n::O_DATA, n::O_ASKS], multi: [] };
     chain_list = n::A_CHAIN_LIST { single: [n::O_DATA], multi: [] };
     chain_test = n::A_CHAIN_TEST { single: [n::O_DATA, n::O_PRESET, n::O_CHAIN, n::O_NAME, n::O_FROM_BLOCK, n::O_REGISTRY, n::O_BOOK_ADDRESS], multi: [n::O_ENDPOINT] };
@@ -209,6 +259,7 @@ app_verbs! {
     chain_remove = n::A_CHAIN_REMOVE { single: [n::O_DATA, n::O_CHAIN], multi: [] };
     chain_align = n::A_CHAIN_ALIGN { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_FIX, n::O_CHAIN, n::O_REPLAY, n::O_RECORD], multi: [] };
     chain_bridge = n::A_CHAIN_BRIDGE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CHAIN, n::O_TO_CHAIN, n::O_AMOUNT, n::O_ESTIMATE, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
+    chain_bridge_next = n::A_CHAIN_BRIDGE_NEXT { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_ID, n::O_ESTIMATE, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [] };
     chain_bridge_list = n::A_CHAIN_BRIDGE_LIST { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_SCAN, n::O_TX, n::O_CHAIN, n::O_NOW, n::O_REPLAY, n::O_RECORD], multi: [] };
     addrbook_list = n::A_ADDRBOOK_LIST { single: [n::O_DATA, n::O_ROOT, n::O_QUERY], multi: [] };
     addrbook_add = n::A_ADDRBOOK_ADD { single: [n::O_DATA, n::O_ROOT, n::O_ADDRESS, n::O_LABEL], multi: [] };

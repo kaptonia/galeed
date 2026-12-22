@@ -96,11 +96,11 @@ pub fn republish_after(data: &Path, guild: &str, from: &str, key: &galeed::crypt
         Err(e) => return Err(roster::refused(e)),
     }
     step(3);
-    if let Some(card) = roster::card_cells(&crate::namecard::guild_of(&old, from)) {
+    if let Some(card) = roster::card_cells(&crate::namecard::standing_card(&old, from)) {
         roster::card_publish(data, guild, key, w, &card, now, ask)?;
     }
     step(4);
-    if let Some(c) = roster::covenant_in(&old, w.chain_id, from) {
+    if let Some(c) = roster::covenant_standing(&old, w.chain_id, from) {
         let mut chain = roster::Draft::default();
         chain.adopt_covenant(&c);
         roster::covenant_publish(data, guild, key, w, &chain, now, ask)?;
@@ -168,6 +168,7 @@ pub fn succeed(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &
                 });
                 sent.unwrap_or_else(|why| roster::refused(&why))
             }
+            (_, true) => s(crate::publish::R_NEW_KEY_ELSEWHERE),
             _ => Value::Null,
         };
         let mut after = vec![(K_REPUBLISH.to_string(), Value::Arr(vec![s(ro::KIND_ROSTER), s(ro::KIND_GUILDCARD), s(ro::KIND_GUILDAMANAH)])), ("retired".to_string(), retired), (n::K_STATUS.to_string(), status)];

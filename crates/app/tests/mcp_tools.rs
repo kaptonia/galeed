@@ -16,9 +16,14 @@ fn homed(verb: &str) -> bool {
     verbs::HOME.iter().any(|(v, _)| *v == verb)
 }
 
+fn placed() {
+    let _ = app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(std::env::temp_dir().join(format!("gl-place-{}", std::process::id()))), user_home: None });
+    app::desk_port::install();
+}
+
 #[test]
 fn the_tool_table_names_only_verbs_and_flags_of_the_verb_table() {
-    app::desk_port::install();
+    placed();
     let tools: Vec<&str> = verbs::VERBS.iter().copied().filter(|v| galeed_cli::mcp::given(&T, v)).collect();
     for &(verb, withheld) in T.reads {
         let flags = row(verb, false);
@@ -73,13 +78,30 @@ fn session(lines: &[&str]) -> (Vec<Value>, i32) {
     (out, code)
 }
 
+#[test]
+fn calls_piped_in_before_the_input_closes_are_each_done_and_answered() {
+    let mut child = Command::new(BIN).arg("mcp").env("LANG", "en_US.UTF-8").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("galeed starts");
+    let mut input = child.stdin.take().expect("stdin");
+    for line in [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"contract","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"contract","arguments":{}}}"#,
+    ] {
+        input.write_all(line.as_bytes()).and_then(|_| input.write_all(b"\n")).expect("a line goes in");
+    }
+    drop(input);
+    let out = child.wait_with_output().expect("galeed ends");
+    let ids: Vec<Value> = String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| galeed::json::parse(l.as_bytes()).ok()).filter_map(|v| v.member("id").cloned()).collect();
+    assert_eq!(ids, [Value::Int(1), Value::Int(2), Value::Int(3)], "every call in the queue is answered before the server ends; victim: a script that pipes its requests and closes, told nothing of calls still queued");
+}
+
 fn by_id(out: &[Value], id: u64) -> &Value {
     out.iter().find(|m| m.member("id") == Some(&Value::Int(id))).unwrap_or_else(|| panic!("an answer to {id}"))
 }
 
 #[test]
 fn a_session_answers_as_the_contract_says() {
-    app::desk_port::install();
+    placed();
     let (out, code) = session(&[
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
@@ -167,7 +189,7 @@ fn signers(data: &std::path::Path, root: &str) -> Vec<String> {
 #[test]
 #[cfg(unix)]
 fn the_key_road_goes_before_the_credential_and_the_desktop() {
-    app::desk_port::install();
+    placed();
     let root = std::env::temp_dir().join(format!("gd-mcp-key-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("h");
@@ -234,7 +256,7 @@ fn the_key_road_goes_before_the_credential_and_the_desktop() {
 
 #[test]
 fn the_mcp_paths_are_the_doors_and_the_tool_sentences_name_only_tools() {
-    app::desk_port::install();
+    placed();
     let (out, _) = session(&[r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
     let Some(Value::Arr(tools)) = by_id(&out, 2).member("result").and_then(|r| r.member("tools")) else { panic!("tools/list") };
     let mut off = Vec::new();
@@ -264,7 +286,7 @@ fn the_mcp_paths_are_the_doors_and_the_tool_sentences_name_only_tools() {
 
 #[test]
 fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
-    app::desk_port::install();
+    placed();
     let list = galeed_cli::mcp::listed(&T);
     let tools = list.member("tools").and_then(Value::as_arr).expect("tools");
     let mut described = 0;
@@ -295,7 +317,7 @@ fn a_parameter_says_it_takes_a_path_exactly_where_a_relative_path_is_refused() {
 
 #[test]
 fn the_rule_withholds_only_its_three_kinds_and_no_tool_takes_a_key_as_text() {
-    app::desk_port::install();
+    placed();
     for v in galeed_cli::verbs_own::AT_DESK.iter().chain(T.withheld) {
         assert!(verbs::VERBS.contains(v), "{v} is a verb");
     }

@@ -8,6 +8,7 @@ pub enum Decision {
     CapReached { open: u64, cap: u64 },
     VenueSide,
     NoQuote { token: String },
+    GuildCopy,
     Unread,
     NotAnOffer,
 }
@@ -30,6 +31,7 @@ impl Decision {
             Decision::CapReached { .. } => SAYS_CAP,
             Decision::VenueSide => SAYS_VENUE_SIDE,
             Decision::NoQuote { .. } => SAYS_NO_QUOTE,
+            Decision::GuildCopy => crate::resolve::SAYS_GUILD_COPY,
             Decision::Unread => SAYS_UNREAD,
             Decision::NotAnOffer => SAYS_NOT_OFFER,
         }
@@ -70,7 +72,12 @@ pub fn decide(seat: &Seat, mode: &str, open: u64, cap: Option<u64>, quotes: &[am
 pub fn frozen_material(versions: &[amanah::Version], word: &str, covenant: &dyn Fn(&str) -> Result<Option<galeed::json::Value>, String>) -> Result<Option<(galeed::json::Value, galeed::json::Value)>, String> {
     use galeed::json::Value;
     let index = crate::resolve::index(versions, &Default::default(), &|_: &str| None);
-    let Some(hit) = crate::resolve::hit(&index, word) else { return Ok(None) };
+    let Some(hit) = crate::resolve::hit(&index, word) else {
+        return match crate::resolve::missed(&index, word) {
+            crate::resolve::SAYS_GUILD_COPY => Err(crate::resolve::SAYS_GUILD_COPY.to_string()),
+            _ => Ok(None),
+        };
+    };
     let body = versions.iter().find(|v| v.entry_id.eq_ignore_ascii_case(&hit.entry_id)).map_or(Value::Null, |v| v.body.clone());
     let quotes = if hit.track == galeed_cli::names::TRACK_PERSONAL { body.get(amanah::member::QUOTES).cloned().unwrap_or(Value::Null) } else { covenant(&hit.track)?.unwrap_or(Value::Null) };
     Ok(Some((body, quotes)))
@@ -156,7 +163,18 @@ mod tests {
     }
 
     fn offer(token: &str) -> Seat {
-        Seat { case_id: "0xc".into(), seat: 0, at: String::new(), amanah_hash: String::new(), accepted: 0, rungs: 0, rung_min: 0, rung_max: 0, state: 0, state_name: galeed_venue::seat::STATES[0].into(), window_end: 0, window_start: None, amount: "10000".into(), standby_credited: Default::default(), ruling_credited: Default::default(), token: token.into(), parties: Vec::new(), block: None, judge: String::new(), sourcing: None }
+        Seat { case_id: "0xc".into(), seat: 0, at: String::new(), amanah_hash: String::new(), accepted: 0, rungs: 0, rung_min: 0, rung_max: 0, state: 0, state_name: galeed_venue::seat::STATES[0].into(), window_end: 0, window_start: None, amount: "10000".into(), standby_credited: Default::default(), ruling_credited: Default::default(), token: token.into(), parties: Vec::new(), block: None, judge: String::new(), sourcing: None, read: Default::default(), quote: None }
+    }
+
+    #[test]
+    fn a_seat_named_under_a_member_s_guild_copy_is_refused_by_name_at_the_take() {
+        use galeed::json::Value;
+        let pointer = "galeed:guild:31337:0x00000000000000000000000000000000000000b2";
+        let body = Value::Obj(vec![("text_md".into(), Value::Str("行会约法".into())), ("track".into(), Value::Obj(vec![("kind".into(), Value::Str("guild".into())), ("pointer".into(), Value::Str(pointer.into()))])), ("version".into(), Value::Int(1))]);
+        let copy = amanah::Version { entry_id: "0xe2".into(), seq: 1, version: 1, text_sha256: String::new(), track: pointer.into(), body };
+        let none = |_: &str| -> Result<Option<Value>, String> { Ok(None) };
+        assert_eq!(frozen_material(std::slice::from_ref(&copy), "0xe2", &none), Err(galeed_cli::names::R_GUILD_COPY.to_string()), "行会轨抄本不是个人报价:接单具名拒");
+        assert_eq!(frozen_material(std::slice::from_ref(&copy), "0xe9", &none), Ok(None), "账里没有的词照旧 no-quote");
     }
 
     #[test]

@@ -1,3 +1,8 @@
+fn seated(seat: &'static str) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String) {
+    crate::window::desk_frames::rules::stations();
+    crate::desk_port::bench::vault(&[0u8; 16], seat)
+}
+
 fn loads() -> usize {
     crate::kept::LOADS.with(std::cell::Cell::get)
 }
@@ -21,7 +26,7 @@ fn note_due(judge: &galeed::cryptox::Privkey, me: &str, i: u8, scope: usize, dea
 }
 
 fn verifier_window(rows: u8, scope: usize) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, crate::window::desk_frames::Painter, egui::Context, f64) {
-    let (turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "verifier");
+    let (turn, d, me) = seated("verifier");
     let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
     for i in 1..=rows {
         crate::inbox::import(&d, &me, &note(&judge, &me, i, scope), None, 1_700_000_100).unwrap();
@@ -44,7 +49,19 @@ fn frame(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: f6
     began.elapsed()
 }
 
+fn hold_the_timed_chores(s: &mut crate::state::Shell) {
+    let far = u64::MAX;
+    (s.bg.last_remind, s.bg.last_post) = (far, far);
+    s.bg.draw_chains = Some((far, Vec::new()));
+    let now = crate::deskcore::now();
+    (s.audit.last, s.duty_extra.last) = (now, now);
+    if let Some((at, _)) = s.lock_probed.as_mut() {
+        *at = std::time::Instant::now() + std::time::Duration::from_secs(3_600);
+    }
+}
+
 fn moving(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: &mut f64) -> (usize, Vec<f64>) {
+    hold_the_timed_chores(&mut p.shell().desk);
     let from = loads();
     let mut ms = Vec::new();
     for i in 0..30 {
@@ -70,7 +87,7 @@ fn a_frame_with_input_reads_no_book() {
 
 #[test]
 fn a_name_written_shows_on_the_next_read_of_the_name_list() {
-    let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "verifier");
+    let (_turn, d, me) = seated("verifier");
     let a = "0x1111111111111111111111111111111111111111";
     crate::roster::set_labels(&d, &me, &[(a.to_string(), "甲".to_string())]).unwrap();
     assert_eq!(crate::roster::labels_now(&d, &me).unwrap().as_slice(), &[(a.to_string(), "甲".to_string())]);
@@ -87,7 +104,7 @@ fn a_job_that_wrote_shows_on_the_next_frame() {
     t += 0.02;
     let _ = frame(&mut p, &ctx, t, Vec::new());
     assert!(has(&mut p, "窗内"), "本窗的键存了规程,下一帧即见");
-    let outside = std::env::temp_dir().join(format!("t49-door-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("t90-door-{}", std::process::id()));
     std::fs::create_dir_all(&outside).unwrap();
     let draft = outside.join("door-protocol.json");
     std::fs::write(&draft, "{\"items\":[],\"name\":\"经门\",\"scene\":\"\",\"text_md\":\"\"}").unwrap();
@@ -109,7 +126,7 @@ fn a_job_that_wrote_shows_on_the_next_frame() {
     assert!(has(&mut p, "经门"), "经门存了规程,落定后下一帧即见:{reply:?}");
     let _ = std::fs::remove_dir_all(&outside);
     let judge = galeed::cryptox::Privkey::from_bytes(&[0x75u8; 32]).unwrap();
-    let import = crate::desk_action::Action::Record(crate::desk_action::Record::ImportDispatch { verifier: me.clone(), bytes: note(&judge, &me, 9, 100), audit: None });
+    let import = crate::desk_action::Action::Record(crate::desk_action::Record::ImportDispatch { verifier: me.clone(), bytes: note(&judge, &me, 9, 100), audit: None, current: galeed_papers::current::Current::Unresolved });
     let _ = crate::desk_action::apply(&mut p.shell().desk, None, import);
     t += 0.02;
     let _ = frame(&mut p, &ctx, t, Vec::new());
@@ -140,7 +157,7 @@ fn twice_the_rows_the_same_frame() {
         assert_eq!(read, 0, "{rows} 行:带输入的帧一本账也不读");
         let face = format!("{{\"rows\":{rows},\"inboxBytes\":{bytes},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T85_OUT") {
+        if let Ok(out) = std::env::var("T126_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("frames-{rows}.json")), &face);
         }
         if rows == 50 {
@@ -169,7 +186,7 @@ fn the_books_held_are_this_seats_now() {
 #[test]
 #[ignore]
 fn entering_a_page_measured() {
-    if std::env::var("T85_OUT").is_err() {
+    if std::env::var("T126_OUT").is_err() {
         return;
     }
     let (_turn, d, me, mut p, ctx, mut t) = verifier_window(50, 47_000);
@@ -185,7 +202,7 @@ fn entering_a_page_measured() {
     }
     let face = format!("{{\"rows\":50,\"inboxBytes\":{bytes},\"enterMs\":{ms:?}}}");
     eprintln!("### {face}");
-    if let Ok(out) = std::env::var("T85_OUT") {
+    if let Ok(out) = std::env::var("T126_OUT") {
         let _ = std::fs::write(std::path::Path::new(&out).join("enter.json"), &face);
     }
 }
@@ -231,7 +248,7 @@ fn ledger_input(judge: &galeed::cryptox::Privkey, notes: &[String], entries: usi
 }
 
 fn audited_window(rows: u8, entries: usize, due: u64) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, crate::window::desk_frames::Painter, egui::Context, f64) {
-    let (turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "verifier");
+    let (turn, d, me) = seated("verifier");
     let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
     let notes: Vec<Vec<u8>> = (1..=rows).map(|i| note_due(&judge, &me, i, 400, due + u64::from(i) * 86_400)).collect();
     let hashes: Vec<String> = notes.iter().map(|b| galeed::hexform::encode(&galeed_papers::doc::doc_id(b))).collect();
@@ -310,7 +327,7 @@ fn the_checks_held_are_the_checks_worked_out_now() {
 #[test]
 #[ignore]
 fn audited_frames_measured() {
-    if std::env::var("T86_OUT").is_err() {
+    if std::env::var("T127_OUT").is_err() {
         return;
     }
     for rows in [20u8, 40] {
@@ -330,7 +347,7 @@ fn audited_frames_measured() {
         let (read, ms) = moving(&mut p, &ctx, &mut t);
         let face = format!("{{\"rows\":{rows},\"entriesEach\":80,\"inboxBytes\":{bytes},\"setupMs\":{setup:.1},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3},\"enterMs\":{enter:?}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T86_OUT") {
+        if let Ok(out) = std::env::var("T127_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("audited-{rows}.json")), &face);
         }
         drop(p);
@@ -381,7 +398,7 @@ fn a_mark_moved_refuses_the_next_write_on_the_spot() {
 
 #[test]
 fn a_guild_frame_reads_no_book() {
-    let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "guild");
+    let (_turn, d, me) = seated("guild");
     let ctx = egui::Context::default();
     let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     let mut t = 0.0;
@@ -401,7 +418,7 @@ fn a_guild_frame_reads_no_book() {
         let (read, _) = moving(&mut p, &ctx, &mut t);
         assert_eq!(read, 0, "{page:?}:带输入的三十帧,一本账也不读");
     }
-    let path = std::env::temp_dir().join(format!("t102-held-probe-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("t144-held-probe-{}.json", std::process::id()));
     let _ = d;
     crate::kept::rewrite(&path, &galeed::json::Value::Obj(vec![("n".into(), galeed::json::Value::Int(1))])).unwrap();
     assert_eq!(crate::kept::load(Some(&path)).unwrap().and_then(|v| v.get("n").cloned()), Some(galeed::json::Value::Int(1)));
@@ -462,6 +479,7 @@ fn touched_on(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, 
         *t += 0.02;
         let _ = frame(p, ctx, *t, Vec::new());
     }
+    hold_the_timed_chores(&mut p.shell().desk);
     let from = touches();
     crate::kept::DISK_WHERE.with(|w| *w.borrow_mut() = Some(None));
     let _ = moving(p, ctx, t);
@@ -511,7 +529,7 @@ fn a_page_frame_touches_no_disk() {
     use crate::state::SEATS;
     let mut said = Vec::new();
     {
-        let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+        let (_turn, d, me) = seated("judge");
         let ctx = egui::Context::default();
         let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
         let mut t = 0.0;
@@ -531,7 +549,7 @@ fn a_page_frame_touches_no_disk() {
         }
     }
     {
-        let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "guild");
+        let (_turn, d, me) = seated("guild");
         let ctx = egui::Context::default();
         let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
         let mut t = 0.0;
@@ -630,7 +648,7 @@ fn a_page_frame_touches_no_disk() {
 #[test]
 fn twice_the_cases_a_frame_of_the_same_order() {
     use crate::state::Page;
-    let (_turn, d, me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+    let (_turn, d, me) = seated("judge");
     let ctx = egui::Context::default();
     let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     let mut t = 0.0;
@@ -652,7 +670,7 @@ fn twice_the_cases_a_frame_of_the_same_order() {
 #[test]
 fn a_reminder_pressed_moves_the_window() {
     use crate::state::Page;
-    let (_turn, _d, me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+    let (_turn, _d, me) = seated("judge");
     let ctx = egui::Context::default();
     let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     let mut t = 0.0;
@@ -685,7 +703,7 @@ fn a_reminder_pressed_moves_the_window() {
 #[test]
 fn a_dispatch_deadline_pressed_opens_its_case() {
     use crate::state::Page;
-    let (_turn, _d, me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
+    let (_turn, _d, me) = seated("judge");
     let ctx = egui::Context::default();
     let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     let mut t = 0.0;
@@ -716,4 +734,37 @@ fn a_dispatch_deadline_pressed_opens_its_case() {
     settle(&mut p, &mut t, 10);
     assert_eq!(p.shell().desk.page, Page::Cases);
     assert!(!matches!(p.shell().desk.nav.top(Page::Cases), Some(crate::desk_nav::Frame::Case(_))), "不在席位里的那一案去表");
+}
+
+#[test]
+fn a_dispatch_brought_in_on_the_window_asks_for_the_key_in_force_behind_it() {
+    use crate::lang::{t, Key};
+    use crate::window::desk_window::genesis_tests::{holding_node, HELD};
+    galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let (_turn, d, me) = seated("verifier");
+    let mut w = crate::window::desk_frames::walk::Walk::new(crate::roles::Role::Verifier);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let (node, asked) = holding_node();
+    let registry = crate::key::Address(galeed_cli::chain::registry_bytes());
+    w.p.shell().commit_settings(|s| s.put_write(galeed_cli::chain::first().id, registry, 0, vec![node])).expect("the seat's network");
+    let judge = galeed::cryptox::Privkey::from_bytes(&[0x76u8; 32]).unwrap();
+    let at = d.join("t64-note.json");
+    std::fs::write(&at, note(&judge, &me, 7, 100)).expect("the note is on disk");
+    w.go(crate::state::Page::Tasks);
+    w.p.shell().desk.desk.import_note = at.display().to_string();
+    w.idle(3);
+    let last = w.all(t(Key::DeskImport)).len() - 1;
+    let began = std::time::Instant::now();
+    w.press(t(Key::DeskImport), last);
+    assert!(began.elapsed() < HELD, "victim: a verifier whose window stops while the chain is asked who holds the seat: {:?}", began.elapsed());
+    assert!(w.p.shell().desk.reading_now(crate::desk_task::Read::ArchiveAudit), "asked behind the window");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(40);
+    while crate::inbox::read(&d, &me).expect("the inbox").notes.is_empty() {
+        assert!(std::time::Instant::now() < until, "brought in: {:?}", w.painted());
+        w.idle(2);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(asked.load(std::sync::atomic::Ordering::SeqCst) > 0, "the chain was asked");
+    w.idle(4);
+    assert!(w.p.shell().desk.desk.import_note.is_empty(), "the form is cleared as before");
 }

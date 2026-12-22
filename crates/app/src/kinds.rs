@@ -26,14 +26,16 @@ pub enum Kind {
     ChainCheck,
     ChainReads,
     ChainGas,
+    Genesis,
 }
 
 impl Kind {
     pub fn waited_at_quit(self) -> bool {
         match self {
-            Kind::Keystore | Kind::Backup | Kind::Vault | Kind::Reconcile | Kind::Migrate | Kind::Seat | Kind::Keep => true,
+            Kind::Keystore | Kind::Backup | Kind::Vault | Kind::Migrate | Kind::Seat | Kind::Keep => true,
             Kind::Chain
             | Kind::Audit
+            | Kind::Reconcile
             | Kind::Anchor
             | Kind::Fetch
             | Kind::SelfCheck
@@ -49,6 +51,7 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::Genesis
             | Kind::UpdateCheck
             | Kind::UpdateFetch => false,
         }
@@ -73,12 +76,13 @@ impl Kind {
             | Kind::ChainCheck
             | Kind::ChainReads
             | Kind::ChainGas
+            | Kind::Genesis
             | Kind::UpdateCheck
             | Kind::UpdateFetch => false,
         }
     }
 
-    pub const ALL: [Kind; 26] = [
+    pub const ALL: [Kind; 27] = [
         Kind::SelfCheck,
         Kind::Archive,
         Kind::Chain,
@@ -105,6 +109,7 @@ impl Kind {
         Kind::ChainCheck,
         Kind::ChainReads,
         Kind::ChainGas,
+        Kind::Genesis,
     ];
 
     pub fn follows_source(self) -> bool {
@@ -119,7 +124,7 @@ impl Kind {
             | Kind::Migrate
             | Kind::Look => true,
             Kind::Regain | Kind::Keep | Kind::UpdateCheck | Kind::UpdateFetch => false,
-            Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek | Kind::ChainCheck | Kind::ChainReads | Kind::ChainGas => false,
+            Kind::SelfCheck | Kind::Anchor | Kind::Keystore | Kind::Vault | Kind::Fetch | Kind::Backup | Kind::Path | Kind::CliPath | Kind::Seat | Kind::Peek | Kind::ChainCheck | Kind::ChainReads | Kind::ChainGas | Kind::Genesis => false,
         }
     }
 
@@ -151,6 +156,7 @@ impl Kind {
             Kind::ChainCheck => "chain-check",
             Kind::ChainReads => "chain-reads",
             Kind::ChainGas => "chain-gas",
+            Kind::Genesis => "genesis",
         }
     }
 
@@ -180,7 +186,39 @@ impl Kind {
             | Kind::Peek
             | Kind::ChainCheck
             | Kind::ChainReads
-            | Kind::ChainGas => true,
+            | Kind::ChainGas
+            | Kind::Genesis => true,
+        }
+    }
+
+    pub fn reads_logs_by_index(self) -> bool {
+        match self {
+            Kind::UpdateCheck | Kind::UpdateFetch => false,
+            Kind::SelfCheck
+            | Kind::Archive
+            | Kind::Chain
+            | Kind::Reconcile
+            | Kind::Audit
+            | Kind::Ledger
+            | Kind::Anchor
+            | Kind::Keystore
+            | Kind::Vault
+            | Kind::Fetch
+            | Kind::Backup
+            | Kind::Gate
+            | Kind::Gas
+            | Kind::Migrate
+            | Kind::Path
+            | Kind::CliPath
+            | Kind::Seat
+            | Kind::Look
+            | Kind::Regain
+            | Kind::Keep
+            | Kind::Peek
+            | Kind::ChainCheck
+            | Kind::ChainReads
+            | Kind::ChainGas
+            | Kind::Genesis => true,
         }
     }
 

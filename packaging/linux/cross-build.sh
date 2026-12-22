@@ -12,7 +12,6 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1)"
 TRIPLE=x86_64-unknown-linux-gnu
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 DIST="$ROOT/dist"
@@ -31,6 +30,7 @@ RUNTIME_URL="https://github.com/AppImage/type2-runtime/releases/download/continu
 # is built first and gives the flags, from the one table of path mappings (`galeed-pack rustflags`).
 # The packaging pieces run here, on the building machine.
 cargo build --release --locked -p galeed-pack
+VERSION="$("$PACK" version)"
 CARGO_ENCODED_RUSTFLAGS="$("$PACK" rustflags --target-dir "$TARGET_DIR")"
 export CARGO_ENCODED_RUSTFLAGS
 rustup target add "$TRIPLE" >/dev/null
@@ -48,6 +48,7 @@ mkdir -p "$WORK" "$DIST"
 "$PACK" notices --target "$NOTICE_TARGET" --root app --root galeed-cli \
   --with crates/galeed-ui/fonts/OFL-Inter.txt --with crates/galeed-ui/fonts/OFL-JetBrainsMono.txt \
   --with crates/galeed-ui/fonts/OFL-NotoSansSC.txt --out "$WORK/THIRD-PARTY-LICENSES.txt"
+"$PACK" own-licences --page "$WORK/copyright"
 
 stage() {
   local root="$1"
@@ -61,7 +62,8 @@ stage() {
     install -d "$root/usr/share/icons/hicolor/${s}x${s}/apps"
     install -m644 "packaging/icon/hicolor/$s.png" "$root/usr/share/icons/hicolor/${s}x${s}/apps/galeed-desk.png"
   done
-  install -m644 LICENSE "$root/usr/share/doc/galeed-desk/copyright"
+  install -m644 "$WORK/copyright" "$root/usr/share/doc/galeed-desk/copyright"
+  "$PACK" own-licences --into "$root/usr/share/doc/galeed-desk"
   install -m644 "$WORK/THIRD-PARTY-LICENSES.txt" "$root/usr/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt"
 }
 

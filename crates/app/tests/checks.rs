@@ -26,6 +26,8 @@ fn read_crate_file(krate: &str, name: &str) -> std::io::Result<String> {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(krate).join("src").join(name))
 }
 
+const DRAWN_BY_A_COMPONENT: [&str; 1] = ["window/chatcard.rs"];
+
 fn read_src_file(name: &str) -> std::io::Result<String> {
     let p = src().join(name);
     if p.is_file() {
@@ -36,6 +38,7 @@ fn read_src_file(name: &str) -> std::io::Result<String> {
         .flatten()
         .map(|e| e.path())
         .filter(|x| x.extension().and_then(|e| e.to_str()) == Some("rs"))
+        .filter(|x| !DRAWN_BY_A_COMPONENT.iter().any(|c| x.ends_with(c)))
         .collect();
     files.sort_by_key(|f| (f.file_name().and_then(|n| n.to_str()) != Some("mod.rs"), f.clone()));
     let mut out = String::new();
@@ -220,7 +223,7 @@ fn every_scroll_area_goes_in_through_the_librarys_scroll() {
             seen += 1;
         }
     }
-    assert_eq!(seen, 2, "the scan reaches the app's two scroll areas");
+    assert_eq!(seen, 3, "the scan reaches the app's three scroll areas");
 }
 
 #[test]
@@ -385,10 +388,27 @@ fn the_known_table_is_closed_and_each_member_has_a_sentence() {
     use app::fault::{translate, Known};
     let mut said: Vec<&str> = Vec::new();
     for k in Known::ALL {
-        let s = translate(k);
-        assert!(!s.is_empty(), "{} 没有人话", k.as_str());
-        assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
-        said.push(s);
+        let (zh, en) = translate(k);
+        for s in [zh, en] {
+            assert!(!s.is_empty(), "{} 没有人话", k.as_str());
+            assert!(!said.contains(&s), "两枚已知错误共用一句人话:{s}");
+            said.push(s);
+        }
+    }
+}
+
+#[test]
+fn an_english_fault_says_no_chinese_in_its_details() {
+    use app::fault::{Fault, Known};
+    let cjk = |s: &str| s.chars().any(|c| ('\u{3000}'..='\u{9fff}').contains(&c) || ('\u{ff00}'..='\u{ffef}').contains(&c));
+    for k in Known::ALL {
+        let (zh, en) = app::fault::translate(k);
+        assert!(!cjk(en), "{}: the English sentence holds Chinese: {en}", k.as_str());
+        assert!(cjk(zh), "{}: the Chinese sentence: {zh}", k.as_str());
+    }
+    for k in Known::ALL {
+        let s = app::lang::both_of(|| Fault::known(k, String::new()).evidence()).en;
+        assert!(!cjk(&s), "{}: an English window's details hold Chinese; victim: one who reads no Chinese: {s}", k.as_str());
     }
 }
 
@@ -456,7 +476,8 @@ fn there_is_no_system_keychain_interface_anywhere() {
         assert!(!hits(zh) && !hits(en), "话册 {k:?} 的人话还说钥匙串");
     }
     for k in app::fault::Known::ALL {
-        assert!(!hits(app::fault::translate(k)), "拒因 {} 的人话还说钥匙串", k.as_str());
+        let (zh, en) = app::fault::translate(k);
+        assert!(!hits(zh) && !hits(en), "拒因 {} 的人话还说钥匙串", k.as_str());
     }
     let platform = code_only(&read_src_file("platform.rs").expect("平台接口那一处"));
     assert_eq!(platform.matches("pub fn ask_path(").count(), 1, "选档框只此一处");
@@ -618,7 +639,7 @@ fn no_path_writes_a_plaintext_key_to_disk() {
     assert!(!ks.contains(".bytes()"), "keystore 里不许再摸明文字节");
     for (口, 住处, 邻居, 处数) in [
         ("with_tx_key(", "sign.rs", "send::sign_at(", 1),
-        ("with_sign_key(", "sign.rs", "cryptox::sign_digest(", 2),
+        ("with_sign_key(", "sign.rs", "cryptox::sign_digest(", 4),
     ] {
         let mut sites = 0usize;
         let mut beside = false;
@@ -840,6 +861,7 @@ fn the_way_out_of_an_empty_locked_box_and_the_key_that_offers_it_ask_one_questio
 
 #[test]
 fn whether_the_gate_covers_the_window_is_one_closed_table_over_the_four_vault_states() {
+    vault_open();
     use app::keybox::State;
     let all = [State::Absent, State::Locked { wrong: 0 }, State::Locked { wrong: 4 }, State::LockedOut, State::Open];
     for s in all {
@@ -999,7 +1021,7 @@ fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_vari
             );
         }
     }
-    assert_eq!(app::places::key_account(), app::places::ACCOUNT);
+    assert_eq!(app::places::Places::product().key_account, app::places::ACCOUNT);
     let keybox = read_crate_file("galeed-seal", "keybox.rs").expect("读不出封存层 keybox.rs");
     let code = code_only(&keybox);
     assert!(code.contains("book.kdf = Some(params())"), "建库那一趟该把这一趟的取式档写进库档");
@@ -1874,6 +1896,7 @@ fn every_small_file_this_desk_lands_is_owner_only() {
 
 #[test]
 fn one_key_sits_on_one_seat_and_the_old_shape_cannot_be_built() {
+    vault_open();
     use app::identity::{Keys, Registry, Row};
     use app::key::Address;
     use app::roles::Role;
@@ -2018,7 +2041,7 @@ fn opening_a_home_is_judged_in_one_place() {
     let want = |xs: &[(&str, usize)]| xs.iter().map(|(n, c)| (n.to_string(), *c)).collect::<Vec<_>>();
     assert_eq!(takes, want(&[("action.rs", 2), ("desk_watch.rs", 1), ("pen.rs", 1)]), "取写者锁那一句在产品里的处所");
     assert_eq!(set_home, 2, "摆「正开着的那一处家」现数 {set_home} 处");
-    assert_eq!(set_lock, want(&[("action.rs", 2), ("window.rs", 1)]), "摆那一把锁的处所");
+    assert_eq!(set_lock, want(&[("action.rs", 2), ("deskcore.rs", 1)]), "摆那一把锁的处所");
     let code = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     let at = code.find("fn opening(").expect("开家那一段");
     let body = &code[at..code[at..].find("\n}\n").map(|e| at + e).unwrap_or(code.len())];
@@ -2100,7 +2123,9 @@ fn the_queue_remembers_what_it_anchored() {
     assert!(body.contains("self.anchored.push("), "收据说成了那一路出队时记下那一枚");
     let acted = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
     assert!(acted.contains("crate::queue::Pushed::Anchored =>"), "落完顺手排那一处要照形出话");
-    assert!(acted.contains("shell.queue.anchored_here(&id)"), "页上手排那一处也问同一格");
+    let owed = code_only(&read_src_file("placing.rs").expect("读不出 placing.rs"));
+    assert!(owed.contains("shell.queue.anchored_here(id)"), "欠不欠只在一处问,问的是同一格");
+    assert!(acted.contains("crate::placing::owe(shell, &id)"), "页上手排那一处也问它");
 }
 
 #[test]
@@ -2355,6 +2380,16 @@ fn the_post_landing_test_hook_is_set_only_by_test_code() {
 }
 
 #[test]
+fn the_read_of_the_places_that_fixes_none_is_left_to_the_bench() {
+    for (path, text) in shipped_crate_files() {
+        let code = code_only(&text);
+        let name = path.display().to_string();
+        let calls = if path.ends_with("app/src/places.rs") { code.matches("peek(").count() - code.matches("fn peek(").count() } else { code.matches("places::peek(").count() };
+        assert_eq!(calls, 0, "{name} reads the places without fixing them; victim: a reader of the product that finds no place where the product would take its own");
+    }
+}
+
+#[test]
 fn what_the_node_said_is_dispatched_in_one_place() {
     let batch = code_only(&read_crate_file("galeed-send", "batch.rs").expect("读不出发送器 batch.rs"));
     assert!(!batch.contains("SendFailed"), "发锚那一路不许再把节点的话压成 SEND_FAILED");
@@ -2569,6 +2604,20 @@ fn the_queue_file_keeps_each_step_and_refuses_old_files() {
 
 #[test]
 fn each_landing_failure_says_its_own_sentence() {
+    use galeed_glue::pack::Trouble as T;
+    let troubles = [T::Io("p".into(), "w".into()), T::Occupied("p".into())];
+    for t in &troubles {
+        let f = app::fault::Fault::of_landing(t.clone());
+        assert!(f.said().starts_with("LANDING"), "{t:?}: the desktop's own code stays LANDING");
+        let (landing, next) = match app::door::refused(&f) {
+            galeed_glue::door::Reply::Refused { landing, next, .. } => (landing, next),
+            other => panic!("{t:?}: {other:?}"),
+        };
+        let named = landing.as_deref().map(|l| galeed_cli::codes_own::landing_reason(l).as_str());
+        let want = if matches!(t, T::Occupied(_)) { "E_OCCUPIED" } else { "E_LANDING" };
+        assert_eq!(named, Some(want), "{t:?}: named on the door by the landing's own code");
+        assert!(next.is_some_and(|(zh, en)| zh.starts_with('请') && !en.is_empty()), "{t:?}: the second sentence goes with it");
+    }
     let codes = ["E_IO", "E_OCCUPIED", "E_BAD_PATH", "E_DUPLICATE_PATH", "E_KIT"];
     let mut humans: Vec<String> = Vec::new();
     let mut nexts: Vec<String> = Vec::new();
@@ -2826,6 +2875,7 @@ fn the_send_sheet_stays_open_until_the_broadcast_lands() {
 
 #[test]
 fn the_tail_check_is_recorded_as_asked_before_it_is_asked() {
+    vault_open();
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
     let root = std::env::temp_dir().join(format!("gl-tail-latch-{}", std::process::id()));
@@ -3344,7 +3394,12 @@ fn the_file_dialog_does_not_hold_the_frame_and_answers_the_place_that_asked() {
     let mut asks = 0;
     for (name, text) in shipped() {
         let code = code_only(&text);
-        assert!(!code.contains("runModal"), "{name}: a modal dialog holds the frame");
+        let modal = if name == "platform.rs" { 1 } else { 0 };
+        assert_eq!(code.matches("runModal").count(), modal, "{name}: a modal dialog holds the frame");
+        if modal == 1 {
+            let alert = &code[code.find("unsafe fn alert(").expect("the no-window alert")..];
+            assert!(alert.contains("runModal") && code.matches("alert(crate::app_name::APP_NAME").count() == 1, "the one modal is the alert said when no window opens");
+        }
         let allowed = if name == "window.rs" { 1 } else { 0 };
         if name != "platform.rs" {
             assert_eq!(code.matches("platform::ask_path").count(), allowed, "{name} opens the dialog itself");
@@ -3573,10 +3628,18 @@ mod first_run;
 mod wiring_points;
 #[path = "checks_more/chain_pages.rs"]
 mod chain_pages;
+#[path = "checks_more/chain_set.rs"]
+mod chain_set;
+#[path = "checks_more/known_index.rs"]
+mod known_index;
 #[path = "checks_more/frame_turn.rs"]
 mod frame_turn;
 #[path = "checks_more/settled_kept.rs"]
 mod settled_kept;
+#[path = "checks_more/update_turn.rs"]
+mod update_turn;
+#[path = "checks_more/log_floor.rs"]
+mod log_floor;
 
 #[test]
 fn a_broken_way_is_said_in_the_desktops_words_with_machine_evidence() {

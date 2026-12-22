@@ -30,9 +30,7 @@ pub(crate) fn identity_name(s: &Shell, address: Option<&str>) -> String {
     if label.trim().is_empty() { short(a) } else { label }
 }
 
-pub fn short(a: &str) -> String {
-    super::elide(a, 12, 6, 4)
-}
+pub use crate::deskcore::rail::short;
 
 
 pub fn status_lines(ui: &mut egui::Ui, seen: &crate::roster::Seen) {
@@ -83,10 +81,13 @@ pub fn name_card(ui: &mut egui::Ui, s: &mut Shell, judge: &str) {
     let got = s.name_card(judge).cloned();
     let busy = s.worker.busy();
     let when = card_moment(s, &got);
-    super::common::section(ui, t(Key::NameCardTitle), "", |ui| {
-        galeed_ui::card::form(ui, |ui, fm| card_rows(ui, fm, &got, &when, judge, &CardWords::JUDGE));
+    let read = super::common::section(ui, t(Key::NameCardTitle), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            card_rows(ui, fm, &got, &when, judge, &CardWords::JUDGE);
+            fm.keys(ui, |ui| super::keys::key(ui, t(Key::NameCardRead), galeed_ui::button::Role::Secondary, !busy).clicked())
+        })
     });
-    if super::common::keys_row(ui, |ui| super::keys::key(ui, t(Key::NameCardRead), galeed_ui::button::Role::Secondary, !busy).clicked()) {
+    if read {
         s.read_name_card(judge);
     }
 }

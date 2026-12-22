@@ -340,6 +340,41 @@ pub fn doc_bytes(data: &Path, account: &str) -> Option<Vec<u8>> {
     galeed_store::local::read_opt(&crate::amanah::doc_path(data, account)?).ok().flatten()
 }
 
+fn kept_entry(seat: &Seat) -> Option<String> {
+    crate::publish::republish_entry(&seat.data, &seat.account).ok().flatten()
+}
+
+pub fn doc_owed(seat: &Seat) -> Option<String> {
+    if seat.role != Role::Judge || doc_bytes(&seat.data, &seat.account).is_some() {
+        return None;
+    }
+    let entries: Vec<Vec<u8>> = seat.ledger().iter().map(|r| r.bytes.clone()).collect();
+    if galeed_cli::v3::latest_personal(&entries).is_some() || galeed_cli::v3::guild_copies(&entries).is_empty() {
+        return None;
+    }
+    galeed_cli::v3::doc_entry(&entries, galeed_cli::v3::DocPick::Kept(None)).ok()
+}
+
+fn all_of(set: &[u64], chain: u64) -> Vec<u64> {
+    let mut all = set.to_vec();
+    if !all.contains(&chain) {
+        all.push(chain);
+    }
+    all
+}
+
+fn doc_or_owed(seat: &Seat, set: &[u64]) -> Option<Vec<u8>> {
+    if let Some(doc) = doc_bytes(&seat.data, &seat.account) {
+        return Some(doc);
+    }
+    let entry = doc_owed(seat)?;
+    let entries: Vec<Vec<u8>> = seat.ledger().iter().map(|r| r.bytes.clone()).collect();
+    let material = galeed_cli::basisgen::SeatMaterial::of(&seat.account, &entries);
+    let parts: Vec<Value> = set.iter().filter_map(|c| seat.line(*c).map(|l| material.window(*c, Some(&l.registry), 0))).collect();
+    let basis = galeed_cli::basisgen::merge(&parts, &std::collections::BTreeMap::new());
+    crate::amanah::judge_doc(&seat.me, 0, &entry, &seat.account, basis, &crate::amanah::Card::read(&seat.data, &seat.account)).ok()
+}
+
 fn word_of(bytes: &[u8]) -> String {
     galeed::hexform::encode(&galeed::cryptox::keccak256(bytes))
 }
@@ -349,6 +384,7 @@ struct Want {
     moves: Vec<String>,
     versions: Vec<String>,
     doc: Option<String>,
+    doc_owed: bool,
     status: Option<bool>,
     card: Option<(Option<String>, Option<String>, Option<String>)>,
     roster: Option<(Vec<String>, Option<Value>)>,
@@ -659,10 +695,12 @@ fn judged(thing: Thing, want: &Want, read: &Read, me: &str) -> Option<Have> {
             pick(&want.versions)
         }
         Thing::Doc => {
-            let doc = want.doc.as_ref()?;
+            if want.doc.is_none() && !want.doc_owed {
+                return None;
+            }
             match logs() {
                 Err(h) => h,
-                Ok(l) => held(l.candidate_of(me, galeed_roster::Kind::Judge).map(|p| p.word.eq_ignore_ascii_case(doc))),
+                Ok(l) => held(l.candidate_of(me, galeed_roster::Kind::Judge).map(|p| want.doc.as_ref().is_some_and(|doc| p.word.eq_ignore_ascii_case(doc)))),
             }
         }
         Thing::Status => {
@@ -754,7 +792,9 @@ fn want_of(seat: &Seat, first: &Wire, things: &[Thing]) -> Result<Want, String> 
         want.versions = versions(&rows);
     }
     if things.contains(&Thing::Doc) {
-        want.doc = doc_bytes(&seat.data, &seat.account).map(|b| word_of(&b));
+        let set = seat.set();
+        want.doc = doc_bytes(&seat.data, &seat.account).filter(|_| doc_stands(seat, &set)).map(|b| word_of(&b));
+        want.doc_owed = doc_due(seat, &set);
     }
     let guild_said = seat.role == Role::Guild && things.contains(&Thing::Referral);
     if things.contains(&Thing::Referral) && !guild_said {
@@ -818,15 +858,16 @@ pub fn check_on(seat: &Seat, chains: &[u64], only: &[Thing]) -> Shown {
             return s;
         }
     };
+    let action = galeed_chain::action::current().map(|a| a.worker());
     let reads: Vec<(u64, Read)> = std::thread::scope(|sc| {
         let hands: Vec<(u64, std::thread::ScopedJoinHandle<Read>)> = chains
             .iter()
             .map(|c| {
-                let (c, want, things) = (*c, &want, &things);
-                (c, sc.spawn(move || match seat.line(c) {
+                let (c, want, things, action) = (*c, &want, &things, action.clone());
+                (c, sc.spawn(move || galeed_chain::action::within(action, || match seat.line(c) {
                     Some(w) => read_on(seat, &w, things, want),
                     None => Read::failed(R_NO_NODE, want),
-                }))
+                })))
             })
             .collect();
         hands.into_iter().map(|(c, h)| (c, h.join().unwrap_or_else(|_| Read::failed(R_NOT_SENT, &want)))).collect()
@@ -892,10 +933,21 @@ pub fn fix_row(seat: &Seat, signer: &crate::account::Signer, row: &Row, now: u64
             }
             last
         }
-        Thing::Doc => match doc_bytes(&seat.data, &seat.account) {
-            Some(doc) => crate::publish::register(&seat.data, &seat.account, &key, &w, &doc),
-            None => bad(crate::publish::R_NO_VERSION),
-        },
+        Thing::Doc => {
+            let mut all = seat.set();
+            if !all.contains(&row.chain) {
+                all.push(row.chain);
+            }
+            if doc_due(seat, &all) {
+                if let Err(e) = doc_now(seat, signer, &all) {
+                    return bad(&e);
+                }
+            }
+            match doc_bytes(&seat.data, &seat.account) {
+                Some(doc) => crate::publish::register(&seat.data, &seat.account, &key, &w, &doc),
+                None => bad(crate::publish::R_NO_VERSION),
+            }
+        }
         Thing::Status => {
             let active = match first_logs() {
                 Ok(l) => l.active(&seat.me),
@@ -1572,7 +1624,13 @@ pub fn carry_venues(data: &Path, reads: &dyn Reads, body: &Value, to: u64, given
                 let here = if standard {
                     crate::amanah::kinds::by_code(&code).and_then(|p| p.deployed_at(&code, to)).or_else(|| given.from_block(&code)).map(|b| (contract.clone(), b))
                 } else {
-                    let same_code = |at: &str| matches!(reads.code_hash(at), Ok(Some(h)) if h.eq_ignore_ascii_case(&code));
+                    let same_code = |at: &str| match reads.code_hash(at) {
+                        Ok(h) => h.is_some_and(|h| h.eq_ignore_ascii_case(&code)),
+                        Err(why) => {
+                            finder.refused.borrow_mut().get_or_insert(why);
+                            false
+                        }
+                    };
                     if same_code(&contract) {
                         Some((contract.clone(), 0))
                     } else {
@@ -2035,7 +2093,7 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
                     }
                 }
             }
-            if let Some(doc) = doc_bytes(&seat.data, &seat.account) {
+            if let Some(doc) = doc_or_owed(seat, &all_of(&set, record.chain_id)) {
                 fees.push(Fee { chain: record.chain_id, leg: Leg::Doc, count: 1, wei: fee_of(&w, &sender, galeed_anchor::tx::Call::Publish { registry, document: doc.clone() }) });
                 for c in &set {
                     if let Some(l) = seat.line(*c) {
@@ -2110,6 +2168,14 @@ fn check_record(seat: &Seat, record: &Chain, things: &[Thing]) -> Shown {
     Shown { rows: things.iter().filter_map(|t| judged(*t, &want, &read, &seat.me).map(|have| Row { chain: record.chain_id, thing: *t, have })).collect(), sent: Vec::new(), unquoted: Vec::new() }
 }
 
+pub fn doc_stands(seat: &Seat, chains: &[u64]) -> bool {
+    doc_bytes(&seat.data, &seat.account).is_some_and(|doc| doc_lists(seat, chains) && crate::publish::judge_doc_refused(&seat.data, &seat.account, &seat.me, &doc).is_none())
+}
+
+pub fn doc_due(seat: &Seat, chains: &[u64]) -> bool {
+    doc_owed(seat).is_some() || (doc_bytes(&seat.data, &seat.account).is_some() && !doc_stands(seat, chains))
+}
+
 fn doc_lists(seat: &Seat, chains: &[u64]) -> bool {
     let Some(doc) = doc_bytes(&seat.data, &seat.account) else { return false };
     let Some(v) = galeed::json::read_open(&doc) else { return false };
@@ -2146,9 +2212,9 @@ pub fn doc_over(data: &Path, account: &str, judge: &str, chains: &[u64], entry_i
 }
 
 fn doc_now(seat: &Seat, signer: &crate::account::Signer, chains: &[u64]) -> Result<(), String> {
-    let latest = latest_version(&seat.ledger()).ok_or_else(|| crate::publish::R_NO_VERSION.to_string())?;
+    let entry = crate::publish::doc_entry_of(&seat.data, &seat.account, galeed_cli::v3::DocPick::Kept(kept_entry(seat).as_deref()))?;
     let card = crate::amanah::Card::read(&seat.data, &seat.account);
-    doc_over(&seat.data, &seat.account, signer.key(), chains, &latest.entry_id, &card).map(|_| ())
+    doc_over(&seat.data, &seat.account, signer.key(), chains, &entry, &card).map(|_| ())
 }
 
 fn mint_version(seat: &Seat, signer: &crate::account::Signer, body: Value) -> Step {
@@ -2177,9 +2243,9 @@ fn leg_now(seat: &Seat, record: &Chain, leg: Leg, given: &Given) -> LegState {
                 all.push(chain);
             }
             if doc_bytes(&seat.data, &seat.account).is_none() {
-                return LegState::Done;
+                return if doc_owed(seat).is_some() { LegState::Todo } else { LegState::Done };
             }
-            if !doc_lists(seat, &all) {
+            if !doc_stands(seat, &all) {
                 return LegState::Todo;
             }
             let rows = check_on(seat, &all, &[Thing::Doc]);
@@ -2266,7 +2332,7 @@ fn run_leg(seat: &Seat, signer: &crate::account::Signer, record: &Chain, leg: Le
             if !all.contains(&chain) {
                 all.push(chain);
             }
-            if doc_bytes(&seat.data, &seat.account).is_some() && !doc_lists(seat, &all) {
+            if doc_due(seat, &all) {
                 if let Err(e) = doc_now(seat, signer, &all) {
                     return Step { ok: false, says: e, entry_id: String::new() };
                 }
@@ -2484,10 +2550,16 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
         if let Some(n) = found.get() {
             m.push((FROM_FOUND.to_string(), Value::Int(n)));
         }
+        if plan.is_some() || !legs.is_empty() {
+            let kept = pending(seat, record.chain_id);
+            let c = kept.as_ref().unwrap_or(record);
+            let used = c.log_indexes.iter().filter(|u| crate::chainx::log_index_in_use(c, u));
+            m.push((galeed_cli::names::K_LOG_INDEXES.to_string(), Value::Arr(used.map(|u| Value::Str(galeed_net::sayable(u))).collect())));
+        }
         Value::Obj(m)
     };
     let Some(s) = seat.settings() else { return (false, R_NO_HOME.to_string(), face(&[], None)) };
-    if s.test_mode() {
+    if s.test_mode() && crate::deploy::listed(record.chain_id) {
         return (false, R_TEST_MODE.to_string(), face(&[], None));
     }
     let Some(first) = s.chain_id() else { return (false, R_NO_CHAIN.to_string(), face(&[], None)) };
@@ -2500,6 +2572,11 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
     }
     let mut record = held.clone().unwrap_or_else(|| record.clone());
     if find && held.is_none() {
+        let answering = nodes_answering(&record);
+        if answering < 2 && crate::endpoints::record_line(&record).is_some() {
+            let p = plan(seat, &record, None, &Given::default());
+            return (false, crate::lang::with_detail(R_FEW_NODES, answering.to_string()), face(&[], Some(&p)));
+        }
         match crate::own::registry_start(&record) {
             Ok(n) => {
                 record.from_block = n;
@@ -2911,7 +2988,8 @@ mod carry_given_tests {
         let v = items(&moved.body, crate::amanah::member::VENUES);
         assert_eq!((v.len(), v[1].get("chainId"), v[1].get("contract").and_then(Value::as_str)), (2, Some(&Value::Int(OP_SEPOLIA)), Some(b)), "the entry takes the address given");
         assert!(moved.left.is_empty() && quote_keys(&moved.body).contains(&format!("{OP_SEPOLIA}:{b}:{mine}")), "its quote is keyed by the new address: {:?}", quote_keys(&moved.body));
-        for (code, why) in [(Ok(Some(format!("0x{}", "77".repeat(32)))), "another code"), (Ok(None), "no code"), (Err(crate::publish::CHAIN_UNREAD.to_string()), "not read")] {
+        assert_eq!(carry_venues(&d, &at_b(Err(crate::publish::CHAIN_UNREAD.to_string())), &body(vec![]), OP_SEPOLIA, &given).err().as_deref(), Some(crate::publish::CHAIN_UNREAD), "victim: told a venue is not on the new chain while its code was not read: the whole step refused, nothing kept");
+        for (code, why) in [(Ok(Some(format!("0x{}", "77".repeat(32)))), "another code"), (Ok(None), "no code")] {
             let m = carry_venues(&d, &at_b(code), &body(vec![]), OP_SEPOLIA, &given).unwrap();
             assert_eq!((m.left, items(&m.body, crate::amanah::member::VENUES).len()), (vec![a.to_string()], 1), "{why}: not carried");
         }
@@ -3151,6 +3229,44 @@ mod carry_other_tests {
         assert_eq!(crate::lang::Key::of_refusal(super::R_CARRY_OTHER), Some(crate::lang::Key::CarryOther));
     }
 
+    #[test]
+    fn a_home_in_test_mode_carries_to_a_custom_chain_and_refuses_a_main_network_chain_by_its_own_name() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5eu8; 16], "judge");
+        let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| {
+            s.put_write(galeed_cli::chain::ROWS[0].id, registry, 0, vec!["http://127.0.0.1:9/".to_string()]);
+            s.testing = true;
+        })
+        .expect("a home in test mode");
+        let seat = super::Seat::here(&d, &me);
+        let signer = crate::account::Signer::of(&d, &me);
+        let carry = |chain: u64| super::carry_job(&seat, &signer, &galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:9/".to_string()], ..galeed_seal::ground::Chain::new(chain, galeed_seal::ground::Standing::Watch, registry.0, 0) }, 0, None, false, &|_| {});
+        let main = crate::deploy::of_kind(crate::deploy::Kind::Preset).next().expect("the preset").chain_id;
+        let (ok, why, _) = carry(main);
+        assert!(!ok);
+        assert_eq!(why, super::R_TEST_MODE, "a main network's chain in a home in test mode");
+        let (_, why, _) = carry(424_265);
+        assert_ne!(why, super::R_TEST_MODE, "victim: one running several chains from a home in test mode, refused at the first step");
+    }
+
+    #[test]
+    fn a_chain_given_one_node_and_no_start_block_is_refused_for_its_nodes_before_its_start_is_looked_for() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5fu8; 16], "judge");
+        let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| s.put_write(galeed_cli::chain::ROWS[0].id, registry, 0, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+        let seat = super::Seat::here(&d, &me);
+        let signer = crate::account::Signer::of(&d, &me);
+        let one = galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:9/".to_string()], ..galeed_seal::ground::Chain::new(424_266, galeed_seal::ground::Standing::Watch, registry.0, 0) };
+        let (ok, why, face) = super::carry_job(&seat, &signer, &one, 0, None, true, &|_| {});
+        assert!(!ok);
+        assert_eq!(why.split(':').next(), Some(super::R_FEW_NODES), "victim: one who gave one node, told the start block was not found: {why}");
+        assert!(face.get("plan").and_then(|p| p.get("nodes")).is_some(), "the answer carries how many nodes were read: {face:?}");
+    }
+
     fn two_dead_chains(seat: &'static str, entropy: u8) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String) {
         let (turn, d, me) = crate::desk_port::bench::vault(&[entropy; 16], seat);
         let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
@@ -3243,7 +3359,7 @@ mod guild_declared_tests {
 }
 
 #[cfg(test)]
-mod t24_tests {
+mod t25_tests {
     use super::*;
 
     fn preset_quote(token: &str, unit: &str, feed_token: &str, feed_unit: &str) -> crate::amanah::Quote {

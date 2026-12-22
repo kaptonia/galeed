@@ -4,10 +4,11 @@ pub enum Chore {
     Remind,
     Duty,
     Draw,
+    Post,
 }
 
 impl Chore {
-    pub const ALL: [Chore; 4] = [Chore::Audit, Chore::Duty, Chore::Remind, Chore::Draw];
+    pub const ALL: [Chore; 5] = [Chore::Audit, Chore::Duty, Chore::Remind, Chore::Draw, Chore::Post];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -15,11 +16,14 @@ impl Chore {
             Chore::Remind => "reminders",
             Chore::Duty => "duty-refresh",
             Chore::Draw => "guild-draw",
+            Chore::Post => "case-post",
         }
     }
 }
 
 pub const REMIND_EVERY: u64 = 60;
+
+pub const POST_EVERY: u64 = 60;
 
 pub const DRAW_EVERY: u64 = galeed_cli::chain::ROWS[0].slot_secs;
 
@@ -42,6 +46,7 @@ pub struct Background {
     pub caught: Vec<Chore>,
     pub last_remind: u64,
     pub last_draw: u64,
+    pub last_post: u64,
     pub last_draws: Vec<(u64, u64)>,
     pub draw_chains: Option<(u64, Vec<u64>)>,
     pub sent: usize,

@@ -99,6 +99,25 @@ pub fn sign_consent(s: &Secret, root: &[u8; 20], role: &str) -> Result<galeed_gl
     Ok(galeed_glue::face::Consent { root: *root, address, role: role.to_string(), sig })
 }
 
+pub fn casepost_key(s: &Secret) -> Option<[u8; 32]> {
+    s.with_sign_key(|k| {
+        let mut out = [0u8; 32];
+        galeed_seal::crypto::hkdf_sha256(k, galeed_casepost::KEY_INFO.as_bytes(), &mut out).then_some(out)
+    })
+}
+
+pub fn casepost_binding(s: &Secret, statement: &str) -> Option<[u8; 65]> {
+    let mut b = format!("\x19Ethereum Signed Message:\n{}", statement.len()).into_bytes();
+    b.extend_from_slice(statement.as_bytes());
+    let digest = cryptox::keccak256(&b);
+    let (r, sv, v) = s.with_sign_key(|k| cryptox::sign_digest(k, &digest))?;
+    let mut out = [0u8; 65];
+    out[..32].copy_from_slice(&r);
+    out[32..64].copy_from_slice(&sv);
+    out[64] = v;
+    Some(out)
+}
+
 pub fn domains() -> Vec<&'static str> {
     Face::ALL.iter().map(|f| f.domain()).collect()
 }

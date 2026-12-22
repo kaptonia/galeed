@@ -122,7 +122,7 @@ pub(super) fn remove_rest(shell: &mut Shell, chain: &str, base: &str) -> Result<
     let service = galeed_chain::rest::service_key(base).ok_or_else(|| Fault::known(Known::SettingsShape, crate::lang::both_of(|| crate::chainx::said_of(&galeed_send::node::address_said(&galeed_chain::rest::lane(base, 0))))))?;
     let ours = |b: &String| galeed_chain::rest::service_key(b).is_some_and(|s| s == service);
     if !rows_of(shell, chain).iter().any(ours) {
-        return Err(Fault::known(Known::SettingsShape, service));
+        return Err(Fault::known(Known::NotInList, service));
     }
     let before = asked(shell);
     shell.commit_settings(|s| {

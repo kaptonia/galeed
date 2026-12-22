@@ -272,6 +272,8 @@ pub struct DrawSent {
 pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case: &[u8; 20], data: &[u8], route_gas: Option<u64>) -> Result<DrawSent, Value> {
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     let mut unread: Option<Value> = None;
+    let mut coded: Option<Value> = None;
+    let mut poor = false;
     for key in keys {
         let sender = key.address();
         if let Ok((head, _)) = galeed_chain::consensus::head_block(&net.wire, eps, chain) {
@@ -283,7 +285,10 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
                 unread.get_or_insert_with(|| crate::net::key_refusal(&r));
                 continue;
             }
-            Err(_) => continue,
+            Err(r) => {
+                coded.get_or_insert_with(|| crate::net::key_refusal(&r));
+                continue;
+            }
         }
         let have = match galeed_chain::settle::balance_first(&net.wire, eps, chain, &hexform::encode(&sender)) {
             Ok(have) => have,
@@ -293,6 +298,7 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
             }
         };
         if !draw_funded(have, 1) {
+            poor = true;
             continue;
         }
         let estimate = net.estimate(eps, chain, galeed_chain::send::estimate_call(&sender, case, data), &mut weakest)?;
@@ -303,6 +309,7 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
         let fees = fees.with_data(net.data_fee(eps, chain, &fees.draft(chain, *case, 0, data), &mut weakest)?);
         let plan = crate::net::plan_of(chain, nonce, &fees);
         if !draw_funded(have, fees.cap_wei()) {
+            poor = true;
             continue;
         }
         let call = tx::Call::Venue { venue: *case, data: data.to_vec() };
@@ -312,5 +319,5 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
         let block = receipt.get(n::L_BLOCK_NUMBER).and_then(Value::as_str).and_then(hex_quantity);
         return Ok(DrawSent { tx: hexform::encode(&signed.tx_hash), block, from: hexform::encode(&sender) });
     }
-    Err(unread.unwrap_or_else(|| cmd::refused_by(crate::codes::Reason::Funds, DRAW_NO_FUNDS, vec![])))
+    Err(unread.or(coded.filter(|_| !poor)).unwrap_or_else(|| cmd::refused_by(crate::codes::Reason::Funds, DRAW_NO_FUNDS, vec![])))
 }

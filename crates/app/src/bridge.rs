@@ -1,7 +1,9 @@
 use galeed::json::Value;
 use galeed_ethbridge::host::{Book, Chains, Decimal, Log, Reads, Receipt, Said, Seen, Sender};
 use galeed_ethbridge::judge::{self, Judged, State};
-use galeed_ethbridge::table::{self as eb, EthLane};
+use galeed_ethbridge::table::{self as eb, EthLane, WithdrawLane};
+use galeed_ethbridge::steps as ws;
+use galeed_ethbridge::withdraw::{self as wd, Proves};
 use galeed_ethbridge::{abi, deposit, find};
 use std::path::{Path, PathBuf};
 
@@ -26,6 +28,16 @@ pub const R_FIND_OTHER: &str = "bridge.find-other";
 pub const R_FIND_KIND: &str = "bridge.find-kind";
 pub const R_FIND_PENDING: &str = "bridge.find-pending";
 pub const R_REVERTED: &str = "bridge.reverted";
+pub const R_BACK_REVERTED: &str = "bridge.back-reverted";
+pub const R_NO_FLOW: &str = "bridge.no-flow";
+pub const R_NOTHING_NEXT: &str = "bridge.nothing-next";
+pub const R_L1_SHORT: &str = ws::E_FLOW_L1_SHORT;
+pub const R_L1_CODE: &str = ws::E_FLOW_L1_CODE;
+pub const R_CLAIM_FAILS: &str = ws::E_FLOW_CLAIM_FAILS;
+pub const R_NOT_YET: &str = ws::E_FLOW_NOT_YET;
+pub const R_PROOF_UNREAD: &str = wd::E_FLOW_PROOF_UNREAD;
+pub const R_PROOF_BAD: &str = wd::E_FLOW_PROOF_BAD;
+pub const R_GAME_TYPE: &str = wd::E_FLOW_GAME_TYPE;
 
 pub const SCAN_BLOCKS: u64 = 7_200;
 
@@ -33,6 +45,9 @@ const M_RECEIPT: &str = "eth_getTransactionReceipt";
 const M_TX: &str = "eth_getTransactionByHash";
 const M_CODE: &str = "eth_getCode";
 const M_BALANCE: &str = "eth_getBalance";
+const M_CALL: &str = "eth_call";
+const M_BLOCK: &str = "eth_getBlockByNumber";
+const M_PROOF: &str = "eth_getProof";
 
 mod key {
     pub const FLOWS: &str = "flows";
@@ -69,6 +84,18 @@ mod key {
     pub const ADDED: &str = "added";
     pub const FROM_BLOCK: &str = "fromBlock";
     pub const TO_BLOCK: &str = "toBlock";
+    pub const WITHDRAWAL_HASH: &str = "withdrawalHash";
+    pub const GAME: &str = "game";
+    pub const PROVEN_AT: &str = "provenAt";
+    pub const CLAIM_AT: &str = "claimAt";
+    pub const PROVE_TX: &str = "proveTx";
+    pub const CLAIM_TX: &str = "claimTx";
+    pub const L1_SHORT: &str = "l1Short";
+    pub const L1_NEED: &str = "l1Need";
+    pub const L1_HAVE: &str = "l1Have";
+    pub const CLAIM_AFTER: &str = "claimAfter";
+    pub const STEP_NEXT: &str = "step";
+    pub const FLOW_ID: &str = "flow";
 }
 
 fn obj(m: Vec<(&str, Value)>) -> Value {
@@ -381,6 +408,122 @@ impl Decimal for Dec {
     }
 }
 
+pub struct Pv<'a> {
+    pub l1: Result<&'a On, String>,
+    pub l2: &'a On,
+}
+
+impl Pv<'_> {
+    fn one(&self) -> Result<&On, Said> {
+        self.l1.clone().map_err(|why| (R_UNREAD.to_string(), why))
+    }
+}
+
+fn trouble_words(t: &galeed_chain::rpc::Trouble) -> String {
+    match t {
+        galeed_chain::rpc::Trouble::Node(w) | galeed_chain::rpc::Trouble::NotServed(w) | galeed_chain::rpc::Trouble::Contradiction(w) => w.clone(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn proof_unread(why: impl std::fmt::Display) -> Said {
+    (wd::E_FLOW_PROOF_UNREAD.to_string(), why.to_string())
+}
+
+fn hex_list(v: Option<&Value>) -> Vec<Vec<u8>> {
+    v.and_then(Value::as_arr).map(Vec::as_slice).unwrap_or_default().iter().filter_map(|x| x.as_str().and_then(galeed::hexform::decode)).collect()
+}
+
+impl On {
+    fn at_head(&self, at: &str, data: &[u8]) -> galeed_chain::consensus::Reading {
+        let call = obj(vec![("to", s(at)), ("data", s(&galeed::hexform::encode(data)))]);
+        galeed_chain::consensus::at_head(&self.net.wire, &self.eps, self.chain, M_CALL, vec![call])
+    }
+}
+
+fn reading_said(r: &galeed_chain::consensus::Reading) -> String {
+    galeed::json::canonical(&r.face()).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_else(|_| r.kind().to_string())
+}
+
+fn answered(r: &galeed_chain::consensus::Reading) -> Option<Vec<u8>> {
+    r.agreed_value().or(r.single_source_value()).and_then(Value::as_str).and_then(galeed::hexform::decode)
+}
+
+impl Proves for Pv<'_> {
+    fn l1_call(&self, at: &str, data: &[u8]) -> Result<Vec<u8>, Said> {
+        let r = self.one()?.at_head(at, data);
+        answered(&r).ok_or_else(|| (R_UNREAD.to_string(), reading_said(&r)))
+    }
+
+    fn l1_answer(&self, at: &str, data: &[u8]) -> Result<Option<Vec<u8>>, Said> {
+        let r = self.one()?.at_head(at, data);
+        match answered(&r) {
+            Some(b) => Ok(Some(b)),
+            None if r.reverted() => Ok(None),
+            None => Err((R_UNREAD.to_string(), reading_said(&r))),
+        }
+    }
+
+    fn l1_now(&self) -> Result<u64, Said> {
+        let on = self.one()?;
+        let (method, params) = galeed_chain::chaintime::latest_ask();
+        let params = params.as_arr().cloned().unwrap_or_default();
+        let b = on.read(&method, params)?;
+        quantity(b.get("timestamp")).ok_or_else(|| (R_UNREAD.to_string(), method))
+    }
+
+    fn l2_head(&self) -> Result<u64, Said> {
+        self.l2.head().map_err(|(_, d)| proof_unread(d))
+    }
+
+    fn l2_header(&self, n: u64) -> Result<(Vec<(String, String)>, [u8; 32]), Said> {
+        let params = galeed_chain::chaintime::block_params(n).as_arr().cloned().unwrap_or_default();
+        let b = self.l2.read(M_BLOCK, params).map_err(|(_, d)| proof_unread(d))?;
+        let hash = hex32(b.get("hash")).ok_or_else(|| proof_unread(format!("block {n} has no hash")))?;
+        let fields = galeed_chain::ahead::HEADER_FIELDS.iter().filter_map(|k| b.get(k).and_then(Value::as_str).map(|v| ((*k).to_string(), v.to_string()))).collect();
+        Ok((fields, hash))
+    }
+
+    fn l2_proof(&self, node: usize, addr: &str, slot: &[u8; 32], n: u64) -> Option<(String, Result<(Vec<Vec<u8>>, Vec<Vec<u8>>), Said>)> {
+        let url = self.l2.eps.of(self.l2.chain).get(node)?;
+        let params = Value::Arr(vec![s(addr), Value::Arr(vec![s(&galeed::hexform::encode(slot))]), galeed_chain::consensus::block_tag(n)]);
+        let got = match self.l2.net.wire.call(url, M_PROOF, &params) {
+            Ok(v) => {
+                let account = hex_list(v.get("accountProof"));
+                let storage = v.get("storageProof").and_then(Value::as_arr).and_then(|a| a.first()).map(|x| hex_list(x.get("proof"))).unwrap_or_default();
+                if account.is_empty() { Err(proof_unread("no account proof")) } else { Ok((account, storage)) }
+            }
+            Err(t) => Err(proof_unread(trouble_words(&t))),
+        };
+        Some((galeed_net::sayable(url), got))
+    }
+
+    fn l1_cost(&self, gas: u64) -> Result<u128, Said> {
+        let on = self.one()?;
+        Ok(galeed_chain::settle::fee_reading(&on.net.wire, &on.eps, on.chain).fees.at_gas(gas))
+    }
+
+    fn l1_balance(&self, who: &str) -> Result<u128, Said> {
+        self.one()?.held(who)
+    }
+
+    fn l1_code(&self, who: &str) -> Result<bool, Said> {
+        self.one()?.has_code(who)
+    }
+
+    fn l1_limit(&self, from: &str, call: &abi::Call) -> Result<Result<u64, String>, Said> {
+        let on = self.one()?;
+        let from = crate::key::Address::parse(from).ok_or_else(|| (R_UNREAD.to_string(), from.to_string()))?.0;
+        let to = crate::key::Address::parse(&call.to).ok_or_else(|| (R_UNREAD.to_string(), call.to.clone()))?.0;
+        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+        match on.net.estimate(&on.eps, on.chain, galeed_cli::net::valued_call(&from, &to, 0, &call.data), &mut weakest) {
+            Ok(g) => Ok(Ok(g)),
+            Err(f) if f.get(galeed_cli::names::K_REASON).and_then(Value::as_str) == Some(galeed_cli::codes::Reason::EstimateRevert.as_str()) => Ok(Err(crate::publish::says_of(&f))),
+            Err(f) => Err((R_UNREAD.to_string(), crate::publish::says_of(&f))),
+        }
+    }
+}
+
 struct Funnel<'a> {
     on: &'a On,
     key: &'a galeed::cryptox::Privkey,
@@ -452,7 +595,14 @@ impl Gate {
 }
 
 pub fn lane_of(home: &[u64], from: u64) -> Result<EthLane, Gate> {
-    let to = crate::ethbridge::to_of(home, from).ok_or(Gate::NoLane)?;
+    lane_to(home, from, None)
+}
+
+pub fn lane_to(home: &[u64], from: u64, to: Option<u64>) -> Result<EthLane, Gate> {
+    let to = match to {
+        Some(t) => t,
+        None => crate::ethbridge::to_of(home, from).ok_or(Gate::NoLane)?,
+    };
     let lane = eb::lane(from, to).ok_or(Gate::NoLane)?;
     if !home.contains(&to) {
         return Err(Gate::NotHome { to });
@@ -461,7 +611,11 @@ pub fn lane_of(home: &[u64], from: u64) -> Result<EthLane, Gate> {
 }
 
 pub fn gate_here(home: &[u64], from: u64, live: &[Flow]) -> Result<EthLane, Gate> {
-    let lane = lane_of(home, from)?;
+    gate_to(home, from, live, None)
+}
+
+pub fn gate_to(home: &[u64], from: u64, live: &[Flow], to: Option<u64>) -> Result<EthLane, Gate> {
+    let lane = lane_to(home, from, to)?;
     if deposit::in_flight(live, lane.from, lane.to) {
         return Err(Gate::InFlight { to: lane.to });
     }
@@ -482,6 +636,13 @@ fn home_of(data: &Path, account: &str) -> Vec<u64> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Back {
+    pub need: u128,
+    pub have: u128,
+    pub claim_after: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trial {
     pub from: u64,
     pub to: u64,
@@ -490,11 +651,12 @@ pub struct Trial {
     pub held: u128,
     pub expect_secs: u64,
     pub bridge: String,
+    pub back: Option<Back>,
 }
 
 impl Trial {
     pub fn face(&self) -> Vec<(&'static str, Value)> {
-        vec![
+        let mut m = vec![
             (key::AMOUNT, s(&self.amount.to_string())),
             (key::BRIDGE, s(&self.bridge.to_ascii_lowercase())),
             (key::EXPECT_SECS, Value::Int(self.expect_secs)),
@@ -502,13 +664,33 @@ impl Trial {
             (key::FROM_CHAIN, Value::Int(self.from)),
             (key::HELD, s(&self.held.to_string())),
             (key::TO_CHAIN, Value::Int(self.to)),
-        ]
+        ];
+        if let Some(b) = &self.back {
+            m.push((key::CLAIM_AFTER, Value::Int(b.claim_after)));
+            m.push((key::L1_HAVE, s(&b.have.to_string())));
+            m.push((key::L1_NEED, s(&b.need.to_string())));
+            m.sort_by(|x, y| x.0.cmp(y.0));
+        }
+        m
     }
 }
 
-fn opened(data: &Path, account: &str, w: &crate::publish::Wire) -> Result<(EthLane, On), String> {
+pub fn back_lane(home: &[u64], from: u64) -> Result<WithdrawLane, Gate> {
+    let to = eb::withdraw_targets(from).first().copied().ok_or(Gate::NoLane)?;
+    let lane = eb::withdraw_lane(from, to).ok_or(Gate::NoLane)?;
+    if !home.contains(&to) {
+        return Err(Gate::NotHome { to });
+    }
+    Ok(lane)
+}
+
+pub fn goes_back_from(from: u64) -> bool {
+    !eb::withdraw_targets(from).is_empty()
+}
+
+fn opened(data: &Path, account: &str, w: &crate::publish::Wire, to: Option<u64>) -> Result<(EthLane, On), String> {
     let live = flows(data, account).map_err(|(n, d)| crate::lang::with_detail(&n, d))?;
-    let lane = gate_here(&home_of(data, account), w.chain_id, &live).map_err(|g| g.refusal().unwrap_or_default())?;
+    let lane = gate_to(&home_of(data, account), w.chain_id, &live, to).map_err(|g| g.refusal().unwrap_or_default())?;
     let on = On::of(w)?;
     if let Some(why) = gate_on(&on, &lane).refusal() {
         return Err(why);
@@ -516,8 +698,14 @@ fn opened(data: &Path, account: &str, w: &crate::publish::Wire) -> Result<(EthLa
     Ok((lane, on))
 }
 
-fn priced(on: &On, lane: &EthLane, me: &[u8; 20], amount: Amount) -> Result<(u128, galeed_chain::send::Fees, u128, abi::Call), String> {
-    let call = deposit::call_for(lane.bridge.kind, lane.bridge.send)?;
+fn opened_back(data: &Path, account: &str, w: &crate::publish::Wire) -> Result<(WithdrawLane, On, On), String> {
+    let lane = back_lane(&home_of(data, account), w.chain_id).map_err(|g| g.refusal().unwrap_or_default())?;
+    let l2 = On::of(w)?;
+    let l1 = Wired { data, account }.on(lane.to)?;
+    Ok((lane, l2, l1))
+}
+
+fn priced(on: &On, call: abi::Call, me: &[u8; 20], amount: Amount) -> Result<(u128, galeed_chain::send::Fees, u128, abi::Call), String> {
     let to = crate::key::Address::parse(&call.to).ok_or_else(|| call.to.clone())?.0;
     let said = |f: Value| crate::publish::says_of(&f);
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
@@ -541,14 +729,31 @@ fn priced(on: &On, lane: &EthLane, me: &[u8; 20], amount: Amount) -> Result<(u12
     }
 }
 
-pub fn trial(data: &Path, account: &str, me: &str, w: &crate::publish::Wire, amount: Amount) -> Result<Trial, String> {
-    let (lane, on) = opened(data, account, w)?;
-    let me_b = crate::key::Address::parse(me).ok_or_else(|| me.to_string())?.0;
-    let (amount, fees, held, _) = priced(&on, &lane, &me_b, amount)?;
-    Ok(Trial { from: lane.from, to: lane.to, amount, fee_cap: fees.cap_wei(), held, expect_secs: lane.expect_secs, bridge: lane.bridge.send.to_string() })
+fn said_text((n, d): Said) -> String {
+    crate::lang::with_detail(&n, d)
 }
 
-pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire, amount: Amount, now: u64) -> crate::publish::Step {
+fn checked_back(l1: &On, l2: &On, lane: &WithdrawLane, me: &str) -> Result<ws::Checked, String> {
+    ws::check(&Pv { l1: Ok(l1), l2 }, lane, me, false).map_err(said_text)
+}
+
+pub fn trial(data: &Path, account: &str, me: &str, w: &crate::publish::Wire, amount: Amount, to: Option<u64>) -> Result<Trial, String> {
+    let me_b = crate::key::Address::parse(me).ok_or_else(|| me.to_string())?.0;
+    if goes_back_from(w.chain_id) {
+        let (lane, l2, l1) = opened_back(data, account, w)?;
+        let c = checked_back(&l1, &l2, &lane, me)?;
+        let call = wd::initiate_call(&lane, me, eb::WITHDRAW_MIN_GAS)?;
+        let (amount, fees, held, _) = priced(&l2, call, &me_b, amount)?;
+        let back = Back { need: c.need, have: c.have, claim_after: c.claim_after };
+        return Ok(Trial { from: lane.from, to: lane.to, amount, fee_cap: fees.cap_wei(), held, expect_secs: c.claim_after, bridge: lane.passer.to_string(), back: Some(back) });
+    }
+    let (lane, on) = opened(data, account, w, to)?;
+    let call = deposit::call_for(lane.bridge.kind, lane.bridge.send)?;
+    let (amount, fees, held, _) = priced(&on, call, &me_b, amount)?;
+    Ok(Trial { from: lane.from, to: lane.to, amount, fee_cap: fees.cap_wei(), held, expect_secs: lane.expect_secs, bridge: lane.bridge.send.to_string(), back: None })
+}
+
+pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire, amount: Amount, to: Option<u64>, now: u64) -> crate::publish::Step {
     let bad = |says: String| crate::publish::Step { ok: false, says, entry_id: String::new() };
     let account = who.account().to_string();
     let _acting = galeed_cli::net::acting_as(Some((data, account.as_str())));
@@ -556,12 +761,19 @@ pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire,
         Ok(k) => k,
         Err(r) => return bad(r.name()),
     };
-    let (lane, on) = match opened(data, &account, w) {
+    if goes_back_from(w.chain_id) {
+        return send_back(data, &account, &key, w, amount, now);
+    }
+    let (lane, on) = match opened(data, &account, w, to) {
         Ok(x) => x,
         Err(why) => return bad(why),
     };
     let me = key.address();
-    let (value, fees, _, call) = match priced(&on, &lane, &me, amount) {
+    let call = match deposit::call_for(lane.bridge.kind, lane.bridge.send) {
+        Ok(c) => c,
+        Err(why) => return bad(why),
+    };
+    let (value, fees, _, call) = match priced(&on, call, &me, amount) {
         Ok(x) => x,
         Err(why) => return bad(why),
     };
@@ -584,16 +796,166 @@ pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire,
     }
 }
 
+fn send_back(data: &Path, account: &str, key: &galeed::cryptox::Privkey, w: &crate::publish::Wire, amount: Amount, now: u64) -> crate::publish::Step {
+    let bad = |says: String| crate::publish::Step { ok: false, says, entry_id: String::new() };
+    let (lane, l2, l1) = match opened_back(data, account, w) {
+        Ok(x) => x,
+        Err(why) => return bad(why),
+    };
+    let me = key.address();
+    let me_hex = galeed::hexform::encode(&me);
+    if let Err(why) = checked_back(&l1, &l2, &lane, &me_hex) {
+        return bad(why);
+    }
+    let call = match wd::initiate_call(&lane, &me_hex, eb::WITHDRAW_MIN_GAS) {
+        Ok(c) => c,
+        Err(why) => return bad(why),
+    };
+    let (value, fees, _, call) = match priced(&l2, call, &me, amount) {
+        Ok(x) => x,
+        Err(why) => return bad(why),
+    };
+    let value = value.to_string();
+    let id = find::id_of(&me_hex, now, &value);
+    let f: Flow = eb::withdraw(&id, eb::KIND_ETH_WITHDRAW, lane.from, lane.to, &me_hex, eb::COIN_NATIVE, &value, now);
+    let _signing = Signing::now(&id);
+    let book = Kept { data, account, mine: Some(f.clone()) };
+    match deposit::send_step(&book, &Funnel { on: &l2, key, fees }, f, eb::STEP_INITIATE, &call, &value) {
+        Ok((tx, receipt)) => match galeed_cli::net::landed(Some(&receipt)) {
+            Ok(_) => crate::publish::Step { ok: true, says: tx, entry_id: id },
+            Err(_) => {
+                let _ = book.change(&id, &mut |x| eb::step_landed(x, eb::STEP_INITIATE, false));
+                bad(crate::lang::with_detail(R_BACK_REVERTED, tx))
+            }
+        },
+        Err(deposit::Failed::Unsaved((n, d))) => bad(crate::lang::with_detail(&n, d)),
+        Err(deposit::Failed::Send(face)) => bad(crate::publish::says_of(&face)),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NextTrial {
+    pub id: String,
+    pub step: &'static str,
+    pub fee_cap: u128,
+    pub held: u128,
+}
+
+impl NextTrial {
+    pub fn face(&self) -> Vec<(&'static str, Value)> {
+        vec![(key::FEE_CAP, s(&self.fee_cap.to_string())), (key::FLOW_ID, s(&self.id)), (key::HELD, s(&self.held.to_string())), (key::STEP_NEXT, s(self.step))]
+    }
+}
+
+struct Ready {
+    id: String,
+    step: &'static str,
+    call: abi::Call,
+    fees: galeed_chain::send::Fees,
+    held: u128,
+    l1: On,
+}
+
+fn next_ready(data: &Path, account: &str, me: &str, id: &str, now: u64) -> Result<Ready, String> {
+    let (chains, book) = (Wired { data, account }, Kept { data, account, mine: None });
+    let mut f = flows(data, account).map_err(said_text)?.into_iter().find(|f| f.id == id).ok_or_else(|| crate::lang::with_detail(R_NO_FLOW, id))?;
+    if !goes_back(&f) {
+        return Err(crate::lang::with_detail(R_NOTHING_NEXT, id));
+    }
+    if !f.key.eq_ignore_ascii_case(me) {
+        return Err(crate::lang::with_detail(R_FIND_OTHER, &f.key));
+    }
+    let l2 = chains.on(f.from)?;
+    let l1 = chains.on(f.to)?;
+    let p = Pv { l1: Ok(&l1), l2: &l2 };
+    let state = match ws::judge(&p, &chains, &book, now, &mut f) {
+        ws::Judged::At(s, _) => s,
+        ws::Judged::Gone | ws::Judged::NoLane => return Err(crate::lang::with_detail(R_NOTHING_NEXT, id)),
+    };
+    match state {
+        ws::State::Provable | ws::State::Reprove | ws::State::Finalizable => {}
+        ws::State::AwaitGame | ws::State::Proven => return Err(crate::lang::with_detail(ws::E_FLOW_NOT_YET, word(Stage::Back(state)))),
+        _ => return Err(crate::lang::with_detail(R_NOTHING_NEXT, word(Stage::Back(state)))),
+    }
+    let signer = f.key.clone();
+    let next = ws::next(&p, &book, &mut f, state, &signer).map_err(said_text)?;
+    let from = crate::key::Address::parse(me).ok_or_else(|| me.to_string())?.0;
+    let to = crate::key::Address::parse(&next.call.to).ok_or_else(|| next.call.to.clone())?.0;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    let (_, fees) = l1.net.plan_fees_valued(&l1.eps, l1.chain, &from, &to, 0, &next.call.data, &mut weakest).map_err(|f| crate::publish::says_of(&f))?;
+    let fees = galeed_chain::send::Fees { gas_limit: fees.gas_limit.max(next.floor), ..fees };
+    let held = l1.held(me).map_err(said_text)?;
+    if held < fees.cap_wei() {
+        return Err(crate::lang::with_detail(ws::E_FLOW_L1_SHORT, format!("{held}<{}", fees.cap_wei())));
+    }
+    Ok(Ready { id: f.id.clone(), step: next.step, call: next.call, fees, held, l1 })
+}
+
+pub fn next_trial(data: &Path, account: &str, me: &str, id: &str, now: u64) -> Result<NextTrial, String> {
+    let _acting = galeed_cli::net::acting_as(Some((data, account)));
+    let r = next_ready(data, account, &me.to_ascii_lowercase(), id, now)?;
+    Ok(NextTrial { id: r.id, step: r.step, fee_cap: r.fees.cap_wei(), held: r.held })
+}
+
+pub fn next(data: &Path, who: &crate::account::Signer, id: &str, now: u64) -> crate::publish::Step {
+    let bad = |says: String| crate::publish::Step { ok: false, says, entry_id: String::new() };
+    let account = who.account().to_string();
+    let _acting = galeed_cli::net::acting_as(Some((data, account.as_str())));
+    let key = match crate::publish::key_for(data, who, crate::publish::Effect::KeyOwn) {
+        Ok(k) => k,
+        Err(r) => return bad(r.name()),
+    };
+    let me = galeed::hexform::encode(&key.address());
+    let r = match next_ready(data, &account, &me, id, now) {
+        Ok(r) => r,
+        Err(why) => return bad(why),
+    };
+    let book = Kept { data, account: &account, mine: None };
+    let _signing = Signing::now(&r.id);
+    ws::opened(&book, &r.id, r.step);
+    let step = r.step;
+    let noted = |tx: &str| book.change(&r.id, &mut |x| eb::step_sent(x, step, tx));
+    match (Funnel { on: &r.l1, key: &key, fees: r.fees }).send(&r.call, "0", &noted) {
+        Ok((tx, receipt)) => {
+            let _ = book.change(&r.id, &mut |x| eb::step_sent(x, step, &tx));
+            match galeed_cli::net::landed(Some(&receipt)) {
+                Ok(_) => crate::publish::Step { ok: true, says: tx, entry_id: r.id.clone() },
+                Err(_) => {
+                    let _ = book.change(&r.id, &mut |x| eb::step_landed(x, step, false));
+                    bad(crate::lang::with_detail(R_BACK_REVERTED, tx))
+                }
+            }
+        }
+        Err(face) => bad(crate::publish::says_of(&face)),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    In(State),
+    Back(ws::State),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub flow: Flow,
-    pub state: State,
+    pub state: Stage,
     pub unread: Option<Said>,
+    pub l1_short: Option<bool>,
 }
 
 impl Row {
+    pub fn of(flow: Flow, state: Stage, unread: Option<Said>) -> Row {
+        Row { flow, state, unread, l1_short: None }
+    }
+
     pub fn tx(&self) -> String {
-        eb::step(&self.flow, eb::STEP_DEPOSIT).map(|x| x.tx.clone()).unwrap_or_default()
+        let first = if goes_back(&self.flow) { eb::STEP_INITIATE } else { eb::STEP_DEPOSIT };
+        eb::step(&self.flow, first).map(|x| x.tx.clone()).unwrap_or_default()
+    }
+
+    pub fn last_tx(&self) -> String {
+        self.flow.steps.iter().rev().find(|x| !x.tx.is_empty()).map(|x| x.tx.clone()).unwrap_or_default()
     }
 
     pub fn expect_at(&self) -> u64 {
@@ -604,8 +966,9 @@ impl Row {
     pub fn face(&self) -> Value {
         let f = &self.flow;
         let arrive = eb::step(f, eb::STEP_ARRIVE).map(|x| x.tx.clone()).unwrap_or_default();
-        obj(vec![
+        let mut m = vec![
             (key::ID, s(&f.id)),
+            (key::KIND, s(&f.kind)),
             (key::FROM, Value::Int(f.from)),
             (key::TO, Value::Int(f.to)),
             (key::AMOUNT, s(&f.amount)),
@@ -616,18 +979,36 @@ impl Row {
             (key::BEGAN, Value::Int(f.began)),
             (key::EXPECT_AT, Value::Int(self.expect_at())),
             (key::UNREAD, self.unread.as_ref().map_or(Value::Null, |(n, d)| obj(vec![(key::NAME, s(n)), (key::DETAIL, s(d))]))),
-        ])
+        ];
+        if goes_back(f) {
+            let kept = |k: &str| s(f.kept(k).unwrap_or_default());
+            let tx_of = |n: &str| s(&eb::step(f, n).map(|x| x.tx.clone()).unwrap_or_default());
+            m.push((key::WITHDRAWAL_HASH, kept(eb::KEEP_HASH)));
+            m.push((key::GAME, kept(eb::KEEP_GAME)));
+            m.push((key::PROVEN_AT, kept(eb::KEEP_PROVEN_AT)));
+            m.push((key::CLAIM_AT, f.next_at.map_or(Value::Null, Value::Int)));
+            m.push((key::PROVE_TX, tx_of(eb::STEP_PROVE)));
+            m.push((key::CLAIM_TX, tx_of(eb::STEP_FINALIZE)));
+            m.push((key::L1_SHORT, self.l1_short.map_or(Value::Null, Value::Bool)));
+        }
+        obj(m)
     }
 }
 
-pub fn word(s: State) -> &'static str {
+pub fn word(s: Stage) -> &'static str {
     match s {
-        State::Signing => "signing",
-        State::Sent => "sent",
-        State::Late => "late",
-        State::Arriving => "arriving",
-        State::Unfinished => "unfinished",
-        State::Failed => "failed",
+        Stage::In(State::Signing) | Stage::Back(ws::State::Signing) => "signing",
+        Stage::In(State::Sent) | Stage::Back(ws::State::Sent) => "sent",
+        Stage::In(State::Late) => "late",
+        Stage::In(State::Arriving) => "arriving",
+        Stage::In(State::Unfinished) => "unfinished",
+        Stage::In(State::Failed) | Stage::Back(ws::State::Failed) => "failed",
+        Stage::Back(ws::State::AwaitGame) => "await-game",
+        Stage::Back(ws::State::Provable) => "provable",
+        Stage::Back(ws::State::Reprove) => "reprove",
+        Stage::Back(ws::State::Proven) => "proven",
+        Stage::Back(ws::State::ClaimSent) => "claim-sent",
+        Stage::Back(ws::State::Finalizable) => "finalizable",
     }
 }
 
@@ -657,64 +1038,50 @@ fn unresolved(data: &Path, account: &str, f: &Flow) {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Unsigned {
-    Sent(Flow),
-    Gone,
-    Wait,
+struct Here<'a> {
+    data: &'a Path,
+    chains: &'a Wired<'a>,
+    known: &'a [Flow],
 }
 
-pub fn unsigned_of<R: Reads, C: Chains, D: Decimal>(on: &R, chains: &C, dec: &D, lane: &EthLane, f: &Flow, known: &[Flow], (start, head): (u64, u64)) -> Result<Unsigned, Said> {
-    for lg in on.logs(lane.bridge.send, find::eth_topics(&f.key), 1, start, head)? {
-        let tx = lg.tx.to_ascii_lowercase();
-        if tx.is_empty() || find::known_tx(known, eb::STEP_DEPOSIT, &tx) {
-            continue;
-        }
-        let mut g = f.clone();
-        eb::sent(&mut g, &tx);
-        if let Some(arrive) = judge::still_in_flight(on, chains, judge::way_of(lane), true, &g)? {
-            let amount = find::word_of(&lg.data, 0).map(|w| dec.decimal(&w)).filter(|a| !a.is_empty()).unwrap_or_else(|| f.amount.clone());
-            return Ok(Unsigned::Sent(find::recognized(&f.id, lane, &f.key, &amount, &tx, arrive, f.began)));
-        }
+impl ws::Unsigned for Here<'_> {
+    fn signing_here(&self, id: &str) -> bool {
+        signing_here(id)
     }
-    Ok(Unsigned::Gone)
+
+    fn pending(&self, chain: u64, from: &str) -> bool {
+        let held: Vec<String> = galeed_cli::net::in_flight_at(self.data, from).into_iter().filter(|(c, h)| *c == chain && !self.known.iter().any(|f| f.steps.iter().any(|x| x.tx.eq_ignore_ascii_case(h)))).map(|(_, h)| h).collect();
+        if held.is_empty() {
+            return false;
+        }
+        let Ok(on) = self.chains.on(chain) else { return true };
+        held.iter().any(|h| !matches!(on.receipt(h), Ok(Some(_))))
+    }
 }
 
-fn unsent(f: &Flow) -> bool {
-    eb::step(f, eb::STEP_DEPOSIT).is_none_or(|x| x.tx.is_empty())
-}
-
-fn unsigned(data: &Path, account: &str, chains: &Wired) {
+fn settle_unsent(data: &Path, account: &str, chains: &Wired, now: u64) {
     let Ok(known) = flows(data, account) else { return };
-    let home = home_of(data, account);
-    for f in known.iter().filter(|f| unsent(f) && !signing_here(&f.id)) {
-        let Ok(lane) = lane_of(&home, f.from) else { continue };
-        let Ok(on) = chains.on(f.from) else { continue };
-        let held = galeed_cli::net::in_flight_at(data, &f.key).iter().any(|(c, h)| *c == f.from && !find::known_tx(&known, eb::STEP_DEPOSIT, h) && !matches!(on.receipt(h), Ok(Some(_))));
-        let got = if held {
-            Unsigned::Wait
-        } else {
-            let Ok(head) = on.head() else { continue };
-            let Ok(got) = unsigned_of(&on, chains, &Dec, &lane, f, &known, (head.saturating_sub(SCAN_BLOCKS), head)) else { continue };
-            got
-        };
-        let _ = settle_unsigned(data, account, &f.id, &got);
+    for f in known.iter().filter(|f| ws::unsent(f)) {
+        let from = f.steps.first().map_or(f.from, |x| if x.chain == 0 { f.from } else { x.chain });
+        let head = chains.on(from).ok().and_then(|on| on.head().ok());
+        let here = Here { data, chains, known: &known };
+        apply_settled(data, account, &f.id, ws::settle(chains, &Dec, &here, f, &known, head, now));
     }
 }
 
-fn settle_unsigned(data: &Path, account: &str, id: &str, got: &Unsigned) -> Result<(), String> {
+fn apply_settled(data: &Path, account: &str, id: &str, got: ws::Settled<Value>) {
     match got {
-        Unsigned::Wait => Ok(()),
-        Unsigned::Gone => rewrite(data, account, |rows| rows.retain(|x| x.id != id || !unsent(x) || signing_here(&x.id))),
-        Unsigned::Sent(g) => rewrite(data, account, |rows| {
-            let tx = eb::step(g, eb::STEP_DEPOSIT).map(|x| x.tx.clone()).unwrap_or_default();
-            if find::known_tx(rows, eb::STEP_DEPOSIT, &tx) {
-                return;
-            }
-            if let Some(x) = rows.iter_mut().find(|x| x.id == id && unsent(x)) {
-                *x = g.clone();
-            }
-        }),
+        ws::Settled::Wait => {}
+        ws::Settled::Drop => {
+            let _ = rewrite(data, account, |rows| rows.retain(|x| x.id != id || !ws::unsent(x) || signing_here(&x.id)));
+        }
+        ws::Settled::Fill(x) => {
+            let _ = rewrite(data, account, |rows| {
+                if let Some(y) = rows.iter_mut().find(|y| y.id == id && ws::unsent(y)) {
+                    *y = x.clone();
+                }
+            });
+        }
     }
 }
 
@@ -729,21 +1096,64 @@ pub fn judge_all(data: &Path, account: &str, now: u64) -> Result<Rows, Said> {
     for f in flows(data, account)? {
         unresolved(data, account, &f);
     }
-    unsigned(data, account, &chains);
+    settle_unsent(data, account, &chains, now);
     let mut out = Rows { rows: Vec::new(), arrived: Vec::new() };
     for mut f in flows(data, account)? {
+        if goes_back(&f) {
+            if let Some(row) = judge_back(&chains, &book, now, f, &mut out.arrived) {
+                out.rows.push(row);
+            }
+            continue;
+        }
         match judge::judge(&chains, &book, now, &mut f) {
-            Judged::NoLane => out.rows.push(Row { flow: f, state: State::Sent, unread: None }),
+            Judged::NoLane => out.rows.push(Row::of(f, Stage::In(State::Sent), None)),
             Judged::Gone => {
                 if eb::step(&f, eb::STEP_ARRIVE).is_some_and(|x| !x.tx.is_empty()) {
                     galeed_chain::settle::spent_on(f.to);
                     out.arrived.push(f.to);
                 }
             }
-            Judged::At(state, unread) => out.rows.push(Row { flow: f, state, unread }),
+            Judged::At(state, unread) => out.rows.push(Row::of(f, Stage::In(state), unread)),
         }
     }
     Ok(out)
+}
+
+pub fn goes_back(f: &Flow) -> bool {
+    f.kind == eb::KIND_ETH_WITHDRAW || f.kind == eb::KIND_TOKEN_WITHDRAW
+}
+
+fn judge_back(chains: &Wired, book: &Kept, now: u64, mut f: Flow, arrived: &mut Vec<u64>) -> Option<Row> {
+    let l2 = match chains.on(f.from) {
+        Ok(on) => on,
+        Err(why) => {
+            let state = if ws::unsent(&f) { ws::State::Signing } else { ws::State::Sent };
+            return Some(Row::of(f, Stage::Back(state), Some((R_UNREAD.to_string(), why))));
+        }
+    };
+    let l1 = chains.on(f.to);
+    let p = Pv { l1: l1.as_ref().map_err(String::clone), l2: &l2 };
+    match ws::judge(&p, chains, book, now, &mut f) {
+        ws::Judged::NoLane => Some(Row::of(f, Stage::Back(ws::State::Sent), Some((R_UNREAD.to_string(), R_NO_LANE.to_string())))),
+        ws::Judged::Gone => {
+            galeed_chain::settle::spent_on(f.to);
+            arrived.push(f.to);
+            None
+        }
+        ws::Judged::At(state, unread) => {
+            let mut row = Row::of(f, Stage::Back(state), unread);
+            if matches!(state, ws::State::Provable | ws::State::Reprove | ws::State::Finalizable) {
+                row.l1_short = l1.ok().and_then(|on| l1_short(&on, &row.flow.key, state));
+            }
+            Some(row)
+        }
+    }
+}
+
+fn l1_short(on: &On, key: &str, state: ws::State) -> Option<bool> {
+    let gas = if state == ws::State::Finalizable { eb::FINALIZE_GAS } else { eb::PROVE_GAS };
+    let need = galeed_chain::settle::fee_reading(&on.net.wire, &on.eps, on.chain).fees.at_gas(gas);
+    on.held(key).ok().map(|have| have < need)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -776,6 +1186,16 @@ pub fn scan(data: &Path, account: &str, me: &str, now: u64) -> Result<Vec<Scanne
     let me = me.to_ascii_lowercase();
     let mut out = Vec::new();
     for from in &home {
+        if goes_back_from(*from) {
+            let Ok(lane) = back_lane(&home, *from) else { continue };
+            let on = chains.on(*from).map_err(|why| (R_UNREAD.to_string(), why))?;
+            let head = on.head()?;
+            let start = head.saturating_sub(SCAN_BLOCKS);
+            let known = flows(data, account)?;
+            let (found, added) = scan_back(&on, &book, &lane, &me, start, head, &known, now)?;
+            out.push(Scanned { chain: *from, to: lane.to, from_block: start, to_block: head, found, added });
+            continue;
+        }
         let Ok(lane) = lane_of(&home, *from) else { continue };
         let on = chains.on(*from).map_err(|why| (R_UNREAD.to_string(), why))?;
         let head = on.head()?;
@@ -785,6 +1205,27 @@ pub fn scan(data: &Path, account: &str, me: &str, now: u64) -> Result<Vec<Scanne
         out.push(Scanned { chain: *from, to: lane.to, from_block: start, to_block: head, found, added });
     }
     Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_back(on: &On, book: &Kept, lane: &WithdrawLane, me: &str, start: u64, head: u64, known: &[Flow], now: u64) -> Result<(usize, usize), Said> {
+    let topic = find::key_topic(me);
+    let who = vec![vec![abi::hex_of(&wd::MESSAGE_PASSED.topic0())], vec![], vec![topic.clone()], vec![topic]];
+    let (mut found, mut added) = (0, 0);
+    for lg in on.logs(lane.passer, who, 2, start, head)? {
+        if lg.tx.is_empty() || find::known_tx(known, eb::STEP_INITIATE, &lg.tx) {
+            continue;
+        }
+        let Some(got) = on.receipt(&lg.tx)? else { continue };
+        if got.status != 1 {
+            continue;
+        }
+        let Some(f) = ws::found::<Value>(&Dec, me, lane.from, lane.to, &lg.tx, &got, now) else { continue };
+        found += 1;
+        book.found(eb::STEP_INITIATE, &lg.tx, f)?;
+        added += 1;
+    }
+    Ok((found, added))
 }
 
 pub fn find_tx(data: &Path, account: &str, me: &str, chain: u64, tx: &str, now: u64) -> Result<String, Said> {
@@ -806,6 +1247,16 @@ pub fn find_tx(data: &Path, account: &str, me: &str, chain: u64, tx: &str, now: 
     let known = flows(data, account)?;
     if let Some(f) = known.iter().find(|f| f.steps.iter().any(|x| x.tx.eq_ignore_ascii_case(&tx))) {
         return Ok(f.id.clone());
+    }
+    for to in eb::withdraw_targets(chain) {
+        if let Some(f) = ws::found::<Value>(&Dec, &me, chain, to, &tx, &got, now) {
+            if !home.contains(&to) {
+                return Err((R_NOT_HOME.to_string(), to.to_string()));
+            }
+            let id = f.id.clone();
+            Kept { data, account, mine: None }.found(eb::STEP_INITIATE, &tx, f)?;
+            return Ok(id);
+        }
     }
     let lane = match lane_of(&home, chain) {
         Ok(l) => l,
@@ -882,6 +1333,14 @@ pub fn seen(data: &Path, account: &str, now: u64) -> Shown {
     let gates = home
         .iter()
         .map(|from| {
+            if goes_back_from(*from) {
+                let g = match (back_lane(&home, *from), &rows) {
+                    (Err(g), _) => g,
+                    (Ok(lane), Err(why)) => Gate::Unread { to: lane.to, why: why.clone() },
+                    (Ok(lane), Ok(_)) => Gate::Open { to: lane.to },
+                };
+                return (*from, g);
+            }
             let g = match (gate_here(&home, *from, &live), &rows) {
                 (Err(g), _) => g,
                 (Ok(lane), Err(why)) => Gate::Unread { to: lane.to, why: why.clone() },
@@ -937,7 +1396,7 @@ mod tests {
     }
 
     fn in_flight() -> Vec<Row> {
-        vec![Row { flow: eb::deposit("ab12", 1, 10, "0xAA", "5", 7), state: State::Sent, unread: None }]
+        vec![Row::of(eb::deposit("ab12", 1, 10, "0xAA", "5", 7), Stage::In(State::Sent), None)]
     }
 
     #[test]
@@ -1014,6 +1473,9 @@ mod tests {
         assert_eq!(lane_of(&[10], 10), Err(Gate::NoLane), "没有从 L2 出去的通道");
         assert_eq!(lane_of(&[1], 1), Err(Gate::NotHome { to: 10 }));
         assert_eq!(lane_of(&[1, 10], 1).map(|l| l.to), Ok(10));
+        assert_eq!(lane_to(&[1, 10, 42_161], 1, Some(42_161)).map(|l| l.to), Ok(42_161), "victim: one whose deposit to Arbitrum was refused because OP comes first in the table");
+        assert_eq!(lane_to(&[1, 10], 1, Some(42_161)), Err(Gate::NotHome { to: 42_161 }));
+        assert_eq!(lane_to(&[1, 10], 1, Some(5)), Err(Gate::NoLane));
         assert_eq!(lane_of(&[11_155_111], 11_155_111), Err(Gate::NotHome { to: 11_155_420 }));
         let mut f: Flow = eb::deposit("x", 1, 10, "0xaa", "5", 7);
         assert_eq!(gate_here(&[1, 10], 1, std::slice::from_ref(&f)).map(|l| l.to), Err(Gate::InFlight { to: 10 }), "已有在途即灰");
@@ -1126,45 +1588,59 @@ mod tests {
         assert_eq!(flows(&d.0, ME).unwrap().len(), 32, "two writers at once lose no row");
     }
 
+    struct Quiet(bool);
+
+    impl ws::Unsigned for Quiet {
+        fn signing_here(&self, id: &str) -> bool {
+            signing_here(id)
+        }
+        fn pending(&self, _chain: u64, _from: &str) -> bool {
+            self.0
+        }
+    }
+
     #[test]
-    fn a_record_left_signing_is_matched_to_the_chain_found_deposit_or_taken_away_and_never_while_signing() {
+    fn a_record_left_signing_is_numbered_from_the_chain_found_deposit_or_taken_away_and_never_while_signing() {
         let lane = eb::lane(1, 10).unwrap();
-        let mut known: Flow = eb::deposit("k", 1, 10, ME, "4", 1);
+        let mut known: Flow = eb::deposit("k", 1, 10, ME, "9", 1);
         eb::sent(&mut known, "0xold");
-        let orphan: Flow = eb::deposit("o", 1, 10, ME, "5", 2);
+        let orphan: Flow = eb::deposit("o", 1, 10, ME, "9", 2);
         let all = vec![known.clone(), orphan.clone()];
         let seen = |t: &str| Seen { tx: t.to_string(), data: word(9).to_vec() };
-        let mut l1 = Node { logs: vec![seen("0xold"), seen("0xdone"), seen("0xNEW")], ..Node::default() };
+        let mut l1 = Node { logs: vec![seen("0xold"), seen("0xdone"), seen("0xnew")], ..Node::default() };
         l1.receipts = vec![("0xdone".into(), landed_on(&lane, 3)), ("0xnew".into(), landed_on(&lane, 9))];
         let done_arrive = judge::arrival_of(&l1.receipts[0].1, judge::way_of(&lane).portal, judge::way_of(&lane).kind).unwrap();
         let l2 = Node { receipts: vec![(done_arrive, Receipt { status: 1, block: 4, logs: vec![Log { address: lane.bridge.arrive.unwrap_or_default().to_string(), topics: vec![abi::finalized_topic(true)], data: Vec::new(), index: 0, block_hash: [0u8; 32] }] })], ..Node::default() };
         let chains = Two(l1.clone(), l2.clone());
-        let got = unsigned_of(&l1, &chains, &Last, &lane, &orphan, &all, (0, 9)).unwrap();
-        let Unsigned::Sent(g) = &got else { panic!("victim: a deposit that reached the chain shown as signing for ever: {got:?}") };
+        let got = ws::settle(&chains, &Last, &Quiet(false), &orphan, &all, Some(9), 3);
+        let ws::Settled::Fill(g) = &got else { panic!("victim: a deposit that reached the chain shown as signing for ever: {got:?}") };
         assert_eq!((g.id.as_str(), g.amount.as_str(), g.began, eb::step(g, eb::STEP_DEPOSIT).map(|x| x.tx.clone())), ("o", "9", 2, Some("0xnew".to_string())), "the record left signing takes the deposit still on its way, not the one already home");
+        let five: Flow = eb::deposit("o", 1, 10, ME, "5", 2);
+        assert_eq!(ws::settle(&chains, &Last, &Quiet(false), &five, &all, Some(9), 3), ws::Settled::Drop, "the chain's deposit of 9 is not this record's 5: the record is not numbered from it");
+        assert_eq!(ws::settle(&chains, &Last, &Quiet(true), &orphan, &all, Some(9), 3), ws::Settled::Wait, "a send of this key still without its receipt: wait a round");
         let old_only = Node { logs: vec![seen("0xold"), seen("0xdone")], ..l1.clone() };
-        assert_eq!(unsigned_of(&old_only, &Two(old_only.clone(), l2), &Last, &lane, &orphan, &all, (0, 9)), Ok(Unsigned::Gone), "victim: a send killed before the node took it keeps the lane dark for ever");
+        assert_eq!(ws::settle(&Two(old_only, l2), &Last, &Quiet(false), &orphan, &all, Some(9), 3), ws::Settled::Drop, "victim: a send killed before the node took it keeps the lane dark for ever");
 
         let d = floor("orphan");
         let book = Kept { data: &d.0, account: ME, mine: None };
         book.begin(known).unwrap();
         book.begin(orphan.clone()).unwrap();
-        settle_unsigned(&d.0, ME, "o", &got).unwrap();
+        apply_settled(&d.0, ME, "o", got.clone());
         assert_eq!(tx_of(&d.0, "o").as_deref(), Some("0xnew"));
-        assert_eq!(flows(&d.0, ME).unwrap().into_iter().find(|f| f.id == "o").map(|f| f.amount), Some("9".to_string()));
-        settle_unsigned(&d.0, ME, "o", &Unsigned::Gone).unwrap();
+        apply_settled(&d.0, ME, "o", ws::Settled::Drop);
         assert_eq!(tx_of(&d.0, "o").as_deref(), Some("0xnew"), "a record that has its tx is never taken away as left signing");
 
         let lost: Flow = eb::deposit("l", 1, 10, ME, "5", 3);
         book.begin(lost.clone()).unwrap();
         {
             let _signing = Signing::now("l");
-            settle_unsigned(&d.0, ME, "l", &Unsigned::Gone).unwrap();
+            assert_eq!(ws::settle(&chains, &Last, &Quiet(false), &lost, &all, Some(9), 3), ws::Settled::Wait, "being signed in this process: left alone");
+            apply_settled(&d.0, ME, "l", ws::Settled::Drop);
             assert_eq!(tx_of(&d.0, "l").as_deref(), Some(""), "victim: a send being signed here loses its record and its tx");
         }
         let only_l = || flows(&d.0, ME).unwrap().into_iter().filter(|f| f.id == "l").collect::<Vec<Flow>>();
         assert_eq!(gate_here(&[1, 10], 1, &only_l()).map(|l| l.to), Err(Gate::InFlight { to: 10 }));
-        settle_unsigned(&d.0, ME, "l", &Unsigned::Gone).unwrap();
+        apply_settled(&d.0, ME, "l", ws::Settled::Drop);
         assert_eq!(tx_of(&d.0, "l"), None);
         assert!(gate_here(&[1, 10], 1, &only_l()).is_ok(), "the lane lights again once the record left signing is gone");
 
@@ -1173,5 +1649,97 @@ mod tests {
         rewrite(&d.0, ME, |rows| rows.retain(|x| x.id != "l")).unwrap();
         signer.change("l", &mut |x| eb::sent(x, "0xcc")).unwrap();
         assert_eq!(tx_of(&d.0, "l").as_deref(), Some("0xcc"), "victim: another process took the record away while this one signed; the tx comes back with the record");
+    }
+
+    #[test]
+    fn the_way_back_is_lit_only_from_a_chain_with_a_withdrawal_lane_to_a_chain_in_the_home() {
+        assert_eq!(back_lane(&[1, 10], 10).map(|l| l.to), Ok(1));
+        assert_eq!(back_lane(&[10], 10), Err(Gate::NotHome { to: 1 }), "victim: a judge offered a way back to a mainnet the home does not hold");
+        assert_eq!(back_lane(&[1, 10], 1), Err(Gate::NoLane), "no way back leaves mainnet");
+        assert!(goes_back_from(10) && !goes_back_from(1) && goes_back_from(8453), "victim: ETH moved to Base with no way back to mainnet");
+        assert_eq!(back_lane(&[1, 8453], 8453).map(|l| l.to), Ok(1));
+        assert_eq!(crate::ethbridge::targets(&[1, 10], 1), vec![10], "victim: a deposit offered to a chain in the table the home does not hold (Base, Arbitrum)");
+        let w: Flow = eb::withdraw("w", eb::KIND_ETH_WITHDRAW, 10, 1, ME, eb::COIN_NATIVE, "5", 7);
+        let row = Row::of(w, Stage::Back(ws::State::Provable), None);
+        assert_eq!(row.face().get("state").and_then(Value::as_str), Some("provable"));
+        assert_eq!(row.face().get("kind").and_then(Value::as_str), Some(eb::KIND_ETH_WITHDRAW));
+        assert!(row.face().get("withdrawalHash").is_some() && row.face().get("claimAt").is_some());
+    }
+
+    fn stub_on(tag: &str, per: &[(&str, Vec<String>)]) -> (On, std::path::PathBuf) {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let dir = std::env::temp_dir().join(format!("galeed-bridge-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("replay.json");
+        let of = |node: &str| per.iter().filter(|(n, _)| *n == node).flat_map(|(_, e)| e.clone()).collect::<Vec<_>>().join(",");
+        std::fs::write(&file, format!(r#"{{"rpc":{{"rpc-1":[{}],"rpc-2":[{}]}}}}"#, of("rpc-1"), of("rpc-2"))).unwrap();
+        let args: Vec<std::ffi::OsString> = ["--replay", file.to_str().unwrap(), "--rpc", "rpc-1", "--rpc", "rpc-2"].iter().map(std::ffi::OsString::from).collect();
+        let (net, eps) = crate::publish::net_with(&args, 10).unwrap();
+        (On { net, eps, chain: 10 }, dir)
+    }
+
+    fn asked(method: &str, params: &Value, answer: &str) -> String {
+        format!(r#"{{"method":"{method}","params":{},{answer}}}"#, galeed::json::canonical_text(params))
+    }
+
+    fn both_languages(said: &Said) -> (String, String) {
+        let r = crate::actions::Refusal::named(crate::lang::with_detail(&said.0, &said.1));
+        crate::lang::set(crate::lang::Lang::Zh);
+        let zh = crate::deskcore::refusal_sentence(&r);
+        crate::lang::set(crate::lang::Lang::En);
+        let en = crate::deskcore::refusal_sentence(&r);
+        crate::lang::set(crate::lang::Lang::Zh);
+        (zh, en)
+    }
+
+    fn proof_params(n: u64, slot: &[u8; 32]) -> Value {
+        Value::Arr(vec![s(eb::OP_WITHDRAW.passer), Value::Arr(vec![s(&galeed::hexform::encode(slot))]), galeed_chain::consensus::block_tag(n)])
+    }
+
+    fn sample_head(n: u64) -> String {
+        let sample = galeed::json::read_open(include_bytes!("../../galeed-ethbridge/tests/samples/op-withdraw.json")).unwrap();
+        let header = sample.get("headers").and_then(|h| h.get(&n.to_string())).unwrap();
+        let mut block: Vec<(String, Value)> = match header.get("fields") {
+            Some(Value::Obj(m)) => m.clone(),
+            _ => panic!("the sample header"),
+        };
+        block.push(("hash".into(), header.get("hash").cloned().unwrap()));
+        let block = galeed::json::canonical_text(&Value::Obj(block));
+        let bp = Value::Arr(galeed_chain::chaintime::block_params(n).as_arr().cloned().unwrap_or_default());
+        asked(M_BLOCK, &bp, &format!(r#""result":{block}"#))
+    }
+
+    #[test]
+    fn a_proof_no_node_gives_is_refused_as_unread_with_each_nodes_own_words() {
+        let (_turn, _) = crate::desk_port::bench::empty();
+        let n = 160_830_743u64;
+        let p = proof_params(n, &wd::slot(&[7u8; 32]));
+        let refuses = |words: &str| asked(M_PROOF, &p, &format!(r#""error":{{"code":-32000,"message":"{words}"}}"#));
+        let (l2, dir) = stub_on("proof-unread", &[("rpc-1", vec![sample_head(n), refuses("missing trie node")]), ("rpc-2", vec![sample_head(n), refuses("eth_getProof is limited to a 10,000 range")])]);
+        let pv = Pv { l1: Err("no mainnet".into()), l2: &l2 };
+        assert!(pv.l2_proof(2, eb::OP_WITHDRAW.passer, &[7u8; 32], n).is_none(), "the host gives one node at a time and no third");
+        let got = wd::proof_at(&pv, &eb::OP_WITHDRAW, n, &[7u8; 32], false).err().expect("neither node gives a proof");
+        assert_eq!(got.0, wd::E_FLOW_PROOF_UNREAD);
+        assert!(got.1.contains("missing trie node") && got.1.contains("10,000 range"), "each node's own words: {}", got.1);
+        let (zh, en) = both_languages(&got);
+        assert!(zh.contains("无法读取提取证明") && zh.contains("节点未返回证明"), "victim: a user told nothing about why the withdrawal cannot be proven: {zh}");
+        assert!(en.contains("The withdrawal proof could not be read") && en.contains("no node returned it"), "{en}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_proof_one_node_gives_that_does_not_walk_to_the_blocks_state_root_is_refused_as_bad() {
+        let (_turn, _) = crate::desk_port::bench::empty();
+        let n = 160_830_743u64;
+        let head = sample_head(n);
+        let bad = asked(M_PROOF, &proof_params(n, &wd::slot(&[7u8; 32])), r#""result":{"accountProof":["0xc0"],"storageProof":[{"proof":[]}]}"#);
+        let (l2, dir) = stub_on("proof-bad", &[("rpc-1", vec![head.clone(), bad]), ("rpc-2", vec![head])]);
+        let pv = Pv { l1: Err("no mainnet".into()), l2: &l2 };
+        let got = wd::proof_at(&pv, &eb::OP_WITHDRAW, n, &[7u8; 32], false).err().expect("a proof that does not hash to the root");
+        assert_eq!(got.0, wd::E_FLOW_PROOF_BAD, "{got:?}");
+        let (zh, en) = both_languages(&got);
+        assert!(zh.contains("没有一台节点给出与区块相符的证明"), "victim: a user sent to prove with a proof the portal would refuse: {zh}");
+        assert!(en.contains("No node gave a proof that matches the block"), "{en}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

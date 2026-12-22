@@ -298,7 +298,7 @@ pub fn probe_backup_export(ctx: &egui::Context, shell: Shell, pin: &str, passwor
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(Place::Settings(crate::nav::Section::Data), role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
@@ -455,7 +455,7 @@ fn hold_win(shell: Shell, place: Place) -> Win {
     let mut ux = Ux::default();
     ux.nav.land(crate::nav::history_of(place, role));
     ux.wizard_asked = true;
-    ux.lang_applied = true;
+    ux.lang_for = Some(shell.home.as_ref().map(|h| h.root().to_path_buf()));
     let mut win = fresh_win(shell, Typed::default(), ux);
     win.faults_told = usize::MAX;
     win
@@ -495,6 +495,64 @@ pub fn probe_restore_held(ctx: &egui::Context, shell: Shell, pin: &str, path: &s
     reading.started = win.shell.tasks.in_flight(crate::task::Kind::Vault) || win.shell.tasks.in_flight(crate::task::Kind::Backup);
     reading.busy = win.ux.bk_trouble.as_ref().and_then(|f| f.which()) == Some(crate::fault::Known::BusyForRekey);
     (win.shell, reading)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Acted {
+    pub held: Option<crate::fault::Fault>,
+    pub landed: Vec<String>,
+    pub landed_writable: bool,
+    pub last: Vec<String>,
+    pub toasts: Vec<(String, String)>,
+}
+
+pub fn probe_act(ctx: &egui::Context, shell: Shell, place: Place, act: Option<Action>, until: &mut dyn FnMut(&Shell) -> bool) -> (Shell, Acted) {
+    let mut win = hold_win(shell, place);
+    let mut got = Acted::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 820.0));
+    let begun = std::time::Instant::now();
+    let frame = |win: &mut Win| -> Vec<String> {
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(begun.elapsed().as_secs_f64()), ..Default::default() };
+        let out = ctx.run_ui(input, |ui| win.draw(ui));
+        texts_of(&out).into_iter().map(|d| d.text).collect()
+    };
+    let _ = frame(&mut win);
+    let restores = matches!(act, Some(Action::RestoreBackup { .. }));
+    if let Some(a) = act {
+        while begun.elapsed() < std::time::Duration::from_secs(60) && (!win.shell.desk.writing_now().is_empty() || win.shell.tasks.flying().into_iter().any(|k| k.writes_local())) {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+            let _ = frame(&mut win);
+        }
+        got.held = win.own_hold(&a);
+        if got.held.is_none() {
+            let _ = win.act(a, begun.elapsed().as_secs_f64());
+        }
+    }
+    let mut landed = !restores;
+    while begun.elapsed() < std::time::Duration::from_secs(90) {
+        let flew = win.shell.tasks.in_flight(crate::task::Kind::Vault);
+        let texts = frame(&mut win);
+        if !landed && flew && !win.shell.tasks.in_flight(crate::task::Kind::Vault) {
+            landed = true;
+            got.landed = texts.clone();
+            got.landed_writable = win.shell.writable();
+        }
+        if let Some(said) = win.toasts.showing() {
+            let one = (said.to_string(), format!("{:?}", win.toasts.showing_tone()));
+            if got.toasts.last() != Some(&one) {
+                got.toasts.push(one);
+            }
+        }
+        got.last = texts;
+        if landed && until(&win.shell) {
+            for _ in 0..3 {
+                got.last = frame(&mut win);
+            }
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    (win.shell, got)
 }
 
 pub fn probe_primary_held(ctx: &egui::Context, shell: Shell, id: &str, pin: &str, width: f32, height: f32) -> (Shell, HoldPress) {
@@ -614,3 +672,125 @@ pub fn probe_send_sheet(ctx: &egui::Context, shell: Shell, width: f32, height: f
     }
     (win.shell, texts_of(&out).into_iter().map(|d| d.text).collect())
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateKeyReading {
+    pub word: String,
+    pub press: String,
+    pub enabled: bool,
+    pub busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateRowReading {
+    pub line: String,
+    pub small: String,
+    pub key: Option<UpdateKeyReading>,
+}
+
+pub fn probe_update_row(shell: Shell) -> (Shell, UpdateRowReading) {
+    let win = fresh_win(shell, Typed::default(), Ux::default());
+    let row = win.update_row();
+    let key = row.key.map(|(k, p, _)| {
+        let (enabled, busy) = win.update_key_on(p);
+        UpdateKeyReading { word: t(k).to_string(), press: format!("{p:?}"), enabled, busy }
+    });
+    let (line, small) = (row.line, row.small);
+    (win.shell, UpdateRowReading { line, small, key })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateSwitchReading {
+    pub title: String,
+    pub sub: String,
+    pub on: bool,
+    pub enabled: bool,
+}
+
+pub fn probe_update_switches(shell: Shell, press: Option<usize>) -> (Shell, Vec<UpdateSwitchReading>) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    if let Some(p) = press.and_then(|i| win.update_turns().get(i).map(|s| s.press)) {
+        win.own_update_go(p, 0.1, false);
+    }
+    let seen = win.update_turns().iter().map(|s| UpdateSwitchReading { title: s.title.to_string(), sub: s.sub.to_string(), on: s.on, enabled: s.enabled }).collect();
+    (win.shell, seen)
+}
+
+#[derive(Clone, Debug)]
+pub enum NoticeStep {
+    Say(crate::update::Say),
+    Lang(crate::lang::Lang),
+    Other(String),
+    Wait(f64),
+    Away,
+    Relined(bool),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NoticeFrame {
+    pub showing: Option<String>,
+    pub keys: Vec<String>,
+    pub waiting: usize,
+}
+
+pub fn probe_update_notice(ctx: &egui::Context, shell: Shell, steps: Vec<NoticeStep>, width: f32, height: f32) -> (Shell, Vec<NoticeFrame>) {
+    let mut win = fresh_win(shell, Typed::default(), Ux::default());
+    win.faults_told = win.shell.faults.len();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut t = 0.0;
+    let run = |win: &mut Win, t: &mut f64, step: f64, events: Option<Vec<egui::Event>>| {
+        *t += step;
+        let now = *t;
+        let toasts_only = events.is_some();
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(now), events: events.unwrap_or_default(), ..Default::default() };
+        let mut rects = Vec::new();
+        let _ = ctx.run_ui(input, |ui| {
+            if toasts_only {
+                let left = if win.rail_shown() { tk::RAIL_W } else { 0.0 };
+                let drawn = win.toasts.draw(ui.ctx(), left);
+                rects = drawn.rects;
+                if let Some(tag) = drawn.pressed {
+                    win.toast_pressed(tag, now);
+                }
+            } else {
+                win.draw(ui);
+            }
+        });
+        rects
+    };
+    let frame = |win: &Win| NoticeFrame { showing: win.toasts.showing().map(str::to_string), keys: win.toasts.showing_keys().into_iter().map(|(l, _)| l).collect(), waiting: win.toasts.waiting() };
+    let mut seen = Vec::new();
+    let _ = run(&mut win, &mut t, 0.1, None);
+    for step in steps {
+        match step {
+            NoticeStep::Say(s) => win.shell.update.say = Some(s),
+            NoticeStep::Lang(l) => crate::lang::set(l),
+            NoticeStep::Other(text) => win.toasts.say(text, galeed_ui::toast::Tone::Note, t),
+            NoticeStep::Wait(secs) => {
+                let _ = run(&mut win, &mut t, secs, None);
+            }
+            NoticeStep::Relined(on) => win.shell.update.relined(on, false),
+            NoticeStep::Away => {
+                let mut rects = Vec::new();
+                for _ in 0..20 {
+                    rects = run(&mut win, &mut t, 0.1, Some(Vec::new()));
+                }
+                if let Some(r) = rects.first().copied() {
+                    for x in (r.left() as i32..r.right() as i32).rev().step_by(6) {
+                        if win.toasts.live() == 0 {
+                            break;
+                        }
+                        let p = egui::pos2(x as f32, r.center().y);
+                        let _ = run(&mut win, &mut t, 0.05, Some(vec![egui::Event::PointerMoved(p)]));
+                        let press = |pressed| egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                        let _ = run(&mut win, &mut t, 0.05, Some(vec![press(true), press(false)]));
+                    }
+                }
+            }
+        }
+        let _ = run(&mut win, &mut t, 0.1, None);
+        seen.push(frame(&win));
+    }
+    (win.shell, seen)
+}
+

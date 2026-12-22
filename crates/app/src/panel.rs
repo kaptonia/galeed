@@ -702,7 +702,7 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
         };
         match engage_now(data, guild, key, &line, form, now, ask) {
             Ok(_) => rows.push(chain_row(c, "landed", None)),
-            Err(face) => rows.push(chain_row(c, "owed", Some(&roster::reason_of(&face)))),
+            Err(face) => rows.push(owed_row(c, &face)),
         }
     }
     if let Value::Obj(m) = &mut head.face {
@@ -710,6 +710,19 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
         m.sort_by(|a, b| a.0.cmp(&b.0));
     }
     Ok(head)
+}
+
+fn owed_row(chain: u64, face: &Value) -> Value {
+    let mut row = chain_row(chain, "owed", Some(&roster::reason_of(face)));
+    if let Value::Obj(m) = &mut row {
+        for k in [n::K_EXCLUDED, n::K_MEMBER_ROOTS] {
+            if let Some(v) = face.get(k) {
+                m.push((k.to_string(), v.clone()));
+            }
+        }
+        m.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    row
 }
 
 fn chain_row(chain: u64, state: &str, why: Option<&str>) -> Value {
@@ -1091,12 +1104,7 @@ pub fn row_arrays(r: &Value) -> Option<galeed_cli::v4::PanelArrays> {
     (members.len() == words.len()).then_some((members, words))
 }
 
-pub fn row_block(row: &Value) -> Option<u64> {
-    match row.get(n::K_BLOCK) {
-        Some(Value::Int(b)) => Some(*b),
-        _ => None,
-    }
-}
+pub use galeed_cli::v4::row_block;
 
 pub fn engagements(data: &Path, guild: &str) -> Result<Vec<Value>, String> {
     let Some(path) = papers(data, guild).map(|p| p.join(ENGAGEMENTS_FILE)) else { return Ok(Vec::new()) };
@@ -1261,7 +1269,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t72-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t113-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1271,7 +1279,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t88-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t129-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -1584,7 +1592,8 @@ mod landed_tests {
             (n::K_TERMS_HASH.to_string(), Value::Str(format!("0x{}", "ab".repeat(32)))),
         ];
         if let Some(b) = block {
-            m.push((n::K_BLOCK.to_string(), Value::Int(b)));
+            let receipt = json::read_open(format!(r#"{{"blockNumber":"0x{b:x}"}}"#).as_bytes()).expect("a receipt as a node gives it");
+            m.push((n::K_BLOCK.to_string(), v4::landed_block(Some(&receipt))));
         }
         Value::Obj(m)
     }
@@ -1800,6 +1809,10 @@ fn judge_pending(pending: &[(String, u64)], mut code_of: impl FnMut(&str) -> gal
     (watch, unread)
 }
 
+pub fn rows_unsaid(rows: &[DrawRow]) -> Vec<(String, String)> {
+    rows.iter().filter_map(|r| r.why.clone().filter(|w| !quiet(w)).map(|w| (if r.case.is_empty() { draw_key::CASES.to_string() } else { r.case.clone() }, w))).collect()
+}
+
 fn said_of(rows: &[DrawRow], covenant: Option<String>) -> Option<String> {
     rows.iter().find_map(|r| r.why.clone().filter(|w| !quiet(w))).or(covenant)
 }
@@ -1858,6 +1871,10 @@ impl DrawRow {
     }
 }
 
+pub fn draw_scan_from(scanned: Option<u64>, engaged: &[Value], chain_start: u64) -> u64 {
+    scanned.map_or_else(|| engaged.iter().filter_map(row_block).min().unwrap_or(chain_start), |b| b + 1)
+}
+
 pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &str, handed: Option<&galeed::cryptox::Privkey>, from: Option<&str>) -> Result<(Draws, Vec<DrawRow>), String> {
     let mut st = Draws::read_on(data, guild, chain)?;
     let rows = engagements(data, guild)?;
@@ -1875,8 +1892,7 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
     let (t, head) = galeed_chain::chaintime::head(&net.wire, &eps, chain);
     let head = head.ok_or_else(|| crate::publish::reading_failure(&t.reading))?;
     let interval = galeed_chain::chaintime::interval_after(&net.wire, &eps, chain, &head, galeed_cli::chain::slot_secs(chain));
-    let first = engaged.iter().filter_map(row_block);
-    let start = st.scanned.map_or_else(|| first.min().unwrap_or_else(|| eps.start(chain)), |b| b + 1);
+    let start = draw_scan_from(st.scanned, &engaged, eps.start(chain));
     let (fresh, scanned_to) = if start <= head.number {
         let (frozen, _) = galeed_venue::read::panels_frozen(&net.wire, &eps, chain, &keys, start).map_err(read_said)?.value;
         (frozen.into_iter().map(|f| (f.case, f.block)).collect(), Some(head.number))
@@ -2166,7 +2182,7 @@ mod by_chain_tests {
 }
 
 #[cfg(test)]
-mod t14_tests {
+mod t15_tests {
     #[test]
     fn a_guild_on_two_chains_reads_its_members_by_its_chain_set_on_either_chain() {
         let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x5bu8; 16], "judge");
@@ -2187,5 +2203,25 @@ mod t14_tests {
         let on_added = galeed_cli::v4::guild_pointer_test(super::guild_chains(&d, &account, added), &logs, guild);
         assert!(on_added(&galeed_roster::pointer_string(first, guild)), "a judge who joined by the first chain's pointer is the guild's on the added chain");
         assert!(!on_added(&galeed_roster::pointer_string(42, guild)));
+    }
+}
+
+#[cfg(test)]
+mod draw_from_tests {
+    use super::*;
+
+    #[test]
+    fn the_first_draw_scans_from_the_block_the_engagement_landed_in() {
+        let receipt = galeed::json::read_open(br#"{"blockNumber":"0x6b4a2c","status":"0x1"}"#).expect("a receipt as a node gives it");
+        let row = |block: Value| Value::Obj(vec![(n::K_BLOCK.to_string(), block), (n::K_KIND.to_string(), Value::Str(n::ENGAGEMENT_ENGAGE.into()))]);
+        let landed = row(v4::landed_block(Some(&receipt)));
+        let later = row(Value::Str("0x6b5000".into()));
+        let unsent = row(v4::landed_block(None));
+        const CHAIN_START: u64 = 5;
+        assert_eq!(draw_scan_from(None, &[later.clone(), landed.clone(), unsent.clone()], CHAIN_START), 0x6b4a2c, "victim: a guild whose first draw asks the chain from its start, which a log index refuses past its span and a public node never answers");
+        assert_eq!(draw_scan_from(None, &[unsent], CHAIN_START), CHAIN_START, "no block on any row: the chain's start");
+        assert_eq!(draw_scan_from(Some(0x6b6000), &[landed], CHAIN_START), 0x6b6001, "after a scan: the block after it");
+        let kept = galeed::json::read_open(br#"{"block":"0x12","kind":"engage"}"#).expect("a row as homes hold it");
+        assert_eq!(draw_scan_from(None, &[kept], CHAIN_START), 0x12, "a row already on disk");
     }
 }

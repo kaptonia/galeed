@@ -145,9 +145,61 @@ pub fn home_kept_at(data: &std::path::Path, account: &str) -> Vec<galeed_seal::g
     HOME_KEPT.get().map(|f| f(data, account)).unwrap_or_default()
 }
 
+static HOME_INDEXED: OnceLock<fn(&std::path::Path, &str) -> Vec<galeed_seal::ground::Chain>> = OnceLock::new();
+
+pub fn home_indexed_by(f: fn(&std::path::Path, &str) -> Vec<galeed_seal::ground::Chain>) {
+    let _ = HOME_INDEXED.set(f);
+}
+
+pub fn home_indexed_at(data: &std::path::Path, account: &str) -> Vec<galeed_seal::ground::Chain> {
+    match HOME_INDEXED.get() {
+        Some(f) => f(data, account),
+        None => home_kept_at(data, account),
+    }
+}
+
 pub fn home_kept(o: &Opts) -> Vec<galeed_seal::ground::Chain> {
     let at = acting_now().or_else(|| Some((cmd::path(o.get(names::O_DATA)?).ok()?, crate::keysource::acting(o)?)));
     at.map(|(d, a)| home_kept_at(&d, &a)).unwrap_or_default()
+}
+
+fn address_words(url: &str) -> crate::out::Said {
+    crate::out::address_said(url)
+}
+
+fn log_indexes_given(o: &Opts) -> Result<Vec<(u64, String)>, Misuse> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    for a in o.many(names::O_LOG_INDEX) {
+        let spec = cmd::text(a)?;
+        let (chain, url) = galeed_chain::rpc::endpoint_spec(spec).map_err(|_| Misuse::flag(names::O_LOG_INDEX, crate::out::Said::LogIndexShape))?;
+        if galeed_chain::rest::of_lane(&url).is_some() || galeed_chain::body::url_of(&url).is_err() {
+            return Err(Misuse::flag(names::O_LOG_INDEX, address_words(&url)));
+        }
+        if !out.contains(&(chain, url.clone())) {
+            out.push((chain, url));
+        }
+    }
+    Ok(out)
+}
+
+fn index_logs(o: &Opts, data: Option<&std::path::Path>, reader: Option<&str>) -> Result<Option<galeed_chain::action::Opened>, Misuse> {
+    let given = log_indexes_given(o)?;
+    if galeed_chain::action::reads_logs_set() {
+        return Ok(None);
+    }
+    let kept = match (data, reader) {
+        (Some(d), Some(r)) => home_indexed_at(d, r),
+        _ => Vec::new(),
+    };
+    let mut table = galeed_send::node::index_table(&galeed_seal::ground::Ground { list: kept, ..galeed_seal::ground::Ground::default() });
+    for g in given {
+        if !table.nodes.contains(&g) {
+            table.nodes.push(g);
+        }
+    }
+    let opened = galeed_chain::action::current().is_none().then(|| galeed_chain::action::open(galeed_chain::action::keeper()));
+    galeed_send::node::read_index_table(table);
+    Ok(opened)
 }
 
 fn taped(o: &Opts) -> bool {
@@ -341,79 +393,97 @@ impl Said {
     }
 }
 
-impl Said {
-    fn noted(&self, method: &str, params: &Value, out: &Result<W, Trouble>, began: std::time::SystemTime, took: std::time::Duration) {
-        let Some(file) = std::env::var_os(names::ASKS_OUT) else { return };
-        let ms = |t: std::time::Duration| Value::Int(u64::try_from(t.as_millis()).unwrap_or(u64::MAX));
-        let block = |k: &str| match params.as_arr().and_then(|p| p.first()).and_then(|f| f.get(k)) {
-            Some(Value::Str(h)) => h.strip_prefix("0x").and_then(|x| u64::from_str_radix(x, 16).ok()).map_or_else(|| Value::Str(h.clone()), Value::Int),
-            _ => Value::Null,
-        };
-        let mut row = vec![
-            ("at", ms(began.duration_since(std::time::UNIX_EPOCH).unwrap_or_default())),
-            ("pid", Value::Int(u64::from(std::process::id()))),
-            ("node", Value::Str(hexform::encode(&galeed::cryptox::sha256(self.inner.place().as_bytes())))),
-            ("method", Value::Str(method.to_string())),
-            ("from", block("fromBlock")),
-            ("to", block("toBlock")),
-            ("ms", ms(took)),
-        ];
-        let (ended, more): (&str, Vec<(&str, Value)>) = match out {
-            Ok(w) => ("answered", vec![("logs", w.as_arr().map_or(Value::Null, |l| Value::Int(l.len() as u64))), ("bytes", Value::Int(galeed_chain::wire::write(w).len() as u64))]),
-            Err(Trouble::Node(words)) => ("rejected", vec![("words", Value::Str(galeed_chain::errors::tail_of(words).to_string()))]),
-            Err(Trouble::Transport(galeed_chain::rpc::Broke::Late { .. })) => ("deadline", Vec::new()),
-            Err(Trouble::Transport(galeed_chain::rpc::Broke::Closed { .. })) => ("closed", Vec::new()),
-            Err(Trouble::Transport(galeed_chain::rpc::Broke::Status { code, .. })) => ("status", vec![("status", Value::Int(u64::from(*code)))]),
-            Err(Trouble::Transport(galeed_chain::rpc::Broke::Short)) if galeed_chain::endpoints::stopped() => ("held-back", Vec::new()),
-            Err(Trouble::Transport(b)) => ("broke", vec![("kind", Value::Str(b.evidence().split_whitespace().next().unwrap_or_default().to_string()))]),
-            Err(Trouble::NotServed(_)) => ("unserved", Vec::new()),
-            Err(Trouble::Contradiction(_)) => ("contradiction", Vec::new()),
-        };
-        row.push(("ended", Value::Str(ended.to_string())));
-        row.extend(more);
-        let line = format!("{}\n", json::canonical_text(&Value::Obj(row.into_iter().map(|(k, v)| (k.to_string(), v)).collect())));
-        use std::io::Write;
-        let wrote = std::fs::OpenOptions::new().create(true).append(true).open(&file).and_then(|mut f| f.write_all(line.as_bytes()));
-        if let Err(e) = wrote {
-            static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-            if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                crate::out::tell(&format!("{}: {} {}: {e}", names::BINARY, names::ASKS_OUT, std::path::Path::new(&file).display()));
-            }
+pub fn unread_face(nodes: &Nodes, eps: &Endpoints, chain: u64) -> Value {
+    Value::Arr(galeed_chain::logs::unread_of(nodes, eps, chain).iter().map(galeed_chain::errors::ChainError::face).collect())
+}
+
+pub fn asks_out() {
+    static ON: OnceLock<()> = OnceLock::new();
+    ON.get_or_init(|| {
+        galeed_chain::rpc::watch_asks(move |a| {
+            galeed_chain::fates::seen(a);
+            asks_put(&asks_line(a));
+        });
+    });
+}
+
+fn asks_file() -> Option<&'static std::path::PathBuf> {
+    static FILE: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    FILE.get_or_init(|| std::env::var_os(names::ASKS_OUT).filter(|v| !v.is_empty()).map(std::path::PathBuf::from)).as_ref()
+}
+
+pub fn asks_on() -> bool {
+    asks_file().is_some()
+}
+
+pub fn asks_put(line: &[u8]) {
+    static TURN: Mutex<()> = Mutex::new(());
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(file) = asks_file() else { return };
+    let _one = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    use std::io::Write;
+    let open = || std::fs::OpenOptions::new().append(true).open(file);
+    let wrote = match open() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => galeed_os::owner_only(galeed_os::Options::new().write(true).create(true)).open(file).and_then(|_| open()),
+        other => other,
+    }
+    .and_then(|mut f| f.write_all(line));
+    if let Err(e) = wrote {
+        if !SAID.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            crate::out::tell(&format!("{}: {} {}: {e}", names::BINARY, names::ASKS_OUT, file.display()));
         }
     }
 }
 
+pub fn asks_line(a: &galeed_chain::rpc::Asked<'_>) -> Vec<u8> {
+    use galeed_chain::rpc::Ended;
+    let ms = |d: std::time::Duration| Value::Int(u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    let mut row: Vec<(&str, Value)> = vec![
+        ("at", ms(a.at.duration_since(std::time::UNIX_EPOCH).unwrap_or_default())),
+        ("pid", Value::Int(u64::from(std::process::id()))),
+        ("node", Value::Str(hexform::encode(&galeed::cryptox::sha256(a.place.as_bytes())).trim_start_matches("0x").to_string())),
+        ("method", Value::Str(a.method.to_string())),
+        ("from", a.from.clone()),
+        ("to", a.to.clone()),
+        ("ms", ms(a.took)),
+        ("lane", Value::Str(a.lane.word().to_string())),
+    ];
+    if !a.methods.is_empty() {
+        let mut methods: Vec<&str> = a.methods.to_vec();
+        methods.sort_unstable();
+        methods.dedup();
+        row.push(("batch", Value::Int(a.methods.len() as u64)));
+        row.push(("methods", Value::Arr(methods.into_iter().map(|m| Value::Str(m.to_string())).collect())));
+    }
+    let (word, extra): (&str, Vec<(&str, Value)>) = match &a.ended {
+        Ended::Answered { logs, bytes } => ("answered", vec![("logs", logs.map_or(Value::Null, |n| Value::Int(n as u64))), ("bytes", Value::Int(*bytes as u64))]),
+        Ended::Rejected(words) => ("rejected", vec![("words", Value::Str((*words).to_string()))]),
+        Ended::Deadline => ("deadline", Vec::new()),
+        Ended::Closed => ("closed", Vec::new()),
+        Ended::Status(code) => ("status", vec![("status", Value::Int(u64::from(*code)))]),
+        Ended::Broke("other") if galeed_chain::endpoints::stopped() => ("held-back", Vec::new()),
+        Ended::Broke(kind) => ("broke", vec![("kind", Value::Str((*kind).to_string()))]),
+        Ended::Unserved => ("unserved", Vec::new()),
+        Ended::Contradiction => ("contradiction", Vec::new()),
+    };
+    row.push(("ended", Value::Str(word.to_string())));
+    row.extend(extra);
+    let mut line = json::canonical_text(&Value::Obj(row.into_iter().map(|(k, v)| (k.to_string(), v)).collect())).into_bytes();
+    line.push(b'\n');
+    line
+}
+
 impl Endpoint for Said {
     fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
-        let (began, at) = (std::time::SystemTime::now(), std::time::Instant::now());
         let out = self.inner.call(method, params);
-        self.noted(method, params, &out, began, at.elapsed());
         self.said(method, out)
     }
     fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
-        let (began, at) = (std::time::SystemTime::now(), std::time::Instant::now());
         let out = self.inner.call_within(method, params, within);
-        self.noted(method, params, &out, began, at.elapsed());
         self.said(method, out)
     }
     fn call_batch(&mut self, asks: &[galeed_chain::rpc::Ask<'_>]) -> Option<Result<galeed_chain::rpc::Batched, Trouble>> {
-        let (began, at) = (std::time::SystemTime::now(), std::time::Instant::now());
         let got = self.inner.call_batch(asks)?;
-        let took = at.elapsed();
-        match &got {
-            Ok(each) => {
-                for ((method, params), one) in asks.iter().zip(each) {
-                    if let Some(one) = one {
-                        self.noted(method, params, one, began, took);
-                    }
-                }
-            }
-            Err(t) => {
-                for (method, params) in asks {
-                    self.noted(method, params, &Err(t.clone()), began, took);
-                }
-            }
-        }
         match got {
             Ok(got) => Some(Ok(got)),
             Err(t) => Some(self.said(asks.first().map_or("", |(m, _)| *m), Err(t)).map(|_| Vec::new())),
@@ -456,6 +526,7 @@ pub struct Net {
     untested: RefCell<Vec<galeed_scan::scan::Candidate>>,
     held: BTreeMap<u64, Vec<String>>,
     on_call: bool,
+    _indexed: Option<galeed_chain::action::Opened>,
 }
 
 #[derive(Default)]
@@ -500,7 +571,7 @@ impl Net {
             return Err(Misuse::flags(&[names::O_RECORD, names::O_REPLAY], crate::out::Said::RecordRealOnly));
         }
         let aliases: Vec<String> = (1..=rpcs.len()).map(names::endpoint_alias).collect();
-        let replayed = o.get(names::O_REPLAY).map(|p| galeed_chain::action::open(galeed_chain::action::keeper().map(|_| passing(p))));
+        let replayed = o.get(names::O_REPLAY).or_else(|| o.get(names::O_RECORD)).map(|p| galeed_chain::action::open(galeed_chain::action::keeper().map(|_| passing(p))));
         let (wire, record_to) = match o.get(names::O_REPLAY) {
             Some(p) => {
                 let w = galeed_chain::nodes::tape_of(&cmd::read(p)?).map_err(|u| tape_unread(p, u))?;
@@ -510,7 +581,7 @@ impl Net {
             }
             None => {
                 if let Some(r) = rpcs.iter().find(|r| galeed_chain::body::url_of(r).is_err()) {
-                    return Err(Misuse::new(crate::codes::Reason::Args, crate::out::unechoed_endpoint(crate::cmd::place_of(r), r), crate::out::address_said(r)));
+                    return Err(Misuse::new(crate::codes::Reason::Args, crate::out::unechoed_endpoint(crate::cmd::place_of(r), r), address_words(r)));
                 }
                 galeed_chain::patience::set_waits(galeed_chain::nodes::call_replayed().then_some(std::time::Duration::ZERO));
                 let (real, named, inherit) = (rpcs.clone(), aliases.clone(), !taped(o));
@@ -542,7 +613,8 @@ impl Net {
         };
         let bare = if o.get(names::O_REPLAY).is_some() || o.get(names::O_RECORD).is_some() { None } else { BARE.with(|b| b.borrow().clone()) };
         let kits = o.get(names::O_KITS).map(|a| kits_folder(a)).transpose()?;
-        Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, starts: BTreeMap::new(), _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: !taped(o) && galeed_chain::nodes::call_taped() })
+        let indexed = index_logs(o, data.as_deref(), reader.as_deref())?;
+        Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, starts: BTreeMap::new(), _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: !taped(o) && galeed_chain::nodes::call_taped(), _indexed: indexed })
     }
 
     pub fn kits_for(&self, root: &str) -> Vec<std::path::PathBuf> {
@@ -685,6 +757,9 @@ impl Net {
             Some((d, seat)) => (Some(d), Some(seat)),
             None => (o.get(names::O_DATA).map(|a| cmd::path(a)).transpose()?, crate::keysource::acting(o)),
         };
+        if let Some(opened) = index_logs(o, data.as_deref(), reader.as_deref())? {
+            self._indexed = Some(opened);
+        }
         self.data = data;
         self.reader = reader;
         self.sends_to = o.get(names::O_SENDS_OUT).cloned();
@@ -1291,6 +1366,9 @@ impl InFlight {
 
 pub fn in_flight_path() -> Option<std::path::PathBuf> {
     let held = galeed_store::places::fixed::HELD_SENDS;
+    if let Some((data, _)) = acting_now() {
+        return Some(galeed_store::places::machine_room(&data).join(held));
+    }
     if let Some(r) = crate::keysource::opened_root() {
         return Some(galeed_store::places::machine_room(&r).join(held));
     }
@@ -1430,6 +1508,20 @@ impl Drop for Net {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_question_is_written_on_the_lane_the_watch_hands_over() {
+        use galeed_chain::rpc::Lane;
+        let line = |lane: Lane| {
+            let place = galeed_chain::endpoints::place_of("https://logs.example/sepolia");
+            let a = galeed_chain::rpc::Asked { place: &place, lane, method: "eth_getLogs", methods: &[], from: &Value::Int(1), to: &Value::Int(9), at: std::time::SystemTime::now(), took: std::time::Duration::ZERO, ended: galeed_chain::rpc::Ended::Answered { logs: Some(0), bytes: 2 } };
+            String::from_utf8(asks_line(&a)).unwrap()
+        };
+        assert!(line(Lane::Index).contains("\"lane\":\"index\""), "victim: one reading the asks file who cannot tell the log index node from the public ones");
+        assert!(line(Lane::Node).contains("\"lane\":\"node\""), "the same place asked as a node is written as a node");
+        assert!(line(Lane::Rest).contains("\"lane\":\"rest\""), "a REST row's question is written as rest");
+    }
+
     use galeed_chain::wire;
     use std::sync::{Arc, Mutex};
 
@@ -1577,7 +1669,7 @@ mod tests {
             let one: Box<dyn Endpoint + Send> = Box::new(One(name.to_string(), rule.clone(), seen.clone()));
             (format!("net#{name}"), Ok(if remember { galeed_chain::endpoints::remembering(name, one) } else { one }))
         });
-        (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, starts: BTreeMap::new(), _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: false }, asked)
+        (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, starts: BTreeMap::new(), _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: false, _indexed: None }, asked)
     }
 
     fn eps() -> Endpoints {
@@ -2040,6 +2132,24 @@ mod tests {
     }
 
     #[test]
+    fn a_draw_whose_only_key_carries_code_says_the_key_and_not_no_funds() {
+        let eps = |name: &str| Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":5,"endpoints":["{name}"]}}]}}"#).as_bytes()).unwrap();
+        let key = galeed::cryptox::Privkey::from_bytes(&[0x21; 32]).unwrap();
+        let rule = move |_: &str, m: &str, _: &Value, _: usize| -> Result<W, Trouble> {
+            match m {
+                "eth_getCode" => Ok(wire::parse(br#""0xef0100000000000000000000000000000000000000dead""#).unwrap()),
+                "eth_getBalance" => Ok(wire::parse(br#""0xffffffffffffffff""#).unwrap()),
+                _ => Err(says(-1, "no")),
+            }
+        };
+        let (n, _) = net(rule, &["d-coded"]);
+        let got = crate::v4::draw_send(&n, &eps("d-coded"), 5, std::slice::from_ref(&key), &[0x33; 20], b"", None).unwrap_err();
+        assert_eq!(got.get(names::K_TOKEN).and_then(Value::as_str), Some("key-delegated"), "victim: told to fund a key that is delegated: {}", galeed::json::canonical_text(&got));
+        assert_eq!(got.get(names::K_REASON).and_then(Value::as_str), Some(crate::codes::Reason::SendRefused.as_str()));
+        assert_eq!(crate::cmd::exit_of(&got), crate::codes::Reason::SendRefused.exit());
+    }
+
+    #[test]
     fn a_draw_says_no_funds_only_where_every_balance_was_read() {
         let eps = |name: &str| Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":5,"endpoints":["{name}"]}}]}}"#).as_bytes()).unwrap();
         let key = galeed::cryptox::Privkey::from_bytes(&[0x21; 32]).unwrap();
@@ -2191,6 +2301,25 @@ mod acting_tests {
         let mut all: Vec<std::ffi::OsString> = vec!["--rpc".into(), "http://127.0.0.1:9".into()];
         all.extend(args.iter().map(std::ffi::OsString::from));
         Net::from(&Opts::parse(&all, &SPEC).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_log_index_nodes_given_ride_on_the_read_and_a_read_with_no_action_holds_its_own() {
+        const BARE: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_RPC], dirs: &[] };
+        let parse = |args: &[&str]| Opts::parse(&args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), &BARE).expect("parses");
+        let refused = Net::from(&parse(&["--rpc", "http://127.0.0.1:9", "--log-index", "http://127.0.0.1:10/logs"])).err().expect("a log index node with no chain is refused");
+        assert_eq!(refused.lines().1, crate::out::Said::LogIndexShape.text(), "named by its flag and the shape wanted said; victim: one whose log index node would be dropped unsaid");
+        let o = parse(&["--rpc", "http://127.0.0.1:9", "--log-index", "1=http://127.0.0.1:10/logs"]);
+        {
+            let _action = galeed_chain::action::open(None);
+            let _net = Net::from(&o).expect("a net");
+            assert_eq!(galeed_chain::action::log_indexes_of(1, "x"), vec!["http://127.0.0.1:10/logs".to_string()], "set on the action the read runs in");
+        }
+        assert!(galeed_chain::action::current().is_none());
+        let net = Net::from(&o).expect("a net");
+        assert_eq!(galeed_chain::action::log_indexes_of(1, "x"), vec!["http://127.0.0.1:10/logs".to_string()], "a read opened with no action holds one, so the node is not dropped unsaid");
+        drop(net);
+        assert!(galeed_chain::action::current().is_none(), "and lets it go with the read");
     }
 
     #[test]

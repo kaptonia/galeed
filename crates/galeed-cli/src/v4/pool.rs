@@ -11,15 +11,20 @@ pub struct MemberLedger {
 
 pub fn member_basis(logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity) -> (String, Vec<Value>) {
     let keys = member_keys(logs, listed, id);
-    let mut parts = vec![crate::basisgen::reader_window(chain, registry, &keys, 0)];
-    let root = match bound_document(logs, &id.final_addr) {
-        Some(document) => {
-            parts.push(document.basis.clone());
-            document.root.clone()
-        }
-        None => record_root(logs, listed),
-    };
-    (root, parts)
+    match bound_document(logs, &id.final_addr) {
+        Some(document) => (document.root.clone(), vec![crate::basisgen::reader_window(chain, registry, &keys, 0), document.basis.clone()]),
+        None => (record_root(logs, listed), home_parts(chain, registry, &keys)),
+    }
+}
+
+pub fn home_parts(chain: u64, registry: &str, keys: &[String]) -> Vec<Value> {
+    let kept = crate::net::acting_now().map(|(d, a)| crate::net::home_kept_at(&d, &a)).unwrap_or_default();
+    let mut parts = vec![crate::basisgen::reader_window(chain, registry, keys, 0)];
+    for row in crate::net::reader_rows().into_iter().filter(|r| r.chain != chain) {
+        let reg = kept.iter().find(|c| c.chain_id == row.chain).map_or_else(|| lower(registry), |c| hexform::encode(&c.registry));
+        parts.push(crate::basisgen::reader_window(row.chain, &reg, keys, 0));
+    }
+    parts
 }
 
 fn record_root(logs: &ro::Logs, listed: &str) -> String {
@@ -43,23 +48,31 @@ pub fn bound_document(logs: &ro::Logs, at: &str) -> Option<ro::JudgeDoc> {
 }
 
 
-pub fn reader_scan(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity) -> Result<Result<(String, Value, ledger::Scanned), Value>, Misuse> {
-    reader_scan_from(net, logs, chain, registry, listed, id, member_basis(logs, chain, registry, listed, id))
+pub type Seen = (String, Value, ledger::Scanned, ReaderChains);
+
+pub fn reader_scan(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity) -> Result<Result<Seen, Value>, Misuse> {
+    reader_scan_seen(net, logs, chain, registry, listed, id, member_basis(logs, chain, registry, listed, id))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub fn reader_scan_from(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity, first: (String, Vec<Value>)) -> Result<Result<(String, Value, ledger::Scanned), Value>, Misuse> {
+    Ok(reader_scan_seen(net, logs, chain, registry, listed, id, first)?.map(|(root, basis, scanned, _)| (root, basis, scanned)))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn reader_scan_seen(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity, first: (String, Vec<Value>)) -> Result<Result<Seen, Value>, Misuse> {
     let (root, parts) = first;
-    let first = scan_at(net, &root, &parts)?;
+    let (first, seen) = scan_at(net, &root, &parts)?;
     let own = record_root(logs, listed);
     if let Ok((_, _, ledger::Scanned::Input { value, .. })) = &first {
         let keys = member_keys(logs, listed, id);
         let retired = bound_document(logs, &id.final_addr).is_some_and(|d| audit::read_input(value).is_some_and(|i| galeed::audit::has_retirement(&audit::Input { root: lower(&root), ..i }, &d.judge)));
         if root != own && (retired || !holds_a_key(value, &root, &keys)) {
-            return scan_at(net, &own, &[crate::basisgen::reader_window(chain, registry, &keys, 0)]);
+            let (got, seen) = scan_at(net, &own, &home_parts(chain, registry, &keys))?;
+            return Ok(got.map(|(r, b, s)| (r, b, s, seen)));
         }
     }
-    Ok(first)
+    Ok(first.map(|(r, b, s)| (r, b, s, seen)))
 }
 
 fn holds_a_key(value: &Value, root: &str, keys: &[String]) -> bool {
@@ -73,21 +86,24 @@ fn holds_a_key(value: &Value, root: &str, keys: &[String]) -> bool {
 }
 
 
-fn scan_at(net: &Net, root: &str, parts: &[Value]) -> Result<Result<(String, Value, ledger::Scanned), Value>, Misuse> {
+type Scan = Result<(String, Value, ledger::Scanned), Value>;
+
+fn scan_at(net: &Net, root: &str, parts: &[Value]) -> Result<(Scan, ReaderChains), Misuse> {
     let asked = crate::basisgen::chain_ids_of(parts);
     let more = crate::net::reader_rows();
     let _ = crate::basisgen::narrowed_take();
-    let got = if asked.len() > 1 && !more.is_empty() { scan_lifted(&Net::of_rows(&more)?, root, parts) } else { scan_lifted(net, root, parts) };
+    let got = if asked.len() > 1 && !more.is_empty() { scan_lifted(&Net::of_rows(&more)?, root, parts) } else { scan_lifted(net, root, parts) }?;
+    let read: Vec<u64> = match &got {
+        Ok((_, basis, _)) => crate::basisgen::chain_ids_of(std::slice::from_ref(basis)),
+        _ => Vec::new(),
+    };
+    let said = crate::basisgen::narrowed_take();
+    let unread = asked.iter().filter(|c| !read.contains(c)).map(|c| (*c, said.iter().find(|(x, _)| x == c).map_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string(), |(_, w)| w.clone()))).collect();
+    let seen = ReaderChains { read: read.into_iter().collect(), unread };
     if asked.len() > 1 {
-        let read: Vec<u64> = match &got {
-            Ok(Ok((_, basis, _))) => crate::basisgen::chain_ids_of(std::slice::from_ref(basis)),
-            _ => Vec::new(),
-        };
-        let said = crate::basisgen::narrowed_take();
-        let unread = asked.iter().filter(|c| !read.contains(c)).map(|c| (*c, said.iter().find(|(x, _)| x == c).map_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string(), |(_, w)| w.clone()))).collect();
-        reader_chains_put(ReaderChains { read: read.into_iter().collect(), unread });
+        reader_chains_put(seen.clone());
     }
-    got
+    Ok((got, seen))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -104,6 +120,12 @@ impl ReaderChains {
         }
         let unread: Vec<u64> = self.unread.keys().copied().collect();
         self.read.retain(|c| !unread.contains(c));
+    }
+
+    pub fn of_face(v: &Value) -> Option<ReaderChains> {
+        let read = arr_at(v, n::K_READ).iter().filter_map(|c| if let Value::Int(x) = c { Some(*x) } else { None }).collect();
+        let unread = arr_at(v, n::K_UNREAD_ON).iter().filter_map(|r| Some((int_at(r, n::K_CHAIN)?, str_at(r, n::K_WHY).unwrap_or_default().to_string()))).collect();
+        matches!(v, Value::Obj(_)).then_some(ReaderChains { read, unread })
     }
 
     pub fn face(&self) -> Value {
@@ -149,7 +171,7 @@ pub enum Whole {
 }
 
 fn member_read(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity) -> Result<Result<(MemberLedger, audit::Input), Value>, Misuse> {
-    let (root, basis, scanned) = match reader_scan(net, logs, chain, registry, listed, id)? {
+    let (root, basis, scanned, seen) = match reader_scan(net, logs, chain, registry, listed, id)? {
         Ok(x) => x,
         Err(face) => return Ok(Err(face)),
     };
@@ -161,7 +183,7 @@ fn member_read(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &
                     let lineage = audit::lineage_of(&input);
                     Ok((MemberLedger { root, basis, report, entries, lineage }, input))
                 }
-                None => Err(no_lineage_face(listed)),
+                None => Err(lineage_missed(listed, &seen)),
             },
             _ => Err(audit::no_label()),
         },
@@ -323,6 +345,17 @@ pub fn member_latest(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, lis
             }
         }
     }
+}
+
+pub fn all_read(seen: &ReaderChains) -> bool {
+    seen.unread.is_empty()
+}
+
+fn lineage_missed(listed: &str, seen: &ReaderChains) -> Value {
+    if all_read(seen) {
+        return no_lineage_face(listed);
+    }
+    cmd::with(undecided_face(listed), n::K_READER_CHAINS, seen.face())
 }
 
 fn no_lineage_face(listed: &str) -> Value {
@@ -740,7 +773,7 @@ mod reader_chains_tests {
         let reg = "0x00000000000000000000000000000000000000aa";
         let parts = [crate::basisgen::reader_window(424_281, reg, std::slice::from_ref(&key), 0), crate::basisgen::reader_window(424_282, reg, std::slice::from_ref(&key), 0)];
         let first = Net::of_rows(&[crate::net::Row { chain: 424_281, nodes: vec![one], start: Some(4_000) }]).unwrap();
-        let _ = scan_at(&first, &key, &parts);
+        let _ = scan_at(&first, &key, &parts).map(|(g, _)| g);
         let asked = seen.lock().unwrap().clone();
         assert!(asked.iter().any(|(c, _)| *c == 424_281) && asked.iter().any(|(c, _)| *c == 424_282), "both chains' logs were asked: {asked:?}");
         for (c, from) in &asked {
@@ -755,12 +788,66 @@ mod reader_chains_tests {
         let net = Net::of_rows(&[crate::net::Row { chain: 1, nodes: vec!["http://127.0.0.1:9/".to_string()], start: None }]).unwrap();
         let key = "0x00000000000000000000000000000000000000bb".to_string();
         let one = crate::basisgen::reader_window(1, "0x00000000000000000000000000000000000000aa", std::slice::from_ref(&key), 0);
-        let _ = scan_at(&net, &key, std::slice::from_ref(&one));
+        let _ = scan_at(&net, &key, std::slice::from_ref(&one)).map(|(g, _)| g);
         assert_eq!(reader_chains_take(), None, "one chain asked: the answer keeps its shape");
         let ten = crate::basisgen::reader_window(10, "0x00000000000000000000000000000000000000aa", std::slice::from_ref(&key), 0);
-        let _ = scan_at(&net, &key, &[one, ten]);
+        let _ = scan_at(&net, &key, &[one, ten]).map(|(g, _)| g);
         let got = reader_chains_take().expect("two chains asked: recorded");
         assert!(got.read.is_empty(), "{got:?}");
         assert_eq!(got.unread.keys().copied().collect::<Vec<_>>(), vec![1, 10], "{got:?}");
+    }
+}
+
+#[cfg(test)]
+mod t52_tests {
+    use super::*;
+
+    const M: &str = "0x00000000000000000000000000000000000000a1";
+    const REG: &str = "0x00000000000000000000000000000000000000f5";
+
+    #[test]
+    fn a_member_with_no_document_is_read_over_every_chain_of_the_readers_home() {
+        let logs = ro::Logs::default();
+        let id = ro::resolve_identity(&logs, M);
+        let rows = vec![crate::net::Row { chain: 1, nodes: vec!["http://127.0.0.1:9/".into()], start: None }, crate::net::Row { chain: 10, nodes: vec!["http://127.0.0.1:8/".into()], start: None }];
+        let _reader = crate::net::reader_rows_in(rows);
+        let (_, parts) = member_basis(&logs, 10, REG, M, &id);
+        assert_eq!(crate::basisgen::chain_ids_of(&parts), vec![1, 10], "承接在第二条链,创世条在首链:读窗要并上读者家的各链");
+    }
+
+    #[test]
+    fn a_member_s_lineage_is_absent_only_when_every_chain_asked_was_read() {
+        let all = ReaderChains { read: [1, 10].into_iter().collect(), unread: Default::default() };
+        assert!(no_lineage(&lineage_missed(M, &all)), "各链都读成而没有创世条:无血统");
+        let short = ReaderChains { read: [10].into_iter().collect(), unread: [(1, galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string())].into_iter().collect() };
+        let face = lineage_missed(M, &short);
+        assert!(undecided(&face) && !no_lineage(&face), "有一条链没读到:未读全,不判无血统");
+        assert_eq!(json::canonical_text(face.get(n::K_READER_CHAINS).unwrap()), r#"{"read":[10],"unreadOn":[{"chain":1,"why":"unavailable"}]}"#, "点名没读到的链与缘由");
+        assert_eq!(ReaderChains::of_face(face.get(n::K_READER_CHAINS).unwrap()), Some(short), "读得回");
+    }
+}
+
+#[cfg(test)]
+mod landed_block_tests {
+    use super::*;
+
+    #[test]
+    fn an_engagement_recorded_with_its_receipt_reads_back_at_the_block_it_landed_in() {
+        let dir = std::env::temp_dir().join(format!("gl-landed-block-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch folder");
+        let file: OsString = dir.join("engagements.json").into_os_string();
+        let receipt = json::read_open(br#"{"blockNumber":"0x6b4a2c","status":"0x1","transactionHash":"0x01"}"#).expect("a receipt as a node gives it");
+        let row = |block: Value| cmd::obj(vec![(n::K_BLOCK, block), (n::K_KIND, cmd::s(n::ENGAGEMENT_ENGAGE))]);
+        record_engagement(&file, Vec::new(), row(landed_block(Some(&receipt)))).expect("recorded");
+        let rows = engagements_of(&file).expect("the file reads").expect("rows");
+        record_engagement(&file, rows, row(landed_block(None))).expect("recorded");
+        let rows = engagements_of(&file).expect("the file reads").expect("rows");
+        assert_eq!(row_block(&rows[0]), Some(0x6b4a2c), "victim: a guild whose first draw scans the whole chain from its start because the block the engagement landed in did not read");
+        assert!(landed_row(&rows[0]));
+        assert_eq!((row_block(&rows[1]), landed_row(&rows[1])), (None, false), "an engagement sent with no receipt has no block");
+        let kept = json::read_open(br#"{"block":"0x12","kind":"engage"}"#).expect("a row as homes hold it");
+        assert_eq!(row_block(&kept), Some(0x12), "a row already on disk reads as written");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

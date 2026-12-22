@@ -354,12 +354,22 @@ pub fn piles_of(notes: &[Note]) -> Vec<(String, Vec<Vec<u8>>)> {
     notes.iter().filter_map(|n| n.audit.as_ref().and_then(galeed::audit::read_input).map(|i| (n.judge.clone(), galeed::audit::kept_carried(&i).into_iter().map(<[u8]>::to_vec).collect()))).collect()
 }
 
-pub fn import(data: &Path, verifier: &str, bytes: &[u8], audit: Option<Value>, now: u64) -> Result<InRow, String> {
-    let note = Note::of(bytes, audit.clone()).ok_or_else(|| R_NOT_A_NOTE.to_string())?;
+pub fn mine(data: &Path, verifier: &str, bytes: &[u8], audit: Option<Value>) -> Result<Note, String> {
+    let note = Note::of(bytes, audit).ok_or_else(|| R_NOT_A_NOTE.to_string())?;
     if !crate::moves::of_record(data, verifier, &note.verifier) {
         return Err(R_NOT_FOR_ME.to_string());
     }
-    let current = current_text(&crate::moves::own_current_here(data, verifier));
+    Ok(note)
+}
+
+pub fn import(data: &Path, verifier: &str, bytes: &[u8], audit: Option<Value>, now: u64) -> Result<InRow, String> {
+    let _ = mine(data, verifier, bytes, audit.clone())?;
+    import_under(data, verifier, bytes, audit, &crate::moves::own_current_here(data, verifier), now)
+}
+
+pub fn import_under(data: &Path, verifier: &str, bytes: &[u8], audit: Option<Value>, current: &galeed_papers::current::Current, now: u64) -> Result<InRow, String> {
+    let note = mine(data, verifier, bytes, audit.clone())?;
+    let current = current_text(current);
     let note = Note { current: Some(current.clone()), ..note };
     let b = book(data, verifier)?;
     let mut rows: Vec<Value> = arr(&b, key::ROWS).into_iter().filter(|r| r.get(key::NOTE).and_then(Value::as_str).map(hexform::decode_form).is_none_or(|x| x != bytes)).collect();
@@ -629,12 +639,7 @@ pub const R_NO_PASS_KEPT: &str = "refusal-pass-not-kept";
 pub fn refusal_bundle(data: &Path, verifier: &str, k: &Kept) -> Result<Vec<u8>, String> {
     let note = find(data, verifier, &k.note_hash)?;
     let pass = k.pass.as_ref().ok_or_else(|| R_NO_PASS_KEPT.to_string())?;
-    let v = Value::Obj(vec![
-        (crate::doorcheck::bundle_key::NOTE.to_string(), Value::Str(hexform::encode(&note.bytes))),
-        (crate::doorcheck::bundle_key::PASS.to_string(), Value::Str(hexform::encode(pass))),
-        (crate::doorcheck::bundle_key::REFUSAL.to_string(), Value::Str(hexform::encode(&exported(&k.bytes)))),
-    ]);
-    json::canonical(&v).map_err(|t| t.name().to_string())
+    galeed_cli::papers::refusal_bundle(&note.bytes, pass, &exported(&k.bytes))
 }
 
 fn exported(bytes: &[u8]) -> Vec<u8> {
@@ -714,7 +719,7 @@ mod tests {
     }
 
     fn listed(serves: &[&str], elements: Vec<galeed_cli::service::Element>) -> crate::served::Listed {
-        crate::served::Listed { said: crate::served::Said::Service(serves.iter().map(|a| a.to_string()).collect()), read_at: 1, sourcing: "agreed".into(), elements, since: Vec::new() }
+        crate::served::Listed { said: crate::served::Said::Service(serves.iter().map(|a| a.to_string()).collect()), current: String::new(), owed: crate::served::Owed::Nothing, read_at: 1, sourcing: "agreed".into(), elements, since: Vec::new() }
     }
 
     fn el(e: &str, addrs: &[&str], judges: Option<&[&str]>) -> galeed_cli::service::Element {

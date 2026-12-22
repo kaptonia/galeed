@@ -8,6 +8,7 @@ pub fn seam() {
 
 pub mod action;
 pub mod ahead;
+pub mod deploy;
 pub mod endpoints;
 pub mod input;
 pub mod judge;
@@ -31,12 +32,15 @@ pub mod chaintime;
 pub mod consensus;
 pub mod delegation;
 pub mod errors;
+pub mod fates;
 pub mod judge_own;
+pub mod known_index;
 pub mod logs;
 pub mod nodes;
 pub mod phase;
 pub mod proved;
 pub mod runs;
+pub mod tape_proofs;
 pub mod said_own;
 pub mod settle;
 pub mod tasks;

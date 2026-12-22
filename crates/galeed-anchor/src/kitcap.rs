@@ -60,20 +60,31 @@ impl CaptureError {
     }
 }
 
+pub const OF_THE_LANDED_BLOCK: [&str; 4] = [BLOCK_METHOD, BLOCK_RECEIPTS_METHOD, PROOF_METHOD, RAW_TX_METHOD];
+
 fn read(rpc: &Nodes, eps: &Endpoints, chain: u64, method: &str, params: Value, what: &'static str, weakest: &mut &'static str) -> Result<Value, CaptureError> {
-    let reading = load_bearing(rpc, eps, chain, method, &params);
-    let v = match (reading.agreed_value(), reading.single_source_value()) {
-        (Some(v), _) => v.clone(),
-        (None, Some(v)) => {
-            *weakest = SOURCING_SINGLE;
-            v.clone()
+    let mut pauses = if OF_THE_LANDED_BLOCK.contains(&method) { galeed_chain::judge::not_yet_pauses() } else { Vec::new() }.into_iter();
+    loop {
+        let reading = load_bearing(rpc, eps, chain, method, &params);
+        let got = match (reading.agreed_value(), reading.single_source_value()) {
+            (Some(v), _) if *v != Value::Null => Ok((v.clone(), false)),
+            (None, Some(v)) if *v != Value::Null => Ok((v.clone(), true)),
+            (Some(_), _) | (None, Some(_)) => Err(CaptureError::Unread { what, reading: "null".into(), who: reading.who_said() }),
+            _ => Err(CaptureError::Unread { what, reading: reading.kind().to_string(), who: reading.who_said() }),
+        };
+        match got {
+            Ok((v, single)) => {
+                if single {
+                    *weakest = SOURCING_SINGLE;
+                }
+                return Ok(v);
+            }
+            Err(unread) => match pauses.next() {
+                Some(p) => galeed_chain::action::step_aside(p),
+                None => return Err(unread),
+            },
         }
-        _ => return Err(CaptureError::Unread { what, reading: reading.kind().to_string(), who: reading.who() }),
-    };
-    if v == Value::Null {
-        return Err(CaptureError::Unread { what, reading: "null".into(), who: Vec::new() });
     }
-    Ok(v)
 }
 
 pub use galeed_chain::consensus::{SOURCING_AGREED, SOURCING_SINGLE};
@@ -141,6 +152,8 @@ fn pad32(b: &[u8]) -> Option<[u8; 32]> {
     Some(out)
 }
 
+pub const DEPOSIT_RECEIPT_TAIL: [&str; 2] = ["depositNonce", "depositReceiptVersion"];
+
 pub fn receipt_rlp(r: &Value) -> Option<Vec<u8>> {
     let status = qty_of(r, "status")?;
     let cumulative = qty_of(r, "cumulativeGasUsed")?;
@@ -157,7 +170,10 @@ pub fn receipt_rlp(r: &Value) -> Option<Vec<u8>> {
     }
     let logs_rlp: Vec<Rlp<'_>> = log_items.iter().map(|l| decode_ref(l)).collect::<Option<_>>()?;
     let (s, c) = (rlp::uint_bytes(status), rlp::uint_bytes(cumulative));
-    let body = rlp::encode(&Rlp::List(vec![Rlp::Bytes(&s), Rlp::Bytes(&c), Rlp::Bytes(&bloom), Rlp::List(logs_rlp)]));
+    let deposit: Vec<Vec<u8>> = DEPOSIT_RECEIPT_TAIL.iter().map_while(|k| qty_of(r, k)).map(rlp::uint_bytes).collect();
+    let mut items = vec![Rlp::Bytes(&s), Rlp::Bytes(&c), Rlp::Bytes(&bloom), Rlp::List(logs_rlp)];
+    items.extend(deposit.iter().map(|d| Rlp::Bytes(d)));
+    let body = rlp::encode(&Rlp::List(items));
     let ty = qty_of(r, "type").unwrap_or(0);
     Some(if ty == 0 {
         body

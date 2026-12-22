@@ -101,6 +101,11 @@ pub fn banner(ui: &mut egui::Ui, bad: bool, words: &str, key: Option<&str>) -> b
     hit
 }
 
+pub fn notice(ui: &mut egui::Ui, words: &str) {
+    galeed_ui::states::banner(ui, galeed_ui::states::Banner::Note, words, |_| ());
+    ui.add_space(tk::S4);
+}
+
 pub fn results(ui: &mut egui::Ui, rows: &[(String, String, galeed_ui::mark::Mark)]) {
     egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, c(C::Line))).corner_radius(tk::Radius::Menu.egui()).show(ui, |ui| {
         ui.set_width(ui.available_width());

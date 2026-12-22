@@ -146,7 +146,7 @@ pub(crate) fn fetch(o: &Opts) -> Verb {
     if let Some(out) = o.get(n::O_OUT) {
         cmd::write(out, &cmd::canon(&v)?)?;
     }
-    Ok(cmd::obj(vec![(n::K_LOGS, v), (n::K_SOURCING, cmd::s(weakest))]))
+    Ok(cmd::obj(vec![(n::K_LOGS, v), (n::K_SOURCING, cmd::s(weakest)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))]))
 }
 
 pub fn log_position(l: &Value) -> Option<(u64, u64)> {
@@ -225,7 +225,7 @@ pub fn verify_face(logs: &ro::Logs, chain: u64, guild: &str) -> Value {
 }
 
 pub fn versions(logs: &ro::Logs, guild: &str) -> Vec<(Value, Option<ro::Roster>)> {
-    logs.publications_of(guild).into_iter().filter(|p| ro::of_kind(p, ro::Kind::Roster)).map(version_row).collect()
+    record_publications(logs, guild).into_iter().filter(|p| ro::of_kind(p, ro::Kind::Roster)).map(version_row).collect()
 }
 
 pub fn version_row(p: &ro::Publication) -> (Value, Option<ro::Roster>) {

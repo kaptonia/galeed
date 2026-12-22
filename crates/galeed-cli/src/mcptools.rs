@@ -10,7 +10,7 @@ pub static TABLE: std::sync::LazyLock<Table> = std::sync::LazyLock::new(|| Table
     as_home: &[],
     paths: &PATHS,
     joined: &[],
-    sends: &SENDS,
+    sends: SENDS_ALL.as_slice(),
     told,
     alone_params: &[crate::names::O_AS, crate::names::O_ROOT],
     alone_home,
@@ -24,7 +24,7 @@ fn alone_home(verb: &str, home: &str) -> Vec<String> {
         let ledger = std::path::Path::new(home).join(galeed_seal::envelope::LEDGER_DIR);
         return vec![format!("--{}", crate::names::O_LEDGER), ledger.display().to_string()];
     }
-    let machine = galeed_os::machine::here().map_or_else(|_| home.to_string(), |(m, _)| m.display().to_string());
+    let machine = crate::desk::machine_of(std::path::Path::new(home)).map_or_else(|_| home.to_string(), |m| m.display().to_string());
     let mut out = vec![format!("--{}", crate::names::O_DATA), machine.clone()];
     if row.contains(&crate::names::O_VAULT) {
         out.extend([format!("--{}", crate::names::O_VAULT), machine]);
@@ -32,7 +32,7 @@ fn alone_home(verb: &str, home: &str) -> Vec<String> {
     out
 }
 
-pub const WITHHELD: [&str; 0] = [];
+pub const WITHHELD: [&str; 1] = [crate::names::VAULT_INIT];
 
 const READS: [(&str, &[&str]); 12] = [
     ("verify", &[]),
@@ -49,7 +49,10 @@ const READS: [(&str, &[&str]); 12] = [
     ("contract", &[]),
 ];
 
-const PATHS: [(&str, &str); 132] = [
+const PATHS: [(&str, &str); 135] = [
+    ("judge-message-send-file", "file"),
+    ("judge-evidence-add", "file"),
+    ("judge-evidence-add", "from"),
     ("", "dir"),
     ("", "doc-out"),
     ("", "home"),
@@ -184,7 +187,9 @@ const PATHS: [(&str, &str); 132] = [
     ("verify", "entry"),
 ];
 
-const SENDS: [&str; 43] = [
+static SENDS_ALL: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| SENDS.iter().chain(crate::names::SIGNED_OUT.iter()).copied().collect());
+
+const SENDS: [&str; 44] = [
     "anchor",
     "clear-delegation",
     "router-deploy",
@@ -228,6 +233,7 @@ const SENDS: [&str; 43] = [
     "chain-add",
     "chain-align",
     "chain-bridge",
+    "chain-bridge-next",
 ];
 
 fn told(tool: &str) -> &'static str {
@@ -407,7 +413,7 @@ fn told(tool: &str) -> &'static str {
         "home-change" => ("换到另一个数据目录", "Change to another data folder"),
         "home-move" => ("把本家搬到另一个目录", "Move this home to another folder"),
         "home-cap" => ("设本家数据的上限", "Set this home's data cap"),
-        "reconcile" => ("离线核对本家账本", "Reconcile this home's ledger offline"),
+        "reconcile" => ("核对本家账本:设了网络就读链核对,没有设就只走查本机", "Check this home's ledger: against the chain when a network is set, else a walk of the local entries"),
         "chain-read" => ("读本席在链上的余额与时间", "Read this seat's balance and chain time"),
         "audit-basis" => ("设审计用的链、登记合约与起始块", "Set the chain, registry and start block audits read"),
         "audit-every" => ("设自动审计的间隔", "Set how often the audit runs"),
@@ -455,20 +461,43 @@ fn told(tool: &str) -> &'static str {
         crate::names::A_ROUTER_SET => ("存本会路由器的地址", "Save the guild’s router address"),
         crate::names::A_DRAW_KEY_SET => ("存代抽用的地址", "Save the address that draws panels"),
         crate::names::A_REST_MODE => ("开关 REST 读法", "Turn the REST reads on or off"),
+        crate::names::A_MSG_LINES => ("一案的案内消息线、各线未读与成员", "A case's message lines, their unread counts and members"),
+        crate::names::A_MSG_LIST => ("列一条消息线上的消息", "List the messages on one line of a case"),
+        crate::names::A_MSG_INBOX => ("有消息的对话,新的在前", "The conversations with messages, newest first"),
+        crate::names::A_MSG_STATUS => ("案内消息是否开通、收件站与文件站", "Whether case messages are set up, and the relays and file servers"),
+        crate::names::A_MSG_READ => ("把一条线标为已读", "Mark a line read"),
+        crate::names::A_MSG_SEND => ("以本席名义在一条线上发一句话", "Send a message on a line in this seat's name"),
+        crate::names::A_MSG_SEND_FILE => ("以本席名义在一条线上发一个文件", "Send a file on a line in this seat's name"),
+        crate::names::A_MSG_RESEND => ("把一条消息再投给没收到的成员", "Deliver a message again to those who did not get it"),
+        crate::names::A_MSG_FETCH => ("取一条消息的文件,核过哈希再回执", "Fetch a message's file, check its hashes, then send a receipt"),
+        crate::names::A_MSG_MUTE => ("一案的消息静音或取消静音", "Mute or unmute a case's messages"),
+        crate::names::A_MSG_RECEIVING => ("关闭或打开一案的收件", "Close or reopen receiving for a case"),
+        crate::names::A_MSG_SETTINGS => ("开通、打开或关闭案内消息", "Set up, turn on or turn off case messages"),
+        crate::names::A_MSG_INBOX_ADD => ("添加收件站", "Add a relay"),
+        crate::names::A_MSG_INBOX_REMOVE => ("移除收件站", "Remove a relay"),
+        crate::names::A_MSG_FILES_ADD => ("添加文件站", "Add a file server"),
+        crate::names::A_MSG_FILES_REMOVE => ("移除文件站", "Remove a file server"),
+        crate::names::A_EV_LIST => ("一案证据存放处的各项:编号、上交人、核对态", "A case's evidence store: each item's number, submitter and state"),
+        crate::names::A_EV_SAVE => ("把存放处的一项或全部已核对的项保存到目录", "Save one item, or every checked item, of the evidence store to a folder"),
+        crate::names::A_EV_ADD => ("以本席名义添加证据并在群里通知各方", "Add evidence in this seat's name and tell everyone in the group"),
+        crate::names::A_EV_DROP => ("撤掉本席尚未上链的一项证据", "Remove one of this seat's evidence items not yet on chain"),
         crate::names::A_REST_ADD => ("添一行 REST 节点与它的服务钥", "Add a REST node and its service key"),
         crate::names::A_CHAIN_LIST => ("列这个家的各条链", "List this home's chains"),
         crate::names::A_CHAIN_TEST => ("只测一条链上的必要合约,不存", "Check a chain's required contracts without saving it"),
         crate::names::A_CHAIN_ADD => ("添一条链并把这个家的那一套照搬过去,可续;表外的链给标准项的起始区块、地址项与币的新地址", "Add a chain and carry this home's set over to it; resumable; for a chain outside the table give standard venues' first blocks and the new addresses of venues and tokens"),
         crate::names::A_CHAIN_REMOVE => ("移除一条链(一律拒)", "Remove a chain (always refused)"),
         crate::names::A_CHAIN_ALIGN => ("多链对齐检查,带 --fix on 即补发", "Check that every chain holds the same set; --fix on sends what is missing"),
-        crate::names::A_CHAIN_BRIDGE => ("经官方桥把 ETH 从主网存入 OP;--amount 填 ETH 数或 all,带 --estimate on 只试算", "Deposit ETH from mainnet to OP over the official bridge; --amount takes an ETH figure or all; --estimate on only prices it"),
+        crate::names::A_CHAIN_BRIDGE => ("经官方桥把 ETH 从 --chain 所指的链(不给即家的写入链)搬到 --to-chain:从主网到 L2 是存入,从 OP 回主网是提取,要等七天;--amount 填 ETH 数或 all,带 --estimate on 只试算", "Move ETH over the official bridge from the chain --chain names (the home's writing chain without it) to --to-chain: mainnet to an L2 is a deposit, OP back to mainnet a withdrawal that takes seven days; --amount takes an ETH figure or all; --estimate on only prices it"),
+        crate::names::A_CHAIN_BRIDGE_NEXT => ("发一笔提取的下一步(证明或领取);--id 给记录号,带 --estimate on 只试算", "Send a withdrawal's next step (prove or claim); --id names the record; --estimate on only prices it"),
         crate::names::A_ADDRBOOK_LIST => ("列出地址簿;--query 按备注名或地址筛选", "List the address book; --query narrows it by saved name or address"),
         crate::names::A_ADDRBOOK_ADD => ("把一个地址加进地址簿;地址已在簿中即拒并说出它的备注名", "Add an address to the address book; an address already in it is refused with its saved name"),
         crate::names::A_ADDRBOOK_RENAME => ("改地址簿里一个地址的备注名", "Change the saved name of an address in the address book"),
         crate::names::A_ADDRBOOK_READDRESS => ("把地址簿里一个条目换成新地址,备注名照旧", "Move an address book entry to a new address, keeping its saved name"),
         crate::names::A_ADDRBOOK_REMOVE => ("把一个地址移出地址簿", "Remove an address from the address book"),
-        crate::names::A_CHAIN_BRIDGE_LIST => ("列在途的存入并逐笔重判;--scan on 扫近期区块找回,--tx 加 --chain 按交易号找回", "List deposits in flight and judge each again; --scan on finds them in recent blocks, --tx with --chain finds one by its hash"),
+        crate::names::A_CHAIN_BRIDGE_LIST => ("列在途的存入与提取并逐笔重判;--scan on 扫近期区块找回,--tx 加 --chain 按交易号找回", "List deposits and withdrawals in flight and judge each again; --scan on finds them in recent blocks, --tx with --chain finds one by its hash"),
         crate::names::A_REST_REMOVE => ("移去一行 REST 节点", "Remove a REST node"),
+        crate::names::A_LOG_INDEX_ADD => ("添一台日志索引节点,只用于读取日志", "Add a log index node, used only to read logs"),
+        crate::names::A_LOG_INDEX_REMOVE => ("移去一台日志索引节点", "Remove a log index node"),
         crate::names::A_LOG_ASKS => ("设链上问数上限", "Set the cap on questions to the chain"),
         crate::names::A_FACE_CONSENT => ("用本席的钥签一份 ZIKARON 身份同意书", "Sign a ZIKARON identity consent with this seat's key"),
         _ => ("", ""),
@@ -492,5 +521,39 @@ mod tests {
             assert_eq!(flags.get(v + 1), Some(&data_at), "the vault is the data folder's");
         }
         assert_eq!(super::TABLE.alone_params, &[n::O_AS, n::O_ROOT]);
+    }
+
+    #[test]
+    fn on_the_key_road_a_verb_rides_with_the_key_by_the_verb_table_exactly_when_it_signs() {
+        let reads: Vec<&str> = crate::desk_own::READS.to_vec();
+        let mut off: Vec<(&str, bool)> = Vec::new();
+        for (verb, _, _, _) in crate::verbs_own::ACCEPTS.iter() {
+            let takes = crate::verbs::accepts(verb, false).unwrap_or_default();
+            let signs = takes.contains(&n::O_KEY) && !reads.contains(verb);
+            let road = matches!(crate::mcp::key_road(&super::TABLE, verb), Some(crate::mcp::KeyRoad::Signs));
+            if signs != road {
+                off.push((verb, signs));
+            }
+        }
+        assert!(off.is_empty(), "rides with the key though it only reads, or not though it signs; victim: an AI app whose read through the desktop goes the key road, or whose signing goes through the desktop: {off:?}");
+        for read in [n::V_REFERRAL_LIST, n::V_PAYOUT_CASES, n::V_DUES_LIST] {
+            assert!(!matches!(crate::mcp::key_road(&super::TABLE, read), Some(crate::mcp::KeyRoad::Signs)), "{read} takes --key to name its reader and still reads through the desktop");
+        }
+    }
+
+    #[test]
+    fn a_home_takes_the_machine_folder_it_lies_in_whatever_the_environment_points_at() {
+        let root = std::env::temp_dir().join(format!("galeed-machine-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let machine = root.join("elsewhere-machine");
+        let home = machine.join("0abc").join("judge");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(machine.join(galeed_seal::writer::MACHINE_FILE), b"m").unwrap();
+        let got = crate::desk::machine_of(&home).expect("a machine folder");
+        assert_eq!(std::fs::canonicalize(&got).unwrap(), std::fs::canonicalize(&machine).unwrap(), "victim: a service whose environment names another machine folder writes to the wrong vault");
+        let flags = super::alone_home(n::R_PUBLISH_VERB, &home.display().to_string());
+        let at = flags.iter().position(|f| f == "--data").and_then(|i| flags.get(i + 1)).cloned().unwrap_or_default();
+        assert_eq!(std::fs::canonicalize(&at).unwrap(), std::fs::canonicalize(&machine).unwrap(), "an MCP write alone goes to the machine the home lies in: {flags:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

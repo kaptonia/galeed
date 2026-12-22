@@ -52,6 +52,53 @@ pub(crate) fn open_folder(dir: &Path) -> bool {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desk {
+    Mac,
+    Windows,
+    Linux,
+}
+
+pub const DESK: Desk = if cfg!(target_os = "macos") {
+    Desk::Mac
+} else if cfg!(windows) {
+    Desk::Windows
+} else {
+    Desk::Linux
+};
+
+pub fn reveal_line(desk: Desk, file: &Path) -> (&'static str, Vec<String>) {
+    match desk {
+        Desk::Mac => ("open", vec!["-R".to_string(), file.display().to_string()]),
+        Desk::Windows => ("explorer.exe", vec![format!("/select,\"{}\"", file.display())]),
+        Desk::Linux => ("xdg-open", vec![file.parent().unwrap_or(file).display().to_string()]),
+    }
+}
+
+pub fn reveal(file: &Path) -> bool {
+    let (program, args) = reveal_line(DESK, file);
+    let mut c = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        for a in &args {
+            c.raw_arg(a);
+        }
+    }
+    #[cfg(not(windows))]
+    c.args(&args);
+    let child = crate::spawn(c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()));
+    match child {
+        Ok(mut c) => {
+            std::thread::spawn(move || {
+                let _ = c.wait();
+            });
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 #[cfg(windows)]
 pub const INSTALL_RECORD: &str = r"Software\Kaptonia\Galeed";
 
@@ -217,5 +264,28 @@ mod tests {
             Ok(r) => assert!(r.is_absolute()),
             Err(e) => assert!(e.to_string().starts_with("app-data: ")),
         }
+    }
+}
+
+#[cfg(test)]
+mod reveal_tests {
+    use super::{reveal_line, Desk};
+    use std::path::Path;
+
+    const FILE: &str = "/cases/0xcase/0xmanifest/annex-1.dwg";
+
+    #[test]
+    fn on_a_mac_the_file_is_pointed_at_in_finder_and_nothing_is_run() {
+        assert_eq!(reveal_line(Desk::Mac, Path::new(FILE)), ("open", vec!["-R".to_string(), FILE.to_string()]), "victim: a judge whose annex would run instead of being shown");
+    }
+
+    #[test]
+    fn on_windows_the_file_is_selected_in_explorer_and_nothing_is_run() {
+        assert_eq!(reveal_line(Desk::Windows, Path::new(FILE)), ("explorer.exe", vec![format!("/select,\"{FILE}\"")]), "victim: a judge whose annex would run instead of being shown");
+    }
+
+    #[test]
+    fn on_linux_the_files_folder_is_opened_and_the_file_itself_is_not() {
+        assert_eq!(reveal_line(Desk::Linux, Path::new(FILE)), ("xdg-open", vec!["/cases/0xcase/0xmanifest".to_string()]), "victim: a judge whose annex would be handed to a program");
     }
 }

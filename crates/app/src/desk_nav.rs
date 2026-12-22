@@ -30,6 +30,7 @@ pub enum Frame {
     Referral(String),
     RosterVersion(String),
     Engaged(String),
+    CaseReader(String),
 }
 
 impl Frame {
@@ -65,6 +66,7 @@ impl Frame {
             "referral" => Frame::Referral(s),
             "roster-version" => Frame::RosterVersion(s),
             "engaged" => Frame::Engaged(s),
+            "case-reader" => Frame::CaseReader(s),
             _ => return None,
         })
     }
@@ -99,6 +101,7 @@ impl Frame {
             Frame::Referral(i) => format!("referral:{i}"),
             Frame::RosterVersion(i) => format!("roster-version:{i}"),
             Frame::Engaged(k) => format!("engaged:{k}"),
+            Frame::CaseReader(k) => format!("case-reader:{k}"),
         }
     }
 }

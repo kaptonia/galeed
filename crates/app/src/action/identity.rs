@@ -224,7 +224,12 @@ pub(super) fn same_twice(pin: &crate::secret::Secret, again: &crate::secret::Sec
     Ok(())
 }
 
+fn building(shell: &Shell) -> bool {
+    !shell.rooted || shell.settings.chain_id().is_none()
+}
+
 pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crate::fault::Fault> {
+    let building = building(shell);
     crate::own::chosen_keeps_chain(shell, name)?;
     shell.machine = crate::machine::update(|m| m.network = Some(name.to_string()))?;
     if let Some((row, _)) = crate::register::now_row_listed()? {
@@ -234,11 +239,11 @@ pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crat
     let s = &shell.settings;
     let bare = s.bare();
     let row = crate::deploy::named(name);
-    let from_a_choice = bare || s.network.is_some() || (!shell.rooted && row.is_some());
+    let from_a_choice = bare || s.network.is_some() || (building && row.is_some());
     if shell.home.is_none() || !shell.settings_writable() || !from_a_choice {
         return Ok(false);
     }
-    if !shell.rooted && row.is_some_and(|d| s.chain_id() == Some(d.chain_id) && s.test_mode() == crate::deploy::is_test_row(d.name)) {
+    if building && row.is_some_and(|d| s.chain_id() == Some(d.chain_id) && s.test_mode() == crate::deploy::is_test_row(d.name)) {
         return Ok(true);
     }
     let held = if name == crate::deploy::CUSTOM { crate::register::now_row_listed()?.and_then(|(r, _)| r.network.and_then(|n| n.custom().cloned())) } else { None };
@@ -248,8 +253,8 @@ pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crat
         (None, None) => None,
     };
     match picked {
-        Some((n, test)) if !(shell.rooted && row.is_none()) => adopt_network(shell, n, (!shell.rooted).then_some(test)).map(|()| true),
-        Some(_) | None if shell.rooted => Ok(false),
+        Some((n, test)) if building || row.is_some() => adopt_network(shell, n, building.then_some(test)).map(|()| true),
+        Some(_) | None if !building => Ok(false),
         _ => clear_network(shell).map(|()| false),
     }
 }

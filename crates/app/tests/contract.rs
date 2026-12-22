@@ -72,9 +72,14 @@ fn stands_for(v: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
+fn placed() {
+    let _ = app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(std::env::temp_dir().join(format!("gl-place-{}", std::process::id()))), user_home: None });
+    app::desk_port::install();
+}
+
 #[test]
 fn the_contract_answer_is_what_the_tables_say() {
-    app::desk_port::install();
+    placed();
     let (bytes, v) = answer();
     assert_eq!(bytes, galeed::json::canonical(&v).expect("正典"), "答不是正典字节");
     assert_ne!(bytes.last(), Some(&b'\n'));
@@ -209,7 +214,7 @@ fn every_verb_takes_exactly_the_flags_the_contract_lists() {
 
 #[test]
 fn with_home_a_verb_takes_exactly_its_home_row() {
-    app::desk_port::install();
+    placed();
     let w = scratch("homeclose");
     let mut asked = 0usize;
     for verb in galeed_cli::verbs::VERBS {

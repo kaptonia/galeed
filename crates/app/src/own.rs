@@ -128,7 +128,8 @@ const MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
     registry: galeed_cli::chain::REGISTRY,
     from_block: galeed_cli::chain::ROWS[0].from_block,
     kind: crate::deploy::Kind::Wizard,
-    nodes: preset(&["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"]),
+    nodes: preset(galeed_chain::deploy::ROWS[0].nodes),
+    log_indexes: galeed_chain::deploy::ROWS[0].log_indexes,
     own: (),
 };
 
@@ -139,7 +140,8 @@ const SEPOLIA: crate::deploy::Deployment = crate::deploy::Deployment {
     registry: galeed_cli::chain::REGISTRY,
     from_block: galeed_cli::chain::ROWS[1].from_block,
     kind: crate::deploy::Kind::TestOnly,
-    nodes: preset(&["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com"]),
+    nodes: preset(galeed_chain::deploy::ROWS[1].nodes),
+    log_indexes: galeed_chain::deploy::ROWS[1].log_indexes,
     own: (),
 };
 
@@ -150,7 +152,8 @@ const OP_MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
     registry: galeed_cli::chain::REGISTRY,
     from_block: galeed_cli::chain::ROWS[2].from_block,
     kind: crate::deploy::Kind::Preset,
-    nodes: preset(&["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"]),
+    nodes: preset(galeed_chain::deploy::ROWS[2].nodes),
+    log_indexes: galeed_chain::deploy::ROWS[2].log_indexes,
     own: (),
 };
 
@@ -168,11 +171,6 @@ pub fn update_row() -> Option<&'static crate::deploy::Deployment> {
     Some(&UPDATE_ROW)
 }
 
-pub fn update_stop(u: &crate::update::State) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-    u.stop.store(false, std::sync::atomic::Ordering::SeqCst);
-    u.stop.clone()
-}
-
 pub const UPDATE_PACKAGES: [crate::update::Package; 7] = [
     update_package(crate::update::Form::Dmg, "macos", "aarch64", "GALEED-{v}-macos-arm64.dmg"),
     update_package(crate::update::Form::Pkg, "macos", "aarch64", "GALEED-{v}-macos-arm64.pkg"),
@@ -187,7 +185,7 @@ const fn update_package(form: crate::update::Form, os: &'static str, arch: &'sta
     crate::update::Package { form, os, arch, name }
 }
 
-const fn preset(public: &'static [&'static str; 3]) -> &'static [&'static str] {
+const fn preset(public: &'static [&'static str]) -> &'static [&'static str] {
     if cfg!(feature = "no-public-nodes") { &CLOSED_NODES } else { public }
 }
 
@@ -394,7 +392,54 @@ pub fn root_checked(r: &galeed_cli::vault_own::Root) -> Result<galeed_seal::grou
 }
 
 pub fn custom_of(c: &galeed_seal::ground::Chain) -> crate::deploy::Custom {
-    crate::deploy::Custom { name: c.name.clone(), chain_id: c.chain_id, registry: crate::key::Address(c.registry), from_block: c.from_block, endpoints: c.specs(), revocations: c.revocations.map(crate::key::Address), book: c.book.map(crate::key::Address), rest: Vec::new() }
+    crate::deploy::Custom { name: c.name.clone(), chain_id: c.chain_id, registry: crate::key::Address(c.registry), from_block: c.from_block, endpoints: c.specs(), revocations: c.revocations.map(crate::key::Address), book: c.book.map(crate::key::Address), rest: Vec::new(), log_indexes: said_log_indexes(c) }
+}
+
+pub fn said_log_indexes(c: &galeed_seal::ground::Chain) -> Option<Vec<String>> {
+    (!c.log_indexes.is_empty() || !c.log_indexes_seeded.is_empty()).then(|| c.log_indexes.clone())
+}
+
+pub fn log_index_for(chain: &str, registry: &str, nodes: &str) -> String {
+    let (Ok(chain), Some(registry)) = (chain.trim().parse::<u64>(), crate::key::Address::parse(registry)) else { return String::new() };
+    let nodes: Vec<String> = nodes.split_whitespace().filter(|u| galeed_net::parse(u).is_some()).map(str::to_string).collect();
+    if !nodes.is_empty() && !galeed_chain::deploy::keeps_its_nodes(chain, &registry.0, &nodes) {
+        return String::new();
+    }
+    galeed_chain::known_index::indexes_of(chain, &registry.0).join(" ")
+}
+
+pub fn index_prefilled(cells: &[String]) -> String {
+    use crate::chainpages as cp;
+    let cell = |i: usize| cells.get(i).map(String::as_str).unwrap_or("");
+    log_index_for(cell(cp::CHAIN), cell(cp::CONTRACTS), cell(cp::NODES))
+}
+
+pub fn index_edited(cells: &[String]) -> bool {
+    cells.get(crate::chainpages::INDEXES).is_some_and(|x| x.trim() != index_prefilled(cells))
+}
+
+pub fn index_offered(c: &mut galeed_seal::ground::Chain) {
+    let kept = c.log_indexes.clone();
+    seed_log_indexes(c);
+    c.log_indexes = kept;
+}
+
+pub fn seed_log_indexes(c: &mut galeed_seal::ground::Chain) -> bool {
+    if !galeed_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes) {
+        return false;
+    }
+    let mut changed = false;
+    for u in galeed_chain::known_index::indexes_of(c.chain_id, &c.registry) {
+        if c.log_indexes_seeded.iter().any(|x| x == u) {
+            continue;
+        }
+        if !c.log_indexes.iter().any(|x| x == u) {
+            c.log_indexes.push(u.to_string());
+        }
+        c.log_indexes_seeded.push(u.to_string());
+        changed = true;
+    }
+    changed
 }
 
 pub fn prefilled(k: Contract, chain: Option<u64>) -> String {
@@ -402,9 +447,21 @@ pub fn prefilled(k: Contract, chain: Option<u64>) -> String {
     chain.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()
 }
 
+pub fn refill(cells: &mut [String], was_chain: &str) {
+    let now = cells.get(crate::chainpages::CHAIN).cloned().unwrap_or_default();
+    for (i, k) in Contract::ALL.iter().enumerate() {
+        if let Some(cell) = cells.get_mut(crate::chainpages::CONTRACTS + i) {
+            if cell.trim() == prefilled(*k, was_chain.trim().parse().ok()) {
+                *cell = prefilled(*k, now.trim().parse().ok());
+            }
+        }
+    }
+}
+
 pub fn preset_cells(d: &crate::deploy::Deployment) -> Vec<String> {
-    let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), d.nodes.join("\n"), String::new()];
+    let mut cells = vec![crate::lang::t(d.label).to_string(), d.chain_id.to_string(), d.from_block.to_string(), d.nodes.join("\n"), String::new(), String::new()];
     cells.extend(Contract::ALL.iter().map(|k| prefilled(*k, Some(d.chain_id))));
+    cells[crate::chainpages::INDEXES] = index_prefilled(&cells);
     cells
 }
 
@@ -487,6 +544,15 @@ pub struct Asked {
     pub registry: String,
     pub from_block: u64,
     pub sender: String,
+    pub index: Option<galeed_seal::ground::Chain>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Rooting {
+    pub root: std::path::PathBuf,
+    pub key: crate::key::Address,
+    pub statement: String,
+    pub found: Vec<(u64, Found)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -496,11 +562,22 @@ pub enum Found {
     Unasked(String),
 }
 
-fn preset_nodes(chain: u64) -> Vec<crate::chainx::Endpoint> {
+pub fn row_record(chain: u64, registry: [u8; 20], from_block: u64, nodes: Vec<String>) -> galeed_seal::ground::Chain {
+    let mut c = galeed_seal::ground::Chain { nodes, ..galeed_seal::ground::Chain::new(chain, galeed_seal::ground::Standing::Watch, registry, from_block) };
+    seed_log_indexes(&mut c);
+    c
+}
+
+fn preset_record(chain: u64) -> Option<galeed_seal::ground::Chain> {
     if cfg!(feature = "no-public-nodes") {
-        return Vec::new();
+        return None;
     }
-    crate::deploy::KNOWN.iter().filter(|d| d.chain_id == chain).flat_map(crate::deploy::Deployment::endpoint_specs).filter_map(|x| crate::chainx::Endpoint::parse(&x)).collect()
+    let d = crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain)?;
+    Some(row_record(chain, d.registry_address().0, d.from_block, d.nodes.iter().map(|u| u.to_string()).collect()))
+}
+
+fn nodes_in(c: &galeed_seal::ground::Chain) -> Vec<crate::chainx::Endpoint> {
+    c.nodes.iter().filter_map(|u| crate::chainx::Endpoint::parse(&format!("{}={u}", c.chain_id))).collect()
 }
 
 fn own_nodes(held: &[crate::chainx::Endpoint], chain: u64) -> Vec<crate::chainx::Endpoint> {
@@ -528,9 +605,9 @@ pub fn asked_chains(s: &crate::settings::Settings) -> Vec<Asked> {
         .into_iter()
         .filter_map(|c| {
             let mine = own_nodes(&held, c);
-            let nodes = if mine.is_empty() { preset_nodes(c) } else { mine };
+            let (nodes, index) = if mine.is_empty() { preset_record(c).map(|r| (nodes_in(&r), Some(r))).unwrap_or_default() } else { (mine, s.chain(c).cloned()) };
             let (registry, from_block) = read_at(Some(s), c)?;
-            (!nodes.is_empty()).then_some(Asked { chain: c, nodes, registry, from_block, sender: String::new() })
+            (!nodes.is_empty()).then_some(Asked { chain: c, nodes, registry, from_block, sender: String::new(), index })
         })
         .collect()
 }
@@ -556,20 +633,25 @@ pub fn called_chains(s: Option<&crate::settings::Settings>, called: Option<Calle
         for c in s.ground().chains() {
             let nodes = own_nodes(&held, c);
             if let (false, Some((registry, from_block))) = (nodes.is_empty(), read_at(Some(s), c)) {
-                out.push(Asked { chain: c, nodes, registry, from_block, sender: String::new() });
+                out.push(Asked { chain: c, nodes, registry, from_block, sender: String::new(), index: s.chain(c).cloned() });
             }
         }
     }
     let Some(n) = called else { return Ok(out) };
     let at = out.iter().position(|a| a.chain == n.chain);
-    let nodes = if n.nodes.is_empty() { at.map(|i| out[i].nodes.clone()).unwrap_or_default() } else { n.nodes };
+    let given = !n.nodes.is_empty();
+    let nodes = if given { n.nodes } else { at.map(|i| out[i].nodes.clone()).unwrap_or_default() };
     if nodes.is_empty() {
         return Err(Unset::Nodes);
     }
     let known = read_at(s, n.chain);
     let registry = n.registry.or_else(|| known.as_ref().map(|k| k.0.clone())).ok_or(Unset::Registry)?;
     let from_block = n.from_block.or_else(|| known.as_ref().map(|k| k.1)).ok_or(Unset::FromBlock)?;
-    let a = Asked { chain: n.chain, nodes, registry, from_block, sender: String::new() };
+    let index = match (given, at) {
+        (false, Some(i)) => out[i].index.clone(),
+        _ => crate::key::Address::parse(&registry).map(|r| row_record(n.chain, r.0, from_block, nodes.iter().map(|e| e.url.to_string()).collect())),
+    };
+    let a = Asked { chain: n.chain, nodes, registry, from_block, sender: String::new(), index };
     match at {
         Some(i) => out[i] = a,
         None => out.push(a),
@@ -578,10 +660,11 @@ pub fn called_chains(s: Option<&crate::settings::Settings>, called: Option<Calle
 }
 
 pub fn ask_each(asks: Vec<Asked>) -> Vec<(u64, Found)> {
+    crate::publish::asking();
     let each: Vec<galeed_chain::endpoints::Each<Asked>> = asks.into_iter().map(|a| galeed_chain::endpoints::Each::new(a.chain, a, Some(galeed_chain::patience::within(2)))).collect();
     galeed_chain::endpoints::each_chain(
         each,
-        |_, a: Asked| -> Result<Vec<String>, String> { crate::scanx::anchored_by(&a.nodes, a.chain, &a.registry, a.from_block, &a.sender).map_err(|f| f.which().map_or_else(|| f.class().as_str().to_string(), |k| k.as_str().to_string())) },
+        |_, a: Asked| -> Result<Vec<String>, String> { crate::scanx::anchored_by(&a.nodes, a.index, a.chain, &a.registry, a.from_block, &a.sender).map_err(|f| f.which().map_or_else(|| f.class().as_str().to_string(), |k| k.as_str().to_string())) },
         |_, _| {},
     )
     .into_iter()
@@ -601,18 +684,14 @@ fn unasked_confirmed() -> std::sync::MutexGuard<'static, Option<(String, Vec<u64
     SEEN.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn asked_by(asks: &[Asked], key: &str) -> Vec<Asked> {
+pub fn asked_by(asks: &[Asked], key: &str) -> Vec<Asked> {
     let sender = galeed::hexform::prefixed(key.to_ascii_lowercase().trim_start_matches("0x"));
     asks.iter().map(|a| Asked { sender: sender.clone(), ..a.clone() }).collect()
 }
 
-pub fn ledger_elsewhere(asks: &[Asked], first: Option<u64>, key: &str, ask: &mut dyn FnMut(Vec<Asked>) -> Vec<(u64, Found)>) -> Result<(), crate::fault::Fault> {
-    if asks.is_empty() {
-        return Ok(());
-    }
-    let found = ask(asked_by(asks, key));
+pub fn ledger_elsewhere(found: &[(u64, Found)], first: Option<u64>, key: &str) -> Result<(), crate::fault::Fault> {
     let mut seen = unasked_confirmed();
-    judged(&found, first, None, key, &mut seen)
+    judged(found, first, None, key, &mut seen)
 }
 
 pub fn judged(found: &[(u64, Found)], first: Option<u64>, named: Option<u64>, key: &str, seen: &mut Option<(String, Vec<u64>)>) -> Result<(), crate::fault::Fault> {
@@ -758,7 +837,7 @@ mod contract_tests {
 
     #[test]
     fn the_group_let_through_once_more_is_kept_in_the_home_across_command_line_runs() {
-        let dir = std::env::temp_dir().join(format!("t23-unasked-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("t24-unasked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         crate::home::lay(&dir).unwrap();
         let h = crate::home::Home::open(&dir).unwrap();
@@ -865,27 +944,22 @@ mod same_key_tests {
         assert!(page.iter().all(|w| elsewhere.contains(w)), "与链上那一道的去处同一处");
     }
 
-    fn asked(chain: u64) -> Asked {
-        Asked { chain, nodes: vec![crate::chainx::Endpoint::at(chain, "http://127.0.0.1:1/")], registry: "0x".to_string() + &"11".repeat(20), from_block: 0, sender: String::new() }
-    }
-
     #[test]
     fn a_key_with_a_ledger_on_any_chain_starts_no_other_and_a_chain_not_asked_is_named_until_confirmed() {
         let key = "0x00000000000000000000000000000000000000c1";
-        let answer = |found: Vec<(u64, Found)>| move |_: Vec<Asked>| found.clone();
-        let had = ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut answer(vec![(1, Found::None), (10, Found::Ledger(3))])).unwrap_err();
+        let had = ledger_elsewhere(&vec![(1, Found::None), (10, Found::Ledger(3))], Some(1), key).unwrap_err();
         assert_eq!((had.which(), had.what_key(), had.then_key()), (Some(crate::fault::Known::AlreadyRooted), Some(crate::lang::Key::GenesisElsewhere), Some(crate::lang::Key::GenesisElsewhereNext)), "有即不许创世,去处引到添链");
         assert!(had.tail().contains(&crate::moves::chain_names(&[10])), "说出在哪条链:{had:?}");
-        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut answer(vec![(1, Found::None), (10, Found::None)])).is_ok(), "各链都无即许");
-        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(10), key, &mut answer(vec![(1, Found::Ledger(1)), (10, Found::None)])).is_err(), "首链之外的链上有也拦");
-        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut answer(vec![(1, Found::Unasked("E_UNREACHABLE".into())), (10, Found::None)])).is_ok(), "首链没问成不拦:锚首链时出口闸头一道读的就是它");
-        let unasked = || answer(vec![(1, Found::None), (10, Found::Unasked("E_UNREACHABLE".into()))]);
-        let first = ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut unasked()).unwrap_err();
+        assert!(ledger_elsewhere(&vec![(1, Found::None), (10, Found::None)], Some(1), key).is_ok(), "各链都无即许");
+        assert!(ledger_elsewhere(&vec![(1, Found::Ledger(1)), (10, Found::None)], Some(10), key).is_err(), "首链之外的链上有也拦");
+        assert!(ledger_elsewhere(&vec![(1, Found::Unasked("E_UNREACHABLE".into())), (10, Found::None)], Some(1), key).is_ok(), "首链没问成不拦:锚首链时出口闸头一道读的就是它");
+        let unasked = vec![(1, Found::None), (10, Found::Unasked("E_UNREACHABLE".into()))];
+        let first = ledger_elsewhere(&unasked, Some(1), key).unwrap_err();
         assert_eq!((first.which(), first.what_key()), (Some(crate::fault::Known::Unreachable), Some(crate::lang::Key::GenesisUnasked)), "没问成点名");
         assert!(first.tail().contains(&crate::moves::chain_names(&[10])));
-        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut unasked()).is_ok(), "人确认之后(再按一次)才许");
-        assert!(ledger_elsewhere(&[asked(1), asked(10)], Some(1), key, &mut unasked()).is_err(), "确认只算那一次");
-        assert!(ledger_elsewhere(&[], Some(1), key, &mut answer(Vec::new())).is_ok(), "无处可问即照旧");
+        assert!(ledger_elsewhere(&unasked, Some(1), key).is_ok(), "人确认之后(再按一次)才许");
+        assert!(ledger_elsewhere(&unasked, Some(1), key).is_err(), "确认只算那一次");
+        assert!(ledger_elsewhere(&[], Some(1), key).is_ok(), "无处可问即照旧");
     }
 
     #[test]
@@ -911,14 +985,14 @@ mod deploy_own {
     fn each_preset_row_lists_its_three_nodes_read_in_one_place_and_a_build_without_public_nodes_has_none() {
         let want = [
             (1, ["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"]),
-            (11_155_111, ["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com"]),
+            (11_155_111, ["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io"]),
             (10, ["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"]),
         ];
         for d in KNOWN {
             assert_eq!(d.nodes.len(), 3, "{}: three nodes", d.name);
             assert!(d.nodes.iter().all(|u| u.starts_with("https://")), "{:?}", d.nodes);
             assert_eq!(d.endpoint_specs(), d.nodes.iter().map(|u| format!("{}={u}", d.chain_id)).collect::<Vec<_>>());
-            assert_eq!(super::preset_nodes(d.chain_id).len(), if cfg!(feature = "no-public-nodes") { 0 } else { 3 }, "the chain is asked through the same row");
+            assert_eq!(super::preset_record(d.chain_id).map_or(0, |r| super::nodes_in(&r).len()), if cfg!(feature = "no-public-nodes") { 0 } else { 3 }, "the chain is asked through the same row");
             assert_eq!(super::preset_cells(&d)[crate::chainpages::NODES], d.nodes.join("\n"), "the add-chain form and the wizard prefill the same row");
             let row = want.iter().find(|(c, _)| *c == d.chain_id).map(|(_, u)| u).expect("one row each");
             if cfg!(feature = "no-public-nodes") {
@@ -967,7 +1041,7 @@ mod deploy_own {
             assert!(super::write_keeps_chain(Some(this), None).is_err(), "改成没链也拒");
         }
         assert!(super::write_keeps_chain(None, None).is_ok());
-        assert!(super::write_keeps_chain(None, Some(31337)).is_ok(), "t19:没链的家定到链表外的链,两种构建都许(检测在写之前)");
+        assert!(super::write_keeps_chain(None, Some(31337)).is_ok(), "t20:没链的家定到链表外的链,两种构建都许(检测在写之前)");
     }
 
     #[test]
@@ -1020,3 +1094,8 @@ pub fn consent_role(seat: crate::roles::Role) -> &'static str {
     };
     galeed_cli::names::CONSENT_ROLES[at]
 }
+
+pub fn update_check_set(on: bool) -> Result<crate::machine::Machine, crate::fault::Fault> {
+    crate::machine::update(|m| m.update_check = on)
+}
+

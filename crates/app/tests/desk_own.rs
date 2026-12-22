@@ -74,3 +74,27 @@ fn a_data_directory_the_desk_holds_is_not_written_beside_it() {
     let (_, out, err) = b.run(&["annotation", "--data", b.home(), "--key-file", key.to_str().unwrap(), "--note-md", note.to_str().unwrap()]);
     assert!(out.is_empty() || text(&json(&out), "reason") != "E_HOME_HELD", "no desk, no such refusal: {err}");
 }
+
+#[test]
+fn the_three_message_reads_that_pull_wait_for_the_desk_and_the_status_does_not() {
+    let b = Bench::new("msgheld");
+    let lock = b.home.join("keyed").join("judge").join("settings").join("writer.lock");
+    std::fs::create_dir_all(lock.parent().unwrap()).expect("settings");
+    let held = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock).expect("lock file");
+    held.try_lock().expect("the stand-in desk holds the lock");
+    let key = b.root.join("no.key");
+    let key = key.to_str().unwrap();
+    let case = format!("0x{}", "11".repeat(32));
+    let contract = format!("0x{}", "22".repeat(20));
+    for verb in [galeed_cli::names::A_MSG_LINES, galeed_cli::names::A_MSG_LIST, galeed_cli::names::A_MSG_INBOX] {
+        let mut args = vec![verb, "--data", b.home(), "--key-file", key];
+        if verb != galeed_cli::names::A_MSG_INBOX {
+            args.extend(["--case", case.as_str(), "--contract", contract.as_str()]);
+        }
+        let (exit, out, err) = b.run(&args);
+        assert_eq!((exit, text(&json(&out), "reason")), (1, "E_HOME_HELD".to_string()), "{verb}: victim: a judge whose desk is open while a program pulls into the same home: {err}");
+    }
+    let (_, out, err) = b.run(&[galeed_cli::names::A_MSG_STATUS, "--data", b.home(), "--key-file", key]);
+    assert!(out.is_empty() || text(&json(&out), "reason") != "E_HOME_HELD", "the status writes nothing and waits for no desk: {err}");
+    drop(held);
+}

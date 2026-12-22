@@ -1,7 +1,7 @@
 use crate::actions::Refusal;
 use crate::lang::Key;
 use galeed_store::global::Global;
-use crate::window::desk::toasts::Toast;
+use crate::deskcore::toasts::Toast;
 
 pub(crate) mod nav;
 
@@ -328,12 +328,10 @@ pub struct Shell {
     pub machine: String,
     pub restored: Option<crate::archive::Restored>,
     pub unfetched: bool,
+    pub lacking: Option<usize>,
     pub home_rooted: bool,
     pub retrieved: Option<(usize, usize, Option<String>)>,
     pub swapped: bool,
-    pub restore_asked: bool,
-    pub backup_flying: bool,
-    pub restore_due: bool,
     pub vault: Option<KeyTable>,
     pub seat_key: Option<String>,
     pub digits_only: Option<bool>,
@@ -445,7 +443,8 @@ pub struct Shell {
     pub doc_stale: Vec<&'static str>,
     pub name_cards: Vec<(String, Result<crate::namecard::Reading, String>)>,
     pub cross: crate::amanah::Cross,
-    pub scroll: crate::window::desk::sheets::ScrollState,
+    pub doc_kept_seen: u64,
+    pub scroll: crate::deskcore::sheets::ScrollState,
     pub moments: crate::blocktime::Known,
     pub bare_asked: Vec<String>,
     pub templates: Vec<crate::amanah::Clause>,
@@ -501,11 +500,13 @@ pub struct Shell {
     pub frame_gone: bool,
     pub frame_seen: Option<crate::desk_nav::Frame>,
     pub verdict_drafts: std::collections::BTreeMap<String, (String, u64)>,
-    pub pack_rows: Vec<crate::dossier::FileCheck>,
-    pub pack_says: Option<&'static str>,
+    pub reader_open: Option<(String, String, Result<crate::governing::Opened, String>)>,
+    pub reader_saved: Option<(String, String, Result<std::path::PathBuf, String>)>,
+    pub terms_path: String,
+    pub terms_checked: Option<(String, Result<(u64, Result<crate::governing::Opened, String>), String>)>,
     pub pack_for: String,
     pub pack_sealed: Option<Option<std::path::PathBuf>>,
-    pub pack_path: String,
+    pub pack: crate::deskcore::picked::Picked<(&'static str, Vec<crate::dossier::FileCheck>)>,
     pub kits_owed: Option<(u64, Vec<crate::onchain::KitOwed>)>,
     pub sealed_path: String,
     pub sealed_rows: Option<(String, Vec<(String, Option<String>)>)>,
@@ -513,11 +514,11 @@ pub struct Shell {
     pub status: crate::seat_desk::Status,
     pub stamp_asked: Option<(String, u64)>,
     pub venue_code: Option<(String, Result<Option<String>, String>)>,
-    pub venue_edit: Option<crate::window::desk::studio::VenueEdit>,
-    pub venue_new: crate::window::desk::studio::VenueNew,
-    pub venue_on: Option<crate::window::desk::studio::VenueOn>,
-    pub need: Option<crate::window::desk::studio::Need>,
-    pub token_seen: Option<crate::window::desk::settings::TokenSeen>,
+    pub venue_edit: Option<crate::deskcore::studio::VenueEdit>,
+    pub venue_new: crate::deskcore::studio::VenueNew,
+    pub venue_on: Option<crate::deskcore::studio::VenueOn>,
+    pub need: Option<crate::deskcore::studio::Need>,
+    pub token_seen: Option<crate::deskcore::settings::TokenSeen>,
     pub token_decimals_open: bool,
     pub wallet_chain_at: crate::chaintime::ChainNow,
     pub stuck_asked: Option<String>,
@@ -550,9 +551,9 @@ pub struct Shell {
     pub dispatch_in_flight: Option<(String, String)>,
 
     pub zikaron_dir: Option<String>,
-    pub desk: crate::window::desk::desk::Desk,
-    pub slot: Vec<crate::window::desk::Act>,
-    pub slot_shown: Vec<crate::window::desk::Act>,
+    pub desk: crate::deskcore::desk::Desk,
+    pub slot: Vec<crate::deskcore::Act>,
+    pub slot_shown: Vec<crate::deskcore::Act>,
     pub slot_hit: Option<(u8, usize)>,
     pub token_label: String,
     pub token_remove: bool,
@@ -565,8 +566,11 @@ pub struct Shell {
 
     pub guild_pointer: String,
     pub guild_read: Option<(String, galeed_cli::v4::GuildRead)>,
+    pub guild_join_doc: Option<Vec<u64>>,
     pub guilds_now: Vec<(String, Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), String>)>,
     pub guild_follow_ask: Option<String>,
+    pub copy_behind: Option<String>,
+    pub kits_tried: Option<(u64, Vec<String>)>,
     pub guild_says: Option<String>,
     pub guild_miss: Option<(String, crate::publish::GuildMiss)>,
     pub guild_leaving: Option<String>,
@@ -583,7 +587,7 @@ pub struct Shell {
     pub key_delegated: Option<(String, String)>,
     pub family_faults_read: usize,
     pub delegation_ask: bool,
-    pub door: crate::window::desk::doorcheck::Form,
+    pub door: crate::deskcore::doorcheck::Form,
     pub tenure: crate::tenure::Desk,
     pub panel: crate::panel::Desk,
     pub company: crate::company::Desk,
@@ -629,11 +633,17 @@ pub struct Shell {
     pub bind_pick: Option<Result<galeed_evidence::Pick, String>>,
     pub bind_held: Option<Vec<String>>,
     pub bind_at: Option<(u64, u64, u64)>,
-    pub declared: Option<(String, Result<Option<String>, String>)>,
-    pub declaring: Option<(String, crate::desk_task::Joined<Result<Option<String>, String>>)>,
+    pub declared: Option<(String, Result<crate::moves::Standing, String>, std::time::Instant)>,
+    pub declaring: Option<(String, crate::desk_task::Joined<Result<crate::moves::Standing, String>>)>,
+    pub taken_up: Option<String>,
+    pub decimals_asked: Vec<((u64, String), galeed_cli::units::Asked)>,
+    pub key_moved: bool,
     pub bind_counted: Option<std::collections::BTreeSet<String>>,
 
     pub notified: Option<crate::notify::Book>,
+    pub post_said: Option<String>,
+    pub post_gen: u64,
+    pub post: crate::casepost::Desk,
     pub notify_status: String,
 }
 
@@ -746,12 +756,10 @@ impl Shell {
             machine,
             restored: None,
             unfetched: false,
+            lacking: None,
             home_rooted: false,
             retrieved: None,
             swapped: false,
-            restore_asked: false,
-            backup_flying: false,
-            restore_due: false,
             vault: None,
             seat_key: None,
             digits_only: None,
@@ -794,6 +802,9 @@ impl Shell {
             deferred: Vec::new(),
             bg: crate::background::Background::default(),
             notify_program,
+            post_said: None,
+            post_gen: 0,
+            post: crate::casepost::Desk::default(),
             export_dir: String::new(),
             backup_from: None,
             backup_pw: Secret::new(),
@@ -860,7 +871,8 @@ impl Shell {
             doc_stale: Vec::new(),
             name_cards: Vec::new(),
             cross: crate::amanah::Cross::default(),
-            scroll: crate::window::desk::sheets::ScrollState::default(),
+            doc_kept_seen: 0,
+            scroll: crate::deskcore::sheets::ScrollState::default(),
             moments: crate::blocktime::Known::default(),
             bare_asked: Vec::new(),
             templates: Vec::new(),
@@ -915,10 +927,12 @@ impl Shell {
             frame_gone: false,
             frame_seen: None,
             verdict_drafts: std::collections::BTreeMap::new(),
-            pack_rows: Vec::new(),
-            pack_says: None,
+            reader_open: None,
+            reader_saved: None,
+            terms_path: String::new(),
+            terms_checked: None,
             pack_for: String::new(),
-            pack_path: String::new(),
+            pack: crate::deskcore::picked::Picked::default(),
             pack_sealed: None,
             kits_owed: None,
             sealed_path: String::new(),
@@ -977,8 +991,11 @@ impl Shell {
             archive_confirm: false,
             guild_pointer: String::new(),
             guild_read: None,
+            guild_join_doc: None,
             guilds_now: Vec::new(),
             guild_follow_ask: None,
+            copy_behind: None,
+            kits_tried: None,
             guild_says: None,
             guild_miss: None,
             guild_leaving: None,
@@ -995,7 +1012,7 @@ impl Shell {
             family_faults_read: 0,
             delegation_ask: false,
             duty_extra: crate::duty::Extra::default(),
-            door: crate::window::desk::doorcheck::Form::default(),
+            door: crate::deskcore::doorcheck::Form::default(),
             tenure: crate::tenure::Desk::default(),
             panel: crate::panel::Desk::default(),
             company: crate::company::Desk::default(),
@@ -1040,6 +1057,9 @@ impl Shell {
             bind_at: None,
             declared: None,
             declaring: None,
+            taken_up: None,
+            decimals_asked: Vec::new(),
+            key_moved: false,
             bind_counted: None,
             notified: None,
             notify_status: String::new(),
@@ -1078,7 +1098,7 @@ impl Shell {
         self.drop_draft();
         self.status = crate::seat_desk::Status::default();
         self.pipeline = crate::amanah::Pipeline::default();
-        crate::window::desk::cases::clear_chain(self);
+        crate::deskcore::cases::clear_chain(self);
         self.refresh();
         self.forget_duty();
         crate::desk_trace::mark(galeed::marks::Feature::H1);
@@ -1153,7 +1173,7 @@ impl Shell {
         self.status = crate::seat_desk::Status::default();
         self.pipeline = crate::amanah::Pipeline::default();
         self.own_dispatch_steps();
-        crate::window::desk::cases::clear_chain(self);
+        crate::deskcore::cases::clear_chain(self);
         self.wire = crate::endpoints::Typed::default();
         self.wire_filled = crate::endpoints::Typed::default();
         self.registry_says = None;
@@ -1262,12 +1282,12 @@ impl Shell {
         self.worker.busy() || !self.read_keys.is_empty()
     }
 
-    pub fn read_async(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool, key: crate::desk_task::Read, read: impl FnOnce() -> crate::work::Apply + Send + 'static) {
+    pub fn read_async(&mut self, ctx: Option<&dyn crate::work::Window>, pressed: bool, key: crate::desk_task::Read, read: impl FnOnce() -> crate::work::Apply + Send + 'static) -> bool {
         let read = self.as_seat(read);
         if self.reader.inline {
             let apply = read();
             apply(self);
-            return;
+            return true;
         }
         let born = self.context_gen;
         let claimed = if pressed { ctx.and_then(|c| c.claim_press()) } else { None };
@@ -1297,10 +1317,12 @@ impl Shell {
             self.read_keys.retain(|(k, _)| *k != key);
             self.read_keys.push((key, id));
         }
-        if !self.reader.spawn(ctx, key, false, guarded) && pressed {
+        let spawned = self.reader.spawn(ctx, key, false, guarded);
+        if !spawned && pressed {
             let why = if running { crate::actions::Refusal::Busy } else { crate::actions::Refusal::named(crate::work::READ_BROKE.to_string()) };
             self.unsaid.push(why);
         }
+        spawned
     }
 
     pub fn reading_now(&self, key: crate::desk_task::Read) -> bool {
@@ -1358,6 +1380,7 @@ impl Shell {
     pub fn read_verifier(&mut self, books: &[crate::verifier_books::Book]) {
         let _ = self.verifier_asks.ask();
         let key = self.key().map(str::to_ascii_lowercase);
+        let account = self.account();
         let carried = self.carried.as_ref().filter(|c| self.seat == SEATS[2] && key.as_deref() == Some(c.key.as_str())).and_then(|c| c.books.lock().ok().and_then(|mut b| b.take_if(|f| books.iter().all(|x| f.books.contains(x)))));
         if let Some(f) = carried {
             if self.verifier.holds(&f.for_seat) {
@@ -1365,7 +1388,7 @@ impl Shell {
                 return;
             }
         }
-        match (self.seat == SEATS[2], self.key().map(str::to_string)) {
+        match (self.seat == SEATS[2], account) {
             (true, Some(me)) => self.verifier.read(&self.data.clone(), &me, books),
             _ => self.verifier = crate::verifier_books::Desk::default(),
         }
@@ -1413,10 +1436,6 @@ impl Shell {
 
     pub fn served_rows(&self) -> std::sync::Arc<Result<Vec<crate::served::Row>, String>> {
         self.verifier.rows.clone()
-    }
-
-    pub fn served_owed(&self) -> std::sync::Arc<Option<Vec<String>>> {
-        self.verifier.owed.clone()
     }
 
     pub fn served_cited(&self) -> std::sync::Arc<Result<(Vec<String>, Vec<crate::served::Cited>), String>> {
@@ -1549,6 +1568,7 @@ impl Shell {
 
 
     pub fn lock(&mut self) {
+        crate::casepost::hold(crate::deskcore::now());
         crate::keybox::lock();
         self.vault_open = Some(false);
         crate::kept::forget();
@@ -1611,7 +1631,8 @@ impl Shell {
         if !waiting.is_empty() {
             self.toast.say(waiting.join(" · "));
         }
-        self.catch_up(crate::window::desk::now());
+        crate::casepost::back();
+        self.catch_up(crate::deskcore::now());
         crate::desk_trace::mark(galeed::marks::Feature::H1);
     }
 
@@ -1808,6 +1829,15 @@ impl Shell {
     }
 
 
+    pub fn seat_unopened(&self, judge: bool) -> bool {
+        self.key().is_some() && if judge { self.not_set_up() } else { !self.seat_ready(self.seat) }
+    }
+
+    pub fn awaited(&self) -> bool {
+        let Some(who) = self.key() else { return false };
+        self.declared.as_ref().is_some_and(|(asked, got, _)| matches!(got, Ok(crate::moves::Standing::Awaited { .. })) && asked.split('|').next().is_some_and(|k| k.eq_ignore_ascii_case(who)))
+    }
+
     fn ledger_empty(&self) -> bool {
         self.ledger.as_ref().and_then(|l| l.rows().ok()).is_some_and(|r| r.is_empty())
     }
@@ -1895,7 +1925,7 @@ impl Shell {
             return false;
         }
         if seat != crate::roles::Role::Judge.as_str() {
-            return key.is_some_and(|k| crate::desk_port::opened_unsigned(&k).unwrap_or(false));
+            return key.is_some_and(|k| crate::moves::record_of(&self.data, &crate::account::root_of(&self.data, &k)).iter().any(|k| crate::desk_port::opened_unsigned(k).unwrap_or(false)));
         }
         key.and_then(|k| crate::publish::ledger_at(&self.data, &k)).is_some_and(|(_, dir)| crate::publish::rooted_at(&dir))
     }
@@ -1909,6 +1939,7 @@ impl Shell {
 
     pub fn read_opened(&mut self) {
         self.opened_seats = SEATS.map(|s| self.seat_opened_now(s));
+        self.key_moved = self.account().is_some_and(|a| crate::moves::record_of(&self.data, &a).len() > 1);
     }
 
     pub fn seat_keys(&self) -> Vec<galeed_cli::vault_own::Ident> {
@@ -1936,7 +1967,7 @@ impl Shell {
 
 fn after_judge_chain(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
     s.wallet_read_async(ctx, pressed);
-    crate::window::desk::verdicts::read_submissions(s, ctx, pressed);
+    crate::deskcore::verdicts::read_submissions(s, ctx, pressed);
     s.duty_landed();
 }
 
@@ -1960,7 +1991,8 @@ mod tests {
 
     #[test]
     fn locking_leaves_no_typed_address_book_text_and_no_bridge_sheet() {
-        let mut s = Shell::new(std::env::temp_dir().join("galeed-lock-book-unused"));
+        let (_turn, d) = crate::desk_port::bench::empty();
+        let mut s = Shell::new(d);
         s.book_q = "0xab".into();
         s.book_form = Some(crate::addrbook::Form::of(crate::addrbook::Mode::Add, "甲"));
         s.book_bad = Some(("label".into(), "addrbook.label".into(), "x".into()));

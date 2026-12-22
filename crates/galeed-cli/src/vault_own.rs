@@ -93,6 +93,9 @@ impl Drop for SecretBytes {
 
 pub trait Port: Send + Sync {
     fn open_data(&self, data: &Path) -> Result<(), Value>;
+    fn machine_proxy(&self) -> galeed_chain::body::Choice {
+        galeed_chain::body::Choice::System
+    }
     fn data(&self) -> Option<PathBuf>;
     fn holds_vault(&self, dir: &Path) -> bool;
     fn pen(&self, ledger: &Path, account: &str) -> Option<Value>;

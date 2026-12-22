@@ -179,24 +179,38 @@ fn foot(ui: &mut egui::Ui, key: egui::Id) {
     });
     let note = note.or_else(|| working.clone().map(FootNote::Words));
     let mut hit = None;
-    for (i, k) in keys.iter().enumerate().rev() {
-        let r = keys::key(ui, &k.label, k.role, k.enabled && working.is_none());
+    let mut lay = |ui: &mut egui::Ui, i: usize, k: &FootKey, leaves: bool| {
+        let on = k.enabled && working.is_none();
+        let r = if leaves { sheet::leave(ui, &k.label, on) } else { keys::key(ui, &k.label, k.role, on) };
         if r.clicked() {
             hit = Some(FootPress { at: i, label: k.label.clone(), key: r.id, pass: galeed_ui::motion::pass(ui.ctx()) });
         }
+    };
+    use crate::window::own_parts::leaves;
+    let mut leaving: Vec<(usize, usize)> = keys.iter().enumerate().filter_map(|(i, k)| leaves(&k.label).map(|r| (r, i))).collect();
+    leaving.sort_unstable();
+    for (i, k) in keys.iter().enumerate().rev().filter(|(_, k)| leaves(&k.label).is_none()) {
+        lay(ui, i, k, false);
     }
-    if let Some(n) = note {
-        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| match n {
-            FootNote::Words(w) => {
+    for (_, i) in &leaving {
+        lay(ui, *i, &keys[*i], true);
+    }
+    if note.is_some() && !leaving.is_empty() {
+        ui.add_space(sheet::LEAVE_APART);
+    }
+    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        match note {
+            Some(FootNote::Words(w)) => {
                 let room = ui.available_width();
                 if galeed_ui::width::width_in(ui, &w, Type::Small.font()) > room {
                     galeed_ui::probe::cut_short(ui.ctx(), ui.layer_id(), &w);
                 }
                 ui.add(egui::Label::new(egui::RichText::new(w).font(Type::Small.font()).color(c(C::Ink2))).wrap());
             }
-            FootNote::Stages(st) => stage_line(ui, &st),
-        });
-    }
+            Some(FootNote::Stages(st)) => stage_line(ui, &st),
+            None => {}
+        }
+    });
     if let Some(h) = hit {
         ui.ctx().data_mut(|d| d.insert_temp(key.with("pressed"), h));
         ui.ctx().request_repaint();
@@ -276,13 +290,19 @@ pub enum StageState {
 }
 
 pub fn stage_line(ui: &mut egui::Ui, stages: &[Stage]) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = tk::S2;
-        for s in stages {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(tk::S2, tk::S1);
+        for (i, s) in stages.iter().filter(|s| s.state != StageState::Waiting).enumerate() {
+            let wide = 14.0 + tk::S2 + galeed_ui::width::width_in(ui, &s.name, Type::Small.font());
+            if i > 0 && ui.available_size_before_wrap().x < wide {
+                ui.end_row();
+            }
             match s.state {
                 StageState::Done | StageState::Failed => {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
-                    mark::paint_mark(ui.ctx(), ui.painter(), r.center(), if s.state == StageState::Done { Mark::Ok } else { Mark::Bad }, 14.0);
+                    let (sign, ink) = if s.state == StageState::Done { (Mark::Ok, C::Ink3) } else { (Mark::Bad, C::BadInk) };
+                    mark::paint_mark(ui.ctx(), ui.painter(), r.center(), sign, 14.0);
+                    paint::text(ui, &s.name, Type::Small, c(ink));
                 }
                 StageState::Running => {
                     let (r, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), egui::Sense::hover());
@@ -410,7 +430,7 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
             if keys::key(ui, cf.go, Role::Commit, idle && cf.enabled && (cf.ack.is_none() || *acked)).clicked() {
                 answer = Some(true);
             }
-            if keys::key(ui, cf.cancel, Role::Secondary, idle).clicked() {
+            if sheet::leave(ui, cf.cancel, idle).clicked() {
                 answer = Some(false);
             }
             if !cf.stages.is_empty() {
@@ -485,11 +505,7 @@ pub const SCROLL_SIZES: [galeed_ui::tokens::Type; 3] = [galeed_ui::tokens::Type:
 const SCROLL_HEADS: [galeed_ui::tokens::Type; 3] = [galeed_ui::tokens::Type::Note, galeed_ui::tokens::Type::Card, galeed_ui::tokens::Type::Sheet];
 const SCROLL_WIDTH: f32 = WIDE;
 
-#[derive(Clone, Debug, Default)]
-pub struct ScrollState {
-    pub open: bool,
-    pub size: usize,
-}
+pub use crate::deskcore::sheets::ScrollState;
 
 impl ScrollState {
     pub fn smaller(&mut self) {

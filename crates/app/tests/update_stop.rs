@@ -60,7 +60,7 @@ fn a_check_after_a_cancelled_download_reads_the_release_page_and_so_does_the_tim
     app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(base.join("machine")), user_home: None });
     app::update::set_puller(Some(pull));
     app::update::set_source(Some(app::update::Source { base: "https://stand.invalid".into(), repo: app::own::UPDATE_REPO.into(), root: String::new(), chain: 1, registry: app::own::UPDATE_REGISTRY.into(), nodes: vec!["http://127.0.0.1:1/".into()] }));
-    app::update::set_here(Some((0, 1, 3)));
+    app::update::set_here(Some((0, 1, 3, 0)));
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
 

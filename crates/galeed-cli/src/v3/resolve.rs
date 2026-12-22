@@ -43,7 +43,7 @@ pub fn retired(logs: &ro::Logs, handed: &[String], key: &str) -> bool {
     handed.iter().any(|h| lower(h) == key) || ro::current(logs, &key) != key
 }
 
-fn bound_at(logs: &ro::Logs, p: &ro::Publication, key: &str) -> bool {
+pub(crate) fn bound_at(logs: &ro::Logs, p: &ro::Publication, key: &str) -> bool {
     ro::current_at(logs, key, (p.block_number, p.log_index)) == key
 }
 
@@ -100,6 +100,7 @@ pub enum Frozen<'a> {
     Named(&'a Version),
     NotOffered(&'a Version),
     Pool(&'a Version),
+    GuildCopy(&'a Version),
     Unknown,
 }
 
@@ -107,7 +108,7 @@ impl Frozen<'_> {
     pub fn version(&self) -> Option<&Version> {
         match self {
             Frozen::Named(v) | Frozen::NotOffered(v) | Frozen::Pool(v) => Some(v),
-            Frozen::Unknown => None,
+            Frozen::GuildCopy(_) | Frozen::Unknown => None,
         }
     }
 
@@ -121,10 +122,14 @@ pub fn resolve<'a>(word: &str, versions: &'a [Version], offered: &std::collectio
     if let Some(v) = versions.iter().find(|v| v.track == n::TRACK_PERSONAL && v.entry_id == w) {
         return if offered.contains(&w) { Frozen::Named(v) } else { Frozen::NotOffered(v) };
     }
-    match versions.iter().find(|v| v.track != n::TRACK_PERSONAL && v.text_sha256 == w) {
-        Some(v) => Frozen::Pool(v),
-        None => Frozen::Unknown,
+    if let Some(v) = versions.iter().find(|v| v.track != n::TRACK_PERSONAL && v.text_sha256 == w) {
+        return Frozen::Pool(v);
     }
+    guild_copy_named(&w, versions)
+}
+
+fn guild_copy_named<'a>(w: &str, versions: &'a [Version]) -> Frozen<'a> {
+    versions.iter().find(|v| v.track != n::TRACK_PERSONAL && v.entry_id == w).map_or(Frozen::Unknown, Frozen::GuildCopy)
 }
 
 
@@ -214,7 +219,7 @@ pub(crate) fn amanah_resolve(o: &Opts) -> Verb {
         _ => Value::Null,
     };
     let hit_face = match frozen {
-        Frozen::Unknown => Value::Null,
+        Frozen::Unknown | Frozen::GuildCopy(_) => Value::Null,
         f => {
             let v = f.version().expect("a resolved word has its version");
             let by = if matches!(f, Frozen::Pool(_)) { n::HIT_TEXT } else { n::HIT_ENTRY_ID };
@@ -227,9 +232,12 @@ pub(crate) fn amanah_resolve(o: &Opts) -> Verb {
             ])
         }
     };
-    let mut face = vec![(n::K_HIT, hit_face), (n::K_QUOTE_MATCH, quote), (n::K_SEAT, seat.value.face()), (n::K_SOURCING, cmd::s(seat.sourcing))];
+    let mut face = vec![(n::K_HIT, hit_face), (n::K_QUOTE_MATCH, quote), (n::K_SEAT, seat.value.face()), (n::K_SOURCING, cmd::s(seat.sourcing)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))];
     if matches!(frozen, Frozen::NotOffered(_)) {
         face.push((n::K_WHY, cmd::s(n::D_VERSION_NOT_OFFERED)));
+    }
+    if matches!(frozen, Frozen::GuildCopy(_)) {
+        face.push((n::K_WHY, cmd::s(n::R_GUILD_COPY)));
     }
     Ok(cmd::obj(face))
 }
@@ -254,7 +262,7 @@ mod resolve_tests {
         assert!(matches!(resolve(&e1, &versions, &offered), Frozen::Named(_)));
         assert!(matches!(resolve(&e1, &versions, &Default::default()), Frozen::NotOffered(_)), "无文书提供即 version-not-offered");
         assert!(matches!(resolve(&versions[1].text_sha256, &versions, &offered), Frozen::Pool(_)));
-        assert!(matches!(resolve(&pool_id, &versions, &offered), Frozen::Unknown), "池抄本的 entry_id 不是命名席的词");
+        assert!(matches!(resolve(&pool_id, &versions, &offered), Frozen::GuildCopy(_)), "池抄本的 entry_id 不是命名席的词:具名为行会轨抄本");
     }
 
     #[test]

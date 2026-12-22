@@ -82,6 +82,10 @@ impl Checked {
         self.answer.get(n::K_NOTES).cloned().unwrap_or(Value::Null)
     }
 
+    pub fn unread(&self) -> Option<galeed_cli::v4::ReaderChains> {
+        self.answer.get(n::K_READER_CHAINS).and_then(galeed_cli::v4::ReaderChains::of_face)
+    }
+
     pub fn undecided(&self) -> Option<&str> {
         (self.answer.get(n::K_TOKEN).and_then(Value::as_str) == Some(galeed_cli::door_fast::R_DOOR_UNDECIDED)).then(|| self.answer.get(n::K_DETAIL).and_then(Value::as_str).unwrap_or_default())
     }
@@ -95,19 +99,11 @@ fn s(x: &str) -> Value {
     Value::Str(x.to_string())
 }
 
-pub mod bundle_key {
-    pub const NOTE: &str = "note";
-    pub const PASS: &str = "pass";
-    pub const REFUSAL: &str = "refusal";
-}
-
 pub const R_BUNDLE: &str = "refusal-bundle-unread";
 pub const R_UNPAIRED: &str = "refusal-record-unpaired";
 
 pub fn refusal_papers(bundle: &[u8]) -> Result<(Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>), String> {
-    let v = json::read_open(bundle).ok_or_else(|| R_BUNDLE.to_string())?;
-    let part = |k: &str| v.get(k).and_then(Value::as_str).and_then(galeed::hexform::decode).ok_or_else(|| R_BUNDLE.to_string());
-    let (note, pass, refusal) = (part(bundle_key::NOTE)?, part(bundle_key::PASS)?, part(bundle_key::REFUSAL)?);
+    let Some(galeed_cli::papers::RefusalFile::Bundle { note, pass, refusal }) = galeed_cli::papers::RefusalFile::of(bundle) else { return Err(R_BUNDLE.to_string()) };
     let payload = galeed_papers::payload::encode(&pass, &note).map_err(|_| R_BUNDLE.to_string())?;
     Ok((payload.into_bytes(), note, pass, refusal))
 }
@@ -202,8 +198,8 @@ pub fn check_on(ask: &Ask, line: &crate::publish::Line) -> Checked {
     };
     let fast = galeed_cli::door_fast::Ask::of(&decoded.note, seat.clone()).telling(std::rc::Rc::new(|counted| tell(Some(counted))));
     let got = if offline { DoorRead::absent(MISSING_CHAIN) } else { acquire(ask, &judge_of(ask, loose.as_ref()), net.as_ref(), Some(&fast)) };
-    if let Some(why) = got.undecided {
-        return Checked { payload_fail: None, answer: galeed_cli::papers::undecided(why), case, scope_md, offline, record_at, record_fail: None, one_witness: false };
+    if let Some(answer) = galeed_cli::papers::undecided_read(&got) {
+        return Checked { payload_fail: None, answer, case, scope_md, offline, record_at, record_fail: None, one_witness: false };
     }
     let read_off_chain = matches!(got.ledger, Ledger::Given(_) | Ledger::Invalid);
     if let (true, Some((_, eps))) = (read_off_chain, net.as_ref()) {
@@ -329,7 +325,10 @@ fn track_in(got: &DoorRead, net: &(galeed_cli::net::Net, galeed_chain::endpoints
     let named = hit_set(held, input);
     let versions = crate::amanah::versions_in(named.iter().map(|(id, b)| (id.as_str(), *b)));
     let index = crate::resolve::index(&versions, &held.docs.iter().map(|(id, _)| id.to_ascii_lowercase()).collect(), &|_| None);
-    let hit = crate::resolve::hit(&index, &face.value.amanah_hash).ok_or_else(|| TRACK_UNRESOLVED.to_string())?;
+    let hit = crate::resolve::hit(&index, &face.value.amanah_hash).ok_or_else(|| match crate::resolve::missed(&index, &face.value.amanah_hash) {
+        crate::resolve::SAYS_GUILD_COPY => crate::resolve::SAYS_GUILD_COPY.to_string(),
+        _ => TRACK_UNRESOLVED.to_string(),
+    })?;
     if !anchored_on_chain(input, &hit.entry_id) {
         return Err(TRACK_UNANCHORED.to_string());
     }
@@ -399,13 +398,7 @@ mod refusal_record_tests {
     }
 
     fn bundle(note: &str, pass: &str, refusal: &str) -> Vec<u8> {
-        let hex = |n: &str| Value::Str(galeed::hexform::encode(&corpus(n)));
-        galeed::json::canonical(&Value::Obj(vec![
-            (super::bundle_key::NOTE.to_string(), hex(note)),
-            (super::bundle_key::PASS.to_string(), hex(pass)),
-            (super::bundle_key::REFUSAL.to_string(), hex(refusal)),
-        ]))
-        .unwrap()
+        galeed_cli::papers::refusal_bundle(&corpus(note), &corpus(pass), &corpus(refusal)).unwrap()
     }
 
     #[test]

@@ -14,13 +14,13 @@ answer differ, the answer holds.
 5. A subject never echoes a typed word: a flag as `--name` (`--a --b` for a pair), a value by its place and length (`#3 (12 bytes)`), a node address as `#3 (<chain>= + 20 bytes)`, a word not among the arguments as `(12 bytes)`, the program as `galeed`.
 6. Paths: `~/` resolves under HOME; a relative path from where the command runs; an output path is claimed before work (the right kind, under an existing folder) and written whole, then moved in.
 7. Whole numbers: decimal, no sign, no leading zero, at most 9007199254740991.
-8. A key comes from exactly one of `--key-file`, or `--vault <data folder> --as <address>` (the vault opened with this machine's credential, section 12); a password, passphrase or recovery words come only from a file.
+8. A key comes from exactly one of `--key-file`, or `--vault <data folder> --as <address>` (the vault opened with this machine's credential, or with `--passcode-file`, section 12); a password, passcode, passphrase or recovery words come only from a file. Every verb that opens the vault also takes `--passcode-file`.
 9. Time is never the wall clock: a moment is its own flag or `--now`; a verb that needs one and gets neither is misuse.
-10. `--chain` names a row of this build's chain table or a chain of the home's set; a home or a working folder keeps the chain it was made on (another is `E_DESK_RULE` `network-fixed`). With no chain yet, `registry-save` and `endpoints-set` (with `--rpc`) take a chain outside the table once its registry and succession book check on those nodes. On a home with added chains, a verb that takes `--chain` runs on any chain of the home's set (default the ledger root chain); a chain outside the set is `E_DESK_RULE` `align.not-added`.
+10. `--chain` names a row of this build's chain table or a chain of the home's set; a home or a working folder keeps the chain it was made on (another is `E_DESK_RULE` `network-fixed`). With no chain yet, `registry-save` and `endpoints-set` (with `--rpc`) take a chain outside the table once its registry and succession book check on those nodes. On a home with added chains, a verb that takes `--chain` runs on any chain of the home's set (default the ledger root chain); a chain outside the set is `E_DESK_RULE` `align.not-added`. A verb given no `--chain` and no `--rpc` reads the chain and nodes the home or the working folder keeps (`endpoints-set`, `registry-save`).
 11. Exit gate (`anchor`, `anchor-pending`, `export-bundle`, `papers-note-sign`, `judge-doc-publish`, `judgment-export`): the chain is read afresh and the ledger audited first; refused `E_GATE_REFUSED`, nothing sent or written; passed, the answer adds `sourcing` (`agreed`, `single-source`).
 12. A verb that writes an entry first asks whether this machine writes that account: `E_DESK_RULE` with `token` `grey.broken-chain`, `behind-chain`, `pen-elsewhere`, `pen-handed` or `pen-pending`, nothing written.
 13. A run that could not keep part of what its chain reads settled adds `unkept` (and a stderr line); `ok` and exit unchanged.
-14. Lines for people go to stderr, in Chinese when the first set of `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` is `zh…`, English otherwise; they are not part of the contract.
+14. Lines for people go to stderr, in Chinese when the first set of `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE` is `zh…`, English otherwise; they are not part of the contract. A refusal through the desktop says what happened, then, on a line of its own, what to do; a desktop that gives no such line is answered with the first alone.
 
 ## 2 · Exit codes
 
@@ -38,7 +38,7 @@ answer differ, the answer holds.
 
 ## 4 · Refusal reasons
 
-Each line: reason, exit, when. The 135 first are the command line's own; the 187 after are the desktop's codes by their own name.
+Each line: reason, exit, when. The 139 first are the command line's own; the 188 after are the desktop's codes by their own name.
 
 - `E_ARGS` 2: malformed arguments; stderr only; also `GALEED_DATA` set to a path that is not a full path (stderr `E_ARGS GALEED_DATA`), before any verb.
 - `E_UNREADABLE` 2: a path does not read; stderr only; 1 when the sealed layer refuses a home.
@@ -107,8 +107,10 @@ Each line: reason, exit, when. The 135 first are the command line's own; the 187
 - `E_SCAN` 4: the anchoring layer refused the scan (`scan`).
 - `E_NO_BASIS` 1: no audit basis.
 - `E_NOT_AMANAH` 1: the entry named is not an amanah (`entryType`).
+- `E_NO_DOC_VERSION` 1: `judge-doc-publish` without `--entry`: the ledger holds no personal-track version and no guild-track copy still followed (`tracks`: the two tracks looked in).
+- `E_DOC_ENTRY_CHOICE` 1: `judge-doc-publish` without `--entry`: no personal-track version and copies of several guilds; name one with `--entry` (`choices`: `entry_id`, `guild`).
 - `E_CODE_HASH` 1: the registry's code does not match; nothing sent.
-- `E_UNREACHABLE` 4: a chain read got no answer (no node answered, nodes disagreed, the answer did not read); `token` what was not read.
+- `E_UNREACHABLE` 4: a chain read got no answer (no node answered, nodes disagreed, the answer did not read); `token` what was not read; `cases.single-source` when only one node vouched for it.
 - `E_SEND` 1: no node took the transaction; nothing sent.
 - `E_TX_NOT_YET` 4: sent, no receipt before the wait ran out (`txHash`, `count`).
 - `E_TX_VOID` 1: what was sent will never be included; its nonce went to another transaction (`txHash`).
@@ -129,6 +131,7 @@ Each line: reason, exit, when. The 135 first are the command line's own; the 187
 - `E_VERSION_UNRESOLVED` 1: the seat's frozen rules are none of this judge's versions.
 - `E_PAYOUT_IS_SIGNING_KEY` 1: the payout address is the signing key; nothing sent.
 - `E_DESK_RULE` 1: a rule of the desk refused; `token` the rule, `detail` the evidence.
+- `E_SOME_UNDONE` 1: a run over several chains, contracts, evidence items, seats or recipients left some of them not done for different reasons; `detail` lists each with its reason (when they share one reason, that reason is the answer's).
 - `E_NO_PAYOUT_REGISTERED` 1: the deployment has no payout address; nothing sent.
 - `E_CASE_ENDED` 1: the case has ended.
 - `E_QUOTE_TYPE_UNENCODABLE` 1: the venue's quote type cannot be encoded.
@@ -169,6 +172,7 @@ Each line: reason, exit, when. The 135 first are the command line's own; the 187
 - `E_HOME_HELD` 1: another writer on this machine holds the home; try again.
 - `E_HOME_OTHER_MACHINE` 1: the home's writer mark names another machine.
 - `E_ADOPTED` 1: a plain folder this machine's desktop adopted.
+- `E_NO_MACHINE` 1: this machine's data folder cannot be found (`token` `NO_HOME`, `NOT_ABSOLUTE`, `POINTER_SHAPE`, `POINTER_UNREAD`).
 - `E_HANDED_OFF` 1: the ledger was handed off and not taken back (`handoff`).
 - `E_HANDOFF` 1: `take-over` refused the handoff (`token`).
 - `E_ON_CHAIN` 1: a hash given is already anchored from this key (`names`, `txHash`, `block`); nothing sent.
@@ -193,7 +197,7 @@ Each line: reason, exit, when. The 135 first are the command line's own; the 187
 - `E_ADDRESS_MISMATCH` 1: the keystore's address does not match its key.
 - `E_OCCUPIED` 1: the place is in use; nothing overwritten.
 - `E_COPY_MISMATCH` 1: files differ after copying.
-- `E_LANDING` 1: could not write to disk.
+- `E_LANDING` 1: could not write to disk; through the desktop a landing that finds something already at its place is `E_OCCUPIED`.
 - `E_MIRROR_SHAPE` 1: invalid backup format.
 - `E_MIRROR_ENTRY` 1: a backup entry failed its check; nothing restored.
 - `E_MIRROR_OTHER` 1: the folder holds another ledger's backup.
@@ -343,7 +347,8 @@ Each line: reason, exit, when. The 135 first are the command line's own; the 187
 - `E_WORDS_UNWRITTEN` 1: the identity was made, but its recovery phrase was not written to that file.
 - `E_NETWORK_OTHER_CHAIN` 1: this home has a ledger; only the chain it is on can be chosen.
 - `E_CHAIN_NOT_ADDED` 1: this home has not added this chain.
-- `E_TEST_MODE_FIXED` 1: a home in test mode cannot add or move to a chain.
+- `E_NOT_IN_LIST` 1: the log index node or REST row to remove is not listed on that chain.
+- `E_TEST_MODE_FIXED` 1: a home in test mode cannot add a network the app comes with.
 - `E_TEST_MODE_WATCHING` 1: this home still watches other chains; remove them before test mode.
 - `E_CHAIN_KEPT` 1: the writing chain and earlier writing chains cannot be removed.
 - `E_CONTRACT_CHECK` 1: a required contract did not pass the check; the chain was not added.
@@ -379,19 +384,20 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `dispatch`: write a dispatch entry (`--body`); needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--body`.
 - `anchor`: send an anchoring transaction for entries; `--ledger` naming a home sends that home's queue (section 12); needs one of `--data`/`--ledger`.
 - `anchor-pending`: anchor the entries waiting in the ledger's queue; needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--root`, `--rpc`.
-- `audit`: audit a ledger against the chain; the report's label sets the exit (section 6); needs `--root`, `--rpc`.
+- `audit`: audit a ledger against the chain; the report's label sets the exit (section 6); answers `sourcing` (a node that read no logs while another did does not make it `single-source`; logs a log index node served do not weaken it, so with every other read agreed it answers `agreed`) and `unread` (the nodes known to have given no reading, each with its words: a node of the read that was asked and gave an error with no reading after it, a log index node that failed included); needs `--root`, and `--rpc` unless the data folder keeps nodes for the chain. `roster-fetch`, `venue-discover`, `venue-outcome`, `papers-service-of`, `papers-serving`, `papers-service-publish`, `roster-proposal-status`, `amanah-resolve`, `papers-subscriptions` and `network-check` answer `unread` beside `sourcing` the same way (a failed log index node `LOG_INDEX`).
 - `proofkit`: judge a proof kit; needs `--kit`.
 - `show`: read a ledger's entries and findings; needs one of `--data`/`--ledger`, `--root`.
 - `verify`: judge one entry file; needs `--entry`.
 - `export-bundle`: export the ledger as a bundle folder (exit gate); needs `--root`, `--data`, `--out`.
 - `import-bundle`: import a bundle into a data folder; needs `--root`, `--bundle`, `--data`.
-- `kit-fetch`: capture again the proof kits of an anchoring transaction; needs one of `--data`/`--ledger`, `--tx`, `--entry`, `--registry`, `--root`, `--rpc`.
+- `kit-fetch`: capture again the proof kits of an anchoring transaction; needs one of `--data`/`--ledger`, `--tx`, `--entry`, `--registry`, `--root`, and `--rpc` unless the data folder keeps nodes for the chain.
 - `key-new`: make a vault key from fresh recovery words (written to `--mnemonic-out`); needs `--seat`, `--mnemonic-out`, `--data`. `--chain` with `--rpc` (and `--registry`, `--start-block`, `--book-address`, as `registry-save`) roots the new identity's network on that chain once its contracts check; refused, no key is stored. The same on `key-import`.
 - `key-import`: store a key from recovery words or a keystore file in the vault; needs one of `--mnemonic-file`/`--keystore`, `--seat`, `--data`.
 - `key-export`: write a vault key as a keystore v3 file; needs `--address`, `--out`, `--keystore-passphrase-file`, `--data`.
 - `key-list`: list the vault's identities; needs `--data`.
 - `key-delete`: remove a key from the vault; needs `--address`, `--data`.
 - `vault-status`: read the vault's state; needs `--data`.
+- `vault-init`: on a machine with only a home folder, make this machine's vault with the passcode in `--passcode-file` and its first identity, from `--mnemonic-file` or with new words written to `--mnemonic-out` (owner-only), on the network `--name` (default the first row of the deploy table); `--label` names it; `ok`, `id`, `seats` (`judge`, `guild`, `verifier` addresses), `network`, `machine`. A vault already made with an identity answers `PIN_SET`; a passcode the vault refuses answers its reason; nothing is written when refused. Then `seat-open --seat` opens a seat. Not an MCP tool.
 - `vault-backup`: write a machine backup into `--dir`; needs `--data`, `--dir`, `--now`, `--backup-password-file`.
 - `papers-note-sign`: sign a dispatch note (exit gate); needs one of `--key-file`/`--vault`, `--data`, `--case`, `--deadline`, `--protocol`, `--scope`, `--verifier`, `--out`, any of `--issued`/`--now`.
 - `papers-note-check`: judge a dispatch note; needs `--note`.
@@ -403,17 +409,17 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `papers-pair`: judge a note and report together; needs `--note`, `--report`, `--current`.
 - `papers-refusal-sign`: sign a refusal of a pass; needs one of `--key-file`/`--vault`, `--note`, `--pass`, any of `--at`/`--now`.
 - `papers-refusal-check`: judge a refusal; needs `--refusal`.
-- `papers-pair-refusal`: judge a note, pass and refusal together; needs `--note`, `--pass`, `--refusal`, `--current`.
+- `papers-pair-refusal`: judge a note, pass and refusal together; needs `--refusal`, `--current`, and `--note`, `--pass` unless `--refusal` is the bundle exported for the judge, which holds all three; a paper given beside the bundle is the one judged.
 - `papers-qr-encode`: encode a pass and note as one payload; needs `--pass`, `--note`.
 - `papers-qr-decode`: decode a payload into pass and note; needs `--payload`.
-- `papers-door`: the door check of a note (and pass); needs `--note`.
+- `papers-door`: the door check of a note (and pass); needs `--note`. A judge's ledger whose genesis is not found while a chain its document lists was not read answers `door-undecided` (detail `chains-unread`, `readerChains`), not missing ledger bytes.
 - `papers-resolve-bench`: resolve a guild's bench from logs; needs `--logs`.
 - `papers-service-check`: judge a service record file; needs `--file`.
 - `papers-service-of`: read an address's service record on chain; needs `--address`, `--registry`, `--rpc`.
 - `papers-serving`: whether a verifier serves a subscriber, read on chain; needs `--verifier`, `--subscriber`, `--registry`, `--rpc`.
-- `amanah-resolve`: read which amanah version a seat at a venue rests on; needs `--contract`, `--case`, `--seat`, `--rpc`.
+- `amanah-resolve`: read which amanah version a seat at a venue rests on; needs `--contract`, `--case`, `--seat`, `--rpc`. A seat frozen under the entry id of the judge's guild-track copy has no hit and `why` `guild-copy-not-offered`: a guild copy is not the judge's own offer; `venue-accept-auto` decides it `guild-copy-not-offered`, and `venue-accept` refuses it so.
 - `registry-doc`: build, or check (`--check`), a judge document offline; needs one of `--key-file`/`--vault`, `--entry`.
-- `judge-doc-publish`: publish a judge document to the registry (exit gate); needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--code-hash`, `--rpc`, `--registry`.
+- `judge-doc-publish`: publish a judge document to the registry (exit gate); needs one of `--key-file`/`--vault`, one of `--data`/`--ledger`, `--code-hash`, `--rpc`, `--registry`. Without `--entry` the document names the latest personal-track version; with none, the guild-track copy still followed (a guild left is not taken); copies of several guilds are `E_DOC_ENTRY_CHOICE`. A guild-track copy named is not the judge's own offer (`guild-copy-not-offered`). On a home with more than one chain the document's `ledger.basis` lists every chain of the home (a chain without nodes refuses `E_NO_BASIS` with `chains` and `why`), the document is registered on the chain asked and kept in the home; `chain-align` registers it on the others. A document sent but not kept answers `docNotKept`.
 - `terms-verify`: whether a file matches a terms hash; needs `--hash`, `--file`.
 - `venue-check`: recognise a venue contract by its code hash; needs `--contract`, `--code-hash`, `--rpc`.
 - `venue-outcome`: read a seat's outcome at a venue; needs `--contract`, `--case`, `--seat`, `--rpc`.
@@ -468,7 +474,7 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `roster-read-members`: read the roster members' counts; needs `--data`.
 - `name-card`: read a judge's name card; needs `--data`, one of `--key-file`/`--as`.
 - `guild-card`: read a guild's card; needs `--data`, one of `--key-file`/`--as`.
-- `open-sealed`: open a sealed case manifest; needs `--data`, one of `--key-file`/`--as`, `--case`, `--manifest`.
+- `open-sealed`: open a sealed case manifest; answers `rows` whether every file opened or not (with `entryId`, `hash`, `says` when all did); each row carries the landed file's `sha256`, and `governingSeat` when it is that seat's governing document (its sha256 is the seat's `termsHash`); needs `--data`, one of `--key-file`/`--as`, `--case`, `--manifest`.
 - `roster-keep`: keep a member on the roster draft; needs `--data`, `--guild`, `--listed`.
 - `payout-set`: set the payout address; needs `--data`, `--root`, `--address`.
 - `payout-read`: read the payout address; needs `--data`, `--root`.
@@ -481,7 +487,7 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `account-hand-over`: hand an account over (handoff file at `--out`); needs `--data`, `--out`.
 - `verdict-draft`: save a verdict draft; needs `--data`, `--file`, `--root`, `--case`.
 - `adopt`: adopt a ledger folder; needs `--data`, `--root`, `--dir`.
-- `case-pack`: pack a case; needs `--data`, `--root`, `--case`, `--manifest`, `--file`.
+- `case-pack`: land a case pack; answers `count` and `files` (`name`, `sha256`, `governingSeat` when the file is that seat's governing document); needs `--data`, `--root`, `--case`, `--manifest`, `--file`.
 - `precedent-index`: rebuild the precedent index; needs `--data`, `--root`.
 - `dossier-destroy`: destroy the account's dossier; needs `--data`, `--root`.
 - `clause-template`: save a clause template; needs `--data`, `--root`, `--category`, `--name`, `--file`.
@@ -501,14 +507,14 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `succession-accede`: accede to a succession; needs one of `--holder`/`--declaration`, `--data`.
 - `succession-request`: write a succession request; needs `--data`, `--out`, `--holder`.
 - `succession-sweep`: settle the old key's balance after a succession; needs `--data`.
-- `venue-accept`: accept a seat at a venue; needs `--data`, `--contract`, `--case`, `--seat`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
+- `venue-accept`: accept a seat at a venue; a venue only the guild's newer covenant lists is `E_DESK_RULE` `covenant-behind` (run `guild-join` again to update the copy); needs `--data`, `--contract`, `--case`, `--seat`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
 - `venue-payout`: register the payout address at a venue; needs `--data`, `--payout`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
 - `venue-withdraw`: withdraw claimable fees; needs `--data`, `--token`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
 - `venue-resign`: resign a seat at a venue; needs `--data`, `--category`, `--statement`, `--contract`, `--case`, `--seat`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
 - `venue-rule`: send a ruling at a venue; needs `--data`, `--rung`, `--verdict`, `--contract`, `--case`, `--seat`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
 - `judge-succeed`: hand a judge's record to a new key; needs one of `--to`/`--to-key-file`/`--request`, `--data`, `--reason`, `--statement`.
 - `resend`: resend a stuck transaction, capped by `--cap`; needs `--data`, `--tx`, `--cap`.
-- `guild-join`: join a guild; needs `--data`, `--guild`.
+- `guild-join`: join a guild; needs `--data`, `--guild`. A judge with no personal-track version gets a judge document naming the copy just joined, over every chain of the home, registered on each (`judgeDoc`: `ok`, `says`, `owedOn`: `chain`, `why`); the joining stands when it is owed, and `chain-align` or `judge-doc-publish` sends it later.
 - `guild-leave`: leave a guild; needs `--data`, `--guild`.
 - `referral-declare`: declare a referral (a judge's note); needs `--data`, `--broker`, `--share-bps`, `--payout`, `--from`, `--until`, `--client-days`. On a home with added chains, a declaration on the ledger root chain is declared again on each added chain with that chain's `chainId`, anchored on that chain; `chain-align` lists and sends what is missing (`referral`).
 - `referral-publish`: publish a referral declaration (a guild's document); needs `--data`, `--broker`, `--share-bps`, `--payout`, `--from`, `--until`, `--client-days`.
@@ -523,30 +529,30 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `roster-retire`: retire the roster; needs `--data`.
 - `roster-resume`: resume the roster; needs `--data`.
 - `roster-succeed`: hand the guild's record to a new key; needs one of `--to`/`--to-key-file`/`--request`, `--data`.
-- `panel-engage`: engage a panel; needs any of `--venue`/`--panel-book`, `--data`. On a home with added chains and no `--chain`, engages on every chain of the set and answers `chains` (`chain`, `state` `landed`/`owed`/`absent`, `why`); `absent` is a chain without the venue (`panel-target-absent`); each engagement row records its `chain`.
+- `panel-engage`: engage a panel; needs any of `--venue`/`--panel-book`, `--data`. On a home with added chains and no `--chain`, engages on every chain of the set and answers `chains` (`chain`, `state` `landed`/`owed`/`absent`, `why`); `absent` is a chain without the venue (`panel-target-absent`); each engagement row records its `chain`. An `owed` row carries the first chain's lists: `excluded` (`final`, `listed` or `guildTrack`, `why` `same-final`/`ledger-no-lineage`/`ledger-undecided`/`amanah-not-anchored`, and on `ledger-undecided` `readerChains`) and `memberRoots` (`final`, `root`); a refusal with no member left is `members-empty`. A member's ledger is read over the chains its judge document lists, or with no document over every chain of the reader's home; `ledger-no-lineage` only when every chain asked was read, else `ledger-undecided` with `readerChains` (`read`, `unreadOn`: `chain`, `why`).
 - `panel-engage-landed`: mark the engagements a landed transaction carries; needs `--data`, one of `--key-file`/`--as`, `--tx`.
 - `roster-proposal-execute`: execute a company proposal; needs `--data`, `--hash`.
 - `papers-service-publish`: publish a verifier's service list; needs `--data`.
 - `venue-advance`: advance a seat at a venue; needs `--data`, `--contract`, `--case`, `--seat`; `--chain` names the chain of the venue (a chain of the home's set, default the ledger root chain).
 - `ledger-retrieve`: take back missing entries from a file; needs `--data`, `--root`, `--file`.
-- `registry-save`: save the account's registry; needs `--data`, `--root`, `--registry`; on a chain outside the table takes `--book-address` (default the shared address), checked with the registry.
+- `registry-save`: save the account's registry; needs `--data`, `--root`, `--registry`; on a chain outside the table takes `--book-address` (default the shared address), checked with the registry. A code that could not be read from two nodes answers `E_UNREACHABLE` `registry-check.unavailable` (exit 4; a read that may succeed when asked again), a code that differs or is absent `E_DESK_RULE` `registry-check`. A node that says it does not have the pinned block yet is waited for: while its own head is short of the block, by the settling table (13 seconds at most in all); when its head is past the block, by the table for falling behind (15.75 seconds at most in all); still one answer, it is left as one source.
 - `endpoints-set`: set the account's nodes; needs `--data`, `--root`.
 - `audit-forget`: forget the account's kept audit readings; needs `--data`, `--root`.
 - `notices`: deliver waiting notices; needs `--data`, `--root`.
 - `admission`: conclude on a guild admission candidate; needs `--data`, `--guild`, `--candidate`.
-- `duty`: read the seat's duty table; needs `--data`, one of `--key-file`/`--as`.
-- `cases`: list the seat's cases; needs `--data`, one of `--key-file`/`--as`.
+- `duty`: read the seat's duty table; a judge's `publish` row names in `detail` what disagrees, `studio.cross.accept` when the quotes in the published covenant do not follow its acceptance setting (run `amanah-publish` again); needs `--data`, one of `--key-file`/`--as`.
+- `cases`: list the seat's cases; each row's `governing` is the seat's `termsHash` and `received`, and, once a landed file of that case at that venue matches it, its `file` and `manifest`; needs `--data`, one of `--key-file`/`--as`.
 - `dispatch-pointer`: list candidates for a dispatch pointer; needs `--data`, one of `--key-file`/`--as`, `--pointer`.
 - `successions`: read succession logs; needs `--data`, one of `--key-file`/`--as`.
 - `subscriptions`: list subscriptions; needs `--data`, one of `--key-file`/`--as`.
 - `papers-tracks`: count tracks; needs `--data`, one of `--key-file`/`--as`.
-- `papers-subscriptions`: count subscriptions; needs `--data`, one of `--key-file`/`--as`.
+- `papers-subscriptions`: count subscriptions; `owed` lists the addresses to publish again under the current key after a key change, `owedUnread` says why that could not be read; needs `--data`, one of `--key-file`/`--as`.
 - `roster-history`: read roster versions; needs `--data`, one of `--key-file`/`--as`.
 - `guild`: read a guild by its pointer; needs `--data`, `--as`, `--pointer`.
 - `complaint-compare`: compare a complaint against the ledger; needs `--data`, one of `--key-file`/`--as`, `--id`.
 - `quality`: read quality profiles; needs `--data`, one of `--key-file`/`--as`.
 - `silence-deliver`: deliver silence warnings; needs `--data`, one of `--key-file`/`--as`.
-- `network-check`: read the chain's time over the account's nodes; needs `--data`, `--root`.
+- `network-check`: ask every node the account keeps, then read the chain's time; `nodeAnswers` holds one row a node (`endpoint`, `chain` it answered or null, `compared` when it answers the account's chain, `said` the words of a node that gave no reading), also on a refusal; needs `--data`, `--root`.
 - `token-fill`: fill token decimals from the chain; needs `--data`, `--root`.
 - `submissions`: list submissions; needs `--data`, one of `--key-file`/`--as`.
 - `wallet`: read the wallet rows; needs `--data`, one of `--key-file`/`--as`.
@@ -565,11 +571,11 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `key-words`: answers `E_ON_DESKTOP` (passcode on the desktop only).
 - `key-primary`: answers `E_ON_DESKTOP` (passcode on the desktop only).
 - `vault-backup-peek`: read a backup's contents; needs `--backup-password-file`, `--file`.
-- `network-choose`: choose the network; needs `--name`.
+- `network-choose`: choose the network of a home with no ledger, or with a ledger but no writing chain yet (the test row puts it in test mode); needs `--name`.
 - `home-change`: change the home folder; needs `--dir`.
 - `home-move`: move the home folder; needs `--dir`.
 - `home-cap`: set the home's size cap; needs `--bytes`.
-- `reconcile`: reconcile the ledger with the chain.
+- `reconcile`: check the ledger against the chain (`applied` `Audited`); with no network set, check it here alone (`Reconciled`).
 - `chain-read`: read the chain.
 - `audit-basis`: set the audit basis; needs `--chain`, `--registry`, `--start-block`.
 - `audit-every`: set the self-audit interval; needs `--secs`.
@@ -580,7 +586,7 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `queue-entry`: queue an entry for anchoring; needs `--entry`.
 - `zone-set`: set the time zone; needs `--zone`.
 - `tail-check`: check the ledger's tail on chain.
-- `take-writer`: make this machine the home's writer.
+- `take-writer`: make this machine the home's writer, then check the ledger's tail on chain (a home on no chain is not checked); `account-receive` and `account-take-over` check it too. `state` appears only while writing still waits: `awaitsTailCheck` (run `tail-check` once the nodes answer) or `newerElsewhere` (fetch the ledger first).
 - `cli-path`: read, or with `--open on|off` set, the command on the path; `state` (`on`, `off`, `taken`, `provided`, `unsupported`; installed by the Windows installer: `provided` where it put its folder on `PATH`, else `unsupported`, and `--open` refused `E_CLI_PATH_UNSUPPORTED`).
 - `proxy-set`: set the proxy; needs `--way`.
 - `face-consent`: sign a ZIKARON identity consent with this seat's key, answered as `consent`; needs `--identity` and `--role` (`galeed-judge`, `galeed-guild`, `galeed-verifier` or `payout`); refused `CLI_QUEUE_ONLY` unless the desktop's putting on chain from the command line sends automatically.
@@ -589,16 +595,39 @@ Each line: verb, what it does, what a call must give. Flags per verb, and the `-
 - `router-set`: save the guild's router address; needs `--data`, `--root`, `--router` (empty clears).
 - `draw-key-set`: save the address that draws panels; needs `--data`, `--root`, `--from`; not an address is refused `drawer-not-address`.
 - `rest-mode`: turn the REST reads on or off; needs `--data`, `--state`.
+- `judge-message-lines`: a case's message lines (`all` and one per party, by the party's address) with each line's unread count, the members (this key first, each `role` and whether it can receive: `ok`, `none`, `closed`, `unreachable`, `conflict`), the case's `muted` and `receiving`; `setUp`, `on`, `live`, `pulledAt`, `membersSaid` (why the members could not be read). Without the desktop it first pulls once from the relays (`live` false, `pulledAt` that pull); `--case` and `--contract` name the case (`--chain` its chain, the home's chain without it); needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`.
+- `judge-message-list`: the messages on `--line` (`all` or a party's address) after `--after`, at most `--count` (200 without it); `--unread on` only unread; `--message` only that one; each `seq`, `id`, `at`, `gotAt`, `from` (`address`, `role`, `me`, `former`), `kind` (`text`, `file`, `evidence`, `system`), `text`, `file`?, `evidence`? (`manifest`, `files`, `messages`, `state`: `checking`, `checked`, `unmatched`, `unread`; `why`: `files`, `manifest`, `chain` or what could not be read; `receipt`: `id`, `delivery`), `delivery`? (also on this judge's `system` letters), `system`? (`event`, `class`, `manifest`), `unread`; `cursor`, `more`, `live`, `pulledAt` (moves only when a relay answered), `membersSaid` (why the members could not be read; the group line is listed then), `relaysDown` (when the last pull reached no relay); pulls once first as `judge-message-lines`, and checks each party's evidence letter there (each part's hash, the sealed manifest, the chain): all three hold, the pack lands in the case file and a receipt goes back; any fails, it is named and no receipt goes; marks nothing read; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`.
+- `judge-message-inbox`: the conversations with messages, newest first, each `chain`, `contract`, `case`, `line`, `unread`, `muted`, `last`; `count` (conversations with unread messages, muted ones aside), `setUp`, `live`, `pulledAt`; pulls once first; needs `--data`, one of `--key-file`/`--as`.
+- `judge-message-status`: whether case messages are set up and on, this key's messaging `key`, the relays and file servers (`--check on` tests each now: `ok`, `unreachable`, `mediaOnly`, `refused`; else `unknown`); `address`, `setUp`, `on`, `inbox`, `files`, `publishedAt`, `setUpAt`, `live`, `pulledAt`; takes no writer lock; needs `--data`, one of `--key-file`/`--as`.
+- `judge-message-read`: marks `--line` read through message `--through` (the newest without it); `line`, `through`, `unread`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--line`.
+- `judge-message-send`: sends `--text` on `--line` in this judge's name to each member that can receive; `id`, `seq`, `to` (each `address`, `role`, `state`: `delivered`, `failed`, `none`, `off`, `closed`, `conflict`; `why`); refused `E_MSG_NOT_SET_UP`, `E_MSG_OFF`, `E_MSG_CLOSED`, `E_MSG_EMPTY`, `E_MSG_TOO_LONG`, `E_MSG_NOT_CURRENT`, `E_MSG_CHAIN_UNREAD`, `E_MSG_NOT_MEMBER`, `E_MSG_LINE_ALONE`, `E_MSG_UNSENT` (no member was delivered to and a relay failed to take it; the message is kept and can be resent; members who cannot receive, `none`, `off` or `closed`, are answered in `to` as before), `casepost.not-standard`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--line`, `--text`.
+- `judge-message-send-file`: sends the file at `--file` (`--text` its note) on `--line`, encrypted and put on the first file server that takes it; as `judge-message-send`, and refused `E_MSG_NO_FILES`, `E_MSG_TOO_LARGE`, `E_MSG_FILES_MEDIA`, `E_MSG_FILES_REFUSED`, `E_MSG_FILES_DOWN`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--line`, `--file`.
+- `judge-message-resend`: delivers message `--message` again to those who did not get it; as `judge-message-send`, and refused `E_MSG_NO_MESSAGE`, `E_MSG_NOT_MINE`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--message`.
+- `judge-message-fetch`: fetches the file of message `--message` into the folder `--out`, keeps it only when the ciphertext and the file match their hashes, then sends a receipt; `file`, `bytes`, `sha256`, `receipt`; refused `E_MSG_NOT_FILE`, `E_MSG_FILE_HASH`, `E_MSG_FILE_GONE`, `E_MSG_FILES_DOWN`, `E_MSG_FILE_NAME`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--message`, `--out`.
+- `judge-message-mute`: `--state on` mutes the case's message alerts, `off` unmutes; `muted`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--state`.
+- `judge-message-receiving`: `--state off` closes receiving for the case and tells the other members, `on` reopens; `receiving`, `told` (whether the notice reached the members), `notice` (`id`, `seq`, `to` as `judge-message-send`) and, when it did not, `noticeSaid`: receiving is changed and the notice can be sent again with `judge-message-resend`; refused `E_MSG_NOT_CURRENT` (this key is handed over) and `E_MSG_CHAIN_UNREAD` (this key is being read), receiving left as it was; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--state`.
+- `judge-settings-messages`: `--state on` sets case messages up (the first time) or turns them on and publishes the binding and the relay and file server lists of each judge identity here; `off` turns them off and publishes that they are off; `on`, `setUp`, `published`; needs `--data`, one of `--key-file`/`--as`, `--state`.
+- `judge-settings-inbox-add`: adds relay `--url`; publishes the lists only when case messages are set up and on (adding a relay never sets them up); `inbox`, `files`, `setUp`, `published`; refused `E_MSG_STATION_URL`, `E_MSG_STATION_HAVE`; needs `--data`, one of `--key-file`/`--as`, `--url`.
+- `judge-settings-inbox-remove`: removes relay `--url` (the last one stays); as `judge-settings-inbox-add`, refused `E_MSG_STATION_NOT_IN`, `E_MSG_STATION_LAST`; needs `--data`, one of `--key-file`/`--as`, `--url`.
+- `judge-settings-files-add`: adds file server `--url`; as `judge-settings-inbox-add`; needs `--data`, one of `--key-file`/`--as`, `--url`.
+- `judge-settings-files-remove`: removes file server `--url`; as `judge-settings-inbox-remove`; needs `--data`, one of `--key-file`/`--as`, `--url`.
+- `judge-evidence-list`: the case's evidence store; `rows`, each `class` (`party`, `verifier`, `judge`), `role`, `n`, `code` (the number shown, e.g. 买家-1), `manifest`, `by`, `block`, `at`, `state` (`landed`, `missing`: on chain, not received; `waiting`: this seat's, not yet on chain), `files` (null for `missing`), `messages`, `refused` (on a `waiting` item, the refusal its last commit met); the number is the item's place among its class on chain (a verifier's by the judge's `added` letters); pulls once first; refused `E_EV_CHAIN`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`.
+- `judge-evidence-save`: saves item `--manifest` (each landed item without it) into `<--dir>/<number>/`, with its manifest; checks every target first and refuses the whole item `E_EV_EXISTS` if any is there; one item answers `code`, `dir`, `files`; all answers `rows` each `ok` or `token`; refused `E_EV_NOT_IN_STORE`, `E_EV_NOT_CHECKED`, `E_EV_UNSAVED`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--dir`.
+- `judge-evidence-add`: with `--file` (repeatable) lands this seat's files as a pack, commits its manifest on chain and then tells the group in an `added` letter; with `--verifier` and `--from` (a pack folder) lands the pack the verifier committed on chain, without a second commit, and tells the group; with `--manifest` commits again a `waiting` item of this seat; `class`, `manifest`, `added` (`id`, `seq`, `delivery`; null when the group was already told); the `added` letter not written is refused with its name; refused `E_EV_NO_FILES`, `E_EV_NOT_COMMITTED`, `E_EV_PACK`, `E_EV_CHAIN`, `E_EV_NOT_IN_STORE`; a commit not sent answers its refusal with `state` `waiting` and keeps that refusal on the item; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, one of `--file`/`--from`/`--manifest`.
+- `judge-evidence-drop`: removes this seat's `waiting` item `--manifest` from the store and the case file; `manifest`, `dropped`; refused `E_EV_ON_CHAIN` (it is on chain), `E_EV_NOT_IN_STORE`, `E_EV_CHAIN`, `E_EV_UNSAVED`; needs `--data`, one of `--key-file`/`--as`, `--case`, `--contract`, `--manifest`.
 - `rest-add`: add a REST node and its service key on a chain of this home (`--chain`, the ledger root chain when not given; a chain not added is refused `CHAIN_NOT_ADDED`); needs `--data`, `--base`, takes `--rest-key-file`.
 - `rest-remove`: remove a REST node; needs `--data`, `--base`, takes `--chain` as `rest-add`.
+- `log-index-add`: add a log index node on a chain of this home, asked for logs alone (`--chain` as `rest-add`); a read of logs alone that a log index node served answers `sourcing` `log-index`; needs `--data`, `--url`.
+- `log-index-remove`: remove a log index node, by its address or the form `chain-list` shows; needs `--data`, `--url`, takes `--chain` as `rest-add`.
 - `log-asks`: set the cap on questions to the chain; needs `--data`, `--asks`.
-- `chain-list`: list this home's chains (`chains`: `chain`, `name`, `standing` `first`/`added`/`adding`, `registry`, `book`, `nodes`, `contracts` as read now); needs `--data`.
+- `chain-list`: list this home's chains (`chains`: `chain`, `name`, `standing` `first`/`added`/`adding`, `registry`, `book`, `nodes`, `logIndexes`, `logIndexesIdle` (preset log index nodes not read while every node is local or private), `contracts` as read now); needs `--data`.
 - `chain-test`: check a chain's two required contracts without saving it; needs `--data`, `--preset` or `--chain`; takes `--name`, `--from-block`, `--endpoint` (repeatable, `chain=url` or a url), `--registry`, `--book-address` (both prefilled at the shared address). Answers `chain` and `contracts` (`contract` `registry`/`book`, `verdict` `pass`/`noContract`/`notPinned`/`otherChain`/`down`); one failing is `E_CONTRACT_CHECK`.
-- `chain-add`: add a chain and carry this home's set over to it, step by step (`gate.steps`: `step`, `state` `done`/`todo`/`stopped`, `why`); cells as `chain-test`. Refused in test mode (`align.test-mode`). Checks first (`gate.plan.pre`; `gate.plan.nodes` and `gate.plan.gas` give the nodes answering and the balance): contracts pass (`align.contracts`), two nodes answer and agree (`align.few-nodes`), no batch out (`align.in-flight`), the ledger root chain passes the exit gate, the current key has gas there (`align.no-gas`); `gate.plan.notCarried` lists venues the chain lacks, `gate.plan.quotesNotCarried` quotes whose token has no match there, `gate.plan.given` the values this call carries, as given or as kept with a cut-off add (`standardFromBlocks`: `codeHash`, `fromBlock`; `venueAddresses`, `tokenAddresses`: `from`, `to`), `gate.plan.freshTokens` the given tokens to register once every step is done. Without `--from-block`, a chain of the table takes the table's start block; off the table the registry's first block with code is found, each read agreed by two nodes, and answered as `gate.fromBlock`, else `align.start-unfound` with detail `head`/`one-node`/`disagree:<block>`/`no-history:<block>`; a registry with no code, or not this code, is `align.contracts`. A standard of the built-in table not given is found at the table's address when the code there is the table's; those not found are `gate.startNotFound` (`codeHash`, `why`). A given token that fails its check on the new chain refuses before anything is sent (`token-no-code`, `token-decimals-mismatch`, `token-decimals-unread`, `token-bad-address`). Given values are kept with the half-added chain: the call that goes on without them uses the kept ones (answered as `gate.given`), with them replaces them. Cut off, the same call goes on from the step not done; a chain already added or the ledger root chain is `align.listed`, and given values for a chain already added are not kept (`amanah-draft-carry` puts a venue on it); needs `--data`, one of `--preset`/`--chain`.
+- `chain-add`: add a chain and carry this home's set over to it, step by step (`gate.steps`: `step`, `state` `done`/`todo`/`stopped`, `why`); cells as `chain-test`. In test mode a chain the app comes with (Ethereum mainnet, Sepolia, OP Mainnet; by preset or chain ID) is refused (`align.test-mode`); any other chain is added as on any home. Checks first (`gate.plan.pre`; `gate.plan.nodes` and `gate.plan.gas` give the nodes answering and the balance): contracts pass (`align.contracts`), two nodes answer and agree (`align.few-nodes`), no batch out (`align.in-flight`), the ledger root chain passes the exit gate, the current key has gas there (`align.no-gas`); `gate.plan.notCarried` lists venues the chain lacks, `gate.plan.quotesNotCarried` quotes whose token has no match there, `gate.plan.given` the values this call carries, as given or as kept with a cut-off add (`standardFromBlocks`: `codeHash`, `fromBlock`; `venueAddresses`, `tokenAddresses`: `from`, `to`), `gate.plan.freshTokens` the given tokens to register once every step is done. Without `--from-block`, a chain of the table takes the table's start block; off the table the registry's first block with code is found, each read agreed by two nodes, and answered as `gate.fromBlock`, else `align.start-unfound` with detail `head`/`one-node`/`disagree:<block>`/`no-history:<block>`; a registry with no code, or not this code, is `align.contracts`. A standard of the built-in table not given is found at the table's address when the code there is the table's; those not found are `gate.startNotFound` (`codeHash`, `why`). A given token that fails its check on the new chain refuses before anything is sent (`token-no-code`, `token-decimals-mismatch`, `token-decimals-unread`, `token-bad-address`). `gate.logIndexes` are the log index nodes the added chain reads: a known chain (the table's, OP Sepolia) with a public node takes its preset one (`log-index-remove` takes it away). Given values are kept with the half-added chain: the call that goes on without them uses the kept ones (answered as `gate.given`), with them replaces them. Cut off, the same call goes on from the step not done; a chain already added or the ledger root chain is `align.listed`, and given values for a chain already added are not kept (`amanah-draft-carry` puts a venue on it); needs `--data`, one of `--preset`/`--chain`.
 - `chain-remove`: always refused: `CHAIN_KEPT` for a chain of the home, `CHAIN_NOT_ADDED` for any other; needs `--data`, `--chain`.
-- `chain-bridge`: deposit ETH from mainnet to OP over the official bridge from the current key; `--amount` is an ETH figure or `all` (the balance less the fee); `--to-chain` must name OP when given; `--estimate on` only prices it (`gate`: `fromChain`, `toChain`, `amount` and `feeCap` and `held` in wei, `expectSecs`, `bridge`). The flow record is written before the send; refused `bridge.no-lane`, `bridge.not-home`, `bridge.no-bridge`, `bridge.in-flight`, `bridge.unsaved`, `bridge.short`, `bridge.zero`, `bridge.all-unsettled`, `bridge.reverted`; needs `--data`, `--amount`.
-- `chain-bridge-list`: the deposits in flight, each judged again (`rows`); `--scan on` finds lost ones in recent blocks (`scan`), `--tx` with `--chain` finds one by its hash (`id`; `bridge.find-other`, `bridge.find-kind`, `bridge.find-pending`); arrived, reverted and abandoned ones are dropped; needs `--data`.
-- `chain-align`: check that every chain of the home holds the same set (`gate.rows`: `chain`, `item`, `state` `in`/`absent`/`lack`/`unread`, `missing`; `gate.aligned`); `--fix on` sends what is missing and answers the rows read again with `gate.sent`, refused `align.left` when rows are still not `in`; `--chain` keeps it to one chain of the set; needs `--data`.
+- `chain-bridge`: move ETH over the official bridge from the current key: from mainnet to OP, or with `--chain 10 --to-chain 1` (or `--chain 10` alone) back from OP to mainnet; `--amount` is an ETH figure or `all` (the balance less the fee); `--to-chain` names the lane's target (a deposit to any L2 of the home; without it the first L2 of the home in the table); `--estimate on` only prices it (`gate`: `fromChain`, `toChain`, `amount` and `feeCap` and `held` in wei, `expectSecs`, `bridge`; a withdrawal adds `l1Need` and `l1Have` in wei and `claimAfter` in seconds). The flow record is written before the send; refused `bridge.no-lane`, `bridge.not-home`, `bridge.no-bridge`, `bridge.in-flight`, `bridge.unsaved`, `bridge.short`, `bridge.zero`, `bridge.all-unsettled`, `bridge.reverted`, `bridge.back-reverted`, and for a withdrawal `E_FLOW_L1_SHORT`, `E_FLOW_L1_CODE`, `E_FLOW_GAME_TYPE`, `E_FLOW_PROOF_UNREAD`, `E_FLOW_PROOF_BAD`; needs `--data`, `--amount`.
+- `chain-bridge-next`: send a withdrawal's next step on mainnet, prove or claim by its state; `--id` is the record's `id`; `--estimate on` only prices it (`gate`: `flow`, `step`, `feeCap`, `held`); refused `bridge.no-flow`, `bridge.nothing-next`, `bridge.find-other` (another key started it), `E_FLOW_NOT_YET`, `E_FLOW_L1_SHORT`, `E_FLOW_CLAIM_FAILS`, `E_FLOW_PROOF_UNREAD`, `E_FLOW_PROOF_BAD`, `bridge.back-reverted`; needs `--data`, `--id`.
+- `chain-bridge-list`: the deposits and withdrawals in flight, each judged again (`rows`; each row's `kind` and `state`: `signing`, `sent`, `late`, `arriving`, `unfinished`, `failed`, and for a withdrawal `await-game`, `provable`, `reprove`, `proven`, `claim-sent`, `finalizable`; a withdrawal row adds `withdrawalHash`, `game`, `provenAt`, `claimAt`, `proveTx`, `claimTx`, `l1Short`); a record left without its hash is numbered from the chain since its birth or dropped; `--scan on` finds lost ones in recent blocks (`scan`), `--tx` with `--chain` finds one by its hash (`id`; `bridge.find-other`, `bridge.find-kind`, `bridge.find-pending`); arrived, claimed and abandoned ones are dropped; a withdrawal judged failed stays with no next step; needs `--data`.
+- `chain-align`: check that every chain of the home holds the same set; a judge with a followed guild-track copy, no personal-track version and no judge document owes one (`doc`) and `--fix on` sends it over every chain (`gate.rows`: `chain`, `item`, `state` `in`/`absent`/`lack`/`unread`, `missing`; `gate.aligned`); `--fix on` sends what is missing and answers the rows read again with `gate.sent`, refused `align.left` when rows are still not `in`; `--chain` keeps it to one chain of the set; needs `--data`.
 - `amanah-draft-save`: save this seat's covenant draft from a draft file (`--file`, the form `amanah-draft-read` answers); another form is refused `draft-form`; needs `--data`, `--root`.
 - `amanah-draft-read`: read this seat's covenant draft, answered as `draft`; needs `--data`, `--root`.
 - `amanah-draft-carry`: put a venue of this seat's draft (a guild's: its covenant draft) (`--venue`, its address or code hash, or `chain:` before it) with its quotes on `--chain`, carried as `chain-add` carries, with the same given-value flags; answers `venue` (its key there), `chain`, `wrote`, `notCarried`, `quotesNotCarried`, `given`, `freshTokens` (registered); refused `venue-not-declared`, `venue-exists`, `panel-target-absent` (not carried), the four token refusals, `draft-unread`; `amanah-publish` sends the next version; needs `--data`, `--root`, `--venue`, `--chain`.
@@ -645,10 +674,16 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--dues-bps`: dues share, basis points 1 to 10000.
 - `--identity`: `face-consent`: the ZIKARON identity's root address.
 - `--role`: `face-consent`: the role consented to.
-- `--state`: `rest-mode`: `on` or `off`.
+- `--state`: `rest-mode`, `judge-message-mute`, `judge-message-receiving`, `judge-settings-messages`: `on` or `off`.
+- `--line`: a case's message line: `all` or a party's address.
+- `--message`: a message's `id`.
+- `--after`: a list cursor (`seq`).
+- `--count`: at most so many messages.
+- `--unread`: `on`: only unread messages.
+- `--through`: the `seq` a line is read through.
 - `--rest-key-file`: `rest-add`: a file holding the REST node's service key.
 - `--asks`: `log-asks`: the cap, a whole number.
-- `--preset`: `chain-test`, `chain-add`: a preset network of the add-network sheet (`op-mainnet`).
+- `--preset`: `chain-test`, `chain-add`: a preset network of the add-network sheet (`op-mainnet`); a home in test mode refuses it on `chain-add` (`align.test-mode`).
 - `--endpoint`: `chain-test`, `chain-add`: a node of the chain being added, repeatable.
 - `--book-address`: `chain-test`, `chain-add`: the succession book's address on that chain.
 - `--standard-from-block`: `chain-add`, `amanah-draft-carry`: `codeHash=block`, the first block of a standard venue on a chain outside the presets, 1 to 2^53-1, repeatable.
@@ -680,6 +715,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--address`: an address, hex20.
 - `--backup-password-file`: file holding the backup password.
 - `--vault`: the data folder whose vault gives the key (with `--as`).
+- `--passcode-file`: a file holding this machine's vault passcode, readable by its owner only, at most 4096 bytes, one line end taken off; the vault opens with it instead of the credential.
 - `--as`: the vault identity's address.
 - `--keystore-passphrase-file`: file holding the keystore password.
 - `--label`: a label.
@@ -721,11 +757,13 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--recipient-file`: the same receiving key read from a file; not with `--recipient`.
 - `--body`: body file.
 - `--chain`: chain id of this build's table.
-- `--rpc`: node address `http(s)://host[:port][/path]`, repeatable; with `--replay` an alias `rpc-N`.
+- `--rpc`: node address `http(s)://host[:port][/path]`, repeatable; with `--replay` an alias `rpc-N`. The host ends at the first `/`, `?` or `#`; a node is named by its scheme, host and port alone, so a key in the query is never echoed.
 - `--proxy`: `system` (default), `none`, or `scheme://[user[:password]@]host:port` (`http`, `https`, `socks5`, `socks5h`, `socks4`, `socks4a`).
+- `--log-index`: `<chain id>=<url>`, repeatable, on every verb that takes `--rpc`; logs are asked of it first (with its head and chain id) and the rest of the public nodes; each of its logs counts on a node only once that node's receipt for its transaction holds it, and a node whose receipt does not reads the range itself, as without it, and `unread` names the log index node with that node, the transaction and `NO_RECEIPT` or `LOG_NOT_IN_RECEIPT` (`NO_TX_HASH` for a log with no transaction hash; `BEHIND` and its head for a log index node whose head is before the read's start); a read that names no contract is asked of the public nodes only on a chain with no log index node; on a chain with one it is put to the log index node alone, and when that gives no result it is unread, `eth_getLogs NO_ADDRESS`, and the log index node is named; when its head is behind, the read waits for it to catch up (13 to 60 seconds) and, still behind when the wait runs out, is unread with `LOG_INDEX` `eth_blockNumber BEHIND` and its head, the public nodes not asked instead; when it fails the read goes on without it and `unread` names it `LOG_INDEX`. The log index nodes the data folder keeps are asked the same way, before the ones `--log-index` gives; the first that answers serves the read and the rest are not asked, so a node not asked is not in `unread`.
+- `--url`: `log-index-add`, `log-index-remove`: the log index node's address.
 - `--replay`: replay file read instead of the nodes; a file that is not a recording is `E_UNREADABLE`.
 - `--record`: file the live run's answers are recorded to.
-- `--start-block`: first block every log scan asks (default 0).
+- `--start-block`: first block every log scan asks (default 0). A start block earlier than a preset contract's deployment block is read from that block.
 - `--entry`: entry file (`verify`, `registry-doc`, `judgment-export`), else an entry id, hex32; repeatable on `anchor`, `kit-fetch`.
 - `--registry`: registry address, hex20.
 - `--code-hash`: code hash, hex32.
@@ -776,7 +814,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `--reference`: reference.
 - `--who`: address, repeatable.
 - `--token`: token address.
-- `--from-block`: first block.
+- `--from-block`: first block. A start block earlier than a preset contract's deployment block is read from that block.
 - `--judge`: judge address.
 - `--payout`: payout address.
 - `--extra`: extra file.
@@ -838,9 +876,18 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - `GALEED_DESK_TIMEOUT_MS`: the same in milliseconds; overrides the seconds.
 - `GALEED_DESK_MAX_ANSWER_BYTES`: largest node answer (default 67108864; 0 none).
 - `GALEED_DESK_TRACE`: a file to append trace marks to.
-- `GALEED_DESK_ASKS_OUT`: a file to append one JSON line per node question to; stdout and exit unchanged.
+- `GALEED_DESK_ASKS_OUT`: a file to append one line to for each node exchange this process makes (a batch is one, a REST row's question is one), whether the command line, the window or the driver asks; unset or empty, nothing is written. Stdout and exit are unchanged.
+  - A line is canonical JSON (keys sorted) and a newline: `at` (ms since 1970 when asked), `pid`, `node`, `lane`, `method`, `from`, `to`, `ms`, `ended`, and by `ended` the members below.
+  - `lane`: `index` (a log index node), `node` (a JSON-RPC node), `rest` (a REST row).
+  - `node`: sha256 of where the node is, 64 lowercase hex digits. A JSON-RPC node: `scheme://host:port/path`, scheme and host in lowercase, the port always written (the scheme's default when none is given), the path as written with any query, `/` when none. A REST row: `rest://` and its service's host, `:port` only when not the default.
+  - `method`: the JSON-RPC method; a batch `batch`, with `batch` (its count) and `methods` (its methods, sorted, each once); a REST row's question `<module>.<action>`.
+  - `from`, `to`: the block range of `eth_getLogs` or a REST `logs.getLogs`, else null.
+  - `ended`: `answered` (`logs`: the count of an array answer, else null; `bytes`: the answer's size), `rejected` (`words`: the node's error with its address taken out, control characters as `.`, at most 240 bytes), `deadline`, `closed`, `status` (`status`: the HTTP status), `broke` (`kind`: `name`, `connect`, `handshake`, `certificate`, `stream`, `oversize`, `proxy`, `proxy-credentials`, `not-json`, `not-an-answer`, `other`), `held-back` (cut short once enough other nodes had agreed), `unserved`, `contradiction`.
+  - No node address, host name or REST key is written, nor the request beyond `from` and `to`.
+  - The file is made owner-only if absent and only appended to, one write a line. Not opened or not written: the verb answers as without it, and stderr gets one line once: `galeed: GALEED_DESK_ASKS_OUT <path>: <reason>`.
 - `GALEED_DESK_CLI_PASS`: a program key (`glp_` + 64 hex digits), read only where the credential is opened.
 - `GALEED_DESK_CLI_LINK_DIR`: the folder `cli-path` puts the command line in.
+- `GALEED_DESK_POST_STATIONS`: case messages' stations for tests on this machine, `directory=<relays>;inbox=<relays>;files=<servers>` (comma separated lists); read once by the window and the command line in place of the public ones.
 - `https_proxy`, `http_proxy`, `all_proxy`, `no_proxy` (or upper case): followed under `--proxy system`, else the system's proxy settings.
 - `LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`: the language of stderr lines.
 
@@ -860,7 +907,7 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - Codes answered `E_UNREACHABLE` (exit 4): `RATE_LIMITED`, `METHOD_MISSING`, `NODE_AUTH`, `SERVICE_UNSERVED`, `SERVICE_KEY_MISSING`, `WRONG_CHAIN`, `NODE_REFUSED`, `NODE_TLS`, `PROXY_UNREACHABLE`, `PROXY_CREDENTIALS_MISSING`, `PROXY_CREDENTIALS_REFUSED`, `NODE_TIMEOUT`, `ANSWER_TOO_LONG`, `ANSWER_NOT_JSON`, `NO_ENDPOINT`, `UNREACHABLE`, `DISAGREE`, `CHAIN_SHAPE`, `SCAN_REFUSED`.
 - A misuse the desktop finds running the verb answers `{"ok":false,"reason":<its reason>,"detail":"<REASON> <subject> <words>"}` with exit 2.
 
-- A verb that sends while the desktop's putting on chain from the command line is set to queue only is answered `door.not-queued`, nothing sent.
+- A verb that sends while the desktop's putting on chain from the command line is set to queue only is answered `door.not-queued`, nothing sent; so are `judge-message-send`, `judge-message-send-file`, `judge-message-resend`, `judge-message-receiving`, `judge-settings-messages`, `judge-settings-inbox-add`, `judge-settings-inbox-remove`, `judge-settings-files-add`, `judge-settings-files-remove` and `judge-evidence-add`, signed in the judge's name.
 
 ## 12 · With a credential
 
@@ -868,18 +915,27 @@ Each line: flag, value. Every flag takes a value; `on`/`off` flags take only tho
 - The program brings its program key in `GALEED_DESK_CLI_PASS`; keys are added on the desktop (a note of 1 to 40 characters, 16 at most), shown once, deleted one by one.
 - Reads and writes of a sealed data folder or home (`--data`, `--ledger`, `--vault --as`) open with it; refusals: `E_CREDENTIAL_MISSING`, `E_CREDENTIAL_EXPIRED`, `E_CREDENTIAL_SHAPE`, `E_CREDENTIAL_PASS_MISSING`, `E_CREDENTIAL_PASS_UNKNOWN` (each with `token`, `detail`), `E_LOCKED`, `E_HOME_HELD`, `E_HOME_OTHER_MACHINE`; nothing read or written.
 - A verb with `homeFlags` given `--data` or `--ledger` takes each home's writer lock for its run; held: `E_HOME_HELD`. The reads `amanah-resolve`, `zikaron-find`, `zikaron-kits`, `payout-read`, `roster-dues`, `referral-list`, `payout-cases`, `payout-verify`, `dues-list` take none.
-- `anchor --ledger <home>` sends the home's queue by its setting (*Send automatically*, or `E_QUEUED`), waiting 90 s for the receipt; any other `anchor` flag is misuse; nothing to send: a batch in flight is settled, else `E_SEND_REFUSED` `QUEUE_EMPTY`.
+- `anchor --ledger <home>` sends the home's queue by its setting (*Send automatically*, or `E_QUEUED`), waiting 90 s for the receipt; any other `anchor` flag is misuse; nothing to send: a batch in flight is settled, else `E_SEND_REFUSED` `QUEUE_EMPTY`; when the ledger holds entries the queue does not know and the chain's records do not read, `E_SEND_REFUSED` with that read's own `token` (exit 4), not `QUEUE_EMPTY`.
 - `hand-over`, `take-over` move a ledger between two places; refusals `E_TIP_ABSENT`, `E_TIP_FORKED`, `E_ADOPTED`, `E_HANDED_OFF`, `E_HANDOFF`, `E_READ_ONLY`, `E_HOME_OTHER_MACHINE`.
+
+## 12b · With the passcode file
+
+- A machine with no window builds its vault with `vault-init`, from the home folder alone (`HOME`, or `GALEED_DATA`): the passcode from `--passcode-file`, the 12 words from `--mnemonic-file`, or 12 new words written to `--mnemonic-out` (readable by its owner only, never printed), `--label`, `--name` (a deployment name, its test network for test mode, or `custom`), `--statement`. It sets the passcode, imports or makes the identity, opens its home on that network and writes the home's genesis, as the desktop's first run does (imported words: once the chain's tail is checked, as on the desktop); no credential and no program key. `data` is the machine folder for `--data`.
+- Imported words whose chain tail cannot be checked yet (no chain, nodes not answering) leave the vault and the identity built and the home shut: `state` `awaitsTailCheck`. Run `vault-init --passcode-file` again (only `--statement` beside it; another flag `E_ARGS`) once a chain reads: it checks the tail and writes the genesis; `newerElsewhere` means the chain holds a newer ledger of this identity, fetched with `ledger-fetch`. A first run already finished answers `E_PIN_SET`.
+- Refused before anything is written: a passcode not 8 letters or digits, or too plain, `E_PIN_SHAPE`; words that are not 12 valid words `E_PHRASE`; a secret file others can read or past 4096 bytes `E_KEY` 2.
+- Afterwards every verb that opens the vault takes `--passcode-file` in place of the credential: the ledger verbs with `--ledger <home>/ledger`, the local verbs with `--data <machine folder>`, and `mcp`. The master key is derived from the passcode each time (about 256 MiB of memory).
+- A wrong passcode answers `E_PIN_WRONG` (`detail` the tries left); five wrong in a row lock the vault, `E_LOCKED_OUT`, and only its words or a key file recover it, on the desktop. A service retrying with a wrong passcode file locks the vault. No vault here: `E_KEYBOX_MISSING`.
+- Settings only the window changes have no verb here either; test mode is chosen once, by `vault-init --name`.
 
 ## 13 · `mcp`
 
 - `galeed mcp`: JSON-RPC 2.0 on stdin and stdout, one message a line; versions `2025-11-25`, `2025-06-18` (another asked: `2025-11-25`); capability `tools`; `serverInfo` `galeed`.
 - Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`, `notifications/cancelled`; others `-32601`; malformed `-32600`, not JSON `-32700`; unknown tool or arguments not an object `-32602`.
-- Flags: none, or the key road: `--key-file` with `--rpc` (repeatable) and `--proxy`; `--rpc` or `--proxy` without `--key-file` is misuse.
+- Flags: none, or the key road: `--key-file` with `--rpc` (repeatable) and `--proxy`; `--rpc` or `--proxy` without `--key-file` is misuse; `--log-index` (repeatable), given to each call whose verb takes it; `--passcode-file`, given to each call that opens the vault. On the key road a verb rides with the key exactly when the verb table says it signs (it takes `--ledger`, `--root` and `--key-file`, or is listed as signing without them); `referral-list`, `payout-cases`, `dues-list` take `--key-file` only to name their reader and read through the desktop.
 - Calls run one at a time, in order, each as this program in its own process; the result's text is that stdout, `structuredContent` `{"answer":…,"exit":…}`; exit 2 and a refused parameter are `isError`.
-- Tools: every verb but `mcp` and the three done only on the desktop (`vault-reseal`, `key-words`, `key-primary`); a verb with `homeFlags` takes those, `home` (required), and `as` and `root` where the verb takes them; another verb takes its own flags.
+- Tools: every verb but `mcp`, `vault-init` and the three done only on the desktop (`vault-reseal`, `key-words`, `key-primary`); a verb with `homeFlags` takes those, `home` (required), and `as` and `root` where the verb takes them; another verb takes its own flags.
 - Read tools: `verify`, `proofkit`, `papers-note-check`, `papers-note-entry`, `papers-pass-check`, `papers-report-check`, `papers-pair`, `papers-refusal-check`, `papers-pair-refusal`, `papers-service-check`, `terms-verify`, `contract`; their parameters are the verb's flags.
-- `home` becomes: with `--key-file`, for a verb taking it, `--data <home>` (or `--ledger <home>`) and the key road's flags; else, with the credential on this machine, `--data <machine folder>` (and `--vault` the same) or `--ledger <home>/ledger`; else `--home <home>`.
+- `home` becomes: with `--key-file`, for a verb taking it, `--data <home>` (or `--ledger <home>`) and the key road's flags; else, with the credential on this machine, `--data <the machine folder the home lies in, or this machine's>` (and `--vault` the same) or `--ledger <home>/ledger`; else `--home <home>`.
 - A repeatable flag is an array of strings; a path parameter is an absolute path on this machine.
 - Cancelling drops a waiting call and stops a running read (no reply); a write runs to its end and is answered.
 - Configuration from "Connect an AI app": `{"mcpServers":{"galeed":{"args":["mcp"],"command":"<full path of galeed>"}}}`, with `env` `GALEED_DESK_CLI_PASS` while the credential is on and `GALEED_DATA` when the window was started with it.

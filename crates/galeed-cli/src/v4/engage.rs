@@ -37,9 +37,13 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
         }
         let text = sha.to_string();
         let wants: Wants = std::rc::Rc::new(move |_: &str, bytes: Option<&[u8]>| bytes.is_some_and(|b| covenant_copy(b, &text)));
+        let mut unread = None;
         let why = match member_fast(net, logs, chain, registry, &row.listed, id, wants)? {
             Err(face) if no_lineage(&face) => Some((n::EXCLUDE_NO_LINEAGE, (n::R_LISTED, cmd::s(&row.listed)))),
-            Err(face) if undecided(&face) => Some((n::EXCLUDE_UNDECIDED, (n::R_LISTED, cmd::s(&row.listed)))),
+            Err(face) if undecided(&face) => {
+                unread = face.get(n::K_READER_CHAINS).cloned();
+                Some((n::EXCLUDE_UNDECIDED, (n::R_LISTED, cmd::s(&row.listed))))
+            }
             Err(face) => return Ok(Err(cmd::refused(crate::codes::Reason::Scan, vec![(n::K_JUDGE, cmd::s(judge)), (n::K_SCAN, face)]))),
             Ok(f) => {
                 let m = &f.ledger;
@@ -49,7 +53,9 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
         };
         match why {
             Some((w, (k, said))) => {
-                excluded.push(cmd::obj(vec![(n::R_FINAL, cmd::s(judge)), (k, said), (n::K_WHY, cmd::s(w))]));
+                let mut row_face = vec![(n::R_FINAL, cmd::s(judge)), (k, said), (n::K_WHY, cmd::s(w))];
+                row_face.extend(unread.map(|u| (n::K_READER_CHAINS, u)));
+                excluded.push(cmd::obj(row_face));
                 rows.push(SeatRow { listed: row.listed.clone(), final_addr: judge.clone(), why: Some(w) });
             }
             None => {
@@ -161,7 +167,7 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
         let row = cmd::obj(vec![
             (n::K_AMANAH_HASHES, Value::Arr(vec![cmd::s(&sha); members.len()])),
             (n::K_CHAIN, Value::Int(chain)),
-            (n::K_BLOCK, receipt.as_ref().and_then(|r| r.get(n::L_BLOCK_NUMBER).cloned()).unwrap_or(Value::Null)),
+            (n::K_BLOCK, landed_block(receipt.as_ref())),
             (n::R_EXPIRES, Value::Int(expires)),
             (n::K_GUILD, cmd::s(&g.guild)),
             (n::K_KIND, cmd::s(n::ENGAGEMENT_ENGAGE)),

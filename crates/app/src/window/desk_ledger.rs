@@ -1,4 +1,3 @@
-use galeed_ui::palette::C;
 use crate::lang::{t, fill1, Key};
 use crate::state::Shell;
 use galeed_ui::mark::Mark;
@@ -127,16 +126,7 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
 }
 
 fn kits_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) {
-    let Some(addr) = s.account() else { return };
-    let landed = s.audit.landed;
-    let owed = match &s.kits_owed {
-        Some((at, owed)) if *at == landed => owed.clone(),
-        _ => {
-            let owed = crate::onchain::owed_of(&s.data, &addr, rows);
-            s.kits_owed = Some((landed, owed.clone()));
-            owed
-        }
-    };
+    let owed = owed_kits(s, rows);
     if owed.is_empty() {
         return;
     }
@@ -149,6 +139,64 @@ fn kits_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) {
     });
     if take {
         keep_kits(Some(ui.ctx()), s, owed);
+    }
+}
+
+fn owed_kits(s: &mut Shell, rows: &[crate::ledger::Row]) -> Vec<crate::onchain::KitOwed> {
+    let Some(addr) = s.account() else { return Vec::new() };
+    let landed = s.audit.landed;
+    match &s.kits_owed {
+        Some((at, owed)) if *at == landed => owed.clone(),
+        _ => {
+            let owed = crate::onchain::owed_of(&s.data, &addr, rows);
+            s.kits_owed = Some((landed, owed.clone()));
+            owed
+        }
+    }
+}
+
+pub fn kit_to_take(s: &mut Shell, id: &str) -> Option<crate::onchain::KitOwed> {
+    if s.seat != crate::state::SEATS[0] || s.reading_now(crate::desk_task::Read::KitsKeep) {
+        return None;
+    }
+    let landed = s.audit.landed;
+    if s.kits_tried.as_ref().is_some_and(|(at, ids)| *at == landed && ids.iter().any(|x| x.eq_ignore_ascii_case(id))) {
+        return None;
+    }
+    let read = s.ledger.take()?;
+    let owed = read.rows().map(|rows| owed_kits(s, rows)).unwrap_or_default();
+    s.ledger = Some(read);
+    if s.kits_tried.as_ref().is_none_or(|(at, _)| *at != landed) {
+        s.kits_tried = Some((landed, Vec::new()));
+    }
+    if let Some((_, ids)) = s.kits_tried.as_mut() {
+        ids.push(id.to_string());
+    }
+    owed.into_iter().find(|o| o.entry_id.eq_ignore_ascii_case(id))
+}
+
+fn out_of_reach(why: &str) -> bool {
+    let name = why.split(crate::lang::DETAIL_JOIN).next().unwrap_or(why);
+    let unread = galeed_anchor::kitcap::CaptureError::Unread { what: "", reading: String::new(), who: Vec::new() };
+    name == unread.kind() || crate::desk_fault::Fault::of(name.to_string()).is_network()
+}
+
+pub fn take_kit_on_open(ctx: &egui::Context, s: &mut Shell, id: &str) {
+    let (Some(owed), Some(addr)) = (kit_to_take(s, id), s.account()) else { return };
+    let (data, line) = (s.data.clone(), s.line_first());
+    let started = crate::desk_action::read(s, Some(ctx), false, crate::desk_task::Read::KitsKeep, move || {
+        let got = crate::publish::keep_owed_kits(&data, &addr, &line, &[owed]);
+        Box::new(move |s: &mut Shell| {
+            match got {
+                Ok((_, None)) => {}
+                Ok((_, Some(why))) | Err(why) if out_of_reach(&why) => {}
+                Ok((_, Some(why))) | Err(why) => s.fail(crate::actions::Refusal::named(why)),
+            }
+            s.read_ledger();
+        })
+    });
+    if let (false, Some((_, ids))) = (started, s.kits_tried.as_mut()) {
+        ids.retain(|x| x != id);
     }
 }
 
@@ -181,12 +229,14 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
     };
     let mut bind = false;
     crate::window::desk::common::section(ui, t(Key::BindTitle), "", |ui| {
-        galeed_ui::card::card(ui, |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            use galeed_ui::card::Show;
+            let now = t(Key::BindCurrent);
             match &s.bind_pick {
                 Some(Ok(galeed_evidence::Pick::One(b))) => match crate::keybind::current_point(b, s.bind_held.as_deref()).wanting() {
-                    Some(k) => galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::Mark(Mark::Bad, t(k).to_string()))]),
+                    Some(k) => drop(fm.info(ui, now, Show::Mark(Mark::Bad, t(k)))),
                     None => {
-                        if let Some(all) = galeed_ui::kv::list(ui, "ledger.bind.current", &[(t(Key::BindCurrent), galeed_ui::kv::Val::mono(b.recipient()))], 0.0) {
+                        if let Some(all) = fm.info(ui, now, Show::Copy(b.recipient())) {
                             ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("galeed-copied"), all));
                         }
                     }
@@ -198,27 +248,30 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
                         galeed_evidence::Reason::Broken => t(Key::PickReasonBroken),
                     };
                     let words = crate::lang::with_detail(&fill1(Key::PickCandidates, &list.len().to_string()), why);
-                    galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::Mark(Mark::Warn, words))]);
+                    let _ = fm.info(ui, now, Show::Mark(Mark::Warn, &words));
                 }
-                Some(Ok(galeed_evidence::Pick::None)) => galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::text(t(Key::BindNone)))]),
-                Some(Err(why)) => galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::Mark(Mark::Warn, crate::lang::with_detail(t(Key::BindUnassembled), why)))]),
-                Some(Ok(galeed_evidence::Pick::Unread)) | None => galeed_ui::kv::kv(ui, &[(t(Key::BindCurrent), galeed_ui::kv::Val::Mark(Mark::Todo, t(Key::HomeChainUnchecked).to_string()))]),
+                Some(Ok(galeed_evidence::Pick::None)) => fm.info_words(ui, now, t(Key::BindNone)),
+                Some(Err(why)) => drop(fm.info(ui, now, Show::Mark(Mark::Warn, &crate::lang::with_detail(t(Key::BindUnassembled), why)))),
+                Some(Ok(galeed_evidence::Pick::Unread)) | None => drop(fm.info(ui, now, Show::Mark(Mark::Todo, t(Key::HomeChainUnchecked)))),
             }
-            if !all.is_empty() {
-                let cols = [Col::new(t(Key::U3RawSeq)), Col::new(t(Key::DeskGateRecipient)), Col::new(t(Key::ColState))];
-                let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-                let row_of = |i: usize| {
-                    let b = &all[i];
-                    let state = if !read {
-                        Cell::Note(t(Key::HomeChainUnchecked).to_string())
-                    } else if Some(b.seq) == current { Cell::Lamp(lamp, t(Key::BindCurrent).to_string()) } else if b.counted { Cell::Note(t(Key::LampAnchored).to_string()) } else { Cell::Note(t(Key::U3AuUnanchored).to_string()) };
-                    vec![Cell::Mono(b.seq.to_string()), crate::window::desk::cases::party_cell(&labels, &b.recipient), state]
+            let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+            for b in &all {
+                let who = match crate::window::desk::cases::party_cell(&labels, &b.recipient) {
+                    Cell::Text(l) => l,
+                    _ => crate::window::desk::rail::short(&b.recipient),
                 };
-                let generation = crate::window::desk::common::gen_of(s, (all.len(), read, current, lamp == Mark::Ok));
-                crate::window::desk::common::rows(ui, "ledger.bindings", &cols, true, false, "", generation, all.len(), row_of);
+                let standing = Some(b.seq) == current;
+                let state = match (read, standing, b.counted) {
+                    (false, ..) => t(Key::HomeChainUnchecked),
+                    (_, true, _) => now,
+                    (_, _, true) => t(Key::LampAnchored),
+                    _ => t(Key::U3AuUnanchored),
+                };
+                let seq = format!("{} {}", t(Key::U3RawSeq), b.seq);
+                fm.row_with(ui, (read && standing).then_some(lamp), &who, &seq, galeed_ui::card::Value::Text(state), |_| {});
             }
-            crate::window::desk::note_cell(ui, &[(t(Key::BindSays), C::Ink3)]);
-            crate::window::desk::common::keys_row(ui, |ui| {
+            fm.note(ui, t(Key::BindSays));
+            fm.keys(ui, |ui| {
                 if crate::window::desk::keys::write_key(ui, t(Key::BindGo), galeed_ui::button::Role::Secondary, !s.worker.busy()).clicked() {
                     bind = true;
                 }
@@ -358,7 +411,7 @@ fn precedent_card(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) 
             let kind = (kind_at > 0).then(|| crate::precedent::kinds()[kind_at - 1]);
             let where_at = Some(venue.trim()).filter(|v| !v.is_empty());
             let at = |id: &str| precedent_at(s, rows, id);
-            let hits: Vec<&crate::precedent::Entry> = crate::precedent::query(i, &words, kind, where_at).into_iter().filter(|e| crate::sift::keep(zone, &[], at(&e.entry_id).secs(), "", &days.0, &days.1)).collect();
+            let hits: Vec<&crate::precedent::Entry> = crate::precedent::query(i, &words, kind, where_at).into_iter().filter(|e| crate::sift::held(zone, || crate::sift::Hay::of(&[]), at(&e.entry_id).secs(), "", &days.0, &days.1)).collect();
             let cols = [Col::new(""), Col::new(""), Col::new(t(Key::ColCase)), Col::new(t(Key::PrecedentColText)), Col::new(t(Key::ColOnChain))];
             let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
             let case = |id: &str| s.seats.iter().find(|x| x.case_id == id).map_or_else(|| if id.is_empty() { "—".to_string() } else { crate::window::desk::rail::short(id) }, |x| crate::window::desk::cases::parties_line(&labels, x));
@@ -430,5 +483,36 @@ pub(crate) fn audit_words(why: &str) -> String {
         t(own).to_string()
     } else {
         super::refusal_sentence(&crate::actions::Refusal::named(why.to_string()))
+    }
+}
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_ledger_bindings_tests.rs"]
+mod bindings_tests;
+
+#[cfg(test)]
+mod kit_tests {
+    use super::*;
+
+    #[test]
+    fn a_verdict_opened_with_no_pack_kept_takes_it_once_and_not_again_until_the_next_check_lands() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x71; 16], "judge");
+        let mut s = Shell::new(d);
+        s.seat = crate::state::SEATS[0];
+        s.seat_key = Some(me);
+        s.ledger = Some(crate::ledger::read(&s.data, &s.account().unwrap()));
+        let owed = |id: &str| crate::onchain::KitOwed { chain: 1, entry_id: id.into(), bytes: Vec::new(), txs: vec!["0x01".into()], venue: "0x02".into() };
+        s.kits_owed = Some((s.audit.landed, vec![owed("0xaa"), owed("0xbb")]));
+        let took = |s: &mut Shell, id: &str| kit_to_take(s, id).map(|o| o.entry_id);
+        assert_eq!(took(&mut s, "0xAA").as_deref(), Some("0xaa"), "victim: a judge offline later, whose verdict is not shown on chain");
+        for _ in 0..5 {
+            assert_eq!(took(&mut s, "0xaa"), None, "opened again: the chain is not asked again");
+        }
+        assert_eq!(took(&mut s, "0xbb").as_deref(), Some("0xbb"), "each verdict has its own turn");
+        assert_eq!(took(&mut s, "0xcc"), None, "a verdict whose pack is kept, or any other entry");
+        s.audit.landed += 1;
+        s.kits_owed = Some((s.audit.landed, vec![owed("0xaa")]));
+        assert_eq!(took(&mut s, "0xaa").as_deref(), Some("0xaa"), "the ledger checked against the chain since: one more try");
+        assert!(out_of_reach("unread:receipt:unavailable") && out_of_reach(crate::publish::CHAIN_UNREAD) && !out_of_reach("receipt-root-mismatch"), "offline is not said; a pack that does not prove is");
     }
 }

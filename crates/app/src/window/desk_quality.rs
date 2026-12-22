@@ -39,9 +39,7 @@ fn member_name(s: &Shell, prof: &Profile) -> String {
     labels.iter().find(|(k, _)| k.eq_ignore_ascii_case(&listed)).map_or_else(|| crate::window::desk::rail::short(&prof.final_addr()), |(_, l)| l.clone())
 }
 
-pub(crate) fn label_key(label: &str) -> Key {
-    Key::of_board_label(label).unwrap_or(Key::CheckTokenOther)
-}
+pub(crate) use crate::deskcore::quality::label_key;
 
 fn label_words(v: Option<&Value>) -> String {
     match v.and_then(Value::as_str) {
@@ -470,9 +468,9 @@ pub fn chains_said(r: &Value) -> String {
     if read.is_empty() && unread.is_empty() {
         return String::new();
     }
-    let mut out = format!(" · {}", fill1(Key::AuditChainsRead, &crate::moves::chain_names(&read)));
+    let mut out = format!(" · {}", crate::lang_own::fill_chain(Key::AuditChainsRead, &crate::moves::chain_names(&read)));
     if !unread.is_empty() {
-        out.push_str(&format!(" · {}", fill1(Key::AuditChainsOff, &crate::moves::chain_names(&unread.iter().map(|(c, _)| *c).collect::<Vec<_>>()))));
+        out.push_str(&format!(" · {}", crate::lang_own::fill_chain(Key::AuditChainsOff, &crate::moves::chain_names(&unread.iter().map(|(c, _)| *c).collect::<Vec<_>>()))));
     }
     out
 }

@@ -7,6 +7,12 @@ use galeed::json::Value;
 
 pub(crate) const STATUS: Spec = Spec { single: &[n::O_DATA, n::O_VAULT], multi: &[], dirs: &[] };
 
+pub(crate) const BUILD: Spec = Spec { single: &[n::O_PASSCODE_FILE, n::O_MNEMONIC_FILE, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NAME, n::O_STATEMENT], multi: &[], dirs: &[] };
+
+pub(crate) fn build(o: &Opts) -> Verb {
+    crate::app_own::by_app(n::VAULT_INIT, o)
+}
+
 pub(crate) const BACKUP: Spec = Spec { single: &[n::O_DATA, n::O_BACKUP_PASSWORD_FILE, n::O_DIR, n::O_NOW, n::O_VAULT], multi: &[], dirs: &[n::O_DIR] };
 
 pub(crate) fn seat_of(o: &Opts) -> Result<Result<&'static str, Value>, Misuse> {
@@ -39,7 +45,11 @@ pub(crate) fn status(o: &Opts) -> Verb {
         Ok(v) => v,
         Err(refusal) => return Ok(refusal),
     };
-    let listed = keysource::unlock(&data).ok().and_then(|()| vault_own::port().identities().ok());
+    let unlocked = keysource::unlock(&data);
+    if let (Some(_), Err(refusal)) = (crate::sealed::passcode(), &unlocked) {
+        return Ok(refusal.clone());
+    }
+    let listed = unlocked.ok().and_then(|()| vault_own::port().identities().ok());
     let head = keysource::read_head(&data).unwrap_or(head);
     let (locked, wrong) = shown_count(&head);
     let mut m = vec![(n::K_LOCKED, Value::Bool(locked)), (n::K_OK, Value::Bool(true)), (n::K_WRONG_COUNT, Value::Int(wrong))];

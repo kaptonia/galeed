@@ -54,7 +54,7 @@ struct Tap {
 
 impl egui::Plugin for Tap {
     fn debug_name(&self) -> &'static str {
-        "t2-tap"
+        "t3-tap"
     }
 
     fn input_hook(&mut self, input: &mut egui::RawInput) {
@@ -212,7 +212,7 @@ fn the_wizard_asks_the_one_esc_owner_and_one_esc_goes_to_the_last_opened() {
     assert_eq!(src.matches("galeed_ui::layer::esc(ctx, egui::Id::new(\"galeed-wizard\"))").count(), 1, "the wizard asks the one Esc owner, once");
     assert!(!src.contains("Key::Escape"), "the wizard reads no Esc key of its own");
     let ctx = egui::Context::default();
-    let (under, over) = (egui::Id::new("t2-under"), egui::Id::new("t2-over"));
+    let (under, over) = (egui::Id::new("t3-under"), egui::Id::new("t3-over"));
     let frame = |pressed: bool, over_shown: bool| -> (bool, bool) {
         let events = if pressed { esc().remove(0).1 } else { Vec::new() };
         let mut got = (false, false);

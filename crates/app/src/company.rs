@@ -26,6 +26,7 @@ pub mod key {
     pub const DEADLINE: &str = "deadline";
     pub const EXPIRY: &str = "expiry";
     pub const EXECUTABLE: &str = "executable";
+    pub const SOURCING: &str = "sourcing";
     pub const RECONCILED: &str = "reconciled";
     pub const READ_AT: &str = "readAt";
     pub const PARTS: &str = "parts";
@@ -371,9 +372,13 @@ pub fn export(data: &Path, account: &str, s: &Setting, key: Option<&galeed::cryp
     });
     let cleared = draft_clear(data, account);
     crate::desk_trace::mark(galeed::marks::Feature::G2);
-    match kept.and(cleared) {
+    booked(face, kept.and(cleared))
+}
+
+pub(crate) fn booked(face: Value, kept: Result<(), String>) -> Value {
+    match kept {
         Ok(()) => face,
-        Err(e) => galeed_cli::cmd::with(face, n::K_WHAT, Value::Str(e)),
+        Err(e) => galeed_cli::cmd::with(galeed_cli::cmd::with(face, n::K_WHAT, Value::Str(e)), galeed::answer::REFUSED, Value::Str(R_BOOK.to_string())),
     }
 }
 
@@ -461,8 +466,8 @@ pub fn refresh(data: &Path, account: &str, line: &crate::publish::Line, chain: u
             crate::panel::mark_landed(data, account, &crate::panel::engaged_in(&calls))?;
         }
         let Value::Obj(m) = row else { continue };
-        m.retain(|(k, _)| ![key::STATE, key::ID, key::DEADLINE, key::EXPIRY, key::EXECUTABLE, key::RECONCILED, key::READ_AT].contains(&k.as_str()));
-        for k in [n::K_STATE, n::K_ID, n::K_DEADLINE, n::K_EXPIRY, n::K_EXECUTABLE, n::K_RECONCILED] {
+        m.retain(|(k, _)| ![key::STATE, key::ID, key::DEADLINE, key::EXPIRY, key::EXECUTABLE, key::RECONCILED, key::READ_AT, key::SOURCING].contains(&k.as_str()));
+        for k in [n::K_STATE, n::K_ID, n::K_DEADLINE, n::K_EXPIRY, n::K_EXECUTABLE, n::K_RECONCILED, n::K_SOURCING] {
             if let Some(v) = face.get(k) {
                 m.push((k.to_string(), v.clone()));
             }

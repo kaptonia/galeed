@@ -8,7 +8,7 @@ pub fn named(labels: &[(String, String)], _chain: u64, key: &str) -> Option<Stri
 }
 
 pub fn name_of(labels: &[(String, String)], chain: u64, key: &str) -> String {
-    named(labels, chain, key).unwrap_or_else(|| crate::window::desk::rail::short(key.trim()))
+    named(labels, chain, key).unwrap_or_else(|| crate::deskcore::rail::short(key.trim()))
 }
 
 pub fn key_parts(key: &str) -> Option<(u64, &str)> {
@@ -47,9 +47,9 @@ mod tests {
         assert_eq!(name_of(&[], 11155111, eravon), preset);
         assert_eq!(name_of(&[(crate::roster::written_address(eravon), "我的担保".into())], 11155111, eravon), "我的担保");
         assert_eq!(name_of(&[], 11155420, eravon), preset, "the code names the venue on a chain outside the table too");
-        assert_eq!(name_of(&[], 5, &format!("0x{}", "00".repeat(32))), crate::window::desk::rail::short(&format!("0x{}", "00".repeat(32))));
+        assert_eq!(name_of(&[], 5, &format!("0x{}", "00".repeat(32))), crate::deskcore::rail::short(&format!("0x{}", "00".repeat(32))));
         let addr = format!("0x{}", "44".repeat(20));
-        assert_eq!(name_of(&[], 11155111, &addr), crate::window::desk::rail::short(&addr));
+        assert_eq!(name_of(&[], 11155111, &addr), crate::deskcore::rail::short(&addr));
         assert_eq!(of_quote_key(&[], &crate::amanah::quote_key(11155111, eravon, Some(&addr))), preset);
     }
 }

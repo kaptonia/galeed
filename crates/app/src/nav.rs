@@ -158,6 +158,13 @@ impl Section {
         }
     }
 
+    pub fn title(self, role: Role) -> Key {
+        match (self, role) {
+            (Section::Notify, Role::Judge) => Key::SetSecMessages,
+            _ => self.key(),
+        }
+    }
+
     pub fn glyph(self) -> galeed_ui::icons::Glyph {
         use galeed_ui::icons::Glyph;
         match self {
@@ -218,7 +225,7 @@ impl Section {
 }
 
 pub fn sections(role: Role) -> Vec<Section> {
-    Section::ALL.into_iter().filter(|s| crate::window::desk::settings::seat_has(s.as_str(), role.as_str())).collect()
+    Section::ALL.into_iter().filter(|s| crate::deskcore::settings::seat_has(s.as_str(), role.as_str())).collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]

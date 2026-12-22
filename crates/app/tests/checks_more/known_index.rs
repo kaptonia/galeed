@@ -1,0 +1,182 @@
+use super::vault_open;
+use app::action::{apply, record_of, Action, Applied, Cells};
+use app::chainpages as cp;
+use galeed::json::Value;
+use galeed_chain::rpc::{Endpoint, Trouble};
+use galeed_chain::scan::{logs_agreed, LogFilter};
+use galeed_chain::wire::W;
+use galeed_seal::ground::{Chain, Ground, Standing};
+use std::sync::{Arc, Mutex};
+
+const OP_SEPOLIA: u64 = 11_155_420;
+const INDEX: &str = "https://logs.galeed.xyz/op-sepolia";
+const BOOK: &str = "0x3db7c505dd25361f1a66f6c5bd96b48df27f668c";
+const NODES: [&str; 2] = ["https://node-a.example/op", "https://node-b.example/op"];
+
+fn added(chain: &str, nodes: &str, index: Option<&str>) -> Chain {
+    let filled = app::own::log_index_for(chain, galeed_cli::chain::REGISTRY, nodes);
+    record_of(&Cells { name: "x", chain, from_block: "7", nodes, rest: "", log_indexes: index.unwrap_or(&filled), registry: galeed_cli::chain::REGISTRY, revocations: "", book: BOOK }).expect("the cells read")
+}
+
+fn in_use(c: &Chain) -> Vec<String> {
+    galeed_send::node::log_indexes_of(&Ground { list: vec![c.clone()], ..Ground::default() }).into_iter().map(|(_, u)| u).collect()
+}
+
+#[derive(Clone)]
+struct Node {
+    place: String,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Node {
+    fn new(url: &str) -> Node {
+        Node { place: galeed_chain::endpoints::place_of(url), asked: Default::default() }
+    }
+    fn logs_asked(&self) -> usize {
+        self.asked.lock().unwrap().iter().filter(|m| *m == "eth_getLogs").count()
+    }
+}
+
+fn log(b: u64) -> String {
+    format!(r#"{{"address":"{}","blockHash":"0x{b:064x}","blockNumber":"0x{b:x}","data":"0x","logIndex":"0x0","topics":[],"transactionHash":"0x{b:064x}","transactionIndex":"0x0"}}"#, galeed_cli::chain::REGISTRY.to_ascii_lowercase())
+}
+
+impl Endpoint for Node {
+    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        self.asked.lock().unwrap().push(method.to_string());
+        let first = params.as_arr().and_then(|p| p.first()).cloned().unwrap_or(Value::Null);
+        let n = first.as_str().and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+        let text = match method {
+            "eth_chainId" => format!("\"0x{OP_SEPOLIA:x}\""),
+            "eth_blockNumber" => "\"0x3e8\"".to_string(),
+            "eth_getLogs" => format!("[{}]", log(300)),
+            "eth_getTransactionReceipt" => format!(r#"{{"blockHash":"0x{n:064x}","blockNumber":"0x{n:x}","logs":[{}],"status":"0x1","transactionHash":"0x{n:064x}"}}"#, log(n)),
+            "eth_getBlockByNumber" => format!(r#"{{"hash":"0x{n:064x}","number":"0x{n:x}"}}"#),
+            _ => "null".to_string(),
+        };
+        Ok(galeed_chain::wire::parse(text.as_bytes()).expect("json"))
+    }
+    fn name(&self) -> String {
+        self.place.clone()
+    }
+    fn place(&self) -> String {
+        self.place.clone()
+    }
+}
+
+#[test]
+fn a_known_chain_added_with_its_nodes_alone_asks_its_logs_of_its_index_and_none_of_the_nodes() {
+    galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let c = added(&OP_SEPOLIA.to_string(), &NODES.join("\n"), None);
+    assert_eq!(in_use(&c), [INDEX], "victim: one who added OP Sepolia with nodes alone, every log question put to its public nodes");
+    let index = Node::new(INDEX);
+    let (a, b) = (Node::new(NODES[0]), Node::new(NODES[1]));
+    let _action = galeed_chain::action::open(None);
+    let t = galeed_send::node::index_table(&Ground { list: vec![c.clone()], ..Ground::default() });
+    let one = index.clone();
+    galeed_chain::action::read_logs_at(galeed_chain::action::LogIndexes { nodes: t.nodes, seeded: t.seeded, open: Arc::new(move |u| (u == INDEX).then(|| Box::new(one.clone()) as Box<dyn Endpoint + Send>)) });
+    let eps: Vec<Box<dyn Endpoint + Send>> = vec![Box::new(a.clone()), Box::new(b.clone())];
+    let got = logs_agreed(eps, OP_SEPOLIA, &LogFilter { addresses: vec![c.registry], topics: Vec::new() }, 7, 1_000);
+    assert_eq!(got.logs.len(), 1, "read whole: {got:?}");
+    assert!(index.logs_asked() >= 1, "the index is asked");
+    assert_eq!((a.logs_asked(), b.logs_asked()), (0, 0), "no public node is asked a log");
+}
+
+#[test]
+fn a_chain_on_local_nodes_an_unknown_chain_and_a_registry_of_ones_own_take_no_index() {
+    for (chain, nodes) in [("11155420", "http://127.0.0.1:8545\nhttp://192.168.1.4:8545"), ("10", "http://localhost:8545"), ("424242", "https://node.example")] {
+        let c = added(chain, nodes, None);
+        assert!(c.log_indexes.is_empty() && c.log_indexes_seeded.is_empty(), "{chain} on {nodes}; victim: one on a local fork whose logs would come from the real chain: {c:?}");
+    }
+    let mut own = Chain { nodes: vec![NODES[0].into()], ..Chain::new(OP_SEPOLIA, Standing::Watch, [0x77; 20], 0) };
+    assert!(!app::own::seed_log_indexes(&mut own), "a registry of one's own");
+}
+
+#[test]
+fn an_index_cleared_or_changed_while_adding_stands_as_typed() {
+    let none = added("11155420", NODES[0], Some(""));
+    assert!(in_use(&none).is_empty(), "cleared: none is used");
+    let mut again = none.clone();
+    assert!(!app::own::seed_log_indexes(&mut again) && again == none, "and none put back at the next opening; victim: one whose cleared cell is filled in behind them");
+    let other = added("11155420", NODES[0], Some("https://logs.mine.example/op"));
+    assert_eq!(in_use(&other), ["https://logs.mine.example/op"], "the one typed, alone");
+    let kept = added("11155420", NODES[0], Some(INDEX));
+    assert_eq!(kept, added("11155420", NODES[0], None), "left as prefilled: the same record the command line makes");
+    let bad = record_of(&Cells { name: "x", chain: "11155420", from_block: "7", nodes: NODES[0], rest: "", log_indexes: "ftp://x", registry: galeed_cli::chain::REGISTRY, revocations: "", book: BOOK });
+    assert_eq!(bad.expect_err("no address").which(), Some(app::fault::Known::SettingsShape));
+}
+
+#[test]
+fn a_home_made_before_takes_the_index_on_opening_once_and_none_on_local_nodes() {
+    if super::alone_in(module_path!(), "a_home_made_before_takes_the_index_on_opening_once_and_none_on_local_nodes") {
+        return;
+    }
+    vault_open();
+    let dir = std::env::temp_dir().join(format!("gl-known-index-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = app::home::Home::open_or_create(&dir).expect("a home");
+    let registry = galeed_cli::chain::registry_bytes();
+    let old = |chain: u64, standing: Standing, node: &str| Chain { nodes: vec![node.into()], ..Chain::new(chain, standing, registry, 0) };
+    let mut s = app::settings::Settings::read(&home).expect("settings");
+    s.chains = vec![old(1, Standing::Write, "https://node.example/eth"), old(OP_SEPOLIA, Standing::Earlier, NODES[0]), old(10, Standing::Earlier, "http://127.0.0.1:8545")];
+    s.write(&home).expect("written");
+    drop(home);
+    let open = || {
+        let ctx = galeed_ui::egui::Context::default();
+        let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+        super::seated(&mut shell, &dir);
+        assert!(matches!(apply(&mut shell, Action::OpenHome { root: dir.display().to_string() }), Applied::Homed { .. }));
+        shell
+    };
+    let mut shell = open();
+    let of = |shell: &app::shell::Shell, c: u64| shell.settings.chain(c).map(in_use).unwrap_or_default();
+    assert_eq!(of(&shell, OP_SEPOLIA), [INDEX], "victim: one who added the chain before the upgrade and still reads its logs from public nodes");
+    assert_eq!(of(&shell, 1), ["https://logs.galeed.xyz/mainnet"], "the chain it was made on, read through a node of the owner's choosing");
+    assert!(of(&shell, 10).is_empty(), "a chain on local nodes takes none");
+    let got = apply(&mut shell, Action::RemoveLogIndex { chain: OP_SEPOLIA.to_string(), url: INDEX.into() });
+    assert!(matches!(got, Applied::LogIndexRemoved { .. }), "{got:?}");
+    drop(shell);
+    let shell = open();
+    assert!(of(&shell, OP_SEPOLIA).is_empty(), "removed: not put back at the next opening");
+    assert_eq!(of(&shell, 1), ["https://logs.galeed.xyz/mainnet"]);
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_custom_network_chosen_with_the_index_cleared_is_kept_cleared() {
+    let cleared = app::own::custom_of(&added("11155420", NODES[0], Some("")));
+    assert_eq!(cleared.log_indexes, Some(Vec::new()), "victim: one who cleared the cell in the wizard and whose home is made with the index");
+    let unknown = app::own::custom_of(&added("424242", NODES[0], None));
+    assert_eq!(unknown.log_indexes, None, "nothing written for a chain with none");
+    let taken = app::own::custom_of(&added("11155420", NODES[0], None));
+    assert_eq!(taken.log_indexes, Some(vec![INDEX.to_string()]));
+}
+
+#[test]
+fn the_add_network_card_shows_the_log_index_filled_in_follows_the_nodes_typed_and_leaves_one_cleared_alone() {
+    use app::lang::{t, Key};
+    if super::alone_in(module_path!(), "the_add_network_card_shows_the_log_index_filled_in_follows_the_nodes_typed_and_leaves_one_cleared_alone") {
+        return;
+    }
+    vault_open();
+    for lang in [app::lang::Lang::Zh, app::lang::Lang::En] {
+        app::lang::set(lang);
+        let ctx = galeed_ui::egui::Context::default();
+        let shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+        let mut cells = cp::blank(&[galeed_cli::chain::REGISTRY.to_string(), BOOK.to_string()]);
+        cells[cp::CHAIN] = "12345".into();
+        cells[cp::NODES] = NODES[0].into();
+        let steps = [("12345", "11155420"), (NODES[0], "http://127.0.0.1:8545"), ("http://127.0.0.1:8545", "https://two.example"), (INDEX, ""), ("https://two.example", "https://three.example")];
+        let (_, said) = app::window::probe_add_network(&ctx, shell, cells, &steps, 1100.0, 900.0);
+        let has = |i: usize, w: &str| said[i].iter().any(|x| x == w);
+        let op = app::own::preset_cells(app::deploy::named("op-mainnet").expect("the preset"));
+        assert!(has(0, t(Key::NetLogIndexTitle)) && (op[cp::INDEXES].is_empty() || has(0, &op[cp::INDEXES])), "{lang:?}: a preset opens with its log index in sight: {:?}", said[0]);
+        assert!(!has(1, INDEX), "a chain not known shows none");
+        assert!(has(2, "11155420") && has(2, INDEX), "{lang:?}: the chain id of a known chain typed fills it in; victim: one never told a log index is used: {:?}", said[2]);
+        assert!(has(3, "http://127.0.0.1:8545") && !has(3, INDEX), "nodes on this machine alone take it away: {:?}", said[3]);
+        assert!(has(4, "https://two.example") && has(4, INDEX), "a public node brings it back");
+        assert!(!has(5, INDEX), "it can be cleared");
+        assert!(has(6, "https://three.example") && !has(6, INDEX), "one cleared is not filled in again by the next edit; victim: one who cleared it and finds it kept: {:?}", said[6]);
+    }
+}

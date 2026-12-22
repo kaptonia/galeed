@@ -7,6 +7,7 @@ pub const LEDGER_DIR: &str = "ledger";
 pub const SETTINGS_DIR: &str = "settings";
 pub const PAPERS_DIR: &str = "papers";
 pub const WRITER_LOCK: &str = "writer.lock";
+pub const WINDOW_LOCK: &str = "window.lock";
 pub const SEATS: [&str; 3] = ["judge", "guild", "verifier"];
 pub const NEXT: &str = ".gl-next";
 

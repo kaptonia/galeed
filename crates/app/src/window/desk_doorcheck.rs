@@ -5,69 +5,19 @@ use crate::state::Shell;
 use crate::work::Reading;
 use galeed::json::Value;
 
-pub const INTAKE_PASTE: usize = 0;
+pub use crate::deskcore::doorcheck::INTAKE_PASTE;
 pub const INTAKE_FILE: usize = 1;
 pub const INTAKE_RECORD: usize = 2;
 
-pub const R_KITS_UNREADABLE: &str = "picked-folder-unreadable";
+pub use crate::deskcore::doorcheck::R_KITS_UNREADABLE;
 
 pub const CHECKS: [&str; 6] = ["note", "pass", "clock", "ledger", "anchor", "bench"];
 
-#[derive(Clone, Debug)]
-pub struct Form {
-    pub open: bool,
-    pub intake: usize,
-    pub payload: String,
-    pub file: String,
-    pub said: Option<&'static str>,
-    pub judge: String,
-    pub judge_from: &'static str,
-    pub contract: String,
-    pub kits: String,
-    pub kits_unread: bool,
-    pub candidates: Vec<String>,
-    pub endpoint: String,
-    pub registry: String,
-    pub start: String,
-    pub bench: bool,
-    pub own_clock: bool,
-    pub record: Option<(String, Vec<u8>)>,
-    pub sent: Option<Owned>,
-    pub checked: Option<Checked>,
-    pub home: Vec<(u64, String, String, String)>,
-}
+pub use crate::deskcore::doorcheck::Form;
 
 pub fn home_rows(data: &std::path::Path, account: &str) -> Vec<(u64, String, String, String)> {
     let Some(s) = crate::endpoints::family_home(data, account).and_then(|h| crate::settings::Settings::read(&h).ok()) else { return Vec::new() };
     s.chains.iter().filter(|c| c.standing.anchors() && !c.nodes.is_empty()).map(|c| (c.chain_id, c.nodes.join(crate::endpoints::SEP), crate::key::Address(c.registry).hex(), c.from_block.to_string())).collect()
-}
-
-impl Default for Form {
-    fn default() -> Form {
-        let row = &crate::deploy::KNOWN[0];
-        Form {
-            open: false,
-            intake: INTAKE_PASTE,
-            payload: String::new(),
-            file: String::new(),
-            said: None,
-            judge: String::new(),
-            judge_from: doorcheck::FROM_TYPED,
-            contract: String::new(),
-            kits: String::new(),
-            kits_unread: false,
-            candidates: Vec::new(),
-            endpoint: row.nodes.join(crate::endpoints::SEP),
-            registry: row.registry.to_string(),
-            start: row.from_block.to_string(),
-            bench: false,
-            own_clock: false,
-            record: None,
-            sent: None,
-            checked: None,
-            home: Vec::new(),
-        }
-    }
 }
 
 impl Form {
@@ -472,6 +422,8 @@ fn result(ui: &mut egui::Ui, c: &Checked) {
             let head = crate::window::desk::member(crate::lang::Key::of_door_check(&("anchor")));
             let line = if why == galeed_cli::door_fast::N_NOT_DISPATCHED {
                 format!("{head} · {} · {}", t(Key::CheckUndecided), super::check_token_words("NOT_DISPATCHED"))
+            } else if let Some(chains) = c.unread().as_ref().and_then(crate::deskcore::deskshell::reader_chains_line) {
+                format!("{head} · {} · {chains}", t(Key::CheckUndecided))
             } else {
                 format!("{head} · {}", t(Key::CheckUndecided))
             };
@@ -526,9 +478,9 @@ fn result(ui: &mut egui::Ui, c: &Checked) {
     }));
     let notes = c.notes();
     let clock = notes.get(doorcheck::key::CLOCK).and_then(Value::as_str);
-    let single = |k: &str| notes.get(k).and_then(Value::as_str) == Some(galeed_chain::consensus::SOURCING_SINGLE);
-    let single = single(galeed_cli::names::K_SOURCING) || single(doorcheck::key::REGISTRY_SOURCING);
-    if clock.is_none() && !single {
+    let said = |k: &str| notes.get(k).and_then(Value::as_str).and_then(|x| crate::lang_own::sourcing_said(x, Key::DoorSingleSource));
+    let single = said(galeed_cli::names::K_SOURCING).into_iter().chain(said(doorcheck::key::REGISTRY_SOURCING)).fold(None, |a: Option<Key>, k| if a == Some(Key::DoorSingleSource) { a } else { Some(k) });
+    if clock.is_none() && single.is_none() {
         return;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -536,8 +488,8 @@ fn result(ui: &mut egui::Ui, c: &Checked) {
         if let Some(clock) = clock {
             label(ui, crate::window::desk::member(crate::lang::Key::of_door_clock(&(clock))));
         }
-        if single {
-            label(ui, t(Key::DoorSingleSource));
+        if let Some(k) = single {
+            label(ui, t(k));
         }
     }));
 }

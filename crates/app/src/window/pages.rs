@@ -5,7 +5,7 @@ impl Win {
     pub(super) fn rail_count(&self, item: Place) -> usize {
         if matches!(item, Place::View(View::Alerts, _)) {
             let family = self.alerts_family();
-            family.lines + crate::window::desk::alerts::shown(&self.shell.desk, family)
+            family.lines + crate::window::desk::alerts::shown(&self.shell.desk, family) + crate::window::desk::chat::cached_count(&self.shell.desk)
         } else {
             0
         }
@@ -91,7 +91,10 @@ impl Win {
             Route::Root(Place::SettingsHome) | Route::Root(Place::Settings(_)) => self.settings_home(ui, now),
             Route::Section(s) => self.settings_section(ui, *s, now),
             Route::Pending(id) => self.pending_detail(ui, id, now),
-            Route::Entry(id) => self.entry_detail(ui, id, now),
+            Route::Entry(id) => {
+                crate::window::desk::ledger::take_kit_on_open(ui.ctx(), &mut self.shell.desk, id);
+                self.entry_detail(ui, id, now);
+            }
             Route::Desk(_) => match self.ux.nav.place {
                 Some(Place::View(v, _)) => crate::window::desk_window::page(ui, &mut self.shell, v.page(), now),
                 _ => crate::window::desk_window::home(ui, &mut self.shell, now),
@@ -111,7 +114,7 @@ impl Win {
                 other => other.key(),
             })
             .to_string(),
-            Route::Section(s) => t(s.key()).to_string(),
+            Route::Section(s) => t(s.title(self.shell.settings.role)).to_string(),
             Route::Pending(id) | Route::Entry(id) => entry_title(id).unwrap_or_default(),
             Route::Desk(_) => self.ux.nav.place.map(|p| self.title_of(&Route::Root(p))).unwrap_or_default(),
         }
@@ -141,7 +144,7 @@ impl Win {
             }
             Place::View(v, _) if self.book_here(*v) => self.addrbook_add_key(ui),
             Place::View(v, _) => crate::window::desk_window::acts(ui, &mut self.shell, v.page(), now),
-            Place::Home => crate::window::desk_window::acts(ui, &mut self.shell, Default::default(), now),
+            Place::Home | Place::Page(_) => crate::window::desk_window::acts(ui, &mut self.shell, Default::default(), now),
             _ => {}
         }
     }
@@ -195,7 +198,14 @@ impl Win {
         self.ensure_rows(now);
         let family = self.alerts_family();
         let mut reread = false;
-        crate::window::desk_shell::part(ui, &mut self.shell.desk, crate::state::Page::Alerts, |ui, s| reread = crate::window::desk::alerts::top(ui, s));
+        let mut inbox = false;
+        crate::window::desk_shell::part(ui, &mut self.shell.desk, crate::state::Page::Alerts, |ui, s| {
+            reread = crate::window::desk::alerts::top(ui, s);
+            inbox = crate::window::desk::chat::alerts_group(ui, s);
+        });
+        if inbox {
+            return;
+        }
         if family.lines > 0 {
             self.alerts_page(ui, now);
         }

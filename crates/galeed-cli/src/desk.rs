@@ -19,8 +19,8 @@ pub fn ask(a: &Args) -> Answer {
         }
     }
     let req = Request { verb: a.verb().to_string(), home: home.display().to_string(), args: read_args(a) };
-    let machine = match galeed_os::machine::here() {
-        Ok((m, _)) => m,
+    let machine = match machine_of(&home) {
+        Ok(m) => m,
         Err(_) => return absent(Door::NoMachine, Said::NoMachine),
     };
     let place = galeed_glue::door::place(&machine, &home);
@@ -46,6 +46,14 @@ pub fn ask(a: &Args) -> Answer {
     match galeed_glue::door::take(&mut door).ok().and_then(|b| Reply::of_bytes(&b)) {
         Some(r) => answer_of(r, a.verb(), &home.display().to_string()),
         None => absent(Door::Broken, Said::DoorBroken),
+    }
+}
+
+pub fn machine_of(home: &std::path::Path) -> Result<std::path::PathBuf, galeed_os::machine::Unread> {
+    let at = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
+    match at.ancestors().skip(1).find(|a| a.join(galeed_seal::writer::MACHINE_FILE).is_file()) {
+        Some(m) => Ok(m.to_path_buf()),
+        None => galeed_os::machine::here().map(|(m, _)| m),
     }
 }
 
@@ -111,11 +119,23 @@ fn whole_dir(path: &str) -> std::path::PathBuf {
     }
 }
 
-fn absent(why: Door, said: Said) -> Answer {
+pub(crate) fn absent(why: Door, said: Said) -> Answer {
     out::unanswered(Reason::Desktop, vec![(Key::Detail, s(why.as_str()))]).telling(said.text().to_string())
 }
 
 pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
+    let next = match &r {
+        Reply::Refused { next: Some((zh, en)), .. } => Some(out::pick(zh.clone(), en.clone())),
+        _ => None,
+    };
+    let a = reply_answer(r, verb, home);
+    match next {
+        Some(line) => a.told_after(line),
+        None => a,
+    }
+}
+
+fn reply_answer(r: Reply, verb: &str, home: &str) -> Answer {
     match r {
         Reply::Answer { body } => crate::cmd::answer(Ok(body)),
         Reply::Done { .. } | Reply::Unchecked { .. } | Reply::Judged { .. } => absent(Door::Broken, Said::DoorBroken),
@@ -131,6 +151,7 @@ pub fn answer_of(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::OnDesktop => on_desktop(),
         Reply::Refused { code, tail, network, zh, en, .. } if verb == "anchor" && !door_own(&code) => crate::sealedsend::send_refused(&code, &tail, network, out::pick(zh, en)),
         Reply::Refused { code, tail, network, own: Some(own), .. } => crate::named::of(own, &code, &tail, network, home),
+        Reply::Refused { tail, zh, en, landing: Some(landing), .. } => out::denied(crate::codes_own::landing_reason(&landing), vec![(Key::Detail, s(&tail))]).telling(out::pick(zh, en)),
         Reply::Refused { code, tail, network, zh, en, .. } => refused_through(&code, &tail, network, out::pick(zh, en)),
         Reply::RuleRefused { rule, token, entry_id, names, zh, en } => verbs::rule_refused(rule, token.as_deref(), entry_id.as_deref(), names.as_deref()).telling(out::pick(zh, en)),
         Reply::Closed => absent(Door::Closed, Said::DesktopClosed),

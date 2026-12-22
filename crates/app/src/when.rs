@@ -68,7 +68,14 @@ fn system() -> &'static Option<Rules> {
 }
 
 pub fn when(unix_secs: u64) -> String {
-    let (y, mo, d, h, mi, s) = civil(shifted(unix_secs));
+    stamp(civil(shifted(unix_secs)))
+}
+
+pub fn when_in(z: Zone, unix_secs: u64) -> String {
+    stamp(civil(shifted_in(z, unix_secs)))
+}
+
+fn stamp((y, mo, d, h, mi, s): (i64, u32, u32, u32, u32, u32)) -> String {
     format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}")
 }
 
@@ -76,9 +83,8 @@ pub fn day(unix_secs: u64) -> String {
     day_in(zone(), unix_secs)
 }
 
-pub fn day_in(zone: Zone, unix_secs: u64) -> String {
-    let (y, mo, d, _, _, _) = civil(shifted_in(zone, unix_secs));
-    format!("{y:04}-{mo:02}-{d:02}")
+pub fn day_in(z: Zone, unix_secs: u64) -> String {
+    when_in(z, unix_secs).chars().take(10).collect()
 }
 
 pub fn within(at: Option<u64>, from: &str, to: &str) -> bool {
@@ -112,10 +118,10 @@ fn shifted(unix_secs: u64) -> u64 {
     shifted_in(zone(), unix_secs)
 }
 
-fn shifted_in(zone: Zone, unix_secs: u64) -> u64 {
-    let offset = match (zone, SYSTEM.get()) {
-        (Zone::System, Some(Some(r))) => r.offset(unix_secs as i64),
-        _ => 0,
+fn shifted_in(z: Zone, unix_secs: u64) -> u64 {
+    let offset = match z {
+        Zone::System => system().as_ref().map_or(0, |r| r.offset(unix_secs as i64)),
+        Zone::Utc => 0,
     };
     (unix_secs as i64).saturating_add(offset).max(0) as u64
 }

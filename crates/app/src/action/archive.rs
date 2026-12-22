@@ -3,6 +3,9 @@ use super::*;
 pub(super) fn reconcile(root: &std::path::Path) -> Result<Done, crate::fault::Fault> {
     crate::task::stage_at(crate::task::Kind::Reconcile, 0);
     let home = crate::home::Home::open(root)?;
+    if let Some((eps, ground)) = super::audit::home_ground(&home)? {
+        return super::audit::run_audit(root, &eps, ground);
+    }
     let v = crate::auditx::offline(&home)?;
     Ok(Done::Reconciled { label: v.label, complete: v.complete, entries: v.entries })
 }
@@ -26,7 +29,7 @@ pub(super) fn read_chain(eps: &[crate::chainx::Endpoint], who: &crate::key::Addr
 }
 
 fn endpoints_typed(specs: &str) -> Result<Vec<crate::chainx::Endpoint>, crate::fault::Fault> {
-    specs.split_whitespace().enumerate().map(|(i, one)| crate::chainx::typed(one).map_err(|said| crate::fault::Fault::known(crate::fault::Known::SettingsShape, node_named(i, said)))).collect()
+    specs.split_whitespace().enumerate().map(|(i, one)| crate::endpoints::typed_node(one).map_err(|said| crate::fault::Fault::known(crate::fault::Known::SettingsShape, node_named(i, said)))).collect()
 }
 
 fn node_named(i: usize, said: String) -> String {
@@ -132,6 +135,72 @@ pub(super) fn endpoints_changed(shell: &mut Shell, eps: Vec<crate::chainx::Endpo
     tail_if_due(shell);
 }
 
+fn log_index_chain(shell: &Shell, chain: &str) -> Result<u64, crate::fault::Fault> {
+    let c = crate::fault::whole_within_ceiling(chain, crate::lang::Key::Tail024)?;
+    if shell.settings.chain(c).is_none() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::ChainNotAdded, c.to_string()));
+    }
+    Ok(c)
+}
+
+pub(super) fn log_index_url(chain: u64, typed: &str) -> Result<String, crate::fault::Fault> {
+    let text = typed.trim();
+    let text = text.strip_prefix(&format!("{chain}=")).unwrap_or(text);
+    if text.chars().any(char::is_whitespace) {
+        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::NetRpcSpace).to_string())));
+    }
+    if galeed_chain::rest::of_lane(text).is_some() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::chainx::said_of(&galeed_send::node::address_said(text)))));
+    }
+    let spec = format!("{chain}={text}");
+    let e = crate::endpoints::typed_node(&spec).map_err(|_| crate::fault::Fault::known(crate::fault::Known::SettingsShape, crate::lang::both_of(|| crate::endpoints::typed_node(&spec).err().unwrap_or_default())))?;
+    Ok(e.url.for_transport().to_string())
+}
+
+pub fn log_index_refused(chain: u64, typed: &str) -> Option<crate::fault::Fault> {
+    log_index_url(chain, typed).err()
+}
+
+pub(super) fn add_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result<(String, bool), crate::fault::Fault> {
+    shell.may_save_settings()?;
+    let c = log_index_chain(shell, chain)?;
+    let url = log_index_url(c, url)?;
+    if shell.settings.chain(c).is_some_and(|x| x.log_indexes.contains(&url)) {
+        return Ok((url, false));
+    }
+    shell.commit_settings(|s| {
+        if let Some(x) = s.chain_mut(c) {
+            x.log_indexes.push(url.clone());
+        }
+    })?;
+    watched_changed(shell, &[c]);
+    if let Err(f) = remember_custom(shell) {
+        shell.faults.push(f);
+    }
+    Ok((url, true))
+}
+
+pub(super) fn remove_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result<usize, crate::fault::Fault> {
+    shell.may_save_settings()?;
+    let c = log_index_chain(shell, chain)?;
+    let url = log_index_url(c, url)?;
+    let said = galeed_net::sayable(&url);
+    let ours = |u: &String| *u == url || galeed_net::sayable(u) == said;
+    if !shell.settings.chain(c).is_some_and(|x| x.log_indexes.iter().any(ours)) {
+        return Err(crate::fault::Fault::known(crate::fault::Known::NotInList, said));
+    }
+    shell.commit_settings(|s| {
+        if let Some(x) = s.chain_mut(c) {
+            x.log_indexes.retain(|u| !ours(u));
+        }
+    })?;
+    watched_changed(shell, &[c]);
+    if let Err(f) = remember_custom(shell) {
+        shell.faults.push(f);
+    }
+    Ok(shell.settings.chain(c).map_or(0, |x| x.log_indexes.len()))
+}
+
 pub(super) fn adopt_network(shell: &mut Shell, n: crate::deploy::Network, testing: Option<bool>) -> Result<(), crate::fault::Fault> {
     shell.commit_settings(|s| {
         network_into(s, n);
@@ -161,6 +230,9 @@ pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::
                 if !c.rest.is_empty() {
                     w.rest = c.rest.clone();
                 }
+                if let Some(said) = &c.log_indexes {
+                    w.log_indexes = said.clone();
+                }
             }
             s.network = Some(crate::deploy::CUSTOM.to_string());
         }
@@ -183,7 +255,7 @@ pub(super) fn remember_custom(shell: &mut Shell) -> Result<(), crate::fault::Fau
     if w.nodes.is_empty() {
         return Ok(());
     }
-    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone() };
+    let c = crate::deploy::Custom { name: w.name.clone(), chain_id: w.chain_id, registry: crate::key::Address(w.registry), from_block: w.from_block, endpoints: w.specs(), revocations: w.revocations.map(crate::key::Address), book: w.book.map(crate::key::Address), rest: w.rest.clone(), log_indexes: crate::own::said_log_indexes(w) };
     let changed = crate::register::change_listed(|reg| match crate::identity::owner_of(reg, &root) {
         Some((row, _)) => crate::identity::remember_custom(reg, &row.id, c),
         None => Ok(false),
@@ -192,4 +264,23 @@ pub(super) fn remember_custom(shell: &mut Shell) -> Result<(), crate::fault::Fau
         shell.seat_identities(Some(crate::register::view()?));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::network_into as adopt;
+
+    #[test]
+    fn a_custom_network_chosen_again_keeps_its_log_index_nodes_as_left() {
+        let row = crate::deploy::named("sepolia").expect("a row");
+        let laid = |kept: Option<Vec<String>>| {
+            let c = crate::deploy::Custom { name: None, chain_id: row.chain_id, registry: row.registry_address(), from_block: row.from_block, endpoints: vec![format!("{}=https://own.example", row.chain_id)], revocations: None, book: None, rest: Vec::new(), log_indexes: kept };
+            let mut s = crate::settings::Settings::default();
+            adopt(&mut s, crate::deploy::Network::Custom(&c));
+            s.write_chain().map(|w| w.log_indexes.clone()).unwrap_or_default()
+        };
+        assert_eq!(laid(None), row.log_indexes, "one kept before log index nodes takes the row's");
+        assert!(laid(Some(Vec::new())).is_empty(), "one cleared stays cleared; victim: one whose removed log index node comes back with the network");
+        assert_eq!(laid(Some(vec!["https://logs.mine.example/x".into()])), ["https://logs.mine.example/x"], "one of the owner's alone stays alone");
+    }
 }

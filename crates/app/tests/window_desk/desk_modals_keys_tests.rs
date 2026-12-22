@@ -206,3 +206,26 @@ fn the_key_change_sheet_holds_its_english_rows_and_keys_inside_the_card() {
         }
     }
 }
+
+#[test]
+fn the_taking_up_face_of_the_key_change_sheet_keeps_cancel_apart_from_its_three_keys() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5b; 16], crate::state::SEATS[1]);
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[1];
+    s.seat_key = Some(me);
+    s.modal = Some(Modal::RotateKey);
+    s.rotate_face = 1;
+    for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+        crate::lang::set(lang);
+        let ctx = egui::Context::default();
+        let _ = galeed_ui::skin::dress(&ctx);
+        let mut out = frame(&ctx, &mut s);
+        for _ in 0..14 {
+            out = frame(&ctx, &mut s);
+        }
+        let texts = crate::window::faces::texts_of(&out);
+        assert!([Key::CfBack, Key::MoveCertificateImport, Key::MoveRequestExport, Key::MoveAccede].iter().all(|k| texts.iter().any(|x| x.text == crate::lang::t(*k))), "the taking-up face with its four keys: {:?}", texts.iter().map(|x| &x.text).collect::<Vec<_>>());
+        assert!(crate::window::desk_frames::rules::leaving_keys_stand_apart_at_the_left(&ctx, &out), "the rule reads this sheet");
+    }
+    crate::lang::set(crate::lang::Lang::Zh);
+}

@@ -154,7 +154,9 @@ pub fn refused(f: &Fault) -> Reply {
         (Some(galeed_glue::door::Own::ChainUnread), Some(m)) => m.to_string(),
         _ => tail,
     };
-    Reply::Refused { code, tail, network, zh, en, own }
+    let landing = f.landing_trouble().map(|t| t.code().to_string());
+    let next = Some(crate::lang::both_of(|| f.next())).filter(|w| !w.zh.is_empty() && !w.en.is_empty()).map(|w| (w.zh, w.en));
+    Reply::Refused { code, tail, network, zh, en, own, landing, next }
 }
 
 fn with_evidence(said: &str, evidence: &str, zh: bool) -> String {
@@ -372,6 +374,7 @@ impl Shell {
                     return;
                 }
                 let got = crate::action::apply(self, act);
+                let got = crate::desk_door::later(self, got);
                 if let Applied::DeskLater(id) = got {
                     self.door_doing = Some(Doing::Desk { answer, id });
                     return;
@@ -394,7 +397,7 @@ impl Shell {
         self.door_send(&answer, reply);
     }
 
-    fn door_reply(&self, got: &Applied) -> Reply {
+    pub(crate) fn door_reply(&self, got: &Applied) -> Reply {
         match got {
             Applied::Genesised { id, .. } => self.door_wrote(id, true),
             Applied::Annotated(id) => self.door_wrote(id, false),
@@ -419,7 +422,7 @@ impl Shell {
             Ok(Some((seq, head))) if head.eq_ignore_ascii_case(id) => match written() {
                 Ok(Some((bytes, entry_type, root))) => {
                     let body = galeed_cli::v1::wrote(galeed_cli::names::A_WRITTEN, &galeed::hexform::encode(&bytes), id, &entry_type, &root, seq);
-                    Reply::Answer { body: if genesis { galeed_cli::cmd::with(body, galeed_cli::names::K_IDENTITY, galeed_store::identity::Bedding::default().face()) } else { body } }
+                    Reply::Answer { body: if genesis { crate::desk_door::genesised(self, body) } else { body } }
                 }
                 Ok(None) => refused(&Fault::known(Known::OutcomeLost, id.to_string())),
                 Err(f) => refused(&f),

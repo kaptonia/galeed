@@ -112,18 +112,15 @@ pub fn book_present(net: &Net, eps: &Endpoints, chain: u64, book: &str) -> Resul
     };
     let reading = galeed_chain::consensus::at_head(&net.wire, eps, chain, codehash::CODE_METHOD, vec![Value::Str(hexform::encode(&bytes))]);
     let check = match reading.agreed_value().or_else(|| reading.single_source_value()).and_then(Value::as_str).and_then(codehash::hex_bytes) {
-        None => codehash::CodeCheck::Unavailable { reading: reading.kind().to_string(), who: reading.who() },
+        None => codehash::CodeCheck::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() },
         Some(code) if code.is_empty() => return Ok(false),
         Some(code) => match galeed::cryptox::keccak256(&code) {
             got if is_book_code(&got, &want) => return Ok(true),
             got => codehash::CodeCheck::Differs { want, got },
         },
     };
-    let reason = match check {
-        codehash::CodeCheck::Unavailable { .. } => crate::codes::Reason::Read,
-        _ => crate::codes::Reason::CodeHash,
-    };
-    Err(cmd::refused(reason, vec![(n::K_CODE_HASH, check.face())]))
+    let check = cmd::code_read(check, None, Vec::new())?;
+    Err(cmd::refused(crate::codes::Reason::CodeHash, vec![(n::K_CODE_HASH, check.face())]))
 }
 
 fn is_book_code(got: &[u8; 32], want: &[u8; 32]) -> bool {
@@ -328,14 +325,50 @@ pub fn current_of(net: &Net, eps: &Endpoints, chain: u64, a: &str) -> Result<Str
     current_view(net, eps, chain, &book, a)
 }
 
-pub fn declared_to(net: &Net, eps: &Endpoints, chain: u64, me: &str) -> Result<Option<String>, Value> {
+pub fn keys_before(net: &Net, eps: &Endpoints, chain: u64, me: &str, moved: bool) -> Result<Vec<String>, Value> {
     let me = lower(me);
-    let Some((book, from)) = crate::chain::book_at(chain) else { return Ok(None) };
+    let Some((book, from)) = crate::chain::book_at(chain) else { return Ok(Vec::new()) };
     if !book_present(net, eps, chain, &book)? {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let topics = vec![n::address_topic(&me)];
-    let q = read::LogQuery { contract: &book, signature: rabi::BOOK_DECLARED, second: &topics, subject: read::Position::Second, from_block: from, ..read::LogQuery::default() };
+    if !moved && address_word(view(net, eps, chain, &book, rabi::BOOK_ROOT, &me)?)? == me {
+        return Ok(Vec::new());
+    }
+    let one = std::slice::from_ref(&me);
+    let (logs, _) = match net.kept_book(chain) {
+        Some(kept) => book_records_kept(net, eps, chain, &book, one, from, &kept)?,
+        None => book_records(net, eps, chain, &book, one, from)?,
+    };
+    Ok(record_keys_upto(&logs, &me).into_iter().skip(1).collect())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Standing {
+    Outside,
+    Awaited { holder: String },
+    Current { keys: Vec<String> },
+}
+
+pub fn stands_in(net: &Net, eps: &Endpoints, chain: u64, me: &str) -> Result<Standing, Value> {
+    let me = lower(me);
+    let Some((book, from)) = crate::chain::book_at(chain) else { return Ok(Standing::Outside) };
+    if !book_present(net, eps, chain, &book)? {
+        return Ok(Standing::Outside);
+    }
+    let v = book_views(net, eps, chain, &book, &me)?;
+    if v.current == me && v.root != me {
+        let keys = record_keys_in(&book_records(net, eps, chain, &book, std::slice::from_ref(&me), from)?.0, &me);
+        return match keys.as_slice() {
+            [_, .., last] if *last == me => Ok(Standing::Current { keys }),
+            _ => Err(cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, cmd::s(n::BOOK_LOG_UNREADABLE))])),
+        };
+    }
+    Ok(declared_to(net, eps, chain, (&book, from), &me)?.map_or(Standing::Outside, |holder| Standing::Awaited { holder }))
+}
+
+fn declared_to(net: &Net, eps: &Endpoints, chain: u64, (book, from): (&str, u64), me: &str) -> Result<Option<String>, Value> {
+    let topics = vec![n::address_topic(me)];
+    let q = read::LogQuery { contract: book, signature: rabi::BOOK_DECLARED, second: &topics, subject: read::Position::Second, from_block: from, ..read::LogQuery::default() };
     let (mut named, _) = ask(net, eps, chain, &q, declaration_of)?;
     named.sort_by_key(|d| std::cmp::Reverse((d.block_number, d.log_index)));
     let mut asked: Vec<String> = Vec::new();
@@ -343,8 +376,8 @@ pub fn declared_to(net: &Net, eps: &Endpoints, chain: u64, me: &str) -> Result<O
         if asked.contains(&d.emitter) {
             continue;
         }
-        let v = book_views(net, eps, chain, &book, &d.emitter)?;
-        if v.current == d.emitter && v.pending.as_deref() == Some(me.as_str()) {
+        let v = book_views(net, eps, chain, book, &d.emitter)?;
+        if v.current == d.emitter && v.pending.as_deref() == Some(me) {
             return Ok(Some(d.emitter));
         }
         asked.push(d.emitter);

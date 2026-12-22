@@ -156,7 +156,7 @@ impl Win {
                 if key::key(ui, t(Key::PickFolder), Role::Secondary, true).clicked() {
                     kind = Some(crate::platform::Pick::Folder);
                 }
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -337,11 +337,11 @@ impl Win {
                 if failed.is_none() {
                     let busy = t(if sending { Key::U3Sending } else { Key::U3Estimating });
                     go = page::Pen::new().press_long_saying(ui, t(Key::U3SendGo), busy, gas.is_some() && !sending, phase).clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, !sending).clicked();
+                    close = foot_cancel(ui, !sending);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| me.stage_line(ui, crate::task::Kind::Anchor));
                 } else {
                     retry = page::Page::new().primary(ui, t(Key::U3Retry)).1.clicked();
-                    close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                    close = foot_cancel(ui, true);
                 }
             },
         );
@@ -412,7 +412,7 @@ impl Win {
             |ui, _me| {
                 let phase = if waiting { Phase::Busy { frac: None } } else { Phase::Idle };
                 go = page::Pen::new().press_long_saying(ui, t(if unheld { Key::U3ResendKey } else { Key::U3BumpKey }), t(Key::U3BumpWaiting), !waiting, phase).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -490,7 +490,7 @@ impl Win {
             },
             |ui, me| {
                 go = page::Pen::new().press(ui, t(Key::U3AnnotateGo), crate::ledgerx::may_annotate(&me.shell)).clicked();
-                close = key::key(ui, t(Key::CfBack), Role::Secondary, true).clicked();
+                close = foot_cancel(ui, true);
             },
         );
         if close || out.esc {
@@ -519,7 +519,7 @@ fn not_sent(count: usize, f: &crate::fault::Fault) -> U3Confirm {
 fn err_call(ui: &mut egui::Ui, id_salt: &str, what: &str, next: &str, raw_title: &str, raw: &str) {
     const MARK: f32 = 16.0;
     const LINE: f32 = 19.0;
-    egui::Frame::new().fill(c(C::BadWash)).corner_radius(tk::Radius::Tag.egui()).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
+    states::told(ui, c(C::BadWash), egui::Color32::TRANSPARENT, egui::Margin::symmetric(12, 10)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;

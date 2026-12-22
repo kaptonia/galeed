@@ -106,6 +106,7 @@ impl Signing {
             "ReportSend" => Key::SeatreportConfirmTitle,
             "Resend" => Key::U3BumpKey,
             "Bridge" => Key::BridgeDepositKey,
+            "BridgeNext" => Key::WdProveKey,
             _ => return None,
         })
     }
@@ -157,7 +158,7 @@ impl Signing {
     pub fn effect(&self) -> crate::publish::Effect {
         use crate::publish::Effect;
         match self {
-            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::Bridge { .. } => Effect::KeyOwn,
+            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::Bridge { .. } | Signing::BridgeNext { .. } => Effect::KeyOwn,
             Signing::RotateKey { .. } | Signing::WriteSuccession { .. } => Effect::HandOff,
             _ => Effect::Write,
         }
@@ -200,7 +201,7 @@ impl Signing {
             Signing::ReportSend { .. } => Act::ReportSend,
             Signing::CompanyExecute { .. } => Act::CompanyExecute,
             Signing::Resend { .. } => Act::Resend,
-            Signing::Bridge { .. } => Act::Withdraw,
+            Signing::Bridge { .. } | Signing::BridgeNext { .. } => Act::Withdraw,
         }
     }
 }
@@ -277,7 +278,8 @@ pub enum Signing {
     ComplaintAnchor { wire: crate::publish::Wire, id: String },
     ReportSend { wire: crate::publish::Wire, file: String },
     Resend { wire: crate::publish::Wire, tx: String, cap: u128 },
-    Bridge { wire: crate::publish::Wire, amount: crate::bridge::Amount, now: u64 },
+    Bridge { wire: crate::publish::Wire, amount: crate::bridge::Amount, to: Option<u64>, now: u64 },
+    BridgeNext { id: String, now: u64 },
 }
 }
 
@@ -366,6 +368,7 @@ pub enum SignedKind {
     DocRepublish,
     Resend,
     Bridge,
+    BridgeBack,
 }
 
 pub type Apply = Box<dyn FnOnce(&mut crate::state::Shell) + Send>;
@@ -887,6 +890,7 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
         DeskJob::ServicePublish { wire, change, at } => {
             let v = crate::served::publish(data, address, &key, &crate::publish::Line::Wire(&wire), wire.chain_id, &wire.registry, &change, at);
             let ok = v.get(galeed_cli::names::K_OK) == Some(&galeed::json::Value::Bool(true));
+            let v = if ok && matches!(change, crate::served::Change::Again) { galeed_cli::cmd::with(v, crate::served::K_RESIGNED, crate::served::resign_landed(data, address, &key, &crate::publish::Line::Wire(&wire))) } else { v };
             let followed = if ok && crate::endpoints::home_chains(data, address).is_some_and(|set| set.len() > 1 && set.first() == Some(&wire.chain_id)) {
                 crate::align::follow(data, signer, crate::roles::Role::Verifier, crate::align::Thing::Service, at)
             } else {
@@ -1025,10 +1029,16 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             },
         },
         Signing::SetStatus { wire, open } => Outcome::Signed { what: SignedKind::SetStatus, step: crate::publish::set_status(data, signer, &wire, open), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() },
-        Signing::Bridge { wire, amount, now } => {
-            let step = crate::bridge::send(data, signer, &wire, amount, now);
+        Signing::Bridge { wire, amount, to, now } => {
+            let back = crate::bridge::goes_back_from(wire.chain_id);
+            let step = crate::bridge::send(data, signer, &wire, amount, to, now);
             let hash = if step.ok { step.says.clone() } else { String::new() };
-            Outcome::Signed { what: SignedKind::Bridge, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
+            Outcome::Signed { what: if back { SignedKind::BridgeBack } else { SignedKind::Bridge }, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
+        }
+        Signing::BridgeNext { id, now } => {
+            let step = crate::bridge::next(data, signer, &id, now);
+            let hash = if step.ok { step.says.clone() } else { String::new() };
+            Outcome::Signed { what: SignedKind::BridgeBack, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
         }
         Signing::Resend { wire, tx, cap } => Outcome::Signed { what: SignedKind::Resend, step: crate::publish::resend(data, signer, &wire, &tx, cap), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() },
         Signing::ResignSeat { wire, contract, case_id, seat, leaving } => {
@@ -1054,8 +1064,9 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             followed: Vec::new(),
         },
         Signing::JoinGuild { wire, pointer } => {
-            let (minted, anchored) = crate::publish::join_guild_on(data, signer, &wire, &pointer);
-            Outcome::Signed { what: SignedKind::JoinGuild, step: two_steps(minted, anchored), anchors: none, doc: Vec::new(), hash: pointer, reread: None, followed: Vec::new() }
+            let (minted, anchored, doc) = crate::publish::join_guild_on(data, signer, &wire, &pointer);
+            let doc = doc.and_then(|d| galeed::json::canonical(&d).ok()).unwrap_or_default();
+            Outcome::Signed { what: SignedKind::JoinGuild, step: two_steps(minted, anchored), anchors: none, doc, hash: pointer, reread: None, followed: Vec::new() }
         }
         Signing::LeaveGuild { wire, pointer, note_md } => {
             let (minted, anchored) = crate::publish::leave_guild(data, signer, &wire, &pointer, &note_md);
@@ -1110,7 +1121,10 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             let (got, built) = crate::roster::publish_seen(data, address, &key, &wire, &doc, &receipt, now, ask);
             let kept = got.as_ref().ok().filter(|sent| !crate::roster::proposed(sent)).map(|sent| crate::roster::Book::record_on_disk(data, address, &built, sent));
             let mut out = roster_outcome(SignedKind::RosterPublish, got);
-            if let (Some(Err(e)), Outcome::Signed { step, .. }) = (kept, &mut out) {
+            if let (Some(Err(e)), Outcome::Signed { step, hash, .. }) = (kept, &mut out) {
+                if let Some(sent) = crate::roster::sent_of_line(hash) {
+                    *hash = crate::roster::sent_line(&crate::roster::Sent { face: galeed_cli::cmd::with(sent.face, galeed::answer::REFUSED, galeed::json::Value::Str(e.clone())), calls: sent.calls });
+                }
                 step.says = e;
             }
             out
@@ -1121,7 +1135,19 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             let (step, doc) = match got {
                 Ok(rows) => {
                     let all = rows.iter().all(|(_, r)| r.is_ok());
-                    let v = galeed::json::Value::Arr(rows.iter().map(|(n, r)| galeed::json::Value::Obj(vec![("name".to_string(), galeed::json::Value::Str(n.clone())), ("why".to_string(), r.err().map_or(galeed::json::Value::Null, |w| galeed::json::Value::Str(w.to_string())))])).collect());
+                    let listed = crate::verdict::committed_files(data, signer.account(), &case_id, &manifest);
+                    let g = crate::governing::of_pack(data, signer.account(), &crate::governing::chain_seats(data, signer.key()), &case_id, &manifest);
+                    let row = |n: &String, r: &Result<(), &'static str>| {
+                        let mut m = vec![("name".to_string(), galeed::json::Value::Str(n.clone())), ("why".to_string(), r.err().map_or(galeed::json::Value::Null, |w| galeed::json::Value::Str(w.to_string())))];
+                        let sha256 = listed.iter().find(|f| f.name == *n).and_then(|f| f.sha256.clone());
+                        m.push((crate::governing::K_SHA256.to_string(), sha256.map_or(galeed::json::Value::Null, galeed::json::Value::Str)));
+                        if let Some(seat) = crate::governing::seat_for(&g, &manifest, n) {
+                            m.push((crate::governing::K_GOVERNING_SEAT.to_string(), galeed::json::Value::Int(seat)));
+                        }
+                        m.sort_by(|a, b| a.0.cmp(&b.0));
+                        galeed::json::Value::Obj(m)
+                    };
+                    let v = galeed::json::Value::Arr(rows.iter().map(|(n, r)| row(n, r)).collect());
                     (crate::publish::Step { ok: all, says: if all { String::new() } else { crate::verdict::SEALED_UNDELIVERED.to_string() }, entry_id: String::new() }, galeed::json::canonical(&v).unwrap_or_default())
                 }
                 Err(why) => (crate::publish::Step { ok: false, says: why, entry_id: String::new() }, Vec::new()),
@@ -1612,7 +1638,7 @@ impl Reread {
     }
 
     fn books(data: &std::path::Path, account: &str, key: &str, books: &[crate::verifier_books::Book]) -> Reread {
-        let fetched = crate::verifier_books::Desk::fetch(data, key, books);
+        let fetched = crate::verifier_books::Desk::fetch(data, account, books);
         Reread { account: account.to_string(), key: key.to_ascii_lowercase(), ledger: std::sync::Mutex::new(None), books: std::sync::Mutex::new(Some(fetched)) }
     }
 }

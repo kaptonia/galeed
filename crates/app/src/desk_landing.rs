@@ -115,6 +115,7 @@ const fn read(r: Read) -> Landing {
         | Read::KitFetch
         | Read::ArchiveAudit
         | Read::ReportPair
+        | Read::RefusalPair
         | Read::InboxScan
         | Read::ReferralList
         | Read::PayoutCases
@@ -144,7 +145,9 @@ const fn read(r: Read) -> Landing {
         | Read::DraftCarry
         | Read::TokenList
         | Read::Bridge
-        | Read::BridgeTrial => own(k),
+        | Read::BridgeTrial
+        | Read::CasePost
+        | Read::CasePostSend => own(k),
     }
 }
 

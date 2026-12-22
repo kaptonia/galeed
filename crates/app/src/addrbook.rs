@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     const A: &str = "0x1111111111111111111111111111111111111111";
-    const V: &str = "0x2222222222222222222222222222222222222222";
+    const V: &str = "0x22222222222222222222222222222222abcdef22";
     const CASE: &str = "0x3333333333333333333333333333333333333333333333333333333333333333";
 
     #[test]
@@ -199,6 +199,7 @@ mod tests {
         let book = Book { me: A.to_string(), entries: Some(Ok(vec![lin.clone()])), venues: vec![V.to_string()] };
         let venue = crate::lang::with_detail(R_VENUE, V.to_string());
         let mixed = format!("0x{}", V[2..].to_ascii_uppercase());
+        assert_ne!(mixed, V, "the other case is another string; victim: one who breaks the case-blind match and is not caught");
         for all in [vec![lin.clone()], vec![lin.clone(), Entry { address: V.to_string(), label: "Venue".to_string() }]] {
             assert_eq!(writes(&book, &all, &Change::Add { to: V.to_string(), label: "Wang".into() }), Err(venue.clone()), "victim: a judge told the venue was saved to the address book that never lists it");
             assert_eq!(writes(&book, &all, &Change::Add { to: mixed.clone(), label: "Wang".into() }), Err(venue.clone()), "the same venue in any case");

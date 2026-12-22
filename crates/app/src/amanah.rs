@@ -148,28 +148,12 @@ pub fn versions_in<'a>(entries: impl Iterator<Item = (&'a str, &'a [u8])>) -> Ve
 }
 
 pub fn left_guilds(rows: &[crate::ledger::Row]) -> Vec<(String, u64)> {
-    let mut out: Vec<(String, u64)> = Vec::new();
-    for r in rows.iter().filter(|r| r.kind == galeed::body::ANNOTATION) {
-        let [_s, _t, _j, _q, _p, k_body, _g] = galeed::envelope::KEYS;
-        let Some(pointer) = json::read_open(&r.bytes).as_ref().and_then(|v| v.get(k_body)).and_then(|b| b.get(galeed_cli::v7::B_LEFT_GUILD)).and_then(Value::as_str).map(str::to_string) else {
-            continue;
-        };
-        match out.iter_mut().find(|(p, _)| *p == pointer) {
-            Some(row) => row.1 = row.1.max(r.seq),
-            None => out.push((pointer, r.seq)),
-        }
-    }
-    out
+    galeed_cli::v3::left_guilds_by(rows.iter().map(|r| (r.seq, r.kind.clone(), r.bytes.as_slice())))
 }
 
 pub fn following(all: &[Version], rows: &[crate::ledger::Row]) -> Vec<Version> {
     let left = left_guilds(rows);
-    all.iter()
-        .filter(|v| {
-            v.track == galeed_cli::names::TRACK_PERSONAL || !left.iter().any(|(p, seq)| *p == v.track && *seq > v.seq)
-        })
-        .cloned()
-        .collect()
+    all.iter().filter(|v| galeed_cli::v3::still_followed(&v.track, v.seq, &left)).cloned().collect()
 }
 
 pub fn left_tracks(all: &[Version], rows: &[crate::ledger::Row]) -> Vec<Version> {
@@ -434,6 +418,14 @@ impl Quote {
     pub fn cell(&self, family: &[&str]) -> Option<&str> {
         let i = self.fields().iter().position(|(_, n)| field::is(n, family))?;
         self.cells.get(i).map(String::as_str)
+    }
+
+    pub fn accepts(&self) -> Option<bool> {
+        self.cell(&[field::AUTO_ACCEPT]).map(|c| matches!(c.trim(), "true" | "1"))
+    }
+
+    pub fn set_accepts(&mut self, on: bool) {
+        self.set(&[field::AUTO_ACCEPT], if on { "true" } else { "false" });
     }
 
     pub fn index(&self, family: &[&str]) -> Option<usize> {
@@ -873,6 +865,7 @@ pub fn register_call(doc: &[u8], registry: [u8; 20]) -> (galeed_anchor::tx::Call
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cross {
     pub have_doc: bool,
+    pub owed: bool,
     pub entry_matches: bool,
     pub says: Option<&'static str>,
     pub why: Option<String>,
@@ -883,17 +876,43 @@ pub const CROSS_DOC_UNREAD: &str = "studio.cross.doc-unread";
 pub const CROSS_NO_DOC: &str = "studio.cross.no-doc";
 pub const CROSS_ENTRY: &str = "studio.cross.entry";
 pub const CROSS_NO_VERSION: &str = "studio.cross.no-version";
+pub const CROSS_ACCEPT: &str = "studio.cross.accept";
+pub const CROSS_GUILD_TRACK: &str = "studio.cross.guild-track";
+
+pub const CROSS_NOTICES: [&str; 1] = [CROSS_GUILD_TRACK];
+
+pub fn cross_notice(says: &str) -> bool {
+    CROSS_NOTICES.contains(&says)
+}
+
+static DOC_KEPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn doc_kept_moved(seen: &mut u64) -> bool {
+    let now = DOC_KEPT.load(std::sync::atomic::Ordering::SeqCst);
+    let moved = now != *seen;
+    *seen = now;
+    moved
+}
+
+pub fn cross_copies(rows: &[crate::ledger::Row]) -> Vec<String> {
+    following(&versions(rows), rows).iter().filter(|v| v.track != galeed_cli::names::TRACK_PERSONAL).map(|v| v.entry_id.to_ascii_lowercase()).collect()
+}
 
 pub fn offers_latest(doc_entry_id: &str, latest_entry_id: &str) -> bool {
     doc_entry_id.eq_ignore_ascii_case(latest_entry_id)
 }
 
-pub fn cross_check(doc: Option<&galeed_roster::JudgeDoc>, current: Option<&Version>) -> Cross {
+pub fn cross_check(doc: Option<&galeed_roster::JudgeDoc>, current: Option<&Version>, copies: &[String]) -> Cross {
     let (Some(d), Some(cur)) = (doc, current) else {
-        return Cross { have_doc: doc.is_some(), says: Some(if doc.is_none() { CROSS_NO_DOC } else { CROSS_NO_VERSION }), ..Cross::default() };
+        let says = match doc {
+            None => CROSS_NO_DOC,
+            Some(d) if copies.contains(&d.entry_id.to_ascii_lowercase()) => CROSS_GUILD_TRACK,
+            Some(_) => CROSS_NO_VERSION,
+        };
+        return Cross { have_doc: doc.is_some(), owed: doc.is_none() && current.is_none() && !copies.is_empty(), says: Some(says), ..Cross::default() };
     };
     let entry_matches = offers_latest(&d.entry_id, &cur.entry_id);
-    Cross { have_doc: true, entry_matches, says: (!entry_matches).then_some(CROSS_ENTRY), why: None }
+    Cross { have_doc: true, owed: false, entry_matches, says: (!entry_matches).then_some(CROSS_ENTRY), why: None }
 }
 
 
@@ -913,7 +932,9 @@ pub fn keep_doc(data: &Path, addr: &str, entry_id: &str, doc: &[u8]) -> Result<(
         galeed_store::local::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     galeed_store::local::write(&version, doc).map_err(|e| e.to_string())?;
-    galeed_store::local::write(&latest, doc).map_err(|e| e.to_string())
+    galeed_store::local::write(&latest, doc).map_err(|e| e.to_string())?;
+    DOC_KEPT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Ok(())
 }
 
 pub fn stored_docs(data: &Path, addr: &str) -> Vec<Vec<u8>> {
@@ -1224,11 +1245,12 @@ mod tests {
     fn the_cross_check_compares_the_entry_the_document_offers() {
         let cur = Version { entry_id: "0xe".into(), seq: 1, version: 1, text_sha256: "0xt".into(), track: "personal".into(), body: Value::Null };
         let make = |entry: &str| galeed_roster::JudgeDoc { judge: "0x1".into(), issued: 1, entry_id: entry.into(), root: "0x1".into(), basis: Value::Null, name: None, home: None, note_md: None, unknown_fields: Vec::new(), raw: Value::Null };
-        assert_eq!(cross_check(Some(&make("0xe")), Some(&cur)).says, None);
-        assert_eq!(cross_check(Some(&make("0xE")), Some(&cur)).says, None, "case of the hex is no difference");
-        assert_eq!(cross_check(Some(&make("0xother")), Some(&cur)).says, Some(CROSS_ENTRY));
-        assert_eq!(cross_check(None, Some(&cur)).says, Some(CROSS_NO_DOC));
-        assert_eq!(cross_check(Some(&make("0xe")), None).says, Some(CROSS_NO_VERSION));
+        assert_eq!(cross_check(Some(&make("0xe")), Some(&cur), &[]).says, None);
+        assert_eq!(cross_check(Some(&make("0xE")), Some(&cur), &[]).says, None, "case of the hex is no difference");
+        assert_eq!(cross_check(Some(&make("0xother")), Some(&cur), &[]).says, Some(CROSS_ENTRY));
+        assert_eq!(cross_check(None, Some(&cur), &[]).says, Some(CROSS_NO_DOC));
+        assert_eq!(cross_check(Some(&make("0xe")), None, &[]).says, Some(CROSS_NO_VERSION));
+        assert_eq!(cross_check(Some(&make("0xe")), None, &["0xe".to_string()]).says, Some(CROSS_GUILD_TRACK), "a member's document names its guild copy");
     }
 
     #[test]

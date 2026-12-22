@@ -97,39 +97,18 @@ pub const TX_FACTS: [&str; 25] = [
 
 pub const LOG_FACTS: [&str; 9] = ["address", "blockHash", "blockNumber", "data", "logIndex", "removed", "topics", "transactionHash", "transactionIndex"];
 
-pub const RECEIPT_FACTS: [&str; 19] = [
+pub const RECEIPT_FACTS: [&str; 21] = [
     "address",
     "blockHash",
     "blockNumber",
     "contractAddress",
     "cumulativeGasUsed",
     "data",
+    "depositNonce",
+    "depositReceiptVersion",
     "effectiveGasPrice",
     "from",
     "gasUsed",
-    "logIndex",
-    "logs",
-    "logsBloom",
-    "removed",
-    "status",
-    "to",
-    "topics",
-    "transactionHash",
-    "transactionIndex",
-    "type",
-];
-
-pub const RECEIPT_READ: [&str; 20] = [
-    "address",
-    "blockHash",
-    "blockNumber",
-    "contractAddress",
-    "cumulativeGasUsed",
-    "data",
-    "effectiveGasPrice",
-    "from",
-    "gasUsed",
-    "l1Fee",
     "logIndex",
     "logs",
     "logsBloom",
@@ -257,6 +236,23 @@ mod not_yet_tests {
     fn the_same_block_agrees_and_pending_everywhere_is_nothing_on_chain() {
         assert!(by_hash(&[MINED, MINED]).is_ok_and(|j| j.value != galeed::json::Value::Null));
         assert!(by_hash(&[PENDING, PENDING]).is_ok_and(|j| j.value == galeed::json::Value::Null));
+    }
+}
+
+#[cfg(test)]
+mod one_node_proof_tests {
+    use crate::rpc::Trouble;
+    use crate::wire::parse;
+
+    #[test]
+    fn a_proof_one_node_gives_while_the_other_lacks_the_method_or_the_block_is_read_from_that_one_node() {
+        const PROOF: &[u8] = br#"{"accountProof":["0xf8"],"address":"0x4200000000000000000000000000000000000016","balance":"0x0","codeHash":"0x00","nonce":"0x0","storageHash":"0x00","storageProof":[{"key":"0x01","proof":["0xe2"],"value":"0x1"}]}"#;
+        let q = galeed::json::Value::Arr(vec![galeed::json::Value::Str("0x4200000000000000000000000000000000000016".into()), galeed::json::Value::Arr(vec![galeed::json::Value::Str("0x01".into())]), galeed::json::Value::Str("0x10".into())]);
+        for other in [Trouble::Node("the method eth_getProof does not exist".into()), Trouble::Node("missing trie node".into())] {
+            let j = super::judge("eth_getProof", &q, vec![("https://a.example/".into(), Ok(parse(PROOF).expect("wire"))), ("https://b.example/".into(), Err(other))]).expect("read from the node that gave it");
+            assert!(j.single_source, "victim: a judge whose other node keeps no old state and who could never prove");
+            assert_eq!(j.value.get("accountProof").and_then(galeed::json::Value::as_arr).map(Vec::len), Some(1));
+        }
     }
 }
 

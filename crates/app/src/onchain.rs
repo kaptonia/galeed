@@ -45,6 +45,7 @@ impl KitKept {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KitOwed {
+    pub chain: u64,
     pub entry_id: String,
     pub bytes: Vec<u8>,
     pub txs: Vec<String>,
@@ -74,9 +75,11 @@ pub fn kits_owed(report: &Value, kits: &std::path::Path, rows: &[crate::ledger::
         .filter(|r| r.kind == galeed::body::JUDGMENT && !crate::retire::kit_counts(kits, &r.bytes, &retire))
         .filter_map(|r| {
             let body = galeed::json::read_open(&r.bytes)?.get(galeed::envelope::KEYS[5])?.clone();
-            let venue = body.get(galeed_cli::names::B_SUBJECT_REF)?.get(galeed_cli::names::B_CONTRACT)?.as_str()?.to_ascii_lowercase();
+            let subject = body.get(galeed_cli::names::B_SUBJECT_REF)?;
+            let venue = subject.get(galeed_cli::names::B_CONTRACT)?.as_str()?.to_ascii_lowercase();
+            let chain = subject.get(crate::verdict::body::CHAIN_ID).and_then(Value::as_int).unwrap_or(0);
             let txs = txs_of(&r.entry_id);
-            (!txs.is_empty()).then(|| KitOwed { entry_id: r.entry_id.clone(), bytes: r.bytes.clone(), txs, venue })
+            (!txs.is_empty()).then(|| KitOwed { chain, entry_id: r.entry_id.clone(), bytes: r.bytes.clone(), txs, venue })
         })
         .collect()
 }

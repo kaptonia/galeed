@@ -54,5 +54,6 @@ pub mod width;
 
 pub mod fonts_own;
 pub mod own;
+pub mod page_marks;
 
 pub use egui;

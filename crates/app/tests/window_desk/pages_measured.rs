@@ -25,11 +25,11 @@ fn input(i: usize) -> Vec<egui::Event> {
 }
 
 fn out() -> Option<std::path::PathBuf> {
-    std::env::var("T86_OUT").ok().map(std::path::PathBuf::from)
+    std::env::var("T127_OUT").ok().map(std::path::PathBuf::from)
 }
 
 fn secs() -> u64 {
-    std::env::var("T86_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6)
+    std::env::var("T127_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(6)
 }
 
 fn window(seat: &'static str, role: crate::roles::Role) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, crate::window::desk_frames::Painter, egui::Context, f64) {
@@ -176,7 +176,7 @@ fn judge() -> Vec<String> {
         })
         .collect();
     let submissions: Vec<crate::verdict::Committed> = (0..60u64)
-        .map(|i| crate::verdict::Committed { case_id: seats[(i % 35) as usize].case_id.clone(), at: venue.clone(), manifest: format!("0x{:064x}", 0x5b_0000u64 + i), by: format!("0x{:040x}", 0xc000 + i), block: 200 + i, verifier: None, note_hash: None, produced: false })
+        .map(|i| crate::verdict::Committed { case_id: seats[(i % 35) as usize].case_id.clone(), at: venue.clone(), manifest: format!("0x{:064x}", 0x5b_0000u64 + i), by: format!("0x{:040x}", 0xc000 + i), block: 200 + i, log_index: 0, verifier: None, note_hash: None, produced: false })
         .collect();
     p.shell().desk.seats = seats;
     p.shell().desk.submissions = submissions;

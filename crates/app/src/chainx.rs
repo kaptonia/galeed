@@ -45,6 +45,24 @@ pub fn nodes_of(s: &crate::settings::Settings) -> Vec<Endpoint> {
     galeed_send::node::settings_nodes(&s.ground())
 }
 
+pub fn log_index_in_use(c: &galeed_seal::ground::Chain, url: &str) -> bool {
+    galeed_send::node::log_index_in_use(c, url)
+}
+
+pub fn log_indexes_of(s: &crate::settings::Settings) -> Vec<(u64, String)> {
+    galeed_send::node::log_indexes_of(&s.ground())
+}
+
+pub use galeed_send::node::IndexTable;
+
+pub fn index_table(s: &crate::settings::Settings) -> galeed_send::node::IndexTable {
+    galeed_send::node::index_table(&s.ground())
+}
+
+pub fn read_by_default(list: Vec<galeed_seal::ground::Chain>) {
+    galeed_send::node::read_index_table_by_default(galeed_send::node::index_table(&galeed_seal::ground::Ground { list, ..galeed_seal::ground::Ground::default() }));
+}
+
 pub fn chain_nodes(g: &galeed_seal::ground::Ground, chain: u64) -> Vec<String> {
     galeed_send::node::written_of(g, chain)
 }
@@ -278,6 +296,11 @@ pub fn ask(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, Fa
     galeed_send::node::ask(eps, method, params).map(reading_of).map_err(Fault::from)
 }
 
+pub fn ask_named(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str]) -> Result<Reading, Fault> {
+    speak();
+    galeed_send::node::ask_named(eps, method, params, facts).map(reading_of).map_err(Fault::from)
+}
+
 pub fn ask_call(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, (Fault, bool)> {
     speak();
     galeed_send::node::ask_call(eps, method, params).map(reading_of).map_err(|(t, call)| (Fault::from(t), call))
@@ -379,8 +402,8 @@ mod plain_tests {
             Why::Text("eth_getLogs".into()),
         ];
         let w = crate::lang::both_of(|| plain_of(&ws).join(" · "));
-        assert_eq!(w.zh, "https://a: 建立安全连接失败 · http://b: 连不上 · https://f: 连不上 · http://c: 未在时限内应答 · http://d: 证不出 · http://e: 答得不同");
-        assert_eq!(w.en, "https://a: Secure connection failed · http://b: Could not connect · https://f: Could not connect · http://c: No answer in time · http://d: No proof · http://e: Answered differently");
+        assert_eq!(w.zh, "https://a: 建立安全连接失败 · http://b: 无法连接 · https://f: 无法连接 · http://c: 未在时限内响应 · http://d: 无法证实 · http://e: 结果不一致");
+        assert_eq!(w.en, "https://a: Secure connection failed · http://b: Could not connect · https://f: Could not connect · http://c: No response in time · http://d: No proof · http://e: Results differ");
         let evidence = ws.iter().map(said_of).collect::<Vec<_>>().join(" · ");
         assert!(evidence.contains("TLS_HANDSHAKE") && evidence.contains("os error 61"), "the evidence keeps them: {evidence}");
     }

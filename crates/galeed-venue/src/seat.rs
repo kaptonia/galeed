@@ -42,7 +42,7 @@ pub mod field {
     pub const WINDOW_START: &str = "windowStart";
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Seat {
     pub judge: String,
     pub amanah_hash: String,

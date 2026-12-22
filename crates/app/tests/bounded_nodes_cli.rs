@@ -30,7 +30,7 @@ pub(super) fn run(root: &Path, args: &[&str]) -> (i32, Value, String) {
 }
 
 pub(super) fn walk(name: &str, text: &str) {
-    if let Ok(d) = std::env::var("T95_WALK").or_else(|_| std::env::var("T96_WALK")) {
+    if let Ok(d) = std::env::var("T136_WALK").or_else(|_| std::env::var("T137_WALK")) {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(Path::new(&d).join(format!("{name}.txt")), text);
     }
@@ -47,6 +47,10 @@ pub(super) enum Kind {
     Stalled,
     LogsLimited,
     Pruned50k,
+    OtherChain,
+    CodeRefused,
+    NoCode,
+    OtherCode,
 }
 
 pub(super) struct Heard {
@@ -104,6 +108,9 @@ fn answer(name: &str, kind: Kind, heard: &Heard, method: &str, params: &Value) -
     if kind == Kind::Limited {
         return Err("{\"code\":-32005,\"message\":\"rate limit exceeded\"}".into());
     }
+    if kind == Kind::CodeRefused && method == "eth_getCode" {
+        return Err("{\"code\":-32603,\"message\":\"internal server fault\"}".into());
+    }
     if kind == Kind::LogsLimited && method == "eth_getLogs" {
         return Err("{\"code\":-32005,\"message\":\"rate limit exceeded\"}".into());
     }
@@ -117,6 +124,7 @@ fn answer(name: &str, kind: Kind, heard: &Heard, method: &str, params: &Value) -
     let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
     let first = params.as_arr().and_then(|a| a.first());
     Ok(match method {
+        "eth_chainId" if kind == Kind::OtherChain => "\"0x1\"".into(),
         "eth_chainId" => "\"0xaa36a7\"".into(),
         "eth_blockNumber" => format!("\"0x{head:x}\""),
         "eth_getBlockByNumber" => {
@@ -129,7 +137,12 @@ fn answer(name: &str, kind: Kind, heard: &Heard, method: &str, params: &Value) -
         "eth_getBlockByHash" => block(head, head),
         "eth_getCode" => {
             let at = first.and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
-            if at == reg { format!("\"{}\"", code()) } else { "\"0x\"".into() }
+            match kind {
+                Kind::NoCode => "\"0x\"".into(),
+                Kind::OtherCode => "\"0x6080604052\"".into(),
+                _ if at == reg => format!("\"{}\"", code()),
+                _ => "\"0x\"".into(),
+            }
         }
         "eth_getLogs" => {
             let f = first.cloned().unwrap_or(Value::Null);
@@ -269,7 +282,7 @@ fn anchor_on_bounded_nodes_cuts_the_duplicate_check_and_sends() {
     let (c, v, out) = run(&root, &["anchor", "--key-file", &kf, "--data", &d, "--root", &me, "--chain", "11155111", "--registry", &reg, "--code-hash", &ch, "--entry", &id, "--rpc", &limited, "--rpc", &r30, "--rpc", &r50]);
     raw.push_str(&out);
     raw.push_str(&format!("---- asked ----\n{}", heard.text()));
-    walk("t48-anchor-bounded-nodes", &raw);
+    walk("t89-anchor-bounded-nodes", &raw);
     let s = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
     assert_ne!(s("token"), "chain-read", "{out}");
     let bytes = genesis_bytes(&d, &id);
@@ -326,7 +339,7 @@ fn anchor_with_a_node_answering_whole_cuts_nothing() {
     raw.push_str(&out);
     let counts: Vec<String> = ["whole", "r30k", "r50k"].iter().map(|n| format!("{n}: {:?}", heard.log_spans(n))).collect();
     raw.push_str(&format!("---- log questions (spans) ----\n{}\n---- asked ----\n{}", counts.join("\n"), heard.text()));
-    walk("t48-anchor-one-node-whole", &raw);
+    walk("t89-anchor-one-node-whole", &raw);
     assert_eq!((c, v.get("ok")), (0, Some(&Value::Bool(true))), "{out}");
     for (n, bound) in [("r30k", 30_000), ("r50k", 50_000)] {
         let spans = heard.log_spans(n);
@@ -363,7 +376,7 @@ fn amanah_publish_anchors_on_bounded_nodes() {
     let (c, v, out) = run(&root, &args);
     raw.push_str(&out);
     raw.push_str(&format!("---- asked ----\n{}", heard.text()));
-    walk("t48-amanah-publish-bounded-nodes", &raw);
+    walk("t89-amanah-publish-bounded-nodes", &raw);
     let one = anchor_step(&first);
     assert!(one.0 || one.1 == galeed_cli::exit::R_ONE_WITNESS, "the first press went or was told one node's reading: {out1}");
     assert!(one.0 || anchor_step(&v).0, "the anchor step went within two presses (exit {c}): {out}");

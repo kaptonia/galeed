@@ -108,7 +108,7 @@ fn delegation_ask(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-pub const STATUS_JOIN: &str = " · ";
+pub use crate::deskcore::alerts::STATUS_JOIN;
 
 fn words_of(s: &Shell, k: &str) -> String {
     if let Some(own) = Key::of_said(k) {

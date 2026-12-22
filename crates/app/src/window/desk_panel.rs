@@ -77,7 +77,6 @@ pub fn engage_section(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &ros
     engage_card(ui, s, guild, draft, &engaged);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     router_card(ui, s);
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
     super::company::proposals_card(ui, s, &[galeed_cli::v4::company::TAG_ENGAGE]);
 }
 
@@ -545,7 +544,7 @@ fn lacking_line(s: &Shell) -> Option<String> {
     let acct = s.account().unwrap_or_default();
     let names = |cs: Vec<u64>| cs.iter().map(|c| crate::own::chain_word(&s.data, &acct, *c)).collect::<Vec<_>>().join(", ");
     let only: Vec<u64> = set.iter().copied().filter(|c| !lacking.iter().any(|(x, _)| x == c)).collect();
-    Some(crate::lang::fill2(Key::PanelOnlyOn, &names(only), &names(lacking.iter().map(|(c, _)| *c).collect())))
+    Some(crate::lang_own::fill_named(Key::PanelOnlyOn, &[&names(only), &names(lacking.iter().map(|(c, _)| *c).collect())], &[0, 1]))
 }
 
 pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {

@@ -53,19 +53,35 @@ fn a_returned_report_is_checked_and_paired_with_the_judges_note() {
     assert_eq!(rows_of(&loose)[0].1, "通不过:不是规范的文书字节", "{loose:?}");
 }
 
+pub(crate) struct Blocked {
+    pub note: Vec<u8>,
+    pub hash: String,
+    pub pass: String,
+    pub record: Vec<u8>,
+    pub bundle: Vec<u8>,
+}
+
+pub(crate) fn blocked(d: &std::path::Path, me: &str, case_byte: &str) -> Blocked {
+    let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
+    let k = galeed_cli::vault_own::port().own_key(me).expect("the seat's key");
+    let key = galeed::cryptox::Privkey::from_bytes(&k.0).unwrap();
+    let protocol = crate::protocols::save(d, me, &crate::protocols::Protocol { name: "查验".into(), scene: String::new(), text_md: String::new(), items: Vec::new() }).unwrap().hash;
+    let note = note_with(&judge, me, case_byte, &protocol);
+    let hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
+    crate::inbox::import(d, me, &note, None, 1_750_000_000).unwrap();
+    let issued = crate::passes::issue(d, me, &key, &hash, 1_800_000_000, 1_800_086_400, "R-1").unwrap();
+    let pass = galeed::hexform::encode(&galeed_papers::doc::doc_id(&issued.pass));
+    let record = crate::inbox::refusal(d, me, &key, &hash, &pass, 1_800_000_600, "北门", "R-1", Vec::new()).unwrap();
+    let kept = crate::inbox::refusals(d, me).unwrap().into_iter().find(|k| k.bytes == record).expect("the record is kept");
+    let bundle = crate::inbox::refusal_bundle(d, me, &kept).expect("the bundle as the window exports it");
+    Blocked { note, hash, pass, record, bundle }
+}
+
 #[test]
 fn a_refusal_record_is_checked_and_paired_on_the_verifiers_window() {
     let (_turn, d, me) = crate::desk_port::bench::vault(&[0x32u8; 16], galeed::literals::SEAT_VERIFIER);
-    let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
-    let k = galeed_cli::vault_own::port().own_key(&me).expect("the seat's key");
-    let key = galeed::cryptox::Privkey::from_bytes(&k.0).unwrap();
-    let protocol = crate::protocols::save(&d, &me, &crate::protocols::Protocol { name: "查验".into(), scene: String::new(), text_md: String::new(), items: Vec::new() }).unwrap().hash;
-    let note = note_with(&judge, &me, "03", &protocol);
-    let hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
-    crate::inbox::import(&d, &me, &note, None, 1_750_000_000).unwrap();
-    let issued = crate::passes::issue(&d, &me, &key, &hash, 1_800_000_000, 1_800_086_400, "R-1").unwrap();
-    let pass = galeed::hexform::encode(&galeed_papers::doc::doc_id(&issued.pass));
-    let record = crate::inbox::refusal(&d, &me, &key, &hash, &pass, 1_800_000_600, "北门", "R-1", Vec::new()).unwrap();
+    let Blocked { hash, pass, record, .. } = blocked(&d, &me, "03");
+    let refusal_check = |d: &std::path::Path, me: &str, raw: &[u8], c: &Current| super::refusal_check(d, me, raw, |_| c.clone()).unwrap();
     let got = refusal_check(&d, &me, &record, &Current::Key(me.clone()));
     assert_eq!((got.note.as_deref(), got.pass.clone(), got.pair.as_str()), (Some(hash.as_str()), Some(Some(pass.clone())), "REFUSAL_PAIRED"), "{got:?}");
     assert_eq!(rows_of(&got), vec![
@@ -78,6 +94,53 @@ fn a_refusal_record_is_checked_and_paired_on_the_verifiers_window() {
     assert_eq!(rows_of(&moved)[3].1, "拦阻记录不是验证人现行的钥签的");
     let elsewhere = refusal_check(&d, "0x00000000000000000000000000000000000000d8", &record, &Current::Key(me.clone()));
     assert_eq!(rows_of(&elsewhere)[1].1, "本席没有这张派遣书");
+}
+
+#[test]
+fn a_refusal_bundle_as_exported_is_checked_with_the_note_and_pass_it_carries() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x36u8; 16], galeed::literals::SEAT_VERIFIER);
+    let b = blocked(&d, &me, "06");
+    let held = |_: &[u8]| Current::Key(me.clone());
+    let alone = refusal_check(&d, &me, &b.record, held).unwrap();
+    let bundled = refusal_check(&d, &me, &b.bundle, held).unwrap();
+    assert_eq!((bundled.note.as_deref(), bundled.pass.clone(), bundled.pair.as_str()), (Some(b.hash.as_str()), Some(Some(b.pass.clone())), "REFUSAL_PAIRED"), "victim: a verifier or judge holding the only file the window exports: {bundled:?}");
+    assert_eq!(rows_of(&bundled), rows_of(&alone), "the bundle and the bare record read the same");
+    let elsewhere = refusal_check(&d, "0x00000000000000000000000000000000000000d8", &b.bundle, held).unwrap();
+    assert_eq!(rows_of(&elsewhere), rows_of(&alone), "one whose own store holds neither paper pairs it from the bundle");
+    let (_, note, pass, refusal) = crate::doorcheck::refusal_papers(&b.bundle).expect("the pass check page takes the same file");
+    assert_eq!((&note, galeed::hexform::encode(&galeed_papers::doc::doc_id(&pass)), &refusal), (&b.note, b.pass.clone(), &b.record));
+}
+
+#[test]
+fn a_bundle_handed_out_before_keeps_reading_and_one_missing_a_paper_is_said_so() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x37u8; 16], galeed::literals::SEAT_VERIFIER);
+    let b = blocked(&d, &me, "07");
+    let hex = |x: &[u8]| galeed::hexform::encode(x);
+    let (_, _, pass, _) = crate::doorcheck::refusal_papers(&b.bundle).unwrap();
+    let handed = format!("{{\"note\":\"{}\",\"pass\":\"{}\",\"refusal\":\"{}\"}}", hex(&b.note), hex(&pass), hex(&b.record));
+    assert_eq!(handed.as_bytes(), b.bundle.as_slice(), "the three members a file already handed out carries");
+    let held = |_: &[u8]| Current::Key(me.clone());
+    for broken in [
+        format!("{{\"note\":\"{}\",\"pass\":\"{}\"}}", hex(&b.note), hex(&pass)),
+        format!("{{\"note\":\"{}\",\"refusal\":\"{}\"}}", hex(&b.note), hex(&b.record)),
+        format!("{{\"note\":\"zz\",\"pass\":\"{}\",\"refusal\":\"{}\"}}", hex(&pass), hex(&b.record)),
+        format!("{{\"note\":\"{}\",\"pass\":\"{}\",\"refusal\":\"0x\"}}", hex(&b.note), hex(&pass)),
+    ] {
+        assert_eq!(refusal_check(&d, &me, broken.as_bytes(), held).unwrap_err(), crate::doorcheck::R_BUNDLE, "{broken}");
+    }
+    let withdrawn = format!("{{\"note\":\"{}\",\"report\":\"0x11\",\"statement\":\"0x22\"}}", hex(&b.note));
+    assert_eq!(rows_of(&refusal_check(&d, &me, withdrawn.as_bytes(), held).unwrap())[0].1, "通不过:不是这一种文书", "a withdrawal bundle is another kind of file");
+}
+
+#[test]
+fn a_bundle_of_another_verifier_is_judged_by_that_verifiers_key_and_never_by_this_seats() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x38u8; 16], galeed::literals::SEAT_VERIFIER);
+    let b = blocked(&d, &me, "08");
+    let wire = |endpoint: &str| crate::endpoints::door(&crate::endpoints::Typed { endpoint: endpoint.into(), chain_id: 1, registry: format!("0x{}", "11".repeat(20)) }, None);
+    let other = "0x00000000000000000000000000000000000000d8";
+    let judged = |me: &str, w: &crate::publish::Wire| refusal_check(&d, me, &b.bundle, |note| verifier_current(&d, me, me, w, note)).unwrap().pair;
+    assert_eq!(judged(&me, &wire("http://127.0.0.1:1")), "REFUSAL_PAIRED", "its own record, its chain unread: this seat's key, as the bare record is judged");
+    assert_eq!(judged(other, &wire("http://127.0.0.1:1")), "REFUSAL_VERIFIER_UNRESOLVED", "victim: a verifier shown another's sound record as signed by the wrong key; the note's verifier could not be read, and that is what is said");
 }
 
 #[test]

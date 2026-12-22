@@ -16,4 +16,21 @@ pub const WINDOWS: Own = Own {
     window_exe: "galeed-desk.exe",
     cli_exe: "galeed.exe",
     data: "galeed-desk",
+    licences: LICENCES,
 };
+
+pub const LICENCES: &[&str] = &["LICENSE-NOTICE", "LICENSE", "LICENSE-CC0"];
+
+pub struct Embedded {
+    pub file: &'static str,
+    pub from: &'static str,
+    pub licence: &'static str,
+    pub notice: &'static str,
+}
+
+pub const EMBEDDED: &[Embedded] = &[Embedded {
+    file: "crates/galeed/src/bip39-english.txt",
+    from: "BIP 39 English wordlist (github.com/bitcoin/bips)",
+    licence: "MIT",
+    notice: "crates/galeed/src/bip39-english.LICENSE.txt",
+}];

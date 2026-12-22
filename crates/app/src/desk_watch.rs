@@ -9,7 +9,6 @@ pub struct Asked {
     pub machine: String,
     pub locked: bool,
     pub seen: Vec<(crate::register::Watch, Option<crate::reads::Stamp>)>,
-    pub settle_restore: bool,
     pub lock: bool,
     pub papers: Option<PathBuf>,
     pub papers_seen: Vec<(crate::desk_reads::Watch, Option<crate::reads::Stamp>)>,
@@ -59,21 +58,22 @@ pub fn look(a: Asked) -> Watched {
 
 fn lock_look(a: &Asked) -> LockLook {
     use crate::lock::Mode;
-    if a.settle_restore && crate::home::machine_dir().ok().is_some_and(|m| crate::pen::settle_restore(&m).unwrap_or(false)) {
+    if crate::home::machine_dir().ok().is_some_and(|m| crate::pen::settle_restore(&m).unwrap_or(false)) {
         return LockLook { restored: true, held: None, me: None, mark: None, retake: false, took: None, pen_as: (Mode::Reader, String::new(), None), exit: None, pen: None };
     }
     let me = Some(a.machine.clone()).filter(|m| !m.is_empty()).or_else(|| crate::lock::this_machine().ok());
     let home = a.root.clone().map(crate::home::Home::bare);
     let mark = home.as_ref().and_then(crate::lock::mark_of);
     let mode_was = a.held.as_ref().map(|(m, _, _)| *m);
-    let retake = crate::window::desk_window::mark_retakes(mark.as_deref(), me.as_deref(), mode_was);
-    let took = if retake || mode_was.is_none_or(|m| m == Mode::Reader) { home.as_ref().and_then(|h| crate::lock::take(h).ok()).filter(|l| l.mode() != Mode::Reader) } else { None };
+    let retake = crate::deskcore::deskwin::mark_retakes(mark.as_deref(), me.as_deref(), mode_was);
+    let took = if !retake && mode_was.is_none_or(|m| m == Mode::Reader) { home.as_ref().and_then(|h| crate::lock::take(h).ok()).filter(|l| l.mode() != Mode::Reader) } else { None };
     let pen_as = match (&took, &a.held) {
         (Some(l), _) => (l.mode(), l.holder().to_string(), l.mark_trouble().map(|f| f.tail().to_string())),
-        (None, Some(h)) if !retake => h.clone(),
+        (None, Some(_)) if retake => (Mode::Writer, format!("pid {}", std::process::id()), None),
+        (None, Some(h)) => h.clone(),
         _ => (Mode::Reader, String::new(), None),
     };
-    let mark = if took.is_some() { home.as_ref().and_then(crate::lock::mark_of) } else { mark };
+    let mark = if took.is_some() || retake { home.as_ref().and_then(crate::lock::mark_of) } else { mark };
     let exit = a.account.clone().map(|acct| {
         let st = galeed_cli::exit::state(&a.data, &acct);
         (acct, st)

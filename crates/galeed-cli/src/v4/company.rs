@@ -106,7 +106,7 @@ fn shorts_face(shorts: &[co::Short]) -> Value {
 
 pub fn opened(net: &Net, eps: &Endpoints, chain: u64, company: &str) -> Result<(), Value> {
     let Ok(c) = <[u8; 20]>::try_from(hexform::decode_form(company)) else { return Err(cmd::refused(crate::codes::Reason::CompanyIdentity, vec![(n::K_COMPANY, cmd::s(company))])) };
-    let id = co::identity(&net.wire, eps, chain, &c);
+    let id = cmd::code_read(co::identity(&net.wire, eps, chain, &c), None, vec![(n::K_COMPANY, cmd::s(company))])?;
     if id.ok() { Ok(()) } else { Err(cmd::refused(crate::codes::Reason::CompanyIdentity, vec![(n::K_CODE_HASH, id.face()), (n::K_COMPANY, cmd::s(company))])) }
 }
 
@@ -246,7 +246,7 @@ pub fn progress_face(net: &Net, eps: &Endpoints, chain: u64, company: &str, from
 
 pub fn progress_of(net: &Net, eps: &Endpoints, chain: u64, company: &str, ev: &co::Events, f: &Filed, now: u64) -> Value {
     let p = co::progress(ev, &f.hash, &f.digest, now);
-    let mut face = vec![(n::K_OK, Value::Bool(true)), (n::K_SOURCING, cmd::s(ev.sourcing)), (n::K_STATE, cmd::s(p.name()))];
+    let mut face = vec![(n::K_OK, Value::Bool(true)), (n::K_SOURCING, cmd::s(ev.sourcing)), (n::K_STATE, cmd::s(p.name())), (n::K_UNREAD, crate::net::unread_face(&net.wire, eps, chain))];
     if let Some(id) = p.id() {
         face.push((n::K_ID, Value::Int(id)));
     }

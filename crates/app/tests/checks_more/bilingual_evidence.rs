@@ -3,10 +3,14 @@ use app::action::{apply, Action, Applied};
 use app::task::{Done, Kind};
 use std::time::{Duration, Instant};
 
-fn slow(ms: u64) -> Node {
+type Gate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+
+fn held(gate: &Gate) -> Node {
+    let gate = gate.clone();
     node(move |m, b| {
         if m == "eth_blockNumber" {
-            std::thread::sleep(Duration::from_millis(ms));
+            let (open, moved) = &*gate;
+            let _ = moved.wait_timeout_while(open.lock().unwrap(), Duration::from_secs(30), |open| !*open);
         }
         if m == "eth_chainId" {
             return Reply::Result(format!("\"0x{:x}\"", this()));
@@ -19,13 +23,20 @@ fn this() -> u64 {
     app::deploy::KNOWN[0].chain_id
 }
 
+fn open(gate: &Gate) {
+    let (open, moved) = &**gate;
+    *open.lock().unwrap() = true;
+    moved.notify_all();
+}
+
 #[test]
 fn a_reading_over_a_replaced_node_table_lands_nothing() {
     if super::alone_in(module_path!(), "a_reading_over_a_replaced_node_table_lands_nothing") {
         return;
     }
-    let (a, b) = (slow(800), slow(800));
-    let fast = slow(0);
+    let gate: Gate = Default::default();
+    let (a, b) = (held(&gate), held(&gate));
+    let fast = node(|m, b| if m == "eth_chainId" { Reply::Result(format!("\"0x{:x}\"", this())) } else { chain(m, b, PLENTY) });
     let laid = node(|m, b| chain(m, b, PLENTY));
     let mut shell = bench("bilingual_evidence-renoded", &[&laid]);
     shell.settings.put_write(this(), app::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
@@ -43,6 +54,7 @@ fn a_reading_over_a_replaced_node_table_lands_nothing() {
                 _ => 0,
             };
             seen.push((n, o.renoded));
+            open(&gate);
         }
         std::thread::sleep(Duration::from_millis(5));
     }

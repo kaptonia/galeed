@@ -50,6 +50,23 @@ fn confirm_follow(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
     }
 }
 
+pub fn copy_behind(ctx: &egui::Context, s: &mut Shell) {
+    let Some(pointer) = s.copy_behind.clone() else { return };
+    let body = vec![t(Key::GuildCopyBehindSays).to_string(), t(Key::GuildFollowSays).to_string()];
+    let rows = vec![(t(Key::IdSeatGrantee).to_string(), guild_name(&pointer))];
+    let raw = vec![(t(Key::GuildPointerShort).to_string(), pointer.clone())];
+    let c = crate::window::desk::sheets::Confirm { id: "guild.copy-behind", title: t(Key::GuildCopyBehindTitle), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: t(Key::GuildCopyUpdate), enabled: !s.worker.busy(), ..Default::default() };
+    match crate::window::desk::sheets::confirm(ctx, &c) {
+        Some(true) => {
+            s.copy_behind = None;
+            let wire = crate::endpoints::line(&s.data, &s.account().unwrap_or_default(), s.wire.chain_id, &s.wire.registry.clone());
+            super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer });
+        }
+        Some(false) => s.copy_behind = None,
+        None => {}
+    }
+}
+
 pub fn guild_name(pointer: &str) -> String {
     crate::window::desk::rail::short(pointer.rsplit(':').next().unwrap_or_default())
 }
@@ -230,6 +247,9 @@ fn join_sheet(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
                     galeed_ui::kv::kv(ui, &[(t(Key::GuildRoster), galeed_ui::kv::Val::Mark(if listed { Mark::Ok } else { Mark::Bad }, roster.to_string()))]);
                     galeed_ui::kv::kv(ui, &[(t(Key::GuildTabTerms), galeed_ui::kv::Val::text(&fill1(Key::GuildVersion, &(g.version as usize).to_string())))]);
                     galeed_ui::kv::kv(ui, &[(t(Key::StampDoes), galeed_ui::kv::Val::text(t(Key::GuildJoinWhatSays)))]);
+                    if let Some(chains) = s.guild_join_doc.as_ref() {
+                        galeed_ui::kv::kv(ui, &[(t(Key::AlignDoc), galeed_ui::kv::Val::text(&fill1(Key::GuildJoinDocSays, &chains.len().to_string())))]);
+                    }
                 }
                 if let Some(g) = read_guild.as_ref() {
                     galeed_ui::fold::fold(ui, "guild.join.text", t(Key::GuildCovenantText), |ui| {
@@ -305,11 +325,14 @@ pub fn read_guild_now(s: &mut Shell, pressed: bool) {
         return;
     }
     let wire = if on == home { crate::endpoints::line(&s.data, &addr, home, &s.wire.registry.clone()) } else { crate::endpoints::read_line(&s.data, &addr, on) };
+    let (data, signing_chain) = (s.data.clone(), s.wire.chain_id);
     crate::desk_action::read(s, None, pressed, READ_GUILD, move || {
         let got = crate::publish::read_guild_seen(&wire, &pointer).map(|(g, _)| g);
+        let doc_on = crate::publish::doc_join_chains(&data, &addr, signing_chain);
         Box::new(move |s: &mut Shell| match got {
             Ok(g) => {
                 s.guild_read = Some((pointer.clone(), g));
+                s.guild_join_doc = doc_on;
                 s.guild_says = None;
                 s.guild_miss = None;
                 crate::desk_trace::mark(galeed::marks::Feature::J16);

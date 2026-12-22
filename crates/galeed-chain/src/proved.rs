@@ -26,7 +26,12 @@ pub fn ask_ahead(nodes: &crate::endpoints::Nodes, names: &[String], asks: &[Ask]
     let _ = crate::endpoints::until_enough(nodes.channels(names), move |(_, mut ep)| crate::ahead::ask_ahead(ep.as_mut(), &lent(&asks)), || (), crate::endpoints::every, |_| false);
 }
 
-pub fn read_ahead_all(eps: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64, wants: &[crate::ahead::Want], first: std::sync::Arc<dyn Fn(usize, &mut dyn crate::rpc::Endpoint) + Send + Sync>) {
+pub fn read_ahead_on(nodes: &crate::endpoints::Nodes, names: &[String], chain: u64, wants: &[crate::ahead::Want], first: std::sync::Arc<dyn Fn(usize, &mut dyn crate::rpc::Endpoint) + Send + Sync>) {
+    nodes.proofs_on_tape().read_ahead(chain, wants);
+    read_ahead_all(nodes.channels(names).into_iter().map(|(_, ep)| ep).collect(), chain, wants, first);
+}
+
+fn read_ahead_all(eps: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64, wants: &[crate::ahead::Want], first: std::sync::Arc<dyn Fn(usize, &mut dyn crate::rpc::Endpoint) + Send + Sync>) {
     if wants.is_empty() || crate::action::current().is_none() {
         return;
     }
@@ -48,7 +53,7 @@ pub fn read_ahead_all(eps: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64
 }
 
 #[cfg(test)]
-mod t80_tests {
+mod t121_tests {
     use crate::endpoints::{Endpoints, Nodes};
     use crate::rpc::{Ask, Batched, Endpoint, Trouble};
     use crate::wire::{self, W};
@@ -165,7 +170,7 @@ mod t80_tests {
 }
 
 #[cfg(test)]
-mod t83_tests {
+mod t124_tests {
     use crate::rpc::{Batched, Endpoint, Trouble};
     use crate::wire::{self, W};
     use galeed::json::Value;
@@ -234,7 +239,7 @@ mod t83_tests {
     const CHAIN: u64 = 31337;
 
     fn leaf_root() -> ([u8; 32], Vec<u8>) {
-        let other = galeed::cryptox::keccak256(b"t67 someone");
+        let other = galeed::cryptox::keccak256(b"t108 someone");
         let mut path = vec![0x20];
         path.extend_from_slice(&other);
         let leaf = galeed::rlp::encode(&galeed::rlp::Rlp::List(vec![galeed::rlp::Rlp::Bytes(&path), galeed::rlp::Rlp::Bytes(b"x")]));
@@ -296,7 +301,7 @@ mod t83_tests {
         let wants = wants_of(&chain, who);
         let rule = chain_rule(chain.clone(), false);
         let (nodes, tape) = crate::endpoints::Nodes::taped(move |name| (name.to_string(), Ok(Box::new(Stub { place: name.into(), rule: rule.clone(), took: Arc::new(Took::default()), opens: true }) as Box<dyn Endpoint + Send>)));
-        let names = vec!["t68-a".to_string(), "t68-b".to_string()];
+        let names = vec!["t109-a".to_string(), "t109-b".to_string()];
         {
             let _a = crate::action::open(None);
             let mut eps: Vec<Box<dyn Endpoint + Send>> = nodes.channels(&names).into_iter().map(|(_, e)| e).collect();
@@ -304,12 +309,48 @@ mod t83_tests {
             assert!(settled(&chain, &wants), "真链那一趟证成");
         }
         let recording = tape.settled().expect("带上有话");
-        let replayed = crate::endpoints::Nodes::replay("t68", &recording).expect("回放");
+        let replayed = crate::endpoints::Nodes::replay("t109", &recording).expect("回放");
         let _a = crate::action::open(None);
         let mut eps: Vec<Box<dyn Endpoint + Send>> = replayed.channels(&names).into_iter().map(|(_, e)| e).collect();
         super::read_ahead_all(std::mem::take(&mut eps), CHAIN, &wants, std::sync::Arc::new(|_, _| {}));
         assert!(settled(&chain, &wants), "回放那一趟照带证成,同真链");
         assert!(crate::ahead::unproven().is_empty(), "回放里没有证不成的");
+    }
+
+    #[test]
+    fn a_replay_proves_what_its_recording_proved_whichever_node_starts_late() {
+        let chain = Arc::new(blocks(8, 10));
+        let want = |i: usize, who: [u8; 20]| crate::ahead::Want { tx: [i as u8; 32], block: chain[i].0, number: chain[i].1, who, hash: [0; 32] };
+        let wants = vec![want(1, [0x42; 20]), want(2, [0x43; 20])];
+        let rule = chain_rule(chain.clone(), false);
+        let (nodes, tape) = crate::endpoints::Nodes::taped(move |name| (name.to_string(), Ok(Box::new(Stub { place: name.into(), rule: rule.clone(), took: Arc::new(Took::default()), opens: true }) as Box<dyn Endpoint + Send>)));
+        let names = vec!["t50-a".to_string(), "t50-b".to_string()];
+        let run = |nodes: &crate::endpoints::Nodes, late: Option<usize>| {
+            super::read_ahead_on(
+                nodes,
+                &names,
+                CHAIN,
+                &wants,
+                std::sync::Arc::new(move |i, _| {
+                    if late == Some(i) {
+                        std::thread::sleep(std::time::Duration::from_millis(400));
+                    }
+                }),
+            );
+        };
+        {
+            let _a = crate::action::open(None);
+            run(&nodes, None);
+            assert!(settled(&chain, &wants), "the recording proves both");
+        }
+        let recording = tape.settled().expect("a tape");
+        for late in [None, Some(0), Some(1)] {
+            crate::endpoints::forget_replay_order();
+            let replayed = crate::endpoints::Nodes::replay("t50", &recording).expect("a replay");
+            let _a = crate::action::open(None);
+            run(&replayed, late);
+            assert!(settled(&chain, &wants), "node {late:?} starting late; victim: one replaying a recorded audit told an anchor is unproven that the recording proved");
+        }
     }
 
     #[derive(Clone)]

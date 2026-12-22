@@ -48,7 +48,7 @@ fn the_lines_for_people_follow_the_systems_language() {
         let r = run(&args, &env);
         let second = r.err.lines().nth(1).unwrap_or("");
         assert_eq!((r.code, first_line(&r)), (2, "E_ARGS --basis"), "{env:?}");
-        assert_eq!(second == "不在这个动词的旗单里", zh, "{env:?}: {second}");
+        assert_eq!(second == "不在此动词的选项列表中", zh, "{env:?}: {second}");
         assert_eq!(second == "not among this verb's flags", !zh, "{env:?}: {second}");
     }
 }

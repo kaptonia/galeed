@@ -54,7 +54,7 @@ fn tools(t: &Table) -> Vec<Tool> {
     let mut all = Vec::new();
     for name in names.into_iter().filter(|v| given(t, v)) {
         if read(name).is_none() && (door_row(name) || crate::deskport::is_local(name)) {
-            let mut params: Vec<&'static str> = verbs::accepts(name, true).unwrap_or_default().into_iter().filter(|f| *f != ALONE_LEDGER).collect();
+            let mut params: Vec<&'static str> = verbs::accepts(name, true).unwrap_or_default().into_iter().filter(|f| *f != crate::verbs_own::PASSCODE_FILE).filter(|f| *f != ALONE_LEDGER).collect();
             let row = verbs::accepts(name, false).unwrap_or_default();
             params.extend(t.alone_params.iter().filter(|p| !params.contains(p) && row.contains(p)).copied().collect::<Vec<_>>());
             let needs = needs_of(name, true, &params, &|f| f);
@@ -64,7 +64,7 @@ fn tools(t: &Table) -> Vec<Tool> {
         let withheld = read(name).map(|(_, w)| *w).unwrap_or(&[]);
         let as_param = |f: &'static str| if t.as_home.contains(&(name, f)) { HOME } else { f };
         let params: Vec<&'static str> =
-            verbs::accepts(name, false).unwrap_or_default().into_iter().filter(|f| !withheld.contains(f) && *f != "rest-keys").map(as_param).collect();
+            verbs::accepts(name, false).unwrap_or_default().into_iter().filter(|f| *f != crate::verbs_own::PASSCODE_FILE).filter(|f| !withheld.contains(f) && *f != "rest-keys").map(as_param).collect();
         let needs = needs_of(name, false, &params, &as_param);
         let write = read(name).is_none() || t.writes_too.contains(&name);
         all.push(Tool { name, write, through: write && door_row(name), params, needs });
@@ -116,7 +116,7 @@ fn flag_of(t: &Table, tool: &str, param: &'static str) -> &'static str {
 }
 
 fn repeated(tool: &str, param: &str) -> bool {
-    verbs::REPEATED.contains(&(tool, param))
+    verbs::repeated(tool, param)
 }
 
 fn is_path(t: &Table, tool: &str, param: &str) -> bool {
@@ -190,12 +190,32 @@ fn refusal(subject: Subject, said: Said) -> String {
 
 fn command(t: &Table, tool: &Tool, given: &[(String, Value)]) -> Result<Vec<String>, String> {
     let homed = tool.through && given.iter().any(|(k, _)| k == HOME);
-    argv_with(t, tool, given, homed && alone())
+    argv_with(t, tool, given, homed && alone(given))
 }
 
 pub fn argv_of(t: &Table, tool: &str, given: &[(String, Value)], alone: bool) -> Option<Result<Vec<String>, String>> {
     let tool = tools(t).into_iter().find(|x| x.name == tool)?;
     Some(argv_with(t, &tool, given, alone))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyRoad {
+    Signs,
+    ReadsAPlainFolder,
+}
+
+pub fn key_road(t: &Table, verb: &str) -> Option<KeyRoad> {
+    let takes = verbs::accepts(verb, false).unwrap_or_default();
+    if verbs::WRITE.iter().all(|w| takes.contains(w)) || verbs::KEYED_TOO.contains(&verb) {
+        return Some(KeyRoad::Signs);
+    }
+    let off_machine = |f: &&str| *f != crate::verbs_own::DATA && *f != HOME;
+    let reads = t.door_reads.contains(&verb) && takes.contains(&ALONE_LEDGER) && verbs::required(verb, false).iter().all(|n| n.flags().iter().any(off_machine));
+    reads.then_some(KeyRoad::ReadsAPlainFolder)
+}
+
+fn plain_folder(given: &[(String, Value)]) -> bool {
+    given.iter().find(|(k, _)| k == HOME).and_then(|(_, v)| v.as_str()).is_some_and(|h| !galeed_seal::envelope::label_path(std::path::Path::new(h)).is_file())
 }
 
 fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> Result<Vec<String>, String> {
@@ -205,8 +225,13 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
         }
     }
     let homed = tool.through && given.iter().any(|(k, _)| k == HOME);
-    let writes_entry = verbs::accepts(tool.name, false).is_some_and(|f| verbs::WRITE.iter().all(|w| f.contains(w))) || verbs::KEYED_TOO.contains(&tool.name);
-    let keyed = homed && tool.write && writes_entry && KEYED.get().is_some();
+    let keyed = homed
+        && KEYED.get().is_some()
+        && match key_road(t, tool.name) {
+            Some(KeyRoad::Signs) => true,
+            Some(KeyRoad::ReadsAPlainFolder) => plain_folder(given),
+            None => false,
+        };
     let alone = homed && alone && !keyed;
     if homed && !alone && !keyed {
         let through = verbs::accepts(tool.name, true).unwrap_or_default();
@@ -219,6 +244,14 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
     let takes = |flag: &str| verbs::accepts(tool.name, false).unwrap_or_default().contains(&flag);
     if let Some(r) = REST_KEYS.get().filter(|_| !(homed && !alone && !keyed) && takes("rest-keys")) {
         argv.extend(["--rest-keys".to_string(), r.clone()]);
+    }
+    if !(homed && !alone && !keyed) && takes(crate::verbs_own::LOG_INDEX) {
+        for x in LOG_INDEXES.get().into_iter().flatten() {
+            argv.extend([format!("--{}", crate::verbs_own::LOG_INDEX), x.clone()]);
+        }
+    }
+    if let Some(p) = PASSCODE_PATH.get().filter(|_| !keyed && takes(crate::verbs_own::PASSCODE_FILE)) {
+        argv.extend([format!("--{}", crate::verbs_own::PASSCODE_FILE), p.clone()]);
     }
     if let (true, Some(k)) = (keyed, KEYED.get()) {
         if takes(crate::args::KEY_FILE) {
@@ -276,8 +309,12 @@ fn argv_with(t: &Table, tool: &Tool, given: &[(String, Value)], alone: bool) -> 
     Ok(argv)
 }
 
-fn alone() -> bool {
-    galeed_os::machine::here().map(|(m, _)| crate::desk::writes_alone(&m)).unwrap_or(false)
+fn alone(given: &[(String, Value)]) -> bool {
+    PASSCODE_PATH.get().is_some() || given_home(given).map(|h| crate::desk::machine_of(std::path::Path::new(h))).is_some_and(|m| m.is_ok_and(|m| crate::desk::writes_alone(&m)))
+}
+
+fn given_home(given: &[(String, Value)]) -> Option<&str> {
+    given.iter().find(|(k, _)| k == HOME).and_then(|(_, v)| v.as_str())
 }
 
 struct Call {
@@ -301,6 +338,8 @@ struct Running {
 
 static REST_KEYS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+static LOG_INDEXES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 struct Keyed {
     key_file: String,
     endpoints: Vec<String>,
@@ -309,9 +348,15 @@ struct Keyed {
 
 static KEYED: std::sync::OnceLock<Keyed> = std::sync::OnceLock::new();
 
+static PASSCODE_PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 pub fn serve(a: &Args, t: &'static Table) -> ! {
     if let Some(r) = a.one("rest-keys") {
         let _ = REST_KEYS.set(r);
+    }
+    let _ = LOG_INDEXES.set(a.many(crate::verbs_own::LOG_INDEX));
+    if let Some(p) = a.one(crate::verbs_own::PASSCODE_FILE) {
+        let _ = PASSCODE_PATH.set(std::path::absolute(&p).map(|x| x.display().to_string()).unwrap_or(p));
     }
     match a.one(crate::args::KEY_FILE) {
         Some(k) => {
@@ -338,7 +383,6 @@ pub fn serve(a: &Args, t: &'static Table) -> ! {
         }
         take(t, &line, &calls, &shared);
     }
-    shared.lock().unwrap_or_else(|e| e.into_inner()).waiting.clear();
     drop(calls);
     let _ = worker.join();
     out::finish()
@@ -395,7 +439,7 @@ fn take(t: &Table, line: &[u8], calls: &mpsc::Sender<Call>, shared: &Arc<Mutex<S
                 o(vec![
                     ("protocolVersion", st(version)),
                     ("capabilities", o(vec![("tools", o(vec![("listChanged", Value::Bool(false))]))])),
-                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(env!("CARGO_PKG_VERSION")))])),
+                    ("serverInfo", o(vec![("name", st(t.name)), ("version", st(&galeed_os::version::of(env!("CARGO_PKG_VERSION"))))])),
                 ]),
             );
         }

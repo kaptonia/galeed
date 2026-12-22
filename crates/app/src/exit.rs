@@ -360,6 +360,24 @@ pub fn refuse_unset(data: &Path, addr: &str, act: Act) -> Result<(), Refusal> {
     Err(Refusal::named(R_UNREADABLE.into()))
 }
 
+pub fn unchecked(data: &Path, addr: &str, chain: u64) -> Result<(), Refusal> {
+    galeed_cli::exit::settle(data, addr, &Gate::Unreadable { why: Unread::Unreachable, chain: Some(chain), who: Vec::new() }, false, true).map_err(Refusal::named)
+}
+
+pub fn checked(data: &Path, addr: &str) -> Result<(), Refusal> {
+    settle(data, addr, &Gate::Pass(Value::Null), false)
+}
+
+pub fn check_tail(data: &Path, addr: &str, chain: u64) -> Result<Option<crate::restorex::State>, Refusal> {
+    let g = check(data, addr, &of(&crate::endpoints::read_line(data, addr, chain)))?;
+    settle(data, addr, &g, false)?;
+    Ok(match g {
+        Gate::Pass(_) => None,
+        Gate::Behind { missing, .. } => Some(crate::restorex::State::lacking(&missing)),
+        Gate::Unreadable { .. } | Gate::Broken(_) => Some(crate::restorex::State::Unfetched),
+    })
+}
+
 pub fn recheck(data: &Path, addr: &str, w: &Wire<'_>) -> bool {
     match check(data, addr, w) {
         Ok(g) => {

@@ -25,6 +25,7 @@ members = [
   "crates/galeed-recordkit",
   "crates/galeed-ethbridge",
   "crates/galeed-addrbook",
+  "crates/galeed-casepost",
 ]
 
 [workspace.package]

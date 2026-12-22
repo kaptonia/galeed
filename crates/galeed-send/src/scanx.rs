@@ -55,19 +55,22 @@ pub fn signed_after_hand_off(items: &[Vec<u8>]) -> Vec<String> {
     signed.iter().filter(|(_, s)| handed.get(s.judge.as_str()).is_some_and(|k| s.seq > *k)).map(|(id, _)| id.clone()).collect()
 }
 
-pub fn owed_on(eps: &[Endpoint], chain: u64, registry: &[u8; 20], from_block: u64, pile: &[Vec<u8>]) -> Option<crate::keep::Owed> {
-    let (head, _) = crate::node::head_block(eps, chain).ok()?;
+pub fn owed_on(eps: &[Endpoint], chain: u64, registry: &[u8; 20], from_block: u64, pile: &[Vec<u8>]) -> Result<crate::keep::Owed, Trouble> {
+    let unread = |unanswered: Vec<Why>| Trouble::new(Code::ScanRefused, Why::Scan { unanswered, refused: Vec::new() });
+    let no_label = || unread(vec![Why::Text(galeed::audit::NO_LABEL.to_string())]);
+    let (head, _) = crate::node::head_block(eps, chain)?;
     let senders = crate::gate::lineage(pile, None, None);
     let basis = basis_of(chain, &galeed::hexform::encode(registry), from_block, head.max(from_block), &senders);
-    let scanned = scan(eps, &basis).ok()?;
-    let root = pile.iter().filter_map(|b| galeed::entry::check(b).ok()).find(|e| e.seq == 0).map(|e| e.author)?;
-    let input = galeed_chain::input::assemble(&scanned.fragment, &galeed::hexform::prefixed(root.trim().trim_start_matches("0x")))?;
-    let report = galeed::audit::read_input(&input).map(|i| galeed::audit::audit(&i))?;
+    let scanned = scan_with_words(eps, &basis)?;
+    let root = pile.iter().filter_map(|b| galeed::entry::check(b).ok()).find(|e| e.seq == 0).map(|e| e.author).ok_or_else(no_label)?;
+    let input = galeed_chain::input::assemble(&scanned.fragment, &galeed::hexform::prefixed(root.trim().trim_start_matches("0x"))).ok_or_else(no_label)?;
+    let report = galeed::audit::read_input(&input).map(|i| galeed::audit::audit(&i)).ok_or_else(no_label)?;
     let label = report.get("label").and_then(Value::as_str).unwrap_or_default();
-    if !crate::keep::whole(label, crate::node::places(eps), scanned.silent.len()) {
-        return None;
+    if !crate::keep::whole(label, crate::node::places(eps), !scanned.silent.is_empty()) {
+        let label = if label.is_empty() { galeed::audit::NO_LABEL } else { label };
+        return Err(unread(std::iter::once(Why::Text(label.to_string())).chain(scanned.silent.iter().map(|s| Why::Text(s.clone()))).collect()));
     }
-    Some(owed_of(&report, pile))
+    Ok(owed_of(&report, pile))
 }
 
 pub fn owed_of(report: &Value, pile: &[Vec<u8>]) -> crate::keep::Owed {
@@ -183,24 +186,41 @@ pub fn scan_kept(eps: &[Endpoint], basis: &Value, record: Option<&dyn galeed_cha
 }
 
 pub fn scan_from_kept(eps: &[Endpoint], basis: &Value, starts: &[(u64, u64)], record: Option<&dyn galeed_chain::endpoints::Record>) -> Result<galeed_scan::scan::Scanned, Trouble> {
+    scanned(eps, basis, starts, record)?.map_err(|e| scan_trouble(&e))
+}
+
+fn scanned(eps: &[Endpoint], basis: &Value, starts: &[(u64, u64)], record: Option<&dyn galeed_chain::endpoints::Record>) -> Result<Result<galeed_scan::scan::Scanned, galeed_scan::scan::ScanError>, Trouble> {
     if eps.is_empty() {
         return Err(Trouble::new(Code::NoEndpoint, Why::NoNodes));
     }
     let table = table_from(eps, starts)?;
     let nodes = galeed_chain::nodes::Nodes::live();
-    let scanned = match record {
+    Ok(match record {
         Some(r) => galeed_scan::scan::scan_kept(&nodes, &table, basis, r),
         None => galeed_scan::scan::scan(&nodes, &table, basis),
+    })
+}
+
+fn scan_trouble(e: &galeed_scan::scan::ScanError) -> Trouble {
+    use galeed_scan::scan::ScanError as E;
+    let code = match e {
+        E::NoLabel => Code::AuditInput,
+        E::NotBorne { who, .. } if !who.is_empty() => Code::Disagree,
+        E::Unread { .. } | E::NotBorne { .. } => Code::Unreachable,
+        E::ChainMismatch { .. } | E::OutsideBasis | E::ReceiptUnreadable { .. } | E::PastHead { .. } | E::Undeployed { .. } => Code::ScanRefused,
     };
-    scanned.map_err(|e| {
-        use galeed_scan::scan::ScanError as E;
-        let code = match &e {
-            E::NoLabel => Code::AuditInput,
-            E::NotBorne { who, .. } if !who.is_empty() => Code::Disagree,
-            E::Unread { .. } | E::NotBorne { .. } => Code::Unreachable,
-            E::ChainMismatch { .. } | E::OutsideBasis | E::ReceiptUnreadable { .. } | E::PastHead { .. } | E::Undeployed { .. } => Code::ScanRefused,
-        };
-        Trouble::text(code, String::from_utf8_lossy(&galeed::json::canon_bytes(&e.face())))
+    Trouble::text(code, String::from_utf8_lossy(&galeed::json::canon_bytes(&e.face())))
+}
+
+pub fn scan_with_words(eps: &[Endpoint], basis: &Value) -> Result<galeed_scan::scan::Scanned, Trouble> {
+    scanned(eps, basis, &[], None)?.map_err(|e| {
+        let t = scan_trouble(&e);
+        let galeed_scan::scan::ScanError::NotBorne { unread, .. } = &e else { return t };
+        if unread.is_empty() {
+            return t;
+        }
+        let words = unread.iter().map(|(node, said)| Why::Text(format!("{node}: {said}")));
+        Trouble::new(t.code, Why::Each(std::iter::once(t.why).chain(words).collect()))
     })
 }
 
@@ -422,7 +442,7 @@ mod owed_tests {
             assert_eq!(owed.entries, vec![id(&g), id(&a), id(&fresh)], "链上有的与欠着的,同一写法");
             assert!(owed.complete);
             let end = Pile(std::cell::RefCell::new(Queue { chain: 7, ..Queue::default() }), pile.clone());
-            let q = caught_up(&end, 7, &[], 1, &[], |_| Some(owed.clone())).expect("queue");
+            let (q, _) = caught_up(&end, 7, &[], 1, &[], |_| Ok(owed.clone())).expect("queue");
             assert_eq!(q.items.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), vec![id(&fresh)], "队里只进欠着的那一条");
             assert!(q.anchored.iter().any(|(x, c)| *x == id(&g) && *c == 7) && q.anchored.iter().any(|(x, c)| *x == id(&a) && *c == 7), "队外上过链的记已上链");
             assert!(!q.has(&id(&u)), "链上见了而未证的不入队");

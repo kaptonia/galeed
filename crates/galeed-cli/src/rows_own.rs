@@ -3,7 +3,7 @@ use crate::names as n;
 
 pub type Run = fn(&Opts) -> Verb;
 
-pub const ROWS: [(&str, &Spec, Run); 66] = [
+pub const ROWS: [(&str, &Spec, Run); 67] = [
     (n::V_INIT, &crate::v1::INIT, crate::v1::init),
     (n::V_AMANAH, &crate::v1::AMANAH, crate::v1::amanah),
     (n::V_JUDGMENT, &crate::v1::JUDGMENT, crate::v1::judgment),
@@ -29,6 +29,7 @@ pub const ROWS: [(&str, &Spec, Run); 66] = [
     (n::KEY_DELETE, &crate::v1::KEY_DELETE_SPEC, crate::v1::key_delete),
     (n::VAULT_STATUS, &crate::v6::STATUS, crate::v6::status),
     (n::VAULT_BACKUP, &crate::v6::BACKUP, crate::v6::backup),
+    (n::VAULT_INIT, &crate::v6::BUILD, crate::v6::build),
     (n::P_NOTE_SIGN, &crate::papers::NOTE_SIGN, crate::papers::note_sign),
     (n::P_NOTE_CHECK, &crate::papers::NOTE_ONLY, crate::papers::note_check),
     (n::P_NOTE_ENTRY, &crate::papers::NOTE_ONLY, crate::papers::note_entry),

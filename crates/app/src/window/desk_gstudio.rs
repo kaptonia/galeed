@@ -90,16 +90,22 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 pub const NO_ACCEPT_CELL: &str = "gstudio-no-accept-cell";
 
 fn allocation_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut roster::Draft) {
-    let family = [amanah::field::AUTO_ACCEPT];
     let quotes = &mut draft.terms_draft.quotes;
-    let current = quotes.iter().find_map(|q| q.cell(&family).map(|c| c == "true")).unwrap_or(true);
+    let said: Vec<bool> = quotes.iter().filter_map(amanah::Quote::accepts).collect();
     let mut pick: Option<bool> = None;
-    let has_cell = quotes.iter().any(|q| q.cell(&family).is_some());
+    let has_cell = !said.is_empty();
+    let current = said.first().copied().unwrap_or(true);
+    let mixed = said.iter().any(|on| *on != current);
     crate::window::desk::common::section(ui, t(Key::StudioAcceptanceTitle), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             let sub = if has_cell { "" } else { t(Key::GstudioAcceptNoVenue) };
             fm.row_with(ui, None, t(Key::GstudioAcceptRow), sub, galeed_ui::card::Value::None, |ui| {
                 let labels = [t(Key::GstudioAcceptAuto), t(Key::GstudioAcceptOffer)];
+                if mixed {
+                    let cells = labels.map(galeed_ui::seg::Cell::from);
+                    pick = galeed_ui::own::segdim::seg_dim(ui, "gstudio.accept.mixed", &cells, usize::MAX, &[]).map(|at| at == 0);
+                    return;
+                }
                 let mut at = usize::from(!current);
                 ui.add_enabled_ui(has_cell, |ui| crate::window::desk::common::segmented(ui, "gstudio.accept", &labels, &[], &[], &mut at));
                 if has_cell && at != usize::from(!current) {
@@ -110,8 +116,8 @@ fn allocation_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut roster::Draft) {
     });
     if let Some(on) = pick {
         let mut applied = 0;
-        for q in quotes.iter_mut().filter(|q| q.cell(&family).is_some()) {
-            q.set(&family, if on { "true" } else { "false" });
+        for q in quotes.iter_mut().filter(|q| q.accepts().is_some()) {
+            q.set_accepts(on);
             applied += 1;
         }
         if applied == 0 {
@@ -126,14 +132,14 @@ fn allocation_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut roster::Draft) {
     let row_of = |i: usize| {
         let q = &quotes[i];
         let venue = q.key.split(amanah::KEY_SEP).nth(1).map(crate::window::desk::rail::short).unwrap_or_default();
-        let after = match q.cell(&family) {
-            Some("true") => Cell::Text(t(Key::GstudioAcceptAuto).to_string()),
+        let after = match q.accepts() {
+            Some(true) => Cell::Text(t(Key::GstudioAcceptAuto).to_string()),
             Some(_) => Cell::Text(t(Key::GstudioAcceptOffer).to_string()),
             None => Cell::Note(t(Key::GstudioRulesNoCell).to_string()),
         };
         vec![Cell::Text(venue), after]
     };
-    let generation = crate::window::desk::common::gen_of(s, (&family, quotes.len()));
+    let generation = crate::window::desk::common::gen_of(s, (&said, quotes.len()));
     crate::window::desk::common::section(ui, t(Key::GstudioRules), "", |ui| crate::window::desk::common::rows(ui, "gstudio.rules", &cols, true, false, t(Key::StudioQuoteNone), generation, quotes.len(), row_of));
 }
 
@@ -198,18 +204,16 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster
             }
         }
         super::roster::receipt(ui, s, crate::work::SignedKind::CovenantPublish);
+        crate::window::desk::common::keys_row(ui, |ui| {
+            if crate::window::desk::keys::write_key(ui, t(Key::GstudioCovenantPublish), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked() {
+                publish = true;
+            }
+            if crate::window::desk::keys::key(ui, t(Key::StudioScrollOpen), galeed_ui::button::Role::Secondary, true).clicked() {
+                preview = true;
+            }
+        });
         super::roster::details(ui, "gstudio.covenant.details", &super::roster::receipt_raw(s, crate::work::SignedKind::CovenantPublish));
     }));
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
-    crate::window::desk::common::keys_row(ui, |ui| {
-        if crate::window::desk::keys::write_key(ui, t(Key::GstudioCovenantPublish), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked() {
-            publish = true;
-        }
-        if crate::window::desk::keys::key(ui, t(Key::StudioScrollOpen), galeed_ui::button::Role::Secondary, true).clicked() {
-            preview = true;
-        }
-    });
-    ui.add_space(galeed_ui::tokens::CARD_GAP);
     super::company::proposals_card(ui, s, &[galeed_cli::v4::company::TAG_COVENANT]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     versions_section(ui, s);

@@ -50,6 +50,33 @@ pub struct Got {
     pub logs: Vec<Value>,
     pub sourcing: &'static str,
     pub unread: Vec<ChainError>,
+    pub logs_only: bool,
+    pub indexed: bool,
+}
+
+pub const SOURCING_INDEXED: &str = "log-index";
+
+impl Got {
+    pub fn said(&self) -> &'static str {
+        if self.sourcing == SOURCING_SINGLE && self.indexed {
+            SOURCING_INDEXED
+        } else {
+            self.sourcing
+        }
+    }
+}
+
+pub fn weaker(a: &'static str, b: &'static str) -> &'static str {
+    let rank = |s: &str| match s {
+        SOURCING_SINGLE => 2,
+        SOURCING_INDEXED => 1,
+        _ => 0,
+    };
+    if rank(a) >= rank(b) {
+        if rank(a) == 0 { SOURCING_AGREED } else { a }
+    } else {
+        b
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,7 +104,7 @@ fn open_end(nodes: &Nodes, eps: &Endpoints, chain_id: u64) -> Result<(u64, bool)
 #[allow(clippy::too_many_arguments)]
 pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Value)], subject: Subject, from: u64, to: Option<u64>, on_ask: &mut dyn FnMut(u64, Option<u64>)) -> Result<Got, LogsError> {
     if !named(filter, subject)? {
-        return Ok(Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new() });
+        return Ok(Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new(), logs_only: false, indexed: false });
     }
     if !narrowed(filter) {
         return Err(LogsError::Unnarrowed);
@@ -86,16 +113,16 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
     if filter.addresses.iter().any(|a| crate::nodes::undeployed(chain_id, &galeed::hexform::encode(a))) {
         return Err(LogsError::Undeployed { chain_id });
     }
-    let from = from_start(eps, chain_id, from);
+    let from = from_start(eps, chain_id, from, &filter.addresses);
     if to.is_some_and(|t| from > t) {
-        return Ok(Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new() });
+        return Ok(Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new(), logs_only: false, indexed: false });
     }
     let (to, head_single) = match to {
         Some(t) => (t, false),
         None => open_end(nodes, eps, chain_id)?,
     };
     if from > to {
-        return Ok(Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new() });
+        return Ok(Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new(), logs_only: false, indexed: false });
     }
     let urls = eps.of(chain_id);
     if urls.is_empty() {
@@ -105,12 +132,15 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
     if asked_through.is_empty() {
         return Err(LogsError::Unread { from, to, reading: Reading::Unavailable { errors: kept_out.into_iter().map(|(n, t)| ChainError::of(&n, crate::judge::Missing::Trouble(t))).collect() } });
     }
+    let _table = crate::settled::nodes_of(asked_through.iter().map(|(_, ep)| ep.place()).collect::<Vec<String>>().iter().map(String::as_str));
+    index_taken();
     let told = Told::record();
     let fronts: Vec<Box<dyn Endpoint + Send>> = asked_through.into_iter().map(|(name, ep)| Box::new(Told { ep, name, said: told.clone() }) as Box<dyn Endpoint + Send>).collect();
     let got = crate::scan::logs_agreed(fronts, chain_id, filter, from, to);
     told.tell(urls, on_ask);
     let named = |place: &str| urls.iter().find(|u| nodes.place(u) == place).cloned().unwrap_or_else(|| place.to_string());
     let mut gave_way: Vec<ChainError> = Vec::new();
+    let refused_raw: Vec<crate::scan::Refusal> = got.refused.iter().map(|(_, r)| r.clone()).collect();
     let refused: Vec<(String, Trouble)> = got
         .refused
         .into_iter()
@@ -127,7 +157,9 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
             nodes.heard(n, LOGS_METHOD, &Err(t.clone()));
         }
     }
-    let unread = |refused: Vec<(String, Trouble)>, kept_out: Vec<(String, Trouble)>| -> Vec<ChainError> { refused.into_iter().chain(kept_out).map(|(n, t)| ChainError::of(&n, crate::judge::Missing::Trouble(t))).chain(gave_way.iter().cloned()).collect() };
+    let missed: Vec<ChainError> = index_missed(chain_id);
+    let indexed = !head_single && got.by_index;
+    let unread = |refused: Vec<(String, Trouble)>, kept_out: Vec<(String, Trouble)>| -> Vec<ChainError> { refused.into_iter().chain(kept_out).map(|(n, t)| ChainError::of(&n, crate::judge::Missing::Trouble(t))).chain(gave_way.iter().cloned()).chain(missed.iter().cloned()).collect() };
     let logs_of = |logs: Vec<W>| logs.iter().map(|l| crate::wire::to_core(l).ok_or(())).collect::<Result<Vec<Value>, ()>>();
     let unshaped = || LogsError::Unread { from, to, reading: Reading::Unavailable { errors: Vec::new() } };
     if got.answered == 0 {
@@ -135,11 +167,16 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
     }
     if got.agreed {
         let logs = logs_of(got.logs).map_err(|_| unshaped())?;
-        return Ok(Got { logs, sourcing: if head_single { SOURCING_SINGLE } else { SOURCING_AGREED }, unread: Vec::new() });
+        let silent: Vec<(String, Trouble)> = told.refusals(urls).into_iter().filter(|(n, _)| !refused.iter().any(|(r, _)| r == n) && !gave_way.iter().any(|g| g.endpoint == *n)).collect();
+        let mut all = refused;
+        all.extend(silent);
+        let sourcing = if head_single || indexed { SOURCING_SINGLE } else { SOURCING_AGREED };
+        return Ok(Got { logs, sourcing, unread: crate::fates::with_unread(nodes, urls, unread(all, kept_out)), logs_only: indexed, indexed });
     }
     if got.answered == 1 {
         let logs = logs_of(got.logs).map_err(|_| unshaped())?;
-        return Ok(Got { logs, sourcing: SOURCING_SINGLE, unread: unread(refused, kept_out) });
+        let logs_only = indexed || logs_alone(&kept_out, &refused_raw);
+        return Ok(Got { logs, sourcing: SOURCING_SINGLE, unread: crate::fates::with_unread(nodes, urls, unread(refused, kept_out)), logs_only, indexed });
     }
     let answered: Vec<(String, Vec<Value>)> = told.answers(urls).into_iter().filter(|(n, _)| !refused.iter().any(|(r, _)| r == n) && !kept_out.iter().any(|(k, _)| k == n) && !gave_way.iter().any(|g| g.endpoint == *n)).collect();
     let behind: Vec<String> = answered.iter().filter(|(n, l)| crate::rest::of_lane(n).is_some() && answered.iter().any(|(m, o)| m != n && crate::endpoints::only_behind(l, o, block_number))).map(|(n, _)| n.clone()).collect();
@@ -147,10 +184,27 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
     if !behind.is_empty() && rest.len() == 1 {
         let mut more = unread(refused, kept_out);
         more.extend(behind.iter().map(|n| ChainError::of(n, crate::judge::Missing::Trouble(Trouble::Transport(Broke::LogsBehind { node: galeed_net::sayable(n) })))));
-        return Ok(Got { logs: rest[0].1.clone(), sourcing: SOURCING_SINGLE, unread: more });
+        return Ok(Got { logs: rest[0].1.clone(), sourcing: SOURCING_SINGLE, unread: crate::fates::with_unread(nodes, urls, more), logs_only: false, indexed: false });
     }
     Err(LogsError::Unread { from, to, reading: Reading::Disagreed { answers: answered.into_iter().map(|(n, _)| (n, None)).collect() } })
 }
+
+pub fn unread_of(nodes: &Nodes, eps: &Endpoints, chain_id: u64) -> Vec<ChainError> {
+    crate::fates::with_unread(nodes, eps.of(chain_id), index_missed(chain_id))
+}
+
+fn index_taken() {}
+
+
+fn index_missed(chain_id: u64) -> Vec<ChainError> {
+    crate::action::index_misses(chain_id).iter().map(|m| ChainError::of(&m.node, crate::judge::Missing::Unreadable(m.evidence()))).collect()
+}
+
+
+fn logs_alone(kept_out: &[(String, Trouble)], refused: &[crate::scan::Refusal]) -> bool {
+    kept_out.is_empty() && !refused.is_empty() && refused.iter().all(crate::scan::Refusal::logs_unread)
+}
+
 
 fn block_number(log: &Value) -> Option<u64> {
     log.get("blockNumber").and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())
@@ -175,7 +229,7 @@ fn serving_fronts(nodes: &Nodes, urls: &[String], chain_id: u64) -> (Vec<(String
 }
 
 #[derive(Clone, Default)]
-struct Heard(std::sync::Arc<std::sync::Mutex<Vec<(String, (u64, u64), Option<Vec<Value>>)>>>);
+struct Heard(std::sync::Arc<std::sync::Mutex<Vec<(String, (u64, u64), Result<Vec<Value>, Option<Trouble>>)>>>);
 
 impl Told {
     fn record() -> Heard {
@@ -184,7 +238,7 @@ impl Told {
 }
 
 impl Heard {
-    fn note(&self, name: &str, range: (u64, u64), logs: Option<Vec<Value>>) {
+    fn note(&self, name: &str, range: (u64, u64), logs: Result<Vec<Value>, Option<Trouble>>) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).push((name.to_string(), range, logs));
     }
 
@@ -201,11 +255,24 @@ impl Heard {
         }
     }
 
+    fn refusals(&self, urls: &[String]) -> Vec<(String, Trouble)> {
+        let heard = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        urls.iter()
+            .filter_map(|u| {
+                let mine: Vec<&Result<Vec<Value>, Option<Trouble>>> = heard.iter().filter(|(n, _, _)| n == u).map(|(_, _, l)| l).collect();
+                if mine.is_empty() || mine.iter().any(|l| l.is_ok()) {
+                    return None;
+                }
+                mine.iter().rev().find_map(|l| l.as_ref().err().cloned().flatten()).map(|t| (u.clone(), t))
+            })
+            .collect()
+    }
+
     fn answers(&self, urls: &[String]) -> Vec<(String, Vec<Value>)> {
         let heard = self.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
         urls.iter()
             .filter_map(|u| {
-                let mine: Vec<&Vec<Value>> = heard.iter().filter(|(n, _, _)| n == u).filter_map(|(_, _, l)| l.as_ref()).collect();
+                let mine: Vec<&Vec<Value>> = heard.iter().filter(|(n, _, _)| n == u).filter_map(|(_, _, l)| l.as_ref().ok()).collect();
                 if mine.is_empty() {
                     return None;
                 }
@@ -256,10 +323,13 @@ impl Told {
         let at = |k: &str| params.as_arr().and_then(|a| a.first()).and_then(|f| f.get(k)).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok());
         let got = declined_as_none(got);
         if let (Some(f), Some(t)) = (at(FROM_BLOCK), at(TO_BLOCK)) {
-            let logs = got.as_ref().ok().and_then(crate::wire::to_core).and_then(|v| match v {
-                Value::Arr(a) => Some(a),
-                _ => None,
-            });
+            let logs = match &got {
+                Ok(w) => crate::wire::to_core(w).and_then(|v| match v {
+                    Value::Arr(a) => Some(a),
+                    _ => None,
+                }).ok_or(None),
+                Err(t) => Err(Some(t.clone())),
+            };
             self.said.note(&self.name, (f, t), logs);
         }
         got
@@ -297,7 +367,7 @@ pub fn logs_ahead(nodes: &Nodes, eps: &Endpoints, chain_id: u64, reads: &[Ahead]
         if filter.addresses.iter().any(|a| crate::nodes::undeployed(chain_id, &galeed::hexform::encode(a))) {
             continue;
         }
-        let from = from_start(eps, chain_id, r.from);
+        let from = from_start(eps, chain_id, r.from, &filter.addresses);
         if r.to.is_some_and(|t| from > t) {
             continue;
         }
@@ -364,10 +434,14 @@ pub fn filter_of(filter: &[(String, Value)]) -> Option<LogFilter> {
     Some(out)
 }
 
-fn from_start(eps: &Endpoints, chain_id: u64, from: u64) -> u64 {
-    from.max(eps.start(chain_id))
+fn from_start(eps: &Endpoints, chain_id: u64, from: u64, addresses: &[[u8; 20]]) -> u64 {
+    from.max(read_floor(eps, chain_id, addresses))
 }
 
+
+pub fn read_floor(eps: &Endpoints, chain_id: u64, addresses: &[[u8; 20]]) -> u64 {
+    crate::deploy::deployed_floor(chain_id, addresses).unwrap_or_else(|| eps.start(chain_id))
+}
 
 pub fn named(filter: &[(String, Value)], subject: Subject) -> Result<bool, LogsError> {
     let Subject::At(position) = subject else { return Ok(true) };
@@ -447,6 +521,9 @@ mod tests {
                     if method == consensus::CHAIN_ID_METHOD {
                         return Ok(w("\"0x1\""));
                     }
+                    if method == crate::chaintime::RECEIPT_METHOD {
+                        return receipt_of(params);
+                    }
                     let (f, t) = range_of(params);
                     let mut a = self.2.lock().unwrap();
                     let n = a.iter().filter(|(e, _, _)| *e == self.0).count();
@@ -472,9 +549,18 @@ mod tests {
         asked.lock().unwrap().iter().filter(|(e, _, _)| e == ep).map(|(_, f, t)| (*f, *t)).collect()
     }
 
+    fn log_at(b: u64) -> String {
+        format!(r#"{{"address":"0xab","blockNumber":"{}","transactionHash":"0x{b:064x}"}}"#, quantity(b))
+    }
+
     fn logs_in(f: u64, t: u64) -> Result<W, Trouble> {
-        let all: Vec<String> = (f..=t).filter(|b| b % 3 == 0).map(|b| format!(r#"{{"address":"0xab","blockNumber":"{}"}}"#, quantity(b))).collect();
+        let all: Vec<String> = (f..=t).filter(|b| b % 3 == 0).map(log_at).collect();
         Ok(w(&format!("[{}]", all.join(","))))
+    }
+
+    fn receipt_of(params: &Value) -> Result<W, Trouble> {
+        let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+        Ok(w(&format!(r#"{{"blockNumber":"{}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, quantity(b), log_at(b))))
     }
 
     fn node_says(code: i64, message: &str) -> Trouble {
@@ -679,6 +765,125 @@ mod tests {
     }
 
     #[test]
+    fn a_node_reading_no_logs_beside_one_that_does_is_named_and_the_single_source_is_the_logs_alone_unless_it_broke() {
+        zero_waits();
+        let (n, _) = nodes(Arc::new(|ep, _, f, t, _| if ep == "b" { Err(node_says(-32000, "logs not served")) } else { logs_in(f, t) }));
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!((got.sourcing, got.logs_only), (SOURCING_SINGLE, true), "one node read the logs, the other refused them: single only by the logs; victim: an auditor whose facts both nodes still answer");
+        assert!(got.unread.iter().any(|e| e.endpoint.ends_with('b')), "the refusing node is named: {:?}", got.unread);
+        let (n, _) = nodes(Arc::new(|ep, _, f, t, _| if ep == "b" { Err(Trouble::Transport(Broke::Closed { node: ep.to_string() })) } else { logs_in(f, t) }));
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!((got.sourcing, got.logs_only), (SOURCING_SINGLE, false), "a node cut off is single source as before");
+    }
+
+    #[test]
+    fn readings_that_agree_still_name_the_node_known_to_have_given_none() {
+        zero_waits();
+        let three = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b","c"]}]}"#).unwrap();
+        let (n, _) = nodes(Arc::new(|ep, _, f, t, _| {
+            if ep == "c" {
+                return Err(node_says(-32000, "logs not served"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            logs_in(f, t)
+        }));
+        let got = logs(&n, &three, 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!(got.sourcing, SOURCING_AGREED);
+        assert!(got.unread.iter().any(|e| e.endpoint.ends_with('c') && e.said().1.contains("logs not served")), "two nodes agree, the one that refused is named with its words; victim: one checking a node table with a broken node in it: {:?}", got.unread);
+    }
+
+    struct IndexNode {
+        chain: &'static str,
+        asked: Arc<Mutex<Vec<(u64, u64)>>>,
+    }
+
+    impl Endpoint for IndexNode {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            match method {
+                consensus::CHAIN_ID_METHOD => Ok(w(self.chain)),
+                consensus::HEAD_METHOD => Ok(w("\"0x64\"")),
+                LOGS_METHOD => {
+                    let (f, t) = range_of(params);
+                    self.asked.lock().unwrap().push((f, t));
+                    logs_in(f, t)
+                }
+                _ => Err(node_says(-32601, "not served")),
+            }
+        }
+        fn name(&self) -> String {
+            "http://index.test/logs".into()
+        }
+        fn place(&self) -> String {
+            self.name()
+        }
+    }
+
+    fn with_index(chain: &'static str) -> (crate::action::Opened, Arc<Mutex<Vec<(u64, u64)>>>) {
+        let opened = crate::action::open(None);
+        let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let seen = asked.clone();
+        let open: crate::action::OpenNode = Arc::new(move |_| Some(Box::new(IndexNode { chain, asked: seen.clone() }) as Box<dyn Endpoint + Send>));
+        crate::action::read_logs_at(crate::action::LogIndexes { nodes: vec![(1, "http://index.test/logs".into())], seeded: Vec::new(), open });
+        (opened, asked)
+    }
+
+    #[test]
+    fn the_log_index_node_serves_the_logs_through_the_one_gate_and_one_that_misses_is_named() {
+        zero_waits();
+        let (opened, index) = with_index("\"0x1\"");
+        let (n, asked) = nodes(Arc::new(|_, _, f, t, _| logs_in(f, t)));
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!(index.lock().unwrap().clone(), vec![(1, 30)], "the log index node is asked the whole range once");
+        assert!(asked_of(&asked, "a").is_empty() && asked_of(&asked, "b").is_empty(), "no public node is asked for logs");
+        assert_eq!((got.logs.len(), got.sourcing, got.logs_only), (10, SOURCING_SINGLE, true), "logs from the one index node: single by the logs alone; victim: one reading a company's events, told they came from one source");
+        drop(opened);
+        let (opened, _) = with_index("\"0x2\"");
+        let (n, asked) = nodes(Arc::new(|_, _, f, t, _| logs_in(f, t)));
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!((got.sourcing, got.logs.len()), (SOURCING_AGREED, 10), "an index node of another chain leaves the public nodes to read as today");
+        assert!(!asked_of(&asked, "a").is_empty());
+        assert!(got.unread.iter().any(|e| e.said().1.contains(crate::scan::LOG_INDEX)), "the index node not used is named LOG_INDEX; victim: one who set a wrong log index node and never learns it is not used: {:?}", got.unread);
+        drop(opened);
+    }
+
+    #[test]
+    fn the_log_index_word_is_said_only_for_a_read_the_index_served_with_a_head_not_single() {
+        zero_waits();
+        let head_of = |single: bool| -> Arc<Rule> {
+            Arc::new(move |ep, m, f, t, _| match m {
+                consensus::HEAD_METHOD if single && ep == "b" => Err(Trouble::Transport(Broke::Closed { node: ep.to_string() })),
+                consensus::HEAD_METHOD => Ok(w("\"0x1e\"")),
+                _ => logs_in(f, t),
+            })
+        };
+        let said = |index: bool, to: Option<u64>, single: bool| {
+            let opened = index.then(|| with_index("\"0x1\"").0);
+            let (n, _) = nodes(head_of(single));
+            let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, to, &mut |_, _| {}).unwrap();
+            drop(opened);
+            got.said()
+        };
+        let rows = [
+            (true, Some(30), false, SOURCING_INDEXED),
+            (true, None, false, SOURCING_INDEXED),
+            (true, None, true, SOURCING_SINGLE),
+            (false, Some(30), false, SOURCING_AGREED),
+            (false, None, false, SOURCING_AGREED),
+            (false, None, true, SOURCING_SINGLE),
+        ];
+        for (index, to, single, want) in rows {
+            assert_eq!(said(index, to, single), want, "index {index} · to {to:?} · head single {single}; victim: an auditor told the logs came from an index node while only one node answered the head");
+        }
+        let opened = crate::action::open(None);
+        let open: crate::action::OpenNode = Arc::new(|_| Some(Box::new(IndexNode { chain: "\"0x2\"", asked: Arc::default() }) as Box<dyn Endpoint + Send>));
+        crate::action::read_logs_at(crate::action::LogIndexes { nodes: vec![(1, "http://index.test/logs".into())], seeded: Vec::new(), open });
+        let (n, _) = nodes(head_of(false));
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!(got.said(), SOURCING_AGREED, "an index node that missed this read leaves the word to the nodes that answered");
+        drop(opened);
+    }
+
+    #[test]
     fn an_open_range_is_closed_at_the_least_head() {
         let (n, asked) = nodes(Arc::new(|ep, m, f, t, _| if m == consensus::HEAD_METHOD { Ok(w(if ep == "a" { "\"0xc\"" } else { "\"0xb\"" })) } else { logs_in(f, t) }));
         let mut told = Vec::new();
@@ -717,7 +922,7 @@ mod tests {
     fn an_empty_subject_list_asks_nothing_and_a_missing_subject_is_refused() {
         let with = |t1: Value| vec![(ADDRESS.to_string(), addr()), (TOPICS.to_string(), Value::Arr(vec![topic("aa"), t1]))];
         let got = logs(&nodes(Arc::new(|_, _, _, _, _| panic!("一问也不发"))).0, &eps(), 1, &with(Value::Arr(vec![])), SUBJECT, 0, Some(9), &mut |_, _| panic!("空名单一问不发")).unwrap();
-        assert_eq!(got, Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new() });
+        assert_eq!(got, Got { logs: Vec::new(), sourcing: SOURCING_AGREED, unread: Vec::new(), logs_only: false, indexed: false });
         assert_eq!(logs(&nodes(Arc::new(|_, _, _, _, _| panic!("一问也不发"))).0, &eps(), 1, &with(Value::Null), SUBJECT, 0, Some(9), &mut |_, _| panic!("未点名主体不问")), Err(LogsError::Unnamed));
         assert_eq!(logs(&nodes(Arc::new(|_, _, _, _, _| panic!("一问也不发"))).0, &eps(), 1, &with(topic("bb")), Subject::At(2), 0, Some(9), &mut |_, _| panic!()), Err(LogsError::Unnamed));
     }
@@ -786,10 +991,252 @@ mod tests {
         hits.sort();
         assert_eq!(hits, vec!["app/src/publish.rs:Wide::WholeCase".to_string(), "galeed-anchor/src/company.rs:Wide::OwnProposal".to_string()], "不点名主体的问只在具名的两处");
     }
+
+    struct StartingIndex {
+        start: u64,
+        asked: Arc<Mutex<Vec<(u64, u64)>>>,
+    }
+
+    impl Endpoint for StartingIndex {
+        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            match method {
+                consensus::CHAIN_ID_METHOD => Ok(w("\"0x238d\"")),
+                consensus::HEAD_METHOD => Ok(w("\"0x2000\"")),
+                LOGS_METHOD => {
+                    let (f, t) = range_of(params);
+                    let by_event = params.as_arr().and_then(|a| a.first()).is_some_and(|q| q.get(ADDRESS).is_none());
+                    if by_event && f < self.start {
+                        return Err(node_says(-32005, "logs outside the galeed-logs index are served at most 200000 blocks per request"));
+                    }
+                    self.asked.lock().unwrap().push((f, t));
+                    logs_in(f, t)
+                }
+                _ => Err(node_says(-32601, "not served")),
+            }
+        }
+        fn name(&self) -> String {
+            "http://index.test/c9101".into()
+        }
+        fn place(&self) -> String {
+            self.name()
+        }
+    }
+
+    #[test]
+    fn every_read_starts_at_its_contracts_first_block_on_the_chain_and_never_at_block_zero() {
+        zero_waits();
+        const C: u64 = 9_101;
+        let registry = format!("0x{}", "ab".repeat(20));
+        let book = format!("0x{}", "cd".repeat(20));
+        crate::nodes::build_starts(C, 0x1000);
+        crate::nodes::build_floor(C, &registry, 0x1000);
+        crate::nodes::build_floor(C, &book, 0x0c00);
+        let opened = crate::action::open(None);
+        let asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let seen = asked.clone();
+        let open: crate::action::OpenNode = Arc::new(move |_| Some(Box::new(StartingIndex { start: 0x0800, asked: seen.clone() }) as Box<dyn Endpoint + Send>));
+        crate::action::read_logs_at(crate::action::LogIndexes { nodes: vec![(C, "http://index.test/c9101".into())], seeded: Vec::new(), open });
+        let n = Nodes::new(|name| {
+            struct Public(String);
+            impl Endpoint for Public {
+                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                    match method {
+                        consensus::CHAIN_ID_METHOD => Ok(w("\"0x238d\"")),
+                        consensus::HEAD_METHOD => Ok(w("\"0x2000\"")),
+                        crate::chaintime::RECEIPT_METHOD => receipt_of(params),
+                        _ => {
+                            let (f, t) = range_of(params);
+                            logs_in(f, t)
+                        }
+                    }
+                }
+                fn name(&self) -> String {
+                    self.0.clone()
+                }
+                fn place(&self) -> String {
+                    self.0.clone()
+                }
+            }
+            (format!("c9101#{name}"), Ok(Box::new(Public(name.to_string())) as Box<dyn Endpoint + Send>))
+        });
+        let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":9101,"endpoints":["a","b"]}]}"#).unwrap();
+        let by_event = vec![(TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
+        let got = logs(&n, &eps, C, &by_event, SUBJECT, 0, Some(0x1100), &mut |_, _| {}).expect("victim: one with a log index node on mainnet whose read by event alone was refused whole");
+        assert!(got.indexed, "the index node served it");
+        let at_book = vec![(ADDRESS.to_string(), Value::Str(book.clone())), (TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
+        logs(&n, &eps, C, &at_book, SUBJECT, 0, Some(0x1100), &mut |_, _| {}).unwrap();
+        let at_registry = vec![(ADDRESS.to_string(), Value::Str(registry.clone())), (TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
+        logs(&n, &eps, C, &at_registry, SUBJECT, 0, Some(0x1100), &mut |_, _| {}).unwrap();
+        let froms: Vec<u64> = asked.lock().unwrap().iter().map(|(f, _)| *f).collect();
+        assert_eq!(froms, vec![0x1000, 0x0c00, 0x1000], "by event from the chain's start, the book from its own first block (victim: a key retired in the book before the registry was deployed, still taken as current), never block 0");
+        assert_eq!(read_floor(&eps, C, &[[0xcd; 20], [0xab; 20]]), 0x0c00);
+        assert_eq!(read_floor(&eps, C, &[[0xcd; 20], [0x11; 20]]), 0x1000, "a contract not in the table reads from the chain's start");
+        drop(opened);
+    }
+
+    #[test]
+    fn reads_after_the_first_in_one_action_whose_index_missed_each_time_are_not_said_index_served() {
+        zero_waits();
+        let (opened, _) = with_index("\"0x2\"");
+        let (n, _) = nodes(Arc::new(|_, _, f, t, _| logs_in(f, t)));
+        for (f, t) in [(1, 30), (31, 60), (61, 90)] {
+            let got = logs(&n, &eps(), 1, &filter(), SUBJECT, f, Some(t), &mut |_, _| {}).unwrap();
+            assert!(!got.indexed && got.said() != SOURCING_INDEXED, "victim: a judge told {f}..{t} came from a log index node that missed every read: {:?}", (got.indexed, got.said()));
+        }
+        drop(opened);
+    }
+
+    #[test]
+    fn nodes_that_fail_the_chain_check_after_two_said_right_are_named_unread_while_an_index_serves() {
+        zero_waits();
+        let opened = crate::action::open(None);
+        let index_asked: Arc<Mutex<Vec<(u64, u64)>>> = Arc::default();
+        let seen = index_asked.clone();
+        let open: crate::action::OpenNode = Arc::new(move |_| {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            Some(Box::new(IndexNode { chain: "\"0x1\"", asked: seen.clone() }) as Box<dyn Endpoint + Send>)
+        });
+        crate::action::read_logs_at(crate::action::LogIndexes { nodes: vec![(1, "http://index.test/logs".into())], seeded: Vec::new(), open });
+        static RUN: AtomicUsize = AtomicUsize::new(0);
+        let run = RUN.fetch_add(1, Ordering::SeqCst);
+        let n = Nodes::new(move |name| {
+            struct Node(String);
+            impl Endpoint for Node {
+                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                    let bad = self.0.starts_with("bad");
+                    match method {
+                        consensus::CHAIN_ID_METHOD if bad => {
+                            std::thread::sleep(std::time::Duration::from_millis(250));
+                            Err(Trouble::Transport(Broke::Closed { node: self.0.clone() }))
+                        }
+                        consensus::CHAIN_ID_METHOD => {
+                            std::thread::sleep(std::time::Duration::from_millis(100));
+                            Ok(w("\"0x1\""))
+                        }
+                        LOGS_METHOD => {
+                            let (f, t) = range_of(params);
+                            logs_in(f, t)
+                        }
+                        crate::chaintime::RECEIPT_METHOD => receipt_of(params),
+                        _ => Ok(w("\"0x40\"")),
+                    }
+                }
+                fn name(&self) -> String {
+                    self.0.clone()
+                }
+                fn place(&self) -> String {
+                    self.0.clone()
+                }
+            }
+            (format!("t105-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
+        });
+        let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["good-a","good-b","bad-c","bad-d"]}]}"#).unwrap();
+        let got = logs(&n, &eps, 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!(index_asked.lock().unwrap().clone(), vec![(1, 30)], "the index node served the logs");
+        let named: Vec<String> = got.unread.iter().map(|e| e.endpoint.clone()).collect();
+        assert!(named.contains(&"bad-c".to_string()) && named.contains(&"bad-d".to_string()), "victim: one auditing with two broken nodes and a log index, told every node answered: {named:?}");
+        assert!(!named.contains(&"good-a".to_string()) && !named.contains(&"good-b".to_string()), "{named:?}");
+        drop(opened);
+    }
+
+    fn vouching(lacking: &'static [&'static str], every: u64) -> (Nodes, Arc<Mutex<Vec<String>>>) {
+        static RUN: AtomicUsize = AtomicUsize::new(0);
+        let run = RUN.fetch_add(1, Ordering::SeqCst);
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = asked.clone();
+        let n = Nodes::new(move |name| {
+            struct Node(String, bool, u64, Arc<Mutex<Vec<String>>>);
+            impl Endpoint for Node {
+                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                    match method {
+                        consensus::CHAIN_ID_METHOD => Ok(w("\"0x1\"")),
+                        LOGS_METHOD => {
+                            self.3.lock().unwrap().push(self.0.clone());
+                            let (f, t) = range_of(params);
+                            let held: Vec<String> = (f..=t).filter(|b| b % self.2 == 0).map(log_at).collect();
+                            Ok(w(&format!("[{}]", held.join(","))))
+                        }
+                        crate::chaintime::RECEIPT_METHOD if self.1 => Ok(w("null")),
+                        crate::chaintime::RECEIPT_METHOD => {
+                            let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+                            if b % self.2 == 0 { receipt_of(params) } else { Ok(w("null")) }
+                        }
+                        _ => Ok(w("\"0x40\"")),
+                    }
+                }
+                fn name(&self) -> String {
+                    self.0.clone()
+                }
+                fn place(&self) -> String {
+                    self.0.clone()
+                }
+            }
+            (format!("v{run}#{name}"), Ok(Box::new(Node(name.to_string(), lacking.contains(&name), every, seen.clone())) as Box<dyn Endpoint + Send>))
+        });
+        (n, asked)
+    }
+
+    fn not_held(got: &Got) -> Vec<String> {
+        got.unread.iter().map(|e| e.said().1).filter(|w| w.contains(crate::scan::LOG_INDEX) && (w.contains("NO_RECEIPT") || w.contains("LOG_NOT_IN_RECEIPT"))).collect()
+    }
+
+    #[test]
+    fn a_read_by_event_alone_whose_window_passes_the_index_head_waits_for_the_index_and_asks_no_node() {
+        zero_waits();
+        let (opened, index) = with_index("\"0x1\"");
+        let (n, asked) = nodes(Arc::new(|_, _, f, t, _| logs_in(f, t)));
+        let by_event = vec![(TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
+        let e = logs(&n, &eps(), 1, &by_event, SUBJECT, 1, Some(200), &mut |_, _| {}).err().expect("the index never reached the window's end: unread");
+        assert_eq!(index.lock().unwrap().first().copied(), Some((1, 100)), "the index gave the part up to its head");
+        assert!(asked_of(&asked, "a").is_empty() && asked_of(&asked, "b").is_empty(), "no node is asked the tail; victim: an auditor whose events past the index head come from public nodes that never answer a question with no address");
+        assert!(matches!(e, LogsError::Unread { .. }) && format!("{e:?}").contains("BEHIND"), "unread, the index named behind: {e:?}");
+        drop(opened);
+    }
+
+    #[test]
+    fn a_read_whose_index_logs_both_nodes_hold_stays_served_by_the_index() {
+        zero_waits();
+        let (opened, index) = with_index("\"0x1\"");
+        let (n, asked) = vouching(&[], 3);
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert_eq!(index.lock().unwrap().clone(), vec![(1, 30)]);
+        assert!(asked.lock().unwrap().is_empty(), "no node reads the logs itself");
+        assert_eq!((got.logs.len(), got.indexed, got.said()), (10, true, SOURCING_INDEXED), "victim: one reading logs both nodes vouched for, told they came from a public read");
+        assert!(not_held(&got).is_empty(), "{:?}", got.unread);
+        drop(opened);
+    }
+
+    #[test]
+    fn a_read_whose_index_logs_one_node_does_not_hold_is_read_by_that_node_itself_and_the_index_is_named() {
+        zero_waits();
+        let (opened, _) = with_index("\"0x1\"");
+        let (n, asked) = vouching(&["b"], 3);
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        assert!(asked.lock().unwrap().iter().any(|e| e == "b"), "the node that does not hold them reads the logs itself");
+        assert_eq!(got.logs.len(), 10, "the same logs from the node that vouched and the node that read itself");
+        assert_eq!(got.indexed, got.said() == SOURCING_INDEXED, "the word follows the piece's by_index alone");
+        assert!([SOURCING_AGREED, SOURCING_INDEXED].contains(&got.said()), "two nodes alike: agreed, or from the log index when the first answer was the vouched index's: {}", got.said());
+        let named = not_held(&got);
+        assert!(named.len() == 1 && named[0].contains(" NO_RECEIPT 0x"), "victim: one never told the log index gave a log a node does not hold: {:?}", got.unread);
+        drop(opened);
+    }
+
+    #[test]
+    fn a_read_whose_index_logs_neither_node_holds_is_read_by_both_themselves_and_those_logs_do_not_count() {
+        zero_waits();
+        let (opened, _) = with_index("\"0x1\"");
+        let (n, asked) = vouching(&[], 6);
+        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
+        let read: Vec<String> = asked.lock().unwrap().clone();
+        assert!(read.iter().any(|e| e == "a") && read.iter().any(|e| e == "b"), "both read the logs themselves: {read:?}");
+        assert_eq!((got.logs.len(), got.indexed, got.said()), (5, false, SOURCING_AGREED), "the five logs the index gave that neither node holds are not in the answer; two nodes reading alike: agreed; victim: one auditing on a log index that made up logs");
+        assert!(!not_held(&got).is_empty(), "the log index is named: {:?}", got.unread);
+        drop(opened);
+    }
 }
 
 #[cfg(test)]
-mod t82_tests {
+mod t123_tests {
     use super::*;
     use crate::rpc::{Ask, Batched};
     use crate::wire;
@@ -904,7 +1351,7 @@ mod t82_tests {
         let (pa, pb) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (fl, a2, b2) = (flip.clone(), pa.clone(), pb.clone());
         let n = Nodes::new(move |name| {
-            let place = format!("t66-{run}-{name}");
+            let place = format!("t107-{run}-{name}");
             let posts = if name == "a" { a2.clone() } else { b2.clone() };
             let node = Box::new(Node { name: name.to_string(), place: place.clone(), b, replaced: fl.clone(), posts }) as Box<dyn Endpoint + Send>;
             (place.clone(), Ok(crate::endpoints::remembering(&place, node)))

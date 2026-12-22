@@ -16,11 +16,7 @@ fn state_tone(state: &str) -> Tone {
 
 const READ_SUBS: crate::desk_task::Read = crate::desk_task::Read::SubsChain;
 
-pub fn mine(s: &Shell) -> Vec<String> {
-    let mut out: Vec<String> = [s.account(), s.key().map(str::to_string), s.company_mode().map(|m| m.company)].into_iter().flatten().map(|a| a.to_ascii_lowercase()).collect();
-    out.dedup();
-    out
-}
+pub use crate::deskcore::subscriptions::mine;
 
 pub fn refresh(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, pressed: bool) {
     let Some(me) = s.account() else { return };
@@ -54,7 +50,7 @@ pub fn card(ui: &mut egui::Ui, s: &mut Shell, roster: Option<&mut crate::roster:
         };
         let at = r.read.as_ref().map_or_else(
             || t(Key::SetNotRead).to_string(),
-            |x| if x.sourcing == galeed_chain::consensus::SOURCING_SINGLE { format!("{} · {}", s.time_text(x.at), t(Key::DoorSingleSource)) } else { s.time_text(x.at) },
+            |x| crate::lang_own::sourcing_said(&x.sourcing, Key::DoorSingleSource).map_or_else(|| s.time_text(x.at), |k| format!("{} · {}", s.time_text(x.at), t(k))),
         );
         vec![crate::window::desk::cases::party_cell(&labels, &r.addr), Cell::Mono(s.time_text(r.since)), Cell::Mono(at), Cell::Pill(state_tone(st), word)]
     };

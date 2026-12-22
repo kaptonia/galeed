@@ -32,7 +32,7 @@ pub fn serves(net: &Net, eps: &Endpoints, chain: u64, registry: &str, asked: &st
     let Reading::Service(list) = &r else { return Ok((r, false, sourcing)) };
     let (logs, closed) = closure(net, eps, chain, registry, list)?;
     let yes = galeed_papers::served::served(list, &logs, &galeed_papers::served::judge_seat(&seat.to_ascii_lowercase(), None));
-    let weakest = if sourcing == galeed_chain::consensus::SOURCING_AGREED { closed } else { sourcing };
+    let weakest = galeed_venue::read::weaker(sourcing, closed);
     Ok((r, yes, weakest))
 }
 
@@ -109,7 +109,7 @@ fn gated(net: &Net, eps: &Endpoints, chain: u64, registry: &[u8; 20], want: &[u8
     if after != expect {
         return cmd::refused(crate::codes::Reason::ServiceReadback, vec![(n::K_READING, reading_face(&after)), (n::K_TX_HASH, tx_hash)]);
     }
-    let mut out = vec![(n::K_OK, Value::Bool(true)), (n::K_READING, reading_face(&after)), (n::K_SOURCING, cmd::s(sourcing)), (n::K_TX_HASH, tx_hash)];
+    let mut out = vec![(n::K_OK, Value::Bool(true)), (n::K_READING, reading_face(&after)), (n::K_SOURCING, cmd::s(sourcing)), (n::K_TX_HASH, tx_hash), (n::K_UNREAD, crate::net::unread_face(&net.wire, eps, chain))];
     if let Reading::Service(list) = &after {
         out.push((n::D_SERVES, Value::Arr(list.iter().map(|a| cmd::s(a)).collect())));
     }
@@ -145,7 +145,7 @@ pub(crate) fn service_of(o: &Opts) -> Verb {
     let addr = cmd::address(o.req(n::O_ADDRESS)?)?;
     let (net, eps, chain, registry) = net_on(o)?;
     Ok(match reading(&net, &eps, chain, &registry, &addr) {
-        Ok((r, _, sourcing)) => cmd::with(cmd::with(reading_face(&r), n::K_OK, Value::Bool(true)), n::K_SOURCING, cmd::s(sourcing)),
+        Ok((r, _, sourcing)) => cmd::with(cmd::with(cmd::with(reading_face(&r), n::K_OK, Value::Bool(true)), n::K_SOURCING, cmd::s(sourcing)), n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain)),
         Err(refusal) => refusal,
     })
 }
@@ -159,7 +159,7 @@ pub(crate) fn serving(o: &Opts) -> Verb {
         Err(refusal) => return Ok(refusal),
     };
     Ok(match serves(&net, &eps, chain, &registry, &asked, &seat) {
-        Ok((r, yes, sourcing)) => cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_READING, reading_face(&r)), (n::K_SERVING, Value::Bool(yes)), (n::K_SOURCING, cmd::s(sourcing))]),
+        Ok((r, yes, sourcing)) => cmd::obj(vec![(n::K_OK, Value::Bool(true)), (n::K_READING, reading_face(&r)), (n::K_SERVING, Value::Bool(yes)), (n::K_SOURCING, cmd::s(sourcing)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))]),
         Err(refusal) => refusal,
     })
 }

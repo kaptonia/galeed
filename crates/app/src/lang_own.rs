@@ -364,7 +364,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 554] = [
+const REFUSAL: [(&str, Key); 558] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -550,6 +550,10 @@ const REFUSAL: [(&str, Key); 554] = [
     ("doc.no-version", Key::RefusalDocNoVersion),
     ("rotate.new-key-elsewhere", Key::RefusalRotateNewKeyElsewhere),
     ("rotate.doc-not-republished", Key::RefusalRotateDocNotRepublished),
+    ("rotate.not-bound", Key::RefusalRotateNotBound),
+    ("rotate.status-not-carried", Key::RefusalRotateStatusNotCarried),
+    ("rotate.list-not-republished", Key::RefusalRotateListNotRepublished),
+    ("rotate.guild-not-republished", Key::RefusalRotateGuildNotRepublished),
     ("judge-doc-old-form", Key::RefusalJudgeDocOldForm),
     ("receive-is-handoff", Key::RefusalReceiveIsHandoff),
     ("picked-unreadable", Key::RefusalPickedUnreadable),

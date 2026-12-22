@@ -8915,6 +8915,10 @@
      "name": "an_architecture_without_a_pin_is_refused_by_name"
     },
     {
+     "path": "crates/galeed-pack/src/runtime.rs",
+     "name": "what_is_cut_from_an_appimage_is_its_first_bytes_and_only_the_pinned_ones"
+    },
+    {
      "path": "crates/galeed-pack/src/sha256.rs",
      "name": "the_standards_examples"
     },
@@ -9140,11 +9144,19 @@
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_app_laid_out_alone_is_left_before_anything_signs_and_an_app_given_is_not_built"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_deb_is_summed_before_the_appimage_is_tried"
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
     },
     {
      "path": "crates/galeed-os/src/version.rs",
@@ -9210,11 +9222,19 @@
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_app_laid_out_alone_is_left_before_anything_signs_and_an_app_given_is_not_built"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_deb_is_summed_before_the_appimage_is_tried"
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
     }
    ]
   },
@@ -12928,6 +12948,13 @@
      "crates/galeed-os/small-version"
     ],
     "why": "this product's own fourth version number (0 for a stable release): `galeed_os::version` reads it when each program is built; each product keeps its own."
+   },
+   {
+    "paths": [
+     ".github/workflows/package-preview.yml",
+     "packaging/linux/check-packages.sh"
+    ],
+    "why": "the workflow that packages a preview release and the script that checks the Linux packages, taken from ZIKARON ahead of its next release; they belong to `ci-toolchain` 9 and `packaging-release` 10 and are listed there once this list is compared with a release that has them."
    },
    {
     "paths": [

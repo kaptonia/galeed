@@ -1220,8 +1220,41 @@ pub fn republish_entry(data: &Path, account: &str) -> Result<Option<String>, Str
 }
 
 
+pub struct DocUnseen {
+    pub judge: String,
+    pub entry: String,
+    pub hash: String,
+    pub doc: Vec<u8>,
+}
+
+fn doc_block(w: &Wire, judge: &str, word: &str) -> Option<u64> {
+    let (w, judge, word) = (w.clone(), judge.to_string(), word.to_string());
+    let read = crate::desk_task::start_named("doc-seen", move || {
+        let (net, eps) = net_of(&w).ok()?;
+        let (logs, _) = galeed_cli::v4::registry_docs(&net, &eps, w.chain_id, &w.registry.trim().to_ascii_lowercase(), std::slice::from_ref(&judge), 0).ok()?;
+        logs.publications.iter().find(|p| p.emitter.eq_ignore_ascii_case(&judge) && p.word.eq_ignore_ascii_case(&word)).map(|p| p.block_number)
+    });
+    read.ok()?.join().ok()?
+}
+
+pub fn doc_seen(data: &Path, account: &str, w: &Wire, sent: (Step, Option<DocUnseen>)) -> (Step, Option<DocUnseen>) {
+    let (st, unseen) = sent;
+    let Some(u) = unseen else { return (st, None) };
+    let Some(block) = doc_block(w, &u.judge, &galeed::hexform::encode(&galeed::cryptox::keccak256(&u.doc))) else { return (st, Some(u)) };
+    galeed_chain::phase::landed(w.chain_id, block);
+    if let Err(e) = amanah::keep_doc(data, account, &u.entry, &u.doc) {
+        return (Step { ok: false, says: e, entry_id: st.entry_id }, None);
+    }
+    crate::exit::recheck(data, account, &crate::exit::of(w));
+    (Step { ok: true, says: u.hash, entry_id: st.entry_id }, None)
+}
+
 pub fn republish_doc_as(data: &Path, account: &str, key: &Privkey, root: &str, dir: &Path, w: &Wire, entry: Option<&str>) -> Step {
-    let bad = |says: String| Step { ok: false, says, entry_id: String::new() };
+    doc_seen(data, account, w, send_doc_as(data, account, key, root, dir, w, entry)).0
+}
+
+fn send_doc_as(data: &Path, account: &str, key: &Privkey, root: &str, dir: &Path, w: &Wire, entry: Option<&str>) -> (Step, Option<DocUnseen>) {
+    let bad = |says: String| (Step { ok: false, says, entry_id: String::new() }, None);
     let x = crate::exit::of(w);
     let local = || if word20(x.registry).is_some() { Ok(()) } else { Err(Refusal::named(SHAPE.into())) };
     if let Err(r) = crate::exit::gate(data, account, crate::exit::Act::Register, &x, &local) {
@@ -1259,13 +1292,15 @@ pub fn republish_doc_as(data: &Path, account: &str, key: &Privkey, root: &str, d
     match galeed_cli::v3::doc_publish(&net, &eps, w.chain_id, key, dir, root, &registry, &want, &entry, &card, wide.as_ref()) {
         Ok((face, doc)) => {
             let ok = face.get(n::K_OK) == Some(&Value::Bool(true));
-            if let (true, Some(doc)) = (ok, doc) {
-                if let Err(e) = amanah::keep_doc(data, account, &entry, &doc) {
+            if let (true, Some(doc)) = (ok, &doc) {
+                if let Err(e) = amanah::keep_doc(data, account, &entry, doc) {
                     return bad(e);
                 }
                 crate::exit::recheck(data, account, &x);
             }
-            Step { ok, says: if ok { face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string() } else { says_of(&face) }, entry_id: face.get(n::K_WORD).and_then(Value::as_str).unwrap_or_default().to_string() }
+            let hash = face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string();
+            let unseen = doc.filter(|_| !ok && !hash.is_empty()).map(|doc| DocUnseen { judge: galeed::hexform::encode(&key.address()), entry: entry.clone(), hash: hash.clone(), doc });
+            (Step { ok, says: if ok { hash } else { says_of(&face) }, entry_id: face.get(n::K_WORD).and_then(Value::as_str).unwrap_or_default().to_string() }, unseen)
         }
         Err(m) => bad(m.text()),
     }
@@ -2531,8 +2566,8 @@ fn after_judge_move(data: &Path, account: &str, (from, to): (&str, &str), held: 
     };
     let new = &new.again(data);
     let republished = match signing_key(data, new) {
-        Ok(k) => republish_doc_as(data, account, &k, root, dir, w, None),
-        Err(r) => Step { ok: false, says: r.name(), entry_id: String::new() },
+        Ok(k) => doc_seen(data, account, w, send_doc_as(data, account, &k, root, dir, w, None)),
+        Err(r) => (Step { ok: false, says: r.name(), entry_id: String::new() }, None),
     };
     let had_binding = crate::ledger::read(data, account).rows().map_or(true, |rows| rows.iter().any(|r| r.kind == galeed::body::KEYBINDING));
     let standing = net_of(w).and_then(|(net, eps)| galeed_cli::v4::registry_logs(&net, &eps, w.chain_id, &w.registry.trim().to_ascii_lowercase(), &[from.to_string()], 0).map_err(|face| says_of(&face)));
@@ -2543,6 +2578,7 @@ fn after_judge_move(data: &Path, account: &str, (from, to): (&str, &str), held: 
     };
     let (bm, ba) = crate::keybind::bind(data, new, w, now);
     let bound = closing_said(&if bm.ok { ba } else { bm }, had_binding, crate::keybind::R_NO_IDENTITY);
+    let republished = doc_seen(data, account, w, republished).0;
     Value::Obj(vec![("bound".into(), bound), (K_REPUBLISHED.into(), closing_said(&republished, false, R_NO_VERSION)), ("retired".into(), retired), (n::K_STATUS.into(), status)])
 }
 

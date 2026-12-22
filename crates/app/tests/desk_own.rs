@@ -47,6 +47,14 @@ impl Drop for Bench {
     }
 }
 
+fn stand_in(lock: &std::path::Path) -> galeed_os::LockFile {
+    let mut o = galeed_os::Options::new();
+    o.create(true).truncate(false).read(true).write(true);
+    let held = galeed_os::LockFile::open(&o, lock).expect("lock file");
+    held.file().try_lock().expect("the stand-in desk holds the lock");
+    held
+}
+
 fn json(b: &[u8]) -> Value {
     galeed::json::accept(b).unwrap_or_else(|_| panic!("not one canonical value: {}", String::from_utf8_lossy(b)))
 }
@@ -62,8 +70,7 @@ fn a_data_directory_the_desk_holds_is_not_written_beside_it() {
     std::fs::write(&note, "n").expect("note");
     let lock = b.home.join("keyed").join("judge").join("settings").join("writer.lock");
     std::fs::create_dir_all(lock.parent().unwrap()).expect("settings");
-    let held = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock).expect("lock file");
-    held.try_lock().expect("the stand-in desk holds the lock");
+    let held = stand_in(&lock);
     let before: Vec<_> = std::fs::read_dir(&b.home).expect("read").collect();
     let key = b.root.join("no.key");
     let (exit, out, err) = b.run(&["annotation", "--data", b.home(), "--key-file", key.to_str().unwrap(), "--note-md", note.to_str().unwrap()]);
@@ -80,8 +87,7 @@ fn the_three_message_reads_that_pull_wait_for_the_desk_and_the_status_does_not()
     let b = Bench::new("msgheld");
     let lock = b.home.join("keyed").join("judge").join("settings").join("writer.lock");
     std::fs::create_dir_all(lock.parent().unwrap()).expect("settings");
-    let held = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock).expect("lock file");
-    held.try_lock().expect("the stand-in desk holds the lock");
+    let held = stand_in(&lock);
     let key = b.root.join("no.key");
     let key = key.to_str().unwrap();
     let case = format!("0x{}", "11".repeat(32));

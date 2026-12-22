@@ -82,10 +82,10 @@ fn an_owed_list_that_could_not_be_read_is_said_and_never_taken_for_nothing_owed(
 fn a_move_to_a_key_on_another_computer_closes_its_sheet_and_keeps_this_seat() {
     use crate::work::{DeskDone, DeskWhat, Outcome};
     let (_turn, mut s, me) = desk(0x64);
-    let before = s.refusal_seq;
     let gate = galeed::json::read_open(br#"{"after":{"republish":["galeed.verifier/1"]},"move":{"landed":true,"ok":true}}"#);
-    s.after(&Outcome::Desk(DeskDone { what: DeskWhat::Migrate, ok: true, says: ELSEWHERE.into(), gate, files: Vec::new(), note: None, reread: None }));
-    assert_eq!(crate::moves::sheet_after(Some(before), s.refusal_seq), crate::moves::SheetAfter::Close, "victim: a key change that landed, said as a key not found: {:?}", s.refusal);
+    let o = Outcome::Desk(DeskDone { what: DeskWhat::Migrate, ok: true, says: ELSEWHERE.into(), gate, files: Vec::new(), note: None, reread: None });
+    s.after(&o);
+    assert_eq!((crate::moves::ended(&crate::work::Done::Ok(o)), &s.refusal), (crate::moves::Ended::Moved, &None), "victim: a key change that landed, said as a key not found");
     assert_eq!((s.key(), s.toast.text.as_str(), s.toast.bad), (Some(me.as_str()), t(Key::SettingsRotateDone), false));
     assert!(s.identity_asked.is_none(), "no other identity asked for");
 }
@@ -115,13 +115,14 @@ fn a_judge_and_a_guild_moved_to_a_key_on_another_computer_close_their_sheets_too
         let mut s = Shell::new(d);
         s.seat = crate::state::SEATS[seat];
         s.seat_key = Some(me.clone());
-        let before = s.refusal_seq;
         let (doc, hash) = match kind {
             SignedKind::RotateKey => (galeed::json::canonical(face).unwrap(), ELSEWHERE.to_string()),
             _ => (Vec::new(), crate::roster::sent_line(&crate::roster::Sent { face: face.clone(), calls: None })),
         };
-        s.signed(kind, crate::publish::Step { ok: true, says: String::new(), entry_id: String::new() }, Vec::new(), doc, hash);
-        assert_eq!(crate::moves::sheet_after(Some(before), s.refusal_seq), crate::moves::SheetAfter::Close, "{kind:?}: {:?}", s.refusal);
+        let step = crate::publish::Step { ok: true, says: String::new(), entry_id: String::new() };
+        s.signed(kind, step.clone(), Vec::new(), doc.clone(), hash.clone());
+        let o = crate::work::Outcome::Signed { what: kind, step, anchors: Vec::new(), doc, hash, reread: None, followed: Vec::new() };
+        assert_eq!((crate::moves::ended(&crate::work::Done::Ok(o)), &s.refusal), (crate::moves::Ended::Moved, &None), "{kind:?}");
         assert_eq!((s.key(), s.toast.bad), (Some(me.as_str()), false), "{kind:?}: the seat stays with its own key");
     }
 }

@@ -72,11 +72,3 @@ fn a_verifications_issuer_reads_a_guild_pointer_or_an_address_as_the_command_lin
     assert!(matches!(issuer_given(&format!("galeed:guild:1:{a}"), 31337), Err(IssuerFault::OtherChain)));
     assert!(matches!(issuer_given("not one", 31337), Err(IssuerFault::Address(_))));
 }
-
-#[test]
-fn a_key_moves_sheet_closes_only_on_a_landing_with_no_refusal_since_it_was_sent() {
-    use app::moves::{sheet_after, SheetAfter};
-    assert_eq!(sheet_after(Some(4), 4), SheetAfter::Close, "landed, nothing refused: closed");
-    assert_eq!(sheet_after(Some(4), 5), SheetAfter::Stay, "refused on its way: the sheet stays to be pressed again");
-    assert_eq!(sheet_after(None, 9), SheetAfter::Close);
-}

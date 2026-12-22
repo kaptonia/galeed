@@ -34,6 +34,7 @@ fn the_key_change_sheet_stays_and_says_its_step_until_the_move_lands() {
         let w = words(&out);
         assert!(w.iter().any(|x| x == t(crate::publish::ROTATE_STEPS[at])), "step {at} is said: {w:?}");
     }
+    steps.end(crate::moves::Ended::Moved);
     s.worker = crate::work::Worker::default();
     let _ = frame(&ctx, &mut s);
     assert!(s.modal.is_none() && s.rotate_steps.is_none(), "landed, the sheet closes");
@@ -108,6 +109,7 @@ fn a_verifier_key_change_ticks_its_three_steps_on_the_sheet() {
         assert!(w.iter().any(|x| x == t(crate::publish::VERIFIER_STEPS[at])), "step {at} is said: {w:?}");
         assert!(!w.iter().any(|x| x == t(crate::publish::ROTATE_STEPS[4])), "a verifier's sheet names no judge document: {w:?}");
     }
+    steps.end(crate::moves::Ended::Moved);
     s.worker = crate::work::Worker::default();
     let _ = frame(&ctx, &mut s);
     assert!(s.modal.is_none() && s.rotate_steps.is_none(), "landed, the sheet closes");
@@ -228,4 +230,101 @@ fn the_taking_up_face_of_the_key_change_sheet_keeps_cancel_apart_from_its_three_
         assert!(crate::window::desk_frames::rules::leaving_keys_stand_apart_at_the_left(&ctx, &out), "the rule reads this sheet");
     }
     crate::lang::set(crate::lang::Lang::Zh);
+}
+
+const TO: &str = "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4d";
+const OLD: &str = "0x00000000000000000000000000000000000000a1";
+
+fn moved(seat: usize, after: &str) -> crate::work::Done {
+    use crate::work::{DeskDone, DeskWhat, Done, Outcome, SignedKind};
+    let said = |s: String| galeed::json::read_open(s.as_bytes()).unwrap_or_else(|| panic!("{s}"));
+    let step = crate::publish::Step { ok: true, says: String::new(), entry_id: String::new() };
+    let signed = |what, doc, hash| Done::Ok(Outcome::Signed { what, step, anchors: Vec::new(), doc, hash, reread: None, followed: Vec::new() });
+    let face = format!(r#""holder":"{OLD}","landed":true,"ok":true,"to":"{TO}""#);
+    match seat {
+        0 => signed(SignedKind::RotateKey, galeed::json::canonical(&said(format!(r#"{{"after":{{{after}"retired":true}},{face}}}"#))).unwrap(), TO.to_string()),
+        1 => signed(SignedKind::Succeed, Vec::new(), crate::roster::sent_line(&crate::roster::Sent { face: said(format!(r#"{{"after":{{"republish":["galeed.roster/1"],{after}"retired":true}},{face}}}"#)), calls: None })),
+        _ => Done::Ok(Outcome::Desk(DeskDone { what: DeskWhat::Migrate, ok: true, says: TO.into(), gate: Some(said(format!(r#"{{{after}"move":{{{face}}}}}"#))), files: Vec::new(), note: None, reread: None })),
+    }
+}
+
+fn changing(seat: usize, entropy: u8) -> (impl Sized, crate::window::desk_frames::walk::Walk, crate::work::Steps, crate::desk_task::Kind) {
+    use crate::roles::Role;
+    let (turn, _d, _me) = crate::desk_port::bench::vault(&[entropy; 16], crate::state::SEATS[seat]);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut w = crate::window::desk_frames::walk::Walk::new([Role::Judge, Role::Guild, Role::Verifier][seat]);
+    crate::window::desk::settings::rotate_key(&mut w.p.shell().desk);
+    let steps = crate::work::Steps::default();
+    let kind = if seat == 2 { crate::desk_task::Kind::Desk } else { crate::desk_task::Kind::Signed };
+    let d = &mut w.p.shell().desk;
+    d.rotate_steps = Some(steps.clone());
+    started(d);
+    d.worker.hold_for_test(kind);
+    steps.at(if seat == 2 { 2 } else { 4 });
+    w.idle(6);
+    (turn, w, steps, kind)
+}
+
+fn started(_: &mut Shell) {}
+
+#[test]
+fn a_key_change_that_landed_closes_its_sheet_though_another_read_failed_while_it_ran() {
+    for seat in 0..3 {
+        let (_turn, mut w, steps, kind) = changing(seat, 0x71 + seat as u8);
+        let d = &mut w.p.shell().desk;
+        d.fail(crate::actions::Refusal::named("E_UNREACHABLE".into()));
+        d.worker.land_for_test(kind, &steps, moved(seat, ""));
+        w.idle(12);
+        let d = &w.p.shell().desk;
+        assert_eq!((d.modal.clone(), d.rotate_failed.clone()), (None, None), "{}: victim: a judge told the change failed when all of it landed", crate::state::SEATS[seat]);
+    }
+}
+
+#[test]
+fn a_key_change_with_one_step_left_closes_and_says_which_step_and_where_to_finish_it() {
+    let not = |k: &str| format!(r#""{k}":{{"ok":false,"says":"E_RECEIPT"}},"#);
+    for (i, (seat, left, says)) in [
+        (0, not("republished"), Key::RefusalRotateDocNotRepublished),
+        (0, not("bound"), Key::RefusalRotateNotBound),
+        (0, not("status"), Key::RefusalRotateStatusNotCarried),
+        (1, not("republished"), Key::RefusalRotateGuildNotRepublished),
+        (2, not("again"), Key::RefusalRotateListNotRepublished),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (_turn, mut w, steps, kind) = changing(seat, 0x81 + i as u8);
+        w.p.shell().desk.worker.land_for_test(kind, &steps, moved(seat, &left));
+        w.idle(12);
+        assert_eq!(w.p.shell().desk.modal, None, "{says:?}: the key changed, the sheet cannot be pressed again");
+        let painted = w.painted().concat().replace(['\n', ' '], "");
+        assert!(painted.contains(&t(says).replace(' ', "")), "{says:?}: {painted}");
+    }
+}
+
+#[test]
+fn a_key_change_that_stopped_keeps_its_sheet_and_its_own_reason_though_something_else_went_well() {
+    let (_turn, mut w, steps, kind) = changing(0, 0x91);
+    steps.at(3);
+    let why = crate::actions::Refusal::named(crate::tenure::R_CYCLE.into());
+    w.p.shell().desk.worker.land_for_test(kind, &steps, crate::work::Done::Refused(why.clone()));
+    w.p.shell().desk.refusal = None;
+    w.idle(12);
+    let d = &w.p.shell().desk;
+    assert_eq!((d.modal.clone(), d.rotate_failed.clone()), (Some(Modal::RotateKey), Some((3, crate::window::desk::refusal_sentence(&why)))), "the step and the reason are this change's own");
+}
+
+#[test]
+fn the_keys_offered_leave_out_one_that_has_retired() {
+    let (_turn, mut w, _steps, _kind) = changing(0, 0x92);
+    let d = &mut w.p.shell().desk;
+    d.rotate_steps = None;
+    d.worker = crate::work::Worker::default();
+    let me = d.key().unwrap().to_string();
+    let v = d.vault.as_mut().expect("the vault");
+    let own = v.identities.iter().find(|i| i.address == me).cloned().expect("this seat's");
+    for (address, retired) in [(OLD, true), (TO, false)] {
+        v.identities.push(galeed_cli::vault_own::Ident { address: address.into(), current: address.into(), label: address.into(), retired, current_retired: retired, primary: false, ..own.clone() });
+    }
+    assert_eq!(others(d, &me), [TO.to_string()], "victim: a judge offered the key just retired as the new one");
 }

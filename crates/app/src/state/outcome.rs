@@ -38,11 +38,10 @@ impl Shell {
                         self.becomes_current(&d.says);
                     }
                     crate::desk_trace::mark(galeed::marks::Feature::H2);
-                    if let Some(why) = d.gate.as_ref().and_then(|g| g.get(galeed::answer::REFUSED).or_else(|| g.get("move").and_then(|m| m.get(galeed::answer::REFUSED)))).and_then(galeed::json::Value::as_str) {
-                        self.fail(crate::actions::Refusal::named(why.to_string()));
-                    } else if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !o.is_empty()) {
+                    let left = d.gate.as_ref().is_some_and(|g| self.left_undone(g));
+                    if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !left && !o.is_empty()) {
                         self.toast.say(crate::lang::fill1(crate::lang::Key::RotateOwedOn, &crate::moves::chain_names(&owed)));
-                    } else if !here {
+                    } else if !left {
                         self.toast.say(crate::lang::t(Key::SettingsRotateDone));
                     }
                 }
@@ -90,6 +89,13 @@ impl Shell {
                 }
             }
         }
+    }
+
+    fn left_undone(&mut self, face: &galeed::json::Value) -> bool {
+        let left = crate::moves::left_undone(face);
+        let any = !left.is_empty();
+        left.into_iter().for_each(|r| self.fail(r));
+        any
     }
 
     pub fn signed(&mut self, what: crate::work::SignedKind, step: crate::publish::Step, anchors: Vec<galeed::json::Value>, doc: Vec<u8>, hash: String) {
@@ -345,13 +351,15 @@ impl Shell {
                 return;
             }
             SignedKind::RotateKey | SignedKind::Accede => {
+                let face = galeed::json::read_open(&doc).unwrap_or(galeed::json::Value::Null);
                 if !step.ok {
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
-                    return;
+                    if !crate::moves::landed(&face) {
+                        return;
+                    }
                 }
                 crate::account::forget();
                 self.read_ledger();
-                let face = galeed::json::read_open(&doc).unwrap_or(galeed::json::Value::Null);
                 let to = face.get(galeed_cli::names::RD_TO).and_then(galeed::json::Value::as_str).unwrap_or(&hash).to_ascii_lowercase();
                 if let Some(says) = crate::moves::landing_unread(&face) {
                     self.fail(crate::actions::Refusal::named(says));
@@ -361,14 +369,11 @@ impl Shell {
                     self.toast.say(crate::lang::fill1(Key::MovePending, &crate::deskcore::rail::short(&to)));
                     return;
                 }
+                let left = self.left_undone(&face);
                 match crate::moves::owed_in(&face) {
-                    owed if owed.is_empty() => self.toast.say(crate::lang::t(Key::SettingsRotateDone)),
-                    owed => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
-                }
-                let after = face.get(crate::publish::K_AFTER);
-                if let Some(r) = after.and_then(|a| a.get(crate::publish::K_REPUBLISHED)).filter(|r| r.get(galeed_cli::names::K_OK) == Some(&galeed::json::Value::Bool(false))) {
-                    let says = r.get("says").and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
-                    self.fail(crate::actions::Refusal::named(crate::lang::with_detail(crate::publish::R_DOC_NOT_REPUBLISHED, says)));
+                    owed if !owed.is_empty() => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
+                    _ if left || !step.ok => {}
+                    _ => self.toast.say(crate::lang::t(Key::SettingsRotateDone)),
                 }
                 return;
             }
@@ -434,7 +439,9 @@ impl Shell {
                             SignedKind::ReportSend => (Key::SeatreportSent, galeed::marks::Feature::G12),
                             _ => (Key::PanelEngaged, galeed::marks::Feature::G11),
                         };
+                        let left = what == SignedKind::Succeed && self.left_undone(&sent.face);
                         match crate::moves::owed_in(&sent.face) {
+                            _ if left => {}
                             owed if what == SignedKind::Succeed && !owed.is_empty() => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
                             _ => self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { word })),
                         }

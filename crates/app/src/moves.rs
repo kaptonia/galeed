@@ -148,6 +148,27 @@ pub fn in_office(data: &Path, key: &str) -> String {
     if keys.contains(&key) { keys.last().cloned().unwrap_or(key) } else { key }
 }
 
+pub fn seat_of_record(data: &Path, key: &str) -> Option<(String, String, Role)> {
+    let key = key.to_ascii_lowercase();
+    let household = crate::account::root_of(data, &key);
+    if household == key || in_office(data, &key) != key {
+        return None;
+    }
+    let at = crate::key::Address::parse(&household)?;
+    let reg = crate::register::read().ok().flatten()?;
+    reg.rows.iter().find_map(|r| Role::ALL.into_iter().find(|s| r.address(*s) == Some(at)).map(|s| (r.id.clone(), r.label.clone(), s)))
+}
+
+pub fn go_to_record(id: &str, seat: Role) -> Result<(), crate::fault::Fault> {
+    crate::register::change_listed(|reg| {
+        if let Some(r) = reg.rows.iter_mut().find(|r| r.id == id) {
+            r.last_seat = Some(seat);
+        }
+        Ok(())
+    })
+    .map(|_| ())
+}
+
 pub fn retired_key(data: &Path, key: &str) -> Option<Option<String>> {
     successor(data, key)?;
     let office = in_office(data, key);
@@ -646,17 +667,72 @@ pub fn sweep_leave(data: &Path, household: &str, line: &crate::publish::Line, ch
     Ok(s)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SheetAfter {
-    Close,
-    Stay,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ended {
+    Stopped(crate::actions::Refusal),
+    Moved,
 }
 
-pub fn sheet_after(mark: Option<u64>, refusals_now: u64) -> SheetAfter {
-    match mark {
-        Some(m) if refusals_now > m => SheetAfter::Stay,
-        _ => SheetAfter::Close,
+pub fn ended(done: &crate::work::Done) -> Ended {
+    use crate::work::{DeskWhat, Done, Outcome, SignedKind};
+    let stopped = |why: &str| Ended::Stopped(crate::actions::Refusal::named(why.to_string()));
+    match done {
+        Done::Refused(r) => Ended::Stopped(r.clone()),
+        Done::Broke(why) => stopped(why),
+        Done::Ok(Outcome::Signed { what, step, doc, hash, .. }) => {
+            let face = match what {
+                SignedKind::RotateKey => galeed::json::read_open(doc),
+                SignedKind::Succeed if step.ok => crate::roster::sent_of_line(hash).map(|x| x.face),
+                _ => galeed::json::read_open(hash.as_bytes()),
+            }
+            .unwrap_or(Value::Null);
+            if landed(&face) || crate::deskcore::company::asks_time(&face) {
+                return Ended::Moved;
+            }
+            if let Some(says) = landing_unread(&face) {
+                return stopped(&says);
+            }
+            if step.ok { Ended::Moved } else { stopped(&step.says) }
+        }
+        Done::Ok(Outcome::Desk(d)) => {
+            let face = d.gate.clone().unwrap_or(Value::Null);
+            if d.what != DeskWhat::Migrate || d.ok || landed(&face) || face.get("move").is_some_and(landed) { Ended::Moved } else { stopped(&d.says) }
+        }
+        Done::Ok(Outcome::Read(_)) => Ended::Moved,
     }
+}
+
+pub const R_NOT_BOUND: &str = "rotate.not-bound";
+pub const R_STATUS_NOT_CARRIED: &str = "rotate.status-not-carried";
+pub const R_LIST_NOT_REPUBLISHED: &str = "rotate.list-not-republished";
+pub const R_GUILD_NOT_REPUBLISHED: &str = "rotate.guild-not-republished";
+
+pub fn left_undone(face: &Value) -> Vec<crate::actions::Refusal> {
+    let undone = |v: &Value| v.get(n::K_OK) == Some(&Value::Bool(false));
+    let mut out: Vec<String> = Vec::new();
+    let mut say = |name: &str, v: Option<&Value>| {
+        if let Some(v) = v.filter(|v| undone(v)) {
+            out.push(crate::lang::with_detail(name, v.get("says").and_then(Value::as_str).map_or_else(|| crate::publish::says_of(v), str::to_string)));
+        }
+    };
+    if let Some(after) = face.get(crate::publish::K_AFTER) {
+        let guild = after.get(crate::tenure::K_REPUBLISH).is_some();
+        say(if guild { R_GUILD_NOT_REPUBLISHED } else { crate::publish::R_DOC_NOT_REPUBLISHED }, after.get(crate::publish::K_REPUBLISHED));
+        say(R_NOT_BOUND, after.get("bound"));
+        say(R_STATUS_NOT_CARRIED, after.get(n::K_STATUS));
+        if let Some(why) = after.get("retired").filter(|v| undone(v)) {
+            out.push(crate::publish::says_of(why));
+        }
+        if let Some(why) = after.get(n::K_STATUS).and_then(Value::as_str).filter(|w| *w != crate::publish::R_NEW_KEY_ELSEWHERE) {
+            out.push(crate::lang::with_detail(R_STATUS_NOT_CARRIED, why));
+        }
+    } else {
+        say(R_LIST_NOT_REPUBLISHED, face.get("again"));
+    }
+    if let Some(why) = [Some(face), face.get("move")].into_iter().flatten().find_map(|f| f.get(galeed::answer::REFUSED)).and_then(Value::as_str) {
+        out.push(why.to_string());
+    }
+    out.into_iter().map(crate::actions::Refusal::named).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

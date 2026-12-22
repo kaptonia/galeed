@@ -135,9 +135,12 @@ CI runs the tests as release builds (`cargo test --workspace --locked --release`
 | Script | Produces |
 |---|---|
 | `packaging/macos/build.sh [--identity NAME]` | `Galeed.app` in a `.dmg`, and a `.pkg` (macOS; without `--identity`, an ad-hoc signature) |
+| `packaging/macos/build.sh --app-only` | Builds and lays out `dist/Galeed.app` only, not signed (macOS) |
+| `packaging/macos/build.sh --from-app <Galeed.app> [--identity NAME]` | Signs an app laid out by the line above and packages it as `.dmg` and `.pkg`, without building again |
 | `packaging/linux/build.sh` | A native build on Linux: on x86_64 a `.deb` and an AppImage; on aarch64 only the `.deb` (the AppImage step stops with an error, as no AppImage runtime is pinned for that architecture). Also needs `dpkg-deb` and `mksquashfs` |
 | `packaging/linux/cross-build.sh` | The same Linux x86_64 packages, cross-built from another host with zig and `cargo-zigbuild` (glibc 2.31 or later) |
 | `packaging/linux/build-server.sh [x86_64\|aarch64]` | The command line for servers: `galeed` statically linked, without a window, one `.tar.gz` per architecture, with `SHA256SUMS-server-linux.txt`. Needs zig, `cargo-zigbuild` and python3 |
+| `packaging/linux/check-packages.sh [--start] [<folder>]` | Checks finished Linux packages: their sums, that they carry no path of the building machine, the AppImage's runtime and the glibc they need; with `--start` also installs and starts them (Linux x86_64) |
 | `cargo run --release --locked -p galeed-pack -- windows --out dist` | The Windows x86_64 package folder: the window program, the command line, the licences, and the `.msi` installer made from that folder (built on Windows with the MSVC toolchain, the runtime linked in statically; the installer needs WiX 5.0.2 and its UI extension, or `--no-msi` lays out the folder alone; `.github/workflows/package-windows.yml` runs exactly this) |
 | `cargo run --release --locked -p galeed-pack -- windows-check --dist dist --out check` | Installs, reinstalls, upgrades, refuses a downgrade of and removes the installer on this Windows machine, for the whole machine and for one user, and writes what it found to `check/windows-check.json` (it changes the machine; the packaging workflow runs it on a throwaway one) |
 

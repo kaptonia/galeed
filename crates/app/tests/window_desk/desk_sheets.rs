@@ -121,9 +121,9 @@ fn whatever_takes_a_leaving_word_lays_it_apart_at_the_left() {
             });
         };
         let ways: [(&str, Lay<'_>); 7] = [
-            ("a confirm", &|ctx| drop(confirm(ctx, &Confirm { id: "t83.confirm", title: "t83", cancel, go, enabled: true, ..Default::default() }))),
-            ("a row of keys", &|ctx| drop(sheet_area(ctx, "t83.keys", 480.0, |ui| sheet_keys(ui, &[(Role::Primary, go, true), (Role::Secondary, cancel, true)])))),
-            ("two keys", &|ctx| drop(sheet_area(ctx, "t83.two", 480.0, |ui| crate::window::desk::two(ui, cancel, go, true)))),
+            ("a confirm", &|ctx| { let _ = confirm(ctx, &Confirm { id: "t83.confirm", title: "t83", cancel, go, enabled: true, ..Default::default() }); }),
+            ("a row of keys", &|ctx| { let _ = sheet_area(ctx, "t83.keys", 480.0, |ui| sheet_keys(ui, &[(Role::Primary, go, true), (Role::Secondary, cancel, true)])); }),
+            ("two keys", &|ctx| { let _ = sheet_area(ctx, "t83.two", 480.0, |ui| crate::window::desk::two(ui, cancel, go, true)); }),
             ("a preview", &|ctx| scroll_preview(ctx, "t83.scroll", &mut ScrollState { open: true, ..Default::default() }, "t83", &[], &ScrollWords { close: t(Key::ToastClose), smaller: "-", larger: "+" })),
             ("the cancel of a picked sheet", &|ctx| picked(cancel, &[(go, Role::Primary, true)], &[], ctx)),
             ("the left keys of a picked sheet", &|ctx| picked("", &[(go, Role::Primary, true)], &[(cancel, Role::Secondary, true)], ctx)),

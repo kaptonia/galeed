@@ -2500,6 +2500,10 @@ pub enum Key {
     StudioCardNote,
     RefusalJudgeDocOldForm,
     RefusalRotateDocNotRepublished,
+    RefusalRotateNotBound,
+    RefusalRotateStatusNotCarried,
+    RefusalRotateListNotRepublished,
+    RefusalRotateGuildNotRepublished,
     RefusalRotateNewKeyElsewhere,
     RefusalDocNoVersion,
     StudioDocStaleKeys,
@@ -3768,6 +3772,10 @@ pub enum Key {
     RefusalCliAnchorUnread,
     RefusalMachineSettingsUnread,
     BannerNotOpened,
+    SeatElsewhere,
+    SeatElsewhereGo,
+    SeatElsewhereGone,
+    GenesisOfRecord,
     BannerNoLedgerHere,
     BannerNotFetched,
     StudioNotRooted,
@@ -4610,7 +4618,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4494] = [
+    pub const ALL: [Key; 4502] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -6998,6 +7006,10 @@ impl Key {
         Key::StudioCardNote,
         Key::RefusalJudgeDocOldForm,
         Key::RefusalRotateDocNotRepublished,
+        Key::RefusalRotateNotBound,
+        Key::RefusalRotateStatusNotCarried,
+        Key::RefusalRotateListNotRepublished,
+        Key::RefusalRotateGuildNotRepublished,
         Key::RefusalRotateNewKeyElsewhere,
         Key::RefusalDocNoVersion,
         Key::StudioDocStaleKeys,
@@ -8266,6 +8278,10 @@ impl Key {
         Key::RefusalCliAnchorUnread,
         Key::RefusalMachineSettingsUnread,
         Key::BannerNotOpened,
+        Key::SeatElsewhere,
+        Key::SeatElsewhereGo,
+        Key::SeatElsewhereGone,
+        Key::GenesisOfRecord,
         Key::BannerNoLedgerHere,
         Key::BannerNotFetched,
         Key::StudioNotRooted,
@@ -9108,7 +9124,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4494] = [
+pub const TABLE: [(Key, &str, &str); 4502] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11507,7 +11523,11 @@ pub const TABLE: [(Key, &str, &str); 4494] = [
     (Key::StudioCardHome, "主页", "Home page"),
     (Key::StudioCardNote, "附注", "Remark"),
     (Key::RefusalJudgeDocOldForm, "本机留存的判官文件是旧形:照新法重发", "The judge document kept here is an old form: publish it again under the law"),
-    (Key::RefusalRotateDocNotRepublished, "已换钥,但判官文件没有从新钥重发", "The key was changed, but the judge document was not published again from the new key"),
+    (Key::RefusalRotateDocNotRepublished, "已换钥，但判官文件没有从新钥重发。请在「约法 > 发布」按「重发判官文件」", "The key was changed, but the judge document was not published again from the new key. Press \"Publish the judge document again\" under Covenant > Publish"),
+    (Key::RefusalRotateNotBound, "已换钥，但收件绑定没有从新钥发布，当事人与验证人还不能把证据加密给你。请在「账本」页按「发布收件绑定」", "The key was changed, but the receiving binding was not published from the new key, so parties and verifiers cannot seal evidence to you yet. Press \"Publish receiving binding\" on the Ledger page"),
+    (Key::RefusalRotateStatusNotCarried, "已换钥，但没能确认「暂停接案」已带到新钥。请在「设置 > 身份密钥」核对「接案状态」", "The key was changed, but it could not be confirmed that the pause on taking cases was carried to the new key. Check \"Case intake\" under Settings > Identity key"),
+    (Key::RefusalRotateListNotRepublished, "已换钥，但服务名单没有从新钥重发。请在「订阅管理」按「在新钥下重发名单」", "The key was changed, but the service list was not published again from the new key. Press \"Publish the list under the new key\" under \"Subscriptions\""),
+    (Key::RefusalRotateGuildNotRepublished, "已换钥，但名单、名片与约法没有全部从新钥重发。请到行会的各页重新发布", "The key was changed, but the roster, card and covenant were not all published again from the new key. Publish them again on the guild's pages"),
     (Key::RefusalRotateNewKeyElsewhere, "新钥不在本机:在持有新钥的机器上重发判官文件", "The new key is not on this computer: publish the judge document again on the computer holding it"),
     (Key::RefusalDocNoVersion, "账本里没有个人轨的约法版本,判官文件无可提供", "No personal covenant version in the ledger; the judge document has nothing to offer"),
     (Key::StudioDocStaleKeys, "账本世系里有钥不在判官文件的基准里(换钥之后):重发判官文件", "A key of the ledger's lineage is not in the judge document's basis (after a key change): publish it again"),
@@ -12775,6 +12795,10 @@ pub const TABLE: [(Key, &str, &str); 4494] = [
     (Key::SettingsNoteArchive, "导出归档、从归档恢复与导入旧账本", "Export an archive, restore from it, import an old ledger"),
     (Key::RefusalCliAnchorUnread, "本机设置里「命令行上链」一项读不懂,什么也没发。", "This machine's setting for putting on chain from the command line does not read; nothing was sent."),
     (Key::RefusalMachineSettingsUnread, "本机设置档读不懂,没有改动,原档照旧。", "This machine's settings file does not read; nothing was changed and the file is as it was."),
+    (Key::SeatElsewhere, "这把密钥已接手「{0}」的记录，这一席在那个身份里", "This key has taken over the record of \"{0}\"; this seat is under that identity"),
+    (Key::SeatElsewhereGo, "切换到该身份", "Switch to that identity"),
+    (Key::SeatElsewhereGone, "这把密钥已接手「{0}」的记录，已切换到该身份", "This key has taken over the record of \"{0}\"; switched to that identity"),
+    (Key::GenesisOfRecord, "这把密钥已接手另一本账，不能再建立账本", "This key has taken over another ledger and cannot create one"),
     (Key::BannerNotOpened, "本席尚未开设:在向导「{0}」一步完成", "This seat is not open yet: finish the wizard's \"{0}\" step"),
     (Key::BannerNoLedgerHere, "本机没有这本账:它在另一台电脑上写", "This machine does not hold this ledger: another computer writes it"),
     (Key::BannerNotFetched, "这个身份恢复后还没取回账本", "This identity's ledger was not fetched after restoring"),

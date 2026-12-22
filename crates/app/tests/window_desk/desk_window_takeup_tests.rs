@@ -82,3 +82,45 @@ fn a_new_machine_whose_key_the_chain_already_stands_on_takes_its_seat_up_by_itse
         assert!(w.p.shell().desk.refusal.is_none(), "{role:?}: {:?}", w.p.shell().desk.refusal);
     }
 }
+
+#[test]
+fn a_key_that_took_over_a_record_on_this_computer_is_shown_its_seat_and_never_starts_a_second_ledger() {
+    use crate::action::{apply, Action, Applied};
+    let (_turn, d, old) = crate::desk_port::bench::vault(&[0x71; 16], "judge");
+    let mut w = crate::window::desk_frames::walk::Walk::new(crate::roles::Role::Judge);
+    w.genesis();
+    let new = galeed_cli::vault_own::port().add_words(&[0x72; 16], "judge", "", 2).expect("a second identity");
+    crate::moves::settle_landed(&d, &old, &old, &new).expect("the change landed");
+    let row_of = |key: &str| {
+        let a = crate::key::Address::parse(key);
+        crate::register::read().unwrap().unwrap().rows.iter().find(|r| r.address(crate::roles::Role::Judge) == a).map(|r| r.id.clone()).expect("its identity")
+    };
+    let (old_row, new_row) = (row_of(&old), row_of(&new));
+    let now = || crate::register::now_row_listed().unwrap().map(|(r, _)| r.id).unwrap();
+    let go = |w: &mut crate::window::desk_frames::walk::Walk, to: &str| {
+        let _ = apply(w.p.shell(), Action::SwitchIdentity { id: to.to_string() });
+        for _ in 0..40 {
+            w.idle(2);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    go(&mut w, &old_row);
+    assert_eq!(now(), old_row);
+    w.p.shell().desk.taken_up = None;
+    go(&mut w, &new_row);
+    assert_eq!((now(), w.p.shell().desk.key().map(str::to_string)), (old_row.clone(), Some(new.clone())), "victim: a judge whose new key does not find the seat it holds");
+    assert!(w.p.shell().rooted, "its ledger is there");
+    go(&mut w, &new_row);
+    assert_eq!(now(), new_row, "its other seats stay within reach");
+    let said = fill1(Key::SeatElsewhere, &crate::window::desk::rail::short(&old_row));
+    assert!(w.shows(&said) && !w.shows(&fill1(Key::BannerNotOpened, t(crate::nav::Step::Genesis.title_for(crate::roles::Role::Judge)))), "{:?}", w.painted());
+    let got = apply(w.p.shell(), Action::Genesis { statement: "a second ledger".into() });
+    w.idle(6);
+    assert!(!matches!(got, Applied::Genesised { .. }) && !w.p.shell().rooted, "victim: a judge with two ledgers: {got:?}");
+    w.press(t(Key::SeatElsewhereGo), 0);
+    for _ in 0..40 {
+        w.idle(2);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(now(), old_row, "one press goes to it: {:?} {:?}", w.log, w.painted());
+}

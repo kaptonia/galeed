@@ -383,7 +383,6 @@ pub struct Shell {
     pub rotate_declare_only: bool,
     pub rotate_cert_pick: bool,
     pub rotate_steps: Option<crate::work::Steps>,
-    pub rotate_mark: Option<u64>,
     pub rotate_failed: Option<(u8, String)>,
     pub accede_holder: String,
     pub carry_ready: Option<galeed_seal::ground::Chain>,
@@ -815,7 +814,6 @@ impl Shell {
             rotate_declare_only: false,
             rotate_cert_pick: false,
             rotate_steps: None,
-            rotate_mark: None,
             rotate_failed: None,
             accede_holder: String::new(),
             carry_ready: None,
@@ -1127,6 +1125,26 @@ impl Shell {
         self.set_current(address)?;
         crate::desk_trace::mark(galeed::marks::Feature::H1);
         Ok(())
+    }
+
+    pub fn elsewhere(&self) -> Option<(String, String, crate::roles::Role)> {
+        let key = self.key()?;
+        let (id, label, seat) = crate::moves::seat_of_record(&self.data, key)?;
+        if seat.as_str() != self.seat || crate::register::now_row_listed().ok().flatten().is_some_and(|(r, _)| r.id == id) {
+            return None;
+        }
+        let name = if label.trim().is_empty() { crate::deskcore::rail::short(&id) } else { label };
+        Some((id, name, seat))
+    }
+
+    pub fn go_to_record(&mut self, id: &str, name: &str, seat: crate::roles::Role) {
+        match crate::moves::go_to_record(id, seat) {
+            Ok(()) => {
+                self.identity_asked = Some(id.to_string());
+                self.toast.say(crate::lang::fill1(crate::lang::Key::SeatElsewhereGone, name));
+            }
+            Err(f) => self.fail(Refusal::of(&f)),
+        }
     }
 
     pub fn follow_register(&mut self) {

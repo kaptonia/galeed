@@ -198,7 +198,8 @@ impl Settle<'_> {
             Outcome::Signed { what, step, anchors, doc, hash, .. } => self.s.signed(what, step, anchors, doc, hash),
             Outcome::Read(_) => {}
             Outcome::Desk(d) => {
-                if d.ok {
+                if d.ok && d.what == crate::work::DeskWhat::Migrate {
+                } else if d.ok {
                     let head = Key::of_desk_done(d.what.name()).map_or_else(|| d.what.name().to_string(), |k| t(k).to_string());
                     self.s.toast.say_landed(&head, &d.files);
                     if d.what == crate::work::DeskWhat::Commit {

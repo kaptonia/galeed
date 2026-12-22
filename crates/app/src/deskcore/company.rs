@@ -14,9 +14,13 @@ pub fn refresh(ctx: Option<&dyn crate::work::Window>, s: &mut Shell, pressed: bo
     });
 }
 
+pub fn asks_time(face: &Value) -> bool {
+    face.get(n::K_REASON).and_then(Value::as_str).map(galeed_cli::codes::word_of_str) == Some(n::R_COMPANY_TIME_ASK)
+}
+
 pub fn landed(s: &mut Shell, ok: bool, face: &Value) -> bool {
     let route = face.get(n::K_ROUTE).and_then(Value::as_str).unwrap_or_default();
-    if !ok && face.get(n::K_REASON).and_then(Value::as_str).map(galeed_cli::codes::word_of_str) == Some(n::R_COMPANY_TIME_ASK) {
+    if !ok && asks_time(face) {
         s.company.asking = Some(co::shorts_of(face));
         return true;
     }

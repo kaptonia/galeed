@@ -136,7 +136,11 @@ fn ledger_banner(ui: &mut egui::Ui, s: &mut Shell) {
     let role = crate::roles::Role::ALL.into_iter().find(|r| r.as_str() == s.seat).unwrap_or(crate::roles::Role::Judge);
     let judge = signs_entries(role);
     let step = t(if s.awaited() { Key::MoveAccede } else { crate::nav::Step::Genesis.title_for(role) });
-    if judge && s.unfetched && (s.no_ledger_here() || s.pen_elsewhere.is_some()) {
+    if let Some((id, name, seat)) = s.elsewhere().filter(|_| s.seat_unopened(judge)) {
+        if crate::window::desk::common::banner(ui, false, &crate::lang::fill1(Key::SeatElsewhere, &name), Some(t(Key::SeatElsewhereGo))) {
+            s.go_to_record(&id, &name, seat);
+        }
+    } else if judge && s.unfetched && (s.no_ledger_here() || s.pen_elsewhere.is_some()) {
         let say = s.lacking.map_or_else(|| t(Key::BannerNotFetched).to_string(), |n| crate::lang::fill1(Key::FetchNewerTitle, &n.to_string()));
         if crate::window::desk::common::banner(ui, false, &say, Some(t(Key::DoFetchLedger))) {
             open_section(s, MACHINE);

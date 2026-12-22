@@ -53,7 +53,7 @@ fn read_ahead_all(eps: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64, wa
 }
 
 #[cfg(test)]
-mod t121_tests {
+mod t123_tests {
     use crate::endpoints::{Endpoints, Nodes};
     use crate::rpc::{Ask, Batched, Endpoint, Trouble};
     use crate::wire::{self, W};
@@ -170,7 +170,7 @@ mod t121_tests {
 }
 
 #[cfg(test)]
-mod t124_tests {
+mod t126_tests {
     use crate::rpc::{Batched, Endpoint, Trouble};
     use crate::wire::{self, W};
     use galeed::json::Value;
@@ -239,7 +239,7 @@ mod t124_tests {
     const CHAIN: u64 = 31337;
 
     fn leaf_root() -> ([u8; 32], Vec<u8>) {
-        let other = galeed::cryptox::keccak256(b"t108 someone");
+        let other = galeed::cryptox::keccak256(b"t110 someone");
         let mut path = vec![0x20];
         path.extend_from_slice(&other);
         let leaf = galeed::rlp::encode(&galeed::rlp::Rlp::List(vec![galeed::rlp::Rlp::Bytes(&path), galeed::rlp::Rlp::Bytes(b"x")]));
@@ -301,7 +301,7 @@ mod t124_tests {
         let wants = wants_of(&chain, who);
         let rule = chain_rule(chain.clone(), false);
         let (nodes, tape) = crate::endpoints::Nodes::taped(move |name| (name.to_string(), Ok(Box::new(Stub { place: name.into(), rule: rule.clone(), took: Arc::new(Took::default()), opens: true }) as Box<dyn Endpoint + Send>)));
-        let names = vec!["t109-a".to_string(), "t109-b".to_string()];
+        let names = vec!["t111-a".to_string(), "t111-b".to_string()];
         {
             let _a = crate::action::open(None);
             let mut eps: Vec<Box<dyn Endpoint + Send>> = nodes.channels(&names).into_iter().map(|(_, e)| e).collect();
@@ -309,7 +309,7 @@ mod t124_tests {
             assert!(settled(&chain, &wants), "真链那一趟证成");
         }
         let recording = tape.settled().expect("带上有话");
-        let replayed = crate::endpoints::Nodes::replay("t109", &recording).expect("回放");
+        let replayed = crate::endpoints::Nodes::replay("t111", &recording).expect("回放");
         let _a = crate::action::open(None);
         let mut eps: Vec<Box<dyn Endpoint + Send>> = replayed.channels(&names).into_iter().map(|(_, e)| e).collect();
         super::read_ahead_all(std::mem::take(&mut eps), CHAIN, &wants, std::sync::Arc::new(|_, _| {}));

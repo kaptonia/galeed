@@ -8,6 +8,23 @@ pub enum Job {
 }
 
 impl Job {
+    pub fn steps(&self) -> Option<Steps> {
+        match self {
+            Job::Signed { what: Signing::RotateKey { steps, .. }, .. } => Some(steps.clone()),
+            Job::Signed { what: Signing::Succeed { steps, .. }, .. } | Job::Desk { what: DeskJob::ServiceMigrate { steps, .. }, .. } => steps.clone(),
+            _ => None,
+        }
+    }
+
+    fn ran(self) -> Done {
+        let (steps, kind) = (self.steps(), self.kind());
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(self))).unwrap_or_else(|p| Done::Broke(format!("{} · {}", kind.as_str(), crate::desk_task::panic_said(p.as_ref()))));
+        if let Some(s) = steps {
+            s.end(crate::moves::ended(&done));
+        }
+        done
+    }
+
     pub fn at_gate(&self) -> bool {
         match self {
             _ => false,
@@ -586,6 +603,14 @@ impl Worker {
         self.flying.push(Flying { serial: self.serial, kind, key: None, gate: false, reading: false, told: None, hand: None });
     }
 
+    #[cfg(test)]
+    pub(crate) fn land_for_test(&mut self, kind: crate::desk_task::Kind, steps: &Steps, done: Done) {
+        self.flying.clear();
+        self.hold_for_test(kind);
+        steps.end(crate::moves::ended(&done));
+        let _ = self.tx.send((self.serial, done));
+    }
+
     pub(crate) fn hold_said_for_test(&mut self, kind: crate::desk_task::Kind, word: crate::lang::Key) {
         self.serial += 1;
         self.flying.push(Flying { serial: self.serial, kind, key: None, gate: false, reading: false, told: Some(word), hand: None });
@@ -649,7 +674,7 @@ impl Worker {
             if let Some(k) = keeper {
                 galeed_chain::action::keep_in(k);
             }
-            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(job))).unwrap_or_else(|p| Done::Broke(format!("{} · {}", kind.as_str(), crate::desk_task::panic_said(p.as_ref()))));
+            let done = job.ran();
             drop(round);
             if tx.send((serial, done)).is_err() {
                 return;
@@ -1194,9 +1219,10 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             let got = match (got, form.to.as_ref()) {
                 (Ok(sent), Some(crate::moves::NewKey::Held(new))) if steps.is_some() && sent.face.get(crate::publish::K_AFTER).is_some() && crate::company::mode_read(data, address).ok().flatten().is_none() => {
                     match crate::publish::key_for(data, new, crate::publish::Effect::Write) {
-                        Ok(nk) => crate::tenure::republish_after(data, address, &crate::roster::signed_from(&key), &nk, &wire, now, ask, &step).map(|()| sent),
+                        Ok(nk) => crate::tenure::republish_after(data, address, &crate::roster::signed_from(&key), &nk, &wire, now, ask, &step),
                         Err(r) => Err(crate::roster::refused(&r.name())),
                     }
+                    .map_or_else(|why| Ok(crate::tenure::left_after(sent.clone(), &why)), |()| Ok(sent.clone()))
                 }
                 (got, _) => got,
             };
@@ -1613,14 +1639,22 @@ impl PartialEq for Legs {
 impl Eq for Legs {}
 
 #[derive(Clone, Debug, Default)]
-pub struct Steps(std::sync::Arc<std::sync::atomic::AtomicU8>);
+pub struct Steps(std::sync::Arc<(std::sync::atomic::AtomicU8, std::sync::Mutex<Option<crate::moves::Ended>>)>);
 
 impl Steps {
     pub fn at(&self, step: u8) {
-        self.0.store(step, std::sync::atomic::Ordering::Relaxed);
+        self.0 .0.store(step, std::sync::atomic::Ordering::Relaxed);
     }
     pub fn now(&self) -> u8 {
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
+        self.0 .0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub fn end(&self, how: crate::moves::Ended) {
+        *self.0 .1.lock().unwrap_or_else(|e| e.into_inner()) = Some(how);
+    }
+
+    pub fn ended(&self) -> Option<crate::moves::Ended> {
+        self.0 .1.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 }
 

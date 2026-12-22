@@ -40,6 +40,9 @@ fn started(shell: &mut Shell, statement: &str) -> Applied {
 }
 
 fn may_start(shell: &Shell) -> Result<(), crate::fault::Fault> {
+    if let Some((_, name, _)) = shell.desk.elsewhere() {
+        return Err(crate::fault::Fault::known(crate::fault::Known::AlreadyRooted, name.clone()).worded(Some(crate::lang::Key::GenesisOfRecord), Some(crate::lang::Key::FaultNextSeat)));
+    }
     shell.may_root()?;
     super::ledger::desk_may_write(shell)?;
     let home = shell.home.as_ref().ok_or_else(|| {

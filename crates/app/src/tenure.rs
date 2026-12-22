@@ -184,6 +184,13 @@ pub fn succeed(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &
 
 pub const K_REPUBLISH: &str = "republish";
 
+pub fn left_after(sent: Sent, why: &Value) -> Sent {
+    let after = sent.face.get(crate::publish::K_AFTER).cloned().unwrap_or(Value::Obj(Vec::new()));
+    let said = Value::Obj(vec![(n::K_OK.to_string(), Value::Bool(false)), ("says".to_string(), s(&roster::reason_of(why)))]);
+    let after = galeed_cli::cmd::with(after, crate::publish::K_REPUBLISHED, said);
+    Sent { face: galeed_cli::cmd::with(sent.face, crate::publish::K_AFTER, after), ..sent }
+}
+
 pub fn calls_stem(face: &Value) -> String {
     face.get(n::RD_TO).and_then(Value::as_str).map(|t| format!("declare-{t}")).unwrap_or_default()
 }

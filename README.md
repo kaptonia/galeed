@@ -134,9 +134,12 @@ CI 以 release 构建跑测试（`cargo test --workspace --locked --release`）�
 | 脚本 | 产出 |
 |---|---|
 | `packaging/macos/build.sh [--identity NAME]` | 装在 `.dmg` 里的 `Galeed.app` 和一个 `.pkg`（macOS；不给 `--identity` 即临时签名） |
+| `packaging/macos/build.sh --app-only` | 只编译并排好 `dist/Galeed.app`，不签名（macOS） |
+| `packaging/macos/build.sh --from-app <Galeed.app> [--identity NAME]` | 把上一条排好的应用签名，打成 `.dmg` 与 `.pkg`，不再编译 |
 | `packaging/linux/build.sh` | 在 Linux 上本机构建：x86_64 出 `.deb` 和 AppImage；aarch64 只出 `.deb`（AppImage 一步因为没有这个架构的钉定运行时而报错停下）。另需 `dpkg-deb` 与 `mksquashfs` |
 | `packaging/linux/cross-build.sh` | 在别的主机上用 zig 和 `cargo-zigbuild` 交叉打出同样的 Linux x86_64 包（glibc 2.31 起） |
 | `packaging/linux/build-server.sh [x86_64\|aarch64]` | 服务器用的命令行：静态链接、不带窗口的 `galeed`，每个架构一个 `.tar.gz`，附 `SHA256SUMS-server-linux.txt`。需要 zig、`cargo-zigbuild` 与 python3 |
+| `packaging/linux/check-packages.sh [--start] [<文件夹>]` | 核对打好的 Linux 包：校验和、有没有本机路径、AppImage 的运行时、所需的 glibc；加 `--start` 再实际安装并启动（Linux x86_64） |
 | `cargo run --release --locked -p galeed-pack -- windows --out dist` | Windows x86_64 包的文件夹：窗口程序、命令行、许可，以及由这个文件夹做出的安装包 `.msi`（在 Windows 上用 MSVC 工具链构建，运行库静态链接；做安装包要 WiX 5.0.2 与它的 UI 扩展，不装可加 `--no-msi` 只排文件夹；`.github/workflows/package-windows.yml` 即调这一条） |
 | `cargo run --release --locked -p galeed-pack -- windows-check --dist dist --out check` | 在这台 Windows 上装、重装、升级、拒降级、卸载安装包，分为整机与单用户两种，所见写进 `check/windows-check.json`（会改这台机器，打包工作流在一次性的机器上跑它） |
 

@@ -383,6 +383,14 @@ pub(super) fn take_up_landed(ctx: &egui::Context, shell: &mut crate::shell::Shel
     if !shell.unlocked() || shell.desk.key().is_none() || !shell.desk.seat_unopened(judge) || shell.desk.worker.busy() || shell.tasks.in_flight(crate::task::Kind::Seat) || shell.tasks.in_flight(crate::task::Kind::Vault) {
         return;
     }
+    if let Some((id, name, seat)) = shell.desk.elsewhere() {
+        let key = shell.desk.key().map(str::to_string);
+        if shell.desk.taken_up != key {
+            shell.desk.taken_up = key;
+            shell.desk.go_to_record(&id, &name, seat);
+        }
+        return;
+    }
     let got = standing_now(shell);
     ctx.request_repaint_after(if got.is_none() { std::time::Duration::from_millis(200) } else { STANDING_AGAIN });
     let Some(Ok(crate::moves::Standing::Current { keys })) = got else { return };

@@ -128,26 +128,25 @@ pub(crate) fn accede_after(ctx: &egui::Context, s: &mut Shell, taking: Taking, m
     taking.accede
 }
 
+fn others(s: &Shell, me: &str) -> Vec<String> {
+    let keys = s.seat_keys();
+    keys.iter().filter(|k| !k.retired_of(&k.address)).map(|k| k.address.clone()).filter(|a| !a.eq_ignore_ascii_case(me) && crate::moves::own_key(&keys, s.seat, a)).collect()
+}
+
 fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
-    if s.rotate_steps.is_some() && !s.worker.busy() {
-        let at = s.rotate_steps.take().map_or(0, |st| st.now());
-        match crate::moves::sheet_after(s.rotate_mark.take(), s.refusal_seq) {
-            crate::moves::SheetAfter::Close => {
-                s.rotate_failed = None;
-                close(s);
-                return;
-            }
-            crate::moves::SheetAfter::Stay => {
-                let why = s.refusal.as_ref().map(crate::window::desk::refusal_sentence).unwrap_or_default();
-                s.rotate_failed = Some((at, why));
-            }
+    let gone = || crate::moves::Ended::Stopped(crate::actions::Refusal::named(crate::work::WORKER_GONE.to_string()));
+    let ended = s.rotate_steps.as_ref().and_then(|st| st.ended().or_else(|| (!s.worker.busy()).then(gone)).map(|how| (st.now(), how)));
+    if let Some((at, how)) = ended {
+        s.rotate_steps = None;
+        match how {
+            crate::moves::Ended::Moved => return close(s),
+            crate::moves::Ended::Stopped(why) => s.rotate_failed = Some((at, crate::window::desk::refusal_sentence(&why))),
         }
     }
     let seat = s.seat;
     let (judge, guild) = (seat == crate::state::SEATS[0], seat == crate::state::SEATS[1]);
     let me = s.key().unwrap_or_default().to_string();
-    let keys = s.seat_keys();
-    let others: Vec<String> = keys.iter().map(|k| k.address.clone()).filter(|a| !a.eq_ignore_ascii_case(&me) && crate::moves::own_key(&keys, s.seat, a)).collect();
+    let others = others(s, &me);
     let seat_word = t(if judge { Key::IdSeatAuthor } else if guild { Key::IdSeatGrantee } else { Key::IdSeatVerifier });
     let (says, after) = if judge {
         (Key::SettingsRotateSaysJudge, &crate::publish::ROTATE_STEPS[4])
@@ -300,7 +299,6 @@ fn rotate_new(s: &Shell) -> Option<crate::moves::NewKey> {
 fn rotate_go(ctx: &egui::Context, s: &mut Shell, judge: bool, guild: bool, me: &str) {
     let Some(new) = rotate_new(s) else { return };
     s.rotate_failed = None;
-    s.rotate_mark = Some(s.refusal_seq);
     if s.rotate_declare_only && matches!(new, crate::moves::NewKey::Request(_)) {
         s.rotate_cert_pick = true;
         return;
@@ -405,7 +403,6 @@ pub fn close(s: &mut Shell) {
     s.modal = None;
     s.rotate_failed = None;
     s.rotate_steps = None;
-    s.rotate_mark = None;
     s.sweep_balances.clear();
     s.sweep_opening += 1;
     s.pin.clear();

@@ -1247,6 +1247,7 @@ impl Win {
                             let (mark, sub) = match &r.have {
                                 crate::align::Have::Unread(w) => (Mark::Bad, fill1(Key::SetReadFailedNow, &why_said(w))),
                                 crate::align::Have::Absent => (Mark::Warn, t(Key::AlignLackNone).to_string()),
+                                crate::align::Have::Lack(ids) if galeed::hexform::is_hex20(&ids.first().cloned().unwrap_or_default()) && r.thing == crate::align::Thing::Moves => (Mark::Warn, fill1(Key::AlignLackKey, &crate::ledgerx::short(&ids[0]))),
                                 crate::align::Have::Lack(ids) => match r.thing {
                                     crate::align::Thing::Moves | crate::align::Thing::Amanah => (Mark::Warn, fill1(Key::AlignLackEntries, &ids.len().to_string())),
                                     crate::align::Thing::Doc => (Mark::Warn, t(Key::AlignLackDoc).to_string()),

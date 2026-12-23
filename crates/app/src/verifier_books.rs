@@ -37,10 +37,9 @@ pub enum Book {
     Passes,
     Subscriptions,
     Protocols,
-    Settings,
 }
 
-pub const ALL: &[Book] = &[Book::Inbox, Book::Reports, Book::Passes, Book::Subscriptions, Book::Protocols, Book::Settings];
+pub const ALL: &[Book] = &[Book::Inbox, Book::Reports, Book::Passes, Book::Subscriptions, Book::Protocols];
 
 pub struct Desk {
     pub for_seat: String,
@@ -51,7 +50,6 @@ pub struct Desk {
     pub rows: Arc<Result<Vec<crate::served::Row>, String>>,
     pub cited: Arc<Result<(Vec<String>, Vec<crate::served::Cited>), String>>,
     pub library: Arc<Result<Vec<(crate::protocols::Row, bool)>, String>>,
-    pub zikaron: Arc<Option<String>>,
     pub facts: Arc<HashMap<String, NoteFacts>>,
     pub relations: Arc<HashMap<String, crate::inbox::Relation>>,
     pub refusal_facts: Arc<Vec<RefusalFacts>>,
@@ -75,7 +73,6 @@ impl Default for Desk {
             rows: Arc::new(Ok(Vec::new())),
             cited: Arc::new(Ok((Vec::new(), Vec::new()))),
             library: Arc::new(Ok(Vec::new())),
-            zikaron: Arc::new(None),
             facts: Arc::new(HashMap::new()),
             relations: Arc::new(HashMap::new()),
             refusal_facts: Arc::new(Vec::new()),
@@ -97,7 +94,6 @@ pub struct Fetched {
     passes: Option<Result<Vec<(String, crate::passes::Issued, String)>, String>>,
     served: Option<(Option<crate::served::Listed>, Result<Vec<crate::served::Row>, String>)>,
     library: Option<Result<Vec<crate::protocols::Row>, String>>,
-    zikaron: Option<Option<String>>,
 }
 
 impl Desk {
@@ -119,7 +115,6 @@ impl Desk {
             passes: has(Book::Passes).then(|| crate::passes::all(data, me)),
             served: has(Book::Subscriptions).then(|| (crate::served::listed(data, me), crate::served::rows(data, me))),
             library: has(Book::Protocols).then(|| crate::protocols::library(data, me)),
-            zikaron: has(Book::Settings).then(|| crate::zikaron::settings_dir(data, me)),
         }
     }
 
@@ -152,9 +147,6 @@ impl Desk {
         }
         if let Some(x) = f.library {
             self.library_read = x;
-        }
-        if let Some(x) = f.zikaron {
-            self.zikaron = Arc::new(x);
         }
         let books: &[Book] = &books;
         let read_inbox = books.contains(&Book::Inbox);
@@ -295,7 +287,6 @@ pub fn after_record(name: &str) -> &'static [Book] {
         "ImportDispatch" => &[Book::Inbox],
         "SaveProtocol" => &[Book::Protocols],
         "ShelveInvitation" | "ReceiveRequest" => &[Book::Subscriptions],
-        "SetKitDir" => &[Book::Settings],
         _ => &[],
     }
 }

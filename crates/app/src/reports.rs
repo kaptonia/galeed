@@ -555,7 +555,7 @@ mod export_tests {
 
     #[test]
     fn the_report_written_out_is_the_latest_the_book_holds_for_the_note() {
-        let data = std::env::temp_dir().join(format!("gl-t122-report-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gl-t124-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let me = "0x3333333333333333333333333333333333333333";
         let note = "0x".to_string() + &"ab".repeat(32);
@@ -574,7 +574,7 @@ mod export_tests {
 
     #[test]
     fn a_report_written_out_is_named_by_its_note_whatever_key_sealed_it() {
-        let base = std::env::temp_dir().join(format!("gl-t123-report-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("gl-t125-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let note = "0x".to_string() + &"ef".repeat(32);
         let (one, two) = (base.join("one"), base.join("two"));

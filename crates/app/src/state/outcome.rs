@@ -39,7 +39,7 @@ impl Shell {
                     }
                     crate::desk_trace::mark(galeed::marks::Feature::H2);
                     let left = d.gate.as_ref().is_some_and(|g| self.left_undone(g));
-                    if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !left && !o.is_empty()) {
+                    if let Some(owed) = d.gate.as_ref().map(crate::moves::owed_in).filter(|o| !o.is_empty()) {
                         self.toast.say(crate::lang::fill1(crate::lang::Key::RotateOwedOn, &crate::moves::chain_names(&owed)));
                     } else if !left {
                         self.toast.say(crate::lang::t(Key::SettingsRotateDone));
@@ -233,6 +233,9 @@ impl Shell {
                     }
                 }
                 if step.ok {
+                    if self.pack_for == hash {
+                        self.pack.ask();
+                    }
                     self.toast.say(crate::lang::t(Key::SealedOpened));
                 } else {
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
@@ -441,8 +444,8 @@ impl Shell {
                         };
                         let left = what == SignedKind::Succeed && self.left_undone(&sent.face);
                         match crate::moves::owed_in(&sent.face) {
-                            _ if left => {}
                             owed if what == SignedKind::Succeed && !owed.is_empty() => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
+                            _ if left => {}
                             _ => self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { word })),
                         }
                         if what == SignedKind::Succeed {

@@ -1476,7 +1476,11 @@ impl Shell {
     }
 
     pub fn zikaron_saved(&self) -> Option<String> {
-        self.verifier.zikaron.as_ref().clone()
+        self.zikaron_saved_of(&self.account()?)
+    }
+
+    pub fn zikaron_saved_of(&self, account: &str) -> Option<String> {
+        crate::kept::held("zikaron.dir", account, || crate::zikaron::settings_dir(&self.data, account))
     }
 
     pub fn writing_now(&self) -> Vec<String> {

@@ -308,13 +308,17 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
             write = true;
         }
         let found = zk_found.clone();
-        let source = s.account().and_then(|a| crate::dossier::locate(&s.data, &a, &c.case_id, &c.manifest));
-        if crate::window::desk::keys::key(ui, t(Key::VerdictWhereZikaron), galeed_ui::button::Role::Secondary, source.is_some()).clicked() {
-            match &source {
-                Some(Ok(_)) => s.toast.say(t(Key::VerdictZikaronSays)),
-                Some(Err(_)) => s.toast.say(t(Key::VerdictZikaronGone)),
-                None => {}
+        let source = s.account().map_or(Err(crate::dossier::Unlocated::Unopened), |a| crate::dossier::locate(&s.data, &a, &c.case_id, &c.manifest));
+        if crate::window::desk::keys::key(ui, t(Key::VerdictWhereZikaron), galeed_ui::button::Role::Secondary, source.is_ok()).clicked() {
+            match source {
+                Ok(crate::dossier::Located::Here) => s.toast.say(t(Key::VerdictZikaronSays)),
+                Ok(crate::dossier::Located::Gone) => s.toast.say(t(Key::VerdictZikaronGone)),
+                Err(_) => {}
             }
+        }
+        if let Err(why) = source {
+            galeed_ui::paint::text(ui, t(why.sentence()), galeed_ui::tokens::Type::Small, galeed_ui::palette::c(C::Ink3));
+            return;
         }
         galeed_ui::paint::text(ui, &(super::said(crate::zikaron::link_says(&found))), galeed_ui::tokens::Type::Small, if found.connected() { galeed_ui::palette::c(C::Ink3) } else { galeed_ui::palette::c(C::Warn) });
     });
@@ -866,6 +870,10 @@ pub fn pack_hash_row(produced: bool, says: Option<&'static str>) -> (String, gal
         (false, None) => (t(Key::VerdictPackHashNone).to_string(), Mark::Todo),
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_verdicts_sealed_tests.rs"]
+mod sealed_tests;
 
 #[cfg(test)]
 mod pack_tests {

@@ -41,8 +41,8 @@ impl Thing {
     pub fn of(seat: Role) -> &'static [Thing] {
         match seat {
             Role::Judge => &[Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Referral],
-            Role::Guild => &[Thing::Card, Thing::Roster, Thing::Covenant, Thing::Status, Thing::Members, Thing::Referral],
-            Role::Verifier => &[Thing::Service],
+            Role::Guild => &[Thing::Moves, Thing::Card, Thing::Roster, Thing::Covenant, Thing::Status, Thing::Members, Thing::Referral],
+            Role::Verifier => &[Thing::Moves, Thing::Service],
         }
     }
 
@@ -382,6 +382,7 @@ fn word_of(bytes: &[u8]) -> String {
 #[derive(Clone, Debug, Default)]
 struct Want {
     moves: Vec<String>,
+    moved: bool,
     versions: Vec<String>,
     doc: Option<String>,
     doc_owed: bool,
@@ -442,6 +443,7 @@ fn guild_issued(seat: &Seat, w: &Wire) -> Result<galeed_cli::v4::referral::Issue
 struct Read {
     logs: Result<galeed_roster::Logs, String>,
     held: Result<Vec<String>, String>,
+    book: Result<Option<String>, String>,
     service: Result<Vec<String>, String>,
     members: Vec<(String, Result<String, String>)>,
     referral: Result<Vec<String>, String>,
@@ -450,7 +452,7 @@ struct Read {
 
 impl Read {
     fn failed(e: &str, want: &Want) -> Read {
-        Read { logs: Err(e.to_string()), held: Err(e.to_string()), service: Err(e.to_string()), members: want.members.iter().map(|(m, _)| (m.clone(), Err(e.to_string()))).collect(), referral: Err(e.to_string()), declared: Err(e.to_string()) }
+        Read { logs: Err(e.to_string()), held: Err(e.to_string()), book: Err(e.to_string()), service: Err(e.to_string()), members: want.members.iter().map(|(m, _)| (m.clone(), Err(e.to_string()))).collect(), referral: Err(e.to_string()), declared: Err(e.to_string()) }
     }
 }
 
@@ -608,7 +610,7 @@ fn held_on(seat: &Seat, w: &Wire, ids: &[String]) -> Result<Vec<String>, String>
 }
 
 fn read_on(seat: &Seat, w: &Wire, things: &[Thing], want: &Want) -> Read {
-    let mut r = Read { logs: Err(String::new()), held: Ok(Vec::new()), service: Ok(Vec::new()), members: Vec::new(), referral: Ok(Vec::new()), declared: Ok(Vec::new()) };
+    let mut r = Read { logs: Err(String::new()), held: Ok(Vec::new()), book: Ok(None), service: Ok(Vec::new()), members: Vec::new(), referral: Ok(Vec::new()), declared: Ok(Vec::new()) };
     let opened = net_of(w);
     let (net, eps) = match opened {
         Ok(x) => x,
@@ -630,6 +632,9 @@ fn read_on(seat: &Seat, w: &Wire, things: &[Thing], want: &Want) -> Read {
     if things.iter().any(|t| matches!(t, Thing::Moves | Thing::Amanah)) {
         let ids: Vec<String> = want.moves.iter().chain(want.versions.iter()).cloned().collect();
         r.held = held_on(seat, w, &ids);
+    }
+    if want.moved && things.contains(&Thing::Moves) {
+        r.book = crate::moves::left_on_book(&seat.data, &seat.account, &net, &eps, w);
     }
     if things.contains(&Thing::Service) {
         r.service = galeed_cli::service::reading(&net, &eps, w.chain_id, &w.registry, &seat.me).map(|(x, _, _)| crate::served::Said::of(&x).serves().to_vec()).map_err(|f| crate::roster::reason_of(&f));
@@ -683,10 +688,16 @@ fn judged(thing: Thing, want: &Want, read: &Read, me: &str) -> Option<Have> {
     };
     Some(match thing {
         Thing::Moves => {
-            if want.moves.is_empty() {
+            if want.moves.is_empty() && !want.moved {
                 return None;
             }
-            pick(&want.moves)
+            match (&read.book, pick(&want.moves)) {
+                (Err(why), _) => Have::Unread(why.clone()),
+                (Ok(None), entries) => entries,
+                (Ok(Some(_)), Have::Unread(why)) => Have::Unread(why),
+                (Ok(Some(old)), Have::Lack(entries)) => Have::Lack(std::iter::once(old.clone()).chain(entries).collect()),
+                (Ok(Some(old)), _) => Have::Lack(vec![old.clone()]),
+            }
         }
         Thing::Amanah => {
             if want.versions.is_empty() {
@@ -786,7 +797,8 @@ fn want_of(seat: &Seat, first: &Wire, things: &[Thing]) -> Result<Want, String> 
     let rows = seat.ledger();
     let mut want = Want::default();
     if things.contains(&Thing::Moves) {
-        want.moves = moves(&rows);
+        want.moves = if seat.role == Role::Judge { moves(&rows) } else { Vec::new() };
+        want.moved = crate::moves::record_of(&seat.data, &seat.account).len() > 1;
     }
     if things.contains(&Thing::Amanah) {
         want.versions = versions(&rows);
@@ -925,6 +937,12 @@ pub fn fix_row(seat: &Seat, signer: &crate::account::Signer, row: &Row, now: u64
             };
             let mut last = Step { ok: true, says: String::new(), entry_id: String::new() };
             for id in ids {
+                if galeed::hexform::is_hex20(&id) {
+                    match crate::moves::catch_up(&seat.data, &seat.account, row.chain) {
+                        crate::moves::Carried::Owed(why) => return bad(&why),
+                        _ => continue,
+                    }
+                }
                 let (s, _) = crate::publish::anchor(&seat.data, &seat.account, &key, &w, &id);
                 if !s.ok {
                     return s;
@@ -2078,7 +2096,7 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
         Role::Judge => {
             let mv = moves(&rows);
             let missing: Vec<String> = check.as_ref().and_then(|c| c.rows.iter().find(|r| r.thing == Thing::Moves).map(|r| match &r.have {
-                Have::Lack(ids) => ids.clone(),
+                Have::Lack(ids) => ids.iter().filter(|id| !galeed::hexform::is_hex20(id)).cloned().collect(),
                 _ => Vec::new(),
             })).unwrap_or(mv);
             if !missing.is_empty() {
@@ -3135,8 +3153,8 @@ mod tests {
     #[test]
     fn each_seat_aligns_its_own_closed_set_and_carries_it_in_its_own_order() {
         assert_eq!(Thing::of(Role::Judge), &[Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Referral]);
-        assert_eq!(Thing::of(Role::Guild), &[Thing::Card, Thing::Roster, Thing::Covenant, Thing::Status, Thing::Members, Thing::Referral]);
-        assert_eq!(Thing::of(Role::Verifier), &[Thing::Service]);
+        assert_eq!(Thing::of(Role::Guild), &[Thing::Moves, Thing::Card, Thing::Roster, Thing::Covenant, Thing::Status, Thing::Members, Thing::Referral]);
+        assert_eq!(Thing::of(Role::Verifier), &[Thing::Moves, Thing::Service]);
         assert_eq!(Leg::of(Role::Judge), &[Leg::Moves, Leg::Amanah, Leg::Set, Leg::Doc, Leg::Status, Leg::Referral], "the judge file is built after the chain is written, so its basis lists every chain");
         assert_eq!(Leg::of(Role::Guild).last(), Some(&Leg::Set));
         assert_eq!(Leg::of(Role::Verifier), &[Leg::Service, Leg::Set]);
@@ -3308,9 +3326,9 @@ mod carry_other_tests {
             let chains = s.set();
             assert_eq!(chains.len(), 2, "{seat}: {chains:?}");
             let shown = super::check_on(&s, &chains, &[]);
-            let want: Vec<(u64, super::Thing)> = chains.iter().flat_map(|c| super::Thing::of(s.role).iter().map(move |t| (*c, *t))).collect();
+            let want: Vec<(u64, super::Thing)> = chains.iter().flat_map(|c| super::Thing::of(s.role).iter().filter(|t| **t != super::Thing::Moves).map(move |t| (*c, *t))).collect();
             let got: Vec<(u64, super::Thing)> = shown.rows.iter().map(|r| (r.chain, r.thing)).collect();
-            assert_eq!(got, want, "{seat}: one row per chain and thing");
+            assert_eq!(got, want, "{seat}: one row per chain and thing, and none for a key that never changed");
             assert!(shown.rows.iter().all(|r| matches!(r.have, super::Have::Unread(_))), "{seat}: every row unread: {:?}", shown.rows);
         }
     }

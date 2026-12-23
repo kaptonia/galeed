@@ -55,6 +55,7 @@ pub fn found_for(data: &Path, addr: &str) -> Found {
 }
 
 pub fn set_settings_dir(data: &Path, addr: &str, dir: Option<&str>) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut cur = galeed_store::settings::read(data, addr).map_err(|e| e.kind().to_string())?;
     cur.zikaron_dir = dir.map(str::trim).filter(|d| !d.is_empty()).map(str::to_string);
     galeed_store::settings::write(data, addr, &galeed_store::settings::face(&cur)).map(|_| ()).map_err(|e| e.kind().to_string())

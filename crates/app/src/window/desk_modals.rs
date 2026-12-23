@@ -159,6 +159,8 @@ fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
     let mut taking = Taking::default();
     let mut entry_only: Option<String> = None;
     let mut go: Option<bool> = None;
+    let mut finish = false;
+    let left = s.account().map(|a| crate::kept::held("rotate.left", &a, || crate::moves::carry_of(&s.data, &a))).unwrap_or_default().filter(|c| c.to.eq_ignore_ascii_case(&me) && !c.owed.is_empty());
     sheet(ctx, SHEET, crate::window::desk::dims::PASSCODE_CARD_WIDTH, |ui| {
         title(ui, &fill1(Key::SettingsRotateTitleOf, seat_word));
         galeed_ui::paint::text(ui, t(says), galeed_ui::tokens::Type::Small, c(C::Ink2));
@@ -191,6 +193,14 @@ fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
                 .collect();
             crate::window::desk::sheets::stage_line(ui, &stages);
             return;
+        }
+        if let Some(c) = &left {
+            galeed_ui::card::form(ui, |ui, fm| {
+                fm.row_with(ui, Some(galeed_ui::mark::Mark::Warn), t(Key::RotateLeft), &crate::moves::chain_names(&c.owed), galeed_ui::card::Value::None, |ui| {
+                    finish = crate::window::desk::keys::key(ui, t(Key::RotateFinish), galeed_ui::button::Role::Secondary, !s.worker.busy()).clicked();
+                });
+            });
+            ui.add_space(galeed_ui::tokens::S2);
         }
         let mut face = s.rotate_face.min(1);
         crate::window::desk::common::segmented(ui, "settings.rotate.face", &[t(Key::SettingsRotateFaceHand), t(Key::SettingsRotateFaceTake)], &[], &[], &mut face);
@@ -264,7 +274,16 @@ fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
     }
     match go {
         Some(false) => return close(s),
-        Some(true) => rotate_go(ctx, s, judge, guild, &me),
+        Some(true) => {
+            if let Some(new) = rotate_new(s) {
+                rotate_go(ctx, s, judge, guild, &me, new);
+            }
+        }
+        None if finish => {
+            s.rotate_declare_only = false;
+            let new = crate::moves::NewKey::Held(crate::account::Signer::of(&s.data, &me));
+            rotate_go(ctx, s, judge, guild, &me, new);
+        }
         None => {}
     }
     if let Some(path) = crate::window::desk::common::pick_at(ctx, egui::Id::new("rotate.request.pick"), import.then_some(crate::platform::Pick::File)) {
@@ -296,8 +315,7 @@ fn rotate_new(s: &Shell) -> Option<crate::moves::NewKey> {
     }
 }
 
-fn rotate_go(ctx: &egui::Context, s: &mut Shell, judge: bool, guild: bool, me: &str) {
-    let Some(new) = rotate_new(s) else { return };
+fn rotate_go(ctx: &egui::Context, s: &mut Shell, judge: bool, guild: bool, me: &str, new: crate::moves::NewKey) {
     s.rotate_failed = None;
     if s.rotate_declare_only && matches!(new, crate::moves::NewKey::Request(_)) {
         s.rotate_cert_pick = true;
@@ -323,8 +341,8 @@ fn rotate_go(ctx: &egui::Context, s: &mut Shell, judge: bool, guild: bool, me: &
         s.refusal = None;
         let steps = crate::work::Steps::default();
         let action = match new {
-            crate::moves::NewKey::Held(k) => crate::desk_action::Action::RotateVerifier { to: k.key().to_string(), steps: Some(steps.clone()) },
-            crate::moves::NewKey::Request(_) | crate::moves::NewKey::Declared(_) => match crate::served::wire_of(&s.data, me) {
+            crate::moves::NewKey::Held(k) if !k.key().eq_ignore_ascii_case(me) => crate::desk_action::Action::RotateVerifier { to: k.key().to_string(), steps: Some(steps.clone()) },
+            new => match crate::served::wire_of(&s.data, me) {
                 Ok(wire) => crate::desk_action::Action::Desk { what: crate::work::DeskJob::ServiceMigrate { wire, to: new, at: super::now(), out: None, steps: Some(steps.clone()) } },
                 Err(why) => return s.fail(crate::actions::Refusal::named(why)),
             },

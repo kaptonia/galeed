@@ -734,6 +734,9 @@ pub fn left_undone(face: &Value) -> Vec<crate::actions::Refusal> {
     if let Some(why) = [Some(face), face.get("move")].into_iter().flatten().find_map(|f| f.get(galeed::answer::REFUSED)).and_then(Value::as_str) {
         out.push(why.to_string());
     }
+    if let Some(Value::Arr(rows)) = [Some(face), face.get("move")].into_iter().flatten().find_map(|f| f.get(K_CHAINS)) {
+        out.extend(rows.iter().filter_map(|r| r.get("why").and_then(Value::as_str)).filter(|why| why.split(crate::lang::DETAIL_JOIN).next() == Some(n::R_FUNDS)).map(str::to_string));
+    }
     out.into_iter().map(crate::actions::Refusal::named).collect()
 }
 
@@ -852,11 +855,20 @@ impl Carried {
     }
 }
 
+fn short_of(face: &Value) -> Option<String> {
+    [(n::K_ACCEDE, n::RD_TO), (n::K_DECLARE, n::K_HOLDER)].into_iter().find_map(|(part, who)| {
+        let said = face.get(part)?;
+        let (need, have) = (said.get(n::K_NEED)?.as_str()?, said.get(n::K_HAVE)?.as_str()?);
+        let chain = said.get(n::K_CHAIN).and_then(Value::as_int).map(|c| format!("{}={c}:", n::K_CHAIN)).unwrap_or_default();
+        Some(crate::lang::with_detail(n::R_FUNDS, format!("{chain}{}={need}:{}={have}:{}", n::K_NEED, n::K_HAVE, face.get(who)?.as_str()?)))
+    })
+}
+
 pub fn carried_of(face: &Value) -> Carried {
     if landed(face) {
         return Carried::Landed;
     }
-    let why = galeed::answer::name_of(face).unwrap_or_else(|| crate::publish::says_of(face));
+    let why = short_of(face).or_else(|| galeed::answer::name_of(face)).unwrap_or_else(|| crate::publish::says_of(face));
     if why == galeed_cli::names::R_BOOK_ABSENT {
         Carried::NoBook
     } else {
@@ -867,22 +879,89 @@ pub fn carried_of(face: &Value) -> Carried {
 
 pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &galeed::cryptox::Privkey, taker: &galeed_cli::v4::Taker<'_>) -> Vec<(u64, Carried)> {
     let set = crate::endpoints::home_chains(data, account).unwrap_or_default();
-    let mut out = Vec::new();
-    for chain in set.into_iter().filter(|c| *c != first) {
-        let w = match crate::endpoints::press_line(data, account, chain, "") {
-            Ok(w) => w,
-            Err(why) => {
-                out.push((chain, Carried::Owed(why)));
-                continue;
-            }
-        };
-        let got = crate::publish::net_with_wire(&w).map(|(net, eps)| galeed_cli::v4::move_record(&net, &eps, chain, holder, Some(key), taker));
-        out.push((chain, match got {
-            Ok(face) => carried_of(&face),
-            Err(why) => Carried::Owed(why),
-        }));
+    let one = |chain: u64| -> Result<Carried, String> {
+        let (net, eps, w) = book_line(data, account, chain)?;
+        match up_to(data, account, &net, &eps, &w, holder)? {
+            Carried::Landed => Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, holder, Some(key), taker))),
+            stopped => Ok(stopped),
+        }
+    };
+    set.into_iter().filter(|c| *c != first).map(|chain| (chain, one(chain).unwrap_or_else(Carried::Owed))).collect()
+}
+
+type BookLine = (galeed_cli::net::Net, galeed_chain::endpoints::Endpoints, crate::publish::Wire);
+
+fn book_line(data: &Path, account: &str, chain: u64) -> Result<BookLine, String> {
+    let w = crate::endpoints::press_line(data, account, chain, "")?;
+    let (net, eps) = crate::publish::net_with_wire(&w)?;
+    Ok((net, eps, w))
+}
+
+fn keys_on_book(data: &Path, account: &str) -> Vec<String> {
+    match crate::company::mode_read(data, account) {
+        Ok(None) => record_of(data, &crate::account::root_of(data, account)),
+        _ => Vec::new(),
     }
-    out
+}
+
+pub fn left_on_book(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, w: &crate::publish::Wire) -> Result<Option<String>, String> {
+    let keys = keys_on_book(data, account);
+    left_among(data, account, net, eps, w, &keys)
+}
+
+fn left_among(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, w: &crate::publish::Wire, keys: &[String]) -> Result<Option<String>, String> {
+    let Some((last, before)) = keys.split_last().filter(|(_, before)| !before.is_empty()) else { return Ok(None) };
+    let chain = w.chain_id;
+    let said = |face: Value| crate::publish::says_of(&face);
+    let Some((book, _)) = galeed_cli::chain::book_at(chain) else { return Ok(None) };
+    if !galeed_cli::v4::book_present(net, eps, chain, &book).map_err(said)? {
+        return Ok(None);
+    }
+    let mut standing: Vec<String> = Vec::new();
+    for k in before {
+        let current = galeed_cli::v4::current_of(net, eps, chain, k).map_err(said)?.to_ascii_lowercase();
+        if current == *last || !before.contains(&current) {
+            return Ok(None);
+        }
+        if !standing.contains(&current) {
+            standing.push(current);
+        }
+    }
+    let noted = carry_of(data, account).filter(|c| c.owed.contains(&chain)).and_then(|c| keys.iter().position(|k| *k == c.from));
+    let known = |k: &String| noted.is_some_and(|from| keys.iter().position(|x| x == k).is_some_and(|at| at >= from));
+    if standing.first().is_some_and(known) {
+        return Ok(standing.into_iter().next());
+    }
+    let (logs, _) = galeed_cli::v4::identity_docs(net, eps, chain, &w.registry.trim().to_ascii_lowercase(), 0, &standing).map_err(|face| crate::publish::says_of(&face))?;
+    Ok(standing.into_iter().find(|k| known(k) || logs.publications.iter().any(|p| p.emitter.eq_ignore_ascii_case(k))))
+}
+
+fn up_to(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, w: &crate::publish::Wire, to: &str) -> Result<Carried, String> {
+    let mut keys = keys_on_book(data, account);
+    if let Some(at) = keys.iter().position(|k| k.eq_ignore_ascii_case(to)) {
+        keys.truncate(at + 1);
+    }
+    let Some(from) = left_among(data, account, net, eps, w, &keys)? else { return Ok(Carried::Landed) };
+    let at = keys.iter().position(|k| *k == from).unwrap_or(0);
+    for hop in keys[at..].windows(2) {
+        let key = crate::publish::key_for(data, &Signer::of(data, &hop[0]), crate::publish::Effect::KeyOwn).map_err(|r| crate::lang::with_detail(&r.name(), &hop[0]))?;
+        let taker = ready(data, &NewKey::Held(Signer::of(data, &hop[1])), w.chain_id).map_err(|why| crate::lang::with_detail(&why, &hop[1]))?;
+        match carried_of(&galeed_cli::v4::move_record(net, eps, w.chain_id, &hop[0], Some(&key), &taker.taker())) {
+            Carried::Landed => {}
+            stopped => return Ok(stopped),
+        }
+    }
+    Ok(Carried::Landed)
+}
+
+pub fn catch_up(data: &Path, account: &str, chain: u64) -> Carried {
+    let last = last_kept(data, &crate::account::root_of(data, account));
+    let got = book_line(data, account, chain).and_then(|(net, eps, w)| up_to(data, account, &net, &eps, &w, &last));
+    let carried = got.unwrap_or_else(Carried::Owed);
+    if !matches!(carried, Carried::Owed(_)) {
+        let _ = keep_reached(data, account, chain);
+    }
+    carried
 }
 
 pub fn join_carried(into: &mut Vec<(u64, Carried)>, more: Vec<(u64, Carried)>) {
@@ -954,8 +1033,20 @@ fn carry_path(data: &Path, household: &str) -> Option<PathBuf> {
 }
 
 pub fn keep_carry(data: &Path, household: &str, from: &str, to: &str, carried: &[(u64, Carried)]) -> Result<(), String> {
-    let at = carry_path(data, household).ok_or_else(|| crate::audit::NO_KEY.to_string())?;
     let owed: Vec<u64> = carried.iter().filter(|(_, x)| matches!(x, Carried::Owed(_))).map(|(c, _)| *c).collect();
+    let _turn = crate::kept::changing();
+    let before = carry_of(data, household).filter(|c| c.to.eq_ignore_ascii_case(from) && c.owed.iter().any(|x| owed.contains(x)));
+    keep_owed(data, household, before.as_ref().map_or(from, |c| c.from.as_str()), to, owed)
+}
+
+fn keep_reached(data: &Path, household: &str, chain: u64) -> Result<(), String> {
+    let _turn = crate::kept::changing();
+    let Some(c) = carry_of(data, household).filter(|c| c.owed.contains(&chain)) else { return Ok(()) };
+    keep_owed(data, household, &c.from, &c.to, c.owed.into_iter().filter(|x| *x != chain).collect())
+}
+
+fn keep_owed(data: &Path, household: &str, from: &str, to: &str, owed: Vec<u64>) -> Result<(), String> {
+    let at = carry_path(data, household).ok_or_else(|| crate::audit::NO_KEY.to_string())?;
     if owed.is_empty() {
         return match galeed_store::local::remove_file(&at) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
@@ -980,24 +1071,70 @@ pub fn carry_of(data: &Path, household: &str) -> Option<Carry> {
 
 pub fn carry_resume(data: &Path, who: &Signer, new: &NewKey) -> Option<Value> {
     let household = who.account().to_string();
-    let c = carry_of(data, &household).filter(|c| c.from.eq_ignore_ascii_case(who.key()) && new.address().is_some_and(|a| a.eq_ignore_ascii_case(&c.to)))?;
-    let key = crate::publish::key_for(data, who, crate::publish::Effect::KeyOwn).ok()?;
-    let first = crate::endpoints::home_chain(data, &household).unwrap_or(0);
-    let taker = ready(data, new, first).ok()?;
-    let carried: Vec<(u64, Carried)> = carry_on(data, &household, first, &c.from, &key, &taker.taker()).into_iter().filter(|(ch, _)| c.owed.contains(ch)).collect();
-    let _ = keep_carry(data, &household, &c.from, &c.to, &carried);
+    let to = new.address()?.to_ascii_lowercase();
+    let keys = keys_on_book(data, &household);
+    let from = keys.iter().rev().nth(1).filter(|_| keys.last() == Some(&to))?.clone();
+    let owed = match carry_of(data, &household).filter(|c| c.to == to) {
+        Some(c) => c.owed,
+        None => crate::endpoints::home_chains(data, &household).unwrap_or_default().into_iter().filter(|c| !matches!(stands_apart(data, &household, *c), Ok(None))).collect(),
+    };
+    if owed.is_empty() && !who.key().eq_ignore_ascii_case(&to) {
+        return None;
+    }
+    let carried: Vec<(u64, Carried)> = owed.into_iter().map(|chain| (chain, resumed(data, &household, chain, &from, new))).collect();
+    let _ = keep_carry(data, &household, &from, &to, &carried);
     let face = Value::Obj(vec![
-        (n::K_HOLDER.to_string(), Value::Str(c.from.clone())),
+        (n::K_HOLDER.to_string(), Value::Str(from)),
         (n::K_LANDED.to_string(), Value::Bool(true)),
         (n::K_OK.to_string(), Value::Bool(true)),
-        (n::RD_TO.to_string(), Value::Str(c.to.clone())),
+        (n::RD_TO.to_string(), Value::Str(to)),
     ]);
+    if carried.is_empty() {
+        return Some(galeed_cli::cmd::with(face, K_OWED_ON, Value::Arr(Vec::new())));
+    }
     Some(carried_face(face, &carried))
+}
+
+fn stands_apart(data: &Path, household: &str, chain: u64) -> Result<Option<String>, String> {
+    let (net, eps, w) = book_line(data, household, chain)?;
+    left_on_book(data, household, &net, &eps, &w)
+}
+
+fn resumed(data: &Path, household: &str, chain: u64, from: &str, new: &NewKey) -> Carried {
+    if matches!(new, NewKey::Held(_)) {
+        return catch_up(data, household, chain);
+    }
+    let last = || -> Result<Carried, String> {
+        let (net, eps, w) = book_line(data, household, chain)?;
+        match up_to(data, household, &net, &eps, &w, from)? {
+            Carried::Landed => {}
+            stopped => return Ok(stopped),
+        }
+        let taker = ready(data, new, chain)?;
+        let key = crate::publish::key_for(data, &Signer::of(data, from), crate::publish::Effect::KeyOwn).map_err(|r| r.name())?;
+        Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, from, Some(&key), &taker.taker())))
+    };
+    last().unwrap_or_else(Carried::Owed)
 }
 
 #[cfg(test)]
 mod carried_tests {
     use super::*;
+
+    #[test]
+    fn a_key_short_of_gas_on_the_network_left_behind_is_said_with_its_address_and_the_amount() {
+        let old = "0x00000000000000000000000000000000000000a1";
+        let text = |x: &str| Value::Str(x.to_string());
+        let short = galeed_cli::cmd::refused(galeed_cli::codes::Reason::Funds, vec![(n::K_HAVE, text("5")), (n::K_NEED, text("2000000000000000")), (n::K_CHAIN, Value::Int(10))]);
+        let face = galeed_cli::cmd::obj(vec![(n::K_ACCEDE, Value::Null), (n::K_DECLARE, short), (n::K_HOLDER, text(old)), (n::K_LANDED, Value::Bool(false)), (n::K_OK, Value::Bool(false)), (n::RD_TO, text("0xb2"))]);
+        let carried = vec![(10u64, carried_of(&face))];
+        let said = left_undone(&carried_face(Value::Obj(Vec::new()), &carried));
+        assert_eq!(said.len(), 1, "{carried:?}");
+        crate::lang::set(crate::lang::Lang::Zh);
+        let (sentence, words) = crate::deskcore::refusal_parts(&said[0]);
+        let words = words.unwrap_or_default();
+        assert!(sentence == crate::lang::t(crate::lang::Key::RefusalInsufficientFunds) && words.contains(old) && words.contains("0.002"), "victim: a judge told only that the change did not reach a network: {sentence} {words}");
+    }
 
     #[test]
     fn a_chain_without_a_book_is_named_apart_and_is_never_owed() {

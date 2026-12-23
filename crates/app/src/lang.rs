@@ -1717,6 +1717,9 @@ pub enum Key {
     SettingsRotateGo,
     SettingsRotateDone,
     RotateOwedOn,
+    RotateLeft,
+    RotateFinish,
+    AlignLackKey,
     GenesisElsewhere,
     GenesisElsewhereNext,
     GenesisUnasked,
@@ -2424,6 +2427,9 @@ pub enum Key {
     VerdictWhereZikaron,
     VerdictZikaronSays,
     VerdictZikaronGone,
+    KitUnopened,
+    KitNone,
+    KitShort,
     VerdictPackOk,
     VerdictPackHashDiffers,
     VerdictPackFileDiffers,
@@ -4619,7 +4625,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4503] = [
+    pub const ALL: [Key; 4509] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -6224,6 +6230,9 @@ impl Key {
         Key::SettingsRotateGo,
         Key::SettingsRotateDone,
         Key::RotateOwedOn,
+        Key::RotateLeft,
+        Key::RotateFinish,
+        Key::AlignLackKey,
         Key::GenesisElsewhere,
         Key::GenesisElsewhereNext,
         Key::GenesisUnasked,
@@ -6931,6 +6940,9 @@ impl Key {
         Key::VerdictWhereZikaron,
         Key::VerdictZikaronSays,
         Key::VerdictZikaronGone,
+        Key::KitUnopened,
+        Key::KitNone,
+        Key::KitShort,
         Key::VerdictPackOk,
         Key::VerdictPackHashDiffers,
         Key::VerdictPackFileDiffers,
@@ -9126,7 +9138,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4503] = [
+pub const TABLE: [(Key, &str, &str); 4509] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -10742,7 +10754,10 @@ pub const TABLE: [(Key, &str, &str); 4503] = [
     (Key::SettingsRotateHintJudge, "发送后不可撤销", "Cannot be undone once sent"),
     (Key::SettingsRotateGo, "更换", "Change"),
     (Key::SettingsRotateDone, "已更换签名密钥", "Signing key changed"),
-    (Key::RotateOwedOn, "钥已换;这几个网络还没带到,可再换一次续上:{0}", "Key changed; not yet carried to these networks, run it again to finish: {0}"),
+    (Key::RotateOwedOn, "钥已换;这些网络还没带到,在「更换签名密钥」里可续做:{0}", "Key changed; not yet carried to these networks, finish it under Rotate signing key: {0}"),
+    (Key::RotateLeft, "上次换钥没带到的网络", "Networks the last change has not reached"),
+    (Key::RotateFinish, "续做", "Finish now"),
+    (Key::AlignLackKey, "这条链上仍认旧钥 {0}", "This chain still goes by the old key {0}"),
     (Key::GenesisElsewhere, "这把钥在这个网络上已有账本,不能另起一本", "This key already has a ledger on this network; it cannot start another"),
     (Key::GenesisElsewhereNext, "回到那本账本所在的家,在设置 › 网络里添加这个网络", "Go back to the home that holds that ledger and add this network under Settings › Network"),
     (Key::GenesisUnasked, "这个网络没问到有没有这把钥的账本;确认没有,再按一次即创立", "This network could not be asked whether this key has a ledger; if you are sure it has none, press again to start"),
@@ -10754,8 +10769,8 @@ pub const TABLE: [(Key, &str, &str); 4503] = [
     (Key::AlignTitle, "多链对齐检查", "Cross-chain alignment check"),
     (Key::AlignAll, "各链齐", "All chains aligned"),
     (Key::AlignAllJudge, "继任、迁移、约法各版与判官文件在各条链上都在", "Successions, migrations, every covenant version and the judge document are on every chain"),
-    (Key::AlignAllGuild, "名片、名录、约法与行会状态在各条链上都在", "Card, roster, covenant and guild status are on every chain"),
-    (Key::AlignAllVerifier, "服务名单在各条链上都在", "The service list is on every chain"),
+    (Key::AlignAllGuild, "换钥、名片、名录、约法与行会状态在各条链上都在", "Key changes, card, roster, covenant and guild status are on every chain"),
+    (Key::AlignAllVerifier, "换钥与服务名单在各条链上都在", "Key changes and the service list are on every chain"),
     (Key::AlignMoves, "继任与迁移", "Successions and migrations"),
     (Key::AlignAmanah, "约法各版", "Covenant versions"),
     (Key::AlignDoc, "判官文件", "Judge document"),
@@ -11450,6 +11465,9 @@ pub const TABLE: [(Key, &str, &str); 4503] = [
     (Key::VerdictWhereZikaron, "定位 ZIKARON", "Locate ZIKARON"),
     (Key::VerdictZikaronSays, "已找到证据包里的 ZIKARON 包", "Found the ZIKARON kit in this evidence pack"),
     (Key::VerdictZikaronGone, "取包时那一处的 ZIKARON 包已不在", "The ZIKARON kit is no longer where the pack was taken from"),
+    (Key::KitUnopened, "先打开这份证据", "Open this evidence first"),
+    (Key::KitNone, "这份证据里没有 ZIKARON 包", "No ZIKARON kit in this evidence"),
+    (Key::KitShort, "这份证据里的 ZIKARON 包缺文件", "The ZIKARON kit in this evidence is missing files"),
     (Key::VerdictPackOk, "相符,已解压到案卷", "Matches; unpacked into the dossier"),
     (Key::VerdictPackHashDiffers, "清单哈希与链上不符,未解压", "Manifest hash differs from chain; not unpacked"),
     (Key::VerdictPackFileDiffers, "文件与清单不符,未解压", "A file does not match the manifest; not unpacked"),

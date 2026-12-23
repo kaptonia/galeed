@@ -104,7 +104,7 @@ fn a_job_that_wrote_shows_on_the_next_frame() {
     t += 0.02;
     let _ = frame(&mut p, &ctx, t, Vec::new());
     assert!(has(&mut p, "窗内"), "本窗的键存了规程,下一帧即见");
-    let outside = std::env::temp_dir().join(format!("t98-door-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("t100-door-{}", std::process::id()));
     std::fs::create_dir_all(&outside).unwrap();
     let draft = outside.join("door-protocol.json");
     std::fs::write(&draft, "{\"items\":[],\"name\":\"经门\",\"scene\":\"\",\"text_md\":\"\"}").unwrap();
@@ -142,7 +142,7 @@ fn a_job_that_wrote_shows_on_the_next_frame() {
         assert!(after_desk(what).contains(&Book::Reports), "{what:?} 写报告簿");
     }
     assert_eq!(after_desk(DeskWhat::Migrate), crate::verifier_books::ALL);
-    for (name, want) in [("ImportDispatch", &[Book::Inbox][..]), ("SaveProtocol", &[Book::Protocols]), ("ShelveInvitation", &[Book::Subscriptions]), ("ReceiveRequest", &[Book::Subscriptions]), ("SetKitDir", &[Book::Settings]), ("LabelParty", &[])] {
+    for (name, want) in [("ImportDispatch", &[Book::Inbox][..]), ("SaveProtocol", &[Book::Protocols]), ("ShelveInvitation", &[Book::Subscriptions]), ("ReceiveRequest", &[Book::Subscriptions]), ("SetKitDir", &[]), ("LabelParty", &[])] {
         assert_eq!(after_record(name), want, "{name}");
     }
 }
@@ -157,7 +157,7 @@ fn twice_the_rows_the_same_frame() {
         assert_eq!(read, 0, "{rows} 行:带输入的帧一本账也不读");
         let face = format!("{{\"rows\":{rows},\"inboxBytes\":{bytes},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T134_OUT") {
+        if let Ok(out) = std::env::var("T136_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("frames-{rows}.json")), &face);
         }
         if rows == 50 {
@@ -186,7 +186,7 @@ fn the_books_held_are_this_seats_now() {
 #[test]
 #[ignore]
 fn entering_a_page_measured() {
-    if std::env::var("T134_OUT").is_err() {
+    if std::env::var("T136_OUT").is_err() {
         return;
     }
     let (_turn, d, me, mut p, ctx, mut t) = verifier_window(50, 47_000);
@@ -202,7 +202,7 @@ fn entering_a_page_measured() {
     }
     let face = format!("{{\"rows\":50,\"inboxBytes\":{bytes},\"enterMs\":{ms:?}}}");
     eprintln!("### {face}");
-    if let Ok(out) = std::env::var("T134_OUT") {
+    if let Ok(out) = std::env::var("T136_OUT") {
         let _ = std::fs::write(std::path::Path::new(&out).join("enter.json"), &face);
     }
 }
@@ -327,7 +327,7 @@ fn the_checks_held_are_the_checks_worked_out_now() {
 #[test]
 #[ignore]
 fn audited_frames_measured() {
-    if std::env::var("T135_OUT").is_err() {
+    if std::env::var("T137_OUT").is_err() {
         return;
     }
     for rows in [20u8, 40] {
@@ -347,7 +347,7 @@ fn audited_frames_measured() {
         let (read, ms) = moving(&mut p, &ctx, &mut t);
         let face = format!("{{\"rows\":{rows},\"entriesEach\":80,\"inboxBytes\":{bytes},\"setupMs\":{setup:.1},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3},\"enterMs\":{enter:?}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T135_OUT") {
+        if let Ok(out) = std::env::var("T137_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("audited-{rows}.json")), &face);
         }
         drop(p);
@@ -418,7 +418,7 @@ fn a_guild_frame_reads_no_book() {
         let (read, _) = moving(&mut p, &ctx, &mut t);
         assert_eq!(read, 0, "{page:?}:带输入的三十帧,一本账也不读");
     }
-    let path = std::env::temp_dir().join(format!("t152-held-probe-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("t154-held-probe-{}.json", std::process::id()));
     let _ = d;
     crate::kept::rewrite(&crate::kept::changing(), &path, &galeed::json::Value::Obj(vec![("n".into(), galeed::json::Value::Int(1))])).unwrap();
     assert_eq!(crate::kept::load(Some(&path)).unwrap().and_then(|v| v.get("n").cloned()), Some(galeed::json::Value::Int(1)));
@@ -436,7 +436,7 @@ fn a_record_press_writes_over_no_one_elses_write() {
     let held = crate::protocols::library(&d, &me).unwrap_or_default().len();
     let (d2, me2) = (d.clone(), me.clone());
     std::thread::scope(|scope| scope.spawn(move || crate::protocols::save(&d2, &me2, &proto("别的线程")).map(|_| ())).join()).unwrap().unwrap();
-    assert_eq!(crate::protocols::library(&d, &me).unwrap_or_default().len(), held, "窗线程上留着的仍是旧的那一份");
+    assert_eq!(crate::protocols::library(&d, &me).unwrap_or_default().len(), held + 1, "别的线程写过,窗线程上那一份随即作废");
     let save = crate::desk_action::Action::Record(crate::desk_action::Record::SaveProtocol { verifier: me.clone(), over: None, protocol: proto("本窗") });
     let _ = crate::desk_action::apply(&mut p.shell().desk, None, save);
     crate::kept::forget();

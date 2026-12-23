@@ -521,12 +521,43 @@ pub fn case_files(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Vec
     }
 }
 
-pub fn locate(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Option<Result<PathBuf, PathBuf>> {
-    let rows = case_files(data, addr, case_id, manifest);
-    if !rows.iter().any(|r| r.kit) || !rows.iter().filter(|r| r.kit).all(|r| r.produced) {
-        return None;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Located {
+    Here,
+    Gone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlocated {
+    Unopened,
+    NoKit,
+    Short,
+}
+
+impl Unlocated {
+    pub fn sentence(self) -> crate::lang::Key {
+        match self {
+            Unlocated::Unopened => crate::lang::Key::KitUnopened,
+            Unlocated::NoKit => crate::lang::Key::KitNone,
+            Unlocated::Short => crate::lang::Key::KitShort,
+        }
     }
-    kit_source(data, addr, case_id, manifest)
+}
+
+pub fn locate(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Result<Located, Unlocated> {
+    if unpacked_at(data, addr, case_id, manifest).is_none() {
+        return Err(Unlocated::Unopened);
+    }
+    let listed = case_files(data, addr, case_id, manifest);
+    let rows = if listed.iter().any(|r| r.kit) { listed } else { crate::verdict::committed_files(data, addr, case_id, manifest) };
+    let kit: Vec<FileCheck> = rows.into_iter().filter(|r| r.kit).collect();
+    if kit.is_empty() {
+        return Err(Unlocated::NoKit);
+    }
+    if !kit.iter().all(|r| r.produced) {
+        return Err(Unlocated::Short);
+    }
+    Ok(if matches!(kit_source(data, addr, case_id, manifest), Some(Err(_))) { Located::Gone } else { Located::Here })
 }
 
 pub fn unpacked_at(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Option<PathBuf> {

@@ -83,6 +83,31 @@ fn the_three_seats_change_keys_on_one_sheet() {
 }
 
 #[test]
+fn the_sheet_offers_to_finish_an_earlier_change_on_every_seat_and_only_for_the_key_in_office() {
+    for (at, seat) in [(0usize, crate::roles::Role::Judge), (1, crate::roles::Role::Guild), (2, crate::roles::Role::Verifier)] {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x3au8 + at as u8; 16], crate::state::SEATS[at]);
+        crate::lang::set(crate::lang::Lang::Zh);
+        let mut w = crate::window::desk_frames::walk::Walk::new(seat);
+        let account = w.p.shell().desk.account().expect("an account");
+        let owed = |to: &str| crate::moves::keep_carry(&d, &account, "0x00000000000000000000000000000000000000a1", to, &[(10, crate::moves::Carried::Owed("net".into())), (1, crate::moves::Carried::Landed)]).expect("kept");
+        let row = |w: &crate::window::desk_frames::walk::Walk| w.shows(t(Key::RotateLeft)) && w.shows(&crate::moves::chain_names(&[10])) && w.shows(t(Key::RotateFinish));
+        crate::window::desk::settings::rotate_key(&mut w.p.shell().desk);
+        w.idle(4);
+        assert!(!w.shows(t(Key::RotateLeft)), "{at}: nothing owed, nothing offered");
+        owed("0x00000000000000000000000000000000000000b2");
+        w.idle(2);
+        assert!(!w.shows(t(Key::RotateLeft)), "{at}: owed to a key that is not in office");
+        owed(&me);
+        w.idle(4);
+        assert!(row(&w), "victim: seat {at} opens the card and reads nothing of the network left behind: {:?}", w.painted());
+        w.press(t(Key::RotateFinish), 0);
+        w.idle(1);
+        let desk = &mut w.p.shell().desk;
+        assert!(desk.rotate_steps.is_some() || desk.refusal.is_some(), "seat {at}: the key does something: {:?}", desk.refusal);
+    }
+}
+
+#[test]
 fn a_verifier_key_change_ticks_its_three_steps_on_the_sheet() {
     let (_turn, d, me) = crate::desk_port::bench::vault(&[6u8; 16], "verifier");
     let mut s = Shell::new(d);

@@ -139,6 +139,14 @@ fn place_of(verb: &str, flag: &str) -> Option<Place> {
     }
 }
 
+pub fn as_written(verb: &str, flag: &str, given: &str) -> bool {
+    (verb, flag) == (n::V_JUDGMENT_EXPORT, n::O_ENTRY) && crate::v3::named_by_id(given).is_some()
+}
+
+pub fn wants(verb: &str, flag: &str) -> Option<crate::out::Said> {
+    ((verb, flag) == (n::V_JUDGMENT_EXPORT, n::O_ENTRY)).then_some(crate::out::Said::EntryOrFile)
+}
+
 pub fn kind(verb: &str, flag: &str) -> Option<galeed_glue::doorverbs::Flag> {
     use galeed_glue::doorverbs::Flag;
     if let Some(k) = galeed_glue::doorverbs::kind(verb, flag) {

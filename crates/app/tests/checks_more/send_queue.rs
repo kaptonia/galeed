@@ -305,3 +305,42 @@ fn a_receipt_settles_under_the_lock_it_finds_or_takes() {
     assert!(tasks.flying().is_empty() && !tasks.holds_turn());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again() {
+    use app::task::Kind;
+    use std::time::{Duration, Instant};
+    if super::alone_in(module_path!(), "a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again") {
+        return;
+    }
+    let n = node(|m, b| chain(m, b, PLENTY));
+    let main = node(|m, b| if m == "eth_chainId" { Reply::Result("\"0x7a6a\"".into()) } else { chain(m, b, PLENTY) });
+    let mut shell = bench("t91-beside", &[&n]);
+    shell.anchor_wait = Duration::from_millis(300);
+    let lands = |shell: &mut app::shell::Shell| {
+        let until = Instant::now() + Duration::from_secs(60);
+        while shell.tasks.in_flight(Kind::Anchor) {
+            assert!(Instant::now() < until, "the wait landed");
+            let _ = shell.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = shell.drain();
+    };
+    assert!(send(&mut shell).is_ok(), "the batch went out");
+    lands(&mut shell);
+    let sent = n.raws();
+    super::write_on(&mut shell.settings, 31338, Some(app::key::Address([0x44; 20])));
+    shell.settings.put_chain(galeed_seal::ground::Chain::new(31337, galeed_seal::ground::Standing::Earlier, [0x11; 20], 0));
+    shell.endpoints.push(app::chainx::Endpoint::at(31338, main.url.clone()));
+    shell.commit_settings(|_| ()).expect("the settings written");
+    let home = app::home::Home::bare(shell.home.as_ref().expect("home").root().to_path_buf());
+    app::queue::amend(&home, |q| q.items.iter_mut().for_each(|x| x.chain = 31337)).expect("the row on its own chain");
+    shell.queue = app::queue::Queue::read(&home).expect("the queue");
+    assert_eq!((shell.queue.chain, shell.queue.submitted().len()), (31338, 1), "one batch out, on the chain beside the first");
+    shell.machine.cli_anchor = app::machine::CliAnchor::Send;
+    assert!(app::action::await_out(&mut shell).is_ok(), "waited on again");
+    lands(&mut shell);
+    assert_eq!((sent.len(), n.raws().len()), (1, 2), "victim: a judge on two networks whose batch on the second fell out of the pools, told not in a block every time while nothing goes after it: {:?}", shell.faults);
+    assert!(main.raws().is_empty(), "nothing on the first network");
+    tidy();
+}

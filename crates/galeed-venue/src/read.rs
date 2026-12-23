@@ -1214,7 +1214,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t126_ahead_tests {
+mod t128_ahead_tests {
     use super::*;
     use galeed_chain::rpc::{Ask, Batched, Endpoint, Trouble};
     use galeed_chain::wire::W;

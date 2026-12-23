@@ -158,17 +158,20 @@ pub(crate) fn judgment_export(o: &Opts) -> Verb {
     Ok(crate::exit::says_sourcing(export_face(&entry_bytes(o, &root)?), gate))
 }
 
+pub(crate) fn named_by_id(given: &str) -> Option<String> {
+    let id = given.trim().to_ascii_lowercase();
+    let hex32 = id.strip_prefix("0x").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    (hex32 && !cmd::path(std::ffi::OsStr::new(given)).is_ok_and(|p| p.is_file())).then_some(id)
+}
+
 fn entry_bytes(o: &Opts, root: &str) -> Result<Vec<u8>, cmd::Misuse> {
     let given = o.req(n::O_ENTRY)?;
-    let text = given.to_string_lossy();
-    let id = text.trim().to_ascii_lowercase();
-    let named = id.strip_prefix("0x").is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
-    if !named || cmd::path(given)?.is_file() {
-        return cmd::read(given);
-    }
+    let Some(id) = named_by_id(&given.to_string_lossy()) else {
+        return cmd::read(given).map_err(|_| cmd::Misuse::new(crate::codes::Reason::Unreadable, crate::out::Subject::flag(n::O_ENTRY), crate::out::Said::EntryOrFile));
+    };
     let dir = ledger::dir(o, root)?;
     let pile = galeed_store::local::pile(&dir).map_err(|_| cmd::Misuse::flag(n::O_ENTRY, crate::out::Said::Unreadable))?;
-    pile.items.into_iter().find(|b| hexform::encode(&cryptox::sha256(b)) == id).ok_or_else(|| cmd::Misuse::flag(n::O_ENTRY, crate::out::Said::Unreadable))
+    pile.items.into_iter().find(|b| hexform::encode(&cryptox::sha256(b)) == id).ok_or_else(|| cmd::Misuse::flag(n::O_ENTRY, crate::out::Said::EntryNotHeld))
 }
 
 pub(super) fn disclaim_body(note: String, resignations: Vec<String>) -> Value {

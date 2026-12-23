@@ -123,7 +123,8 @@ impl Endpoint for Node {
         let first = self.next_id;
         self.next_id += asks.len() as u64;
         let url = self.url.clone();
-        Some(rpc::ask_batch(&self.url, &self.target, &self.limits, first, asks, &|f| said(&url, &f)))
+        let limits = if asks.iter().any(|(m, _)| *m == crate::consensus::CHAIN_ID_METHOD) { rpc::within(self.limits, crate::send::ONE_ASK) } else { self.limits };
+        Some(rpc::ask_batch(&self.url, &self.target, &limits, first, asks, &|f| said(&url, &f)))
     }
     fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
         self.ask(method, params, rpc::within(self.limits, within))

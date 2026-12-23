@@ -2305,6 +2305,47 @@ mod tests {
         assert!(got.is_err(), "落块失败不算了结:{got:?}");
         let _ = raw_hash;
     }
+
+    #[test]
+    fn a_sweep_that_did_not_land_is_asked_and_signed_anew_at_the_balance_and_fee_of_the_next_press() {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let held = Arc::new(Mutex::new((10u128.pow(18), 1_000_000_000u64)));
+        let raws: Arc<Mutex<Vec<String>>> = Arc::default();
+        let (now, kept) = (held.clone(), raws.clone());
+        let q = |x: u128| wire::parse(format!("\"0x{x:x}\"").as_bytes()).unwrap();
+        let (n, _) = net(
+            move |_, m, p, _| match m {
+                "eth_blockNumber" => Ok(q(100)),
+                "eth_getBlockByNumber" => Ok(wire::parse(format!(r#"{{"number":"0x64","baseFeePerGas":"0x{:x}"}}"#, now.lock().unwrap().1).as_bytes()).unwrap()),
+                "eth_getBalance" => Ok(q(now.lock().unwrap().0)),
+                "eth_estimateGas" => Ok(q(21_000)),
+                "eth_getCode" => Ok(wire::parse(b"\"0x\"").unwrap()),
+                "eth_getTransactionCount" => Ok(q(5)),
+                "eth_sendRawTransaction" => {
+                    let raw = match p { Value::Arr(a) => a.first().and_then(Value::as_str).unwrap_or_default().to_string(), _ => String::new() };
+                    let h = galeed::cryptox::keccak256(&galeed_anchor::codehash::hex_bytes(&raw).unwrap());
+                    kept.lock().unwrap().push(raw);
+                    Ok(wire::parse(format!("\"{}\"", hexform::encode(&h)).as_bytes()).unwrap())
+                }
+                "eth_getTransactionByHash" | "eth_getTransactionReceipt" => Ok(wire::parse(b"null").unwrap()),
+                _ => Err(says(-32601, "no such method")),
+            },
+            &["a", "b"],
+        );
+        let key = galeed::cryptox::Privkey::from_bytes(&[7; 32]).unwrap();
+        for (balance, base) in [(10u128.pow(18), 1_000_000_000u64), (10u128.pow(18), 3_000_000_000), (4 * 10u128.pow(18), 3_000_000_000)] {
+            *held.lock().unwrap() = (balance, base);
+            let mut w = galeed_chain::consensus::SOURCING_AGREED;
+            let Ok(crate::succession::Sweep::Send { value, fees, .. }) = crate::succession::sweep_reading(&n, &one_ep(), 5, &key.address(), &[2; 20], &mut w) else { panic!("there is a balance to move") };
+            assert_eq!(value, balance - fees.at_gas(21_000), "all but its cost, as of this press");
+            let before = raws.lock().unwrap().len();
+            assert!(crate::succession::sweep_send(&n, &one_ep(), 5, &key, &[2; 20], value, fees, &mut w).is_err(), "not in a block: not settled");
+            let sent = raws.lock().unwrap().last().cloned().expect("one went out");
+            assert!(raws.lock().unwrap().len() > before, "it goes out on every press");
+            let written = format!("{value:x}");
+            assert!(sent.to_ascii_lowercase().contains(&format!("{:0>1$}", written, written.len().next_multiple_of(2))), "victim: one moving the rest of an old key, held to the amount an earlier press signed");
+        }
+    }
 }
 
 #[cfg(test)]

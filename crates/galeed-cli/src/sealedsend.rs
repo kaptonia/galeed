@@ -238,7 +238,7 @@ fn run(home: &mut Opened, wait: std::time::Duration) -> Result<Answer, Fail> {
                 },
             };
             let txs = sent.ids.first().and_then(|id| sent.queue.step_on(id, chain)).and_then(galeed_seal::queue::Step::awaited).map(|(t, _)| t).unwrap_or_else(|| vec![sent.tx.clone()]);
-            let nonce = sent.ids.first().and_then(|id| sent.queue.step_of(id)).and_then(galeed_seal::queue::Step::nonce);
+            let nonce = sent.ids.first().and_then(|id| sent.queue.step_on(id, chain)).and_then(galeed_seal::queue::Step::nonce);
             let sender = sender_of(home, from, at.registry, &sent.ids);
             settled(home, at.urls(Some(&sent.url)), sent.chain, txs, sent.ids, sent.gas, wait, Some(sender), nonce)
         }
@@ -265,7 +265,7 @@ fn gate_ask(home: &Opened, ground: &galeed_seal::ground::Ground) -> Result<galee
 fn again(home: &mut Opened, ground: &galeed_seal::ground::Ground, at: &Place, ids: Vec<String>, stuck: Stuck, fees: galeed_chain::send::Fees, wait: std::time::Duration, l: &Landed) -> Result<Answer, Fail> {
     let before = stuck.txs.clone();
     let stuck_chain = stuck.chain;
-    if batch::out_for(&home.read_queue()?, &ids).map(|(t, _, _)| t).as_ref() != Some(&before) {
+    if batch::out_on(&home.read_queue()?, &ids, stuck_chain).map(|(t, _, _)| t).as_ref() != Some(&before) {
         return Ok(answer_of(l));
     }
     let hashes = galeed_seal::queue::Queue::hashes(&ids).map_err(|t| Trouble::text(Code::ContentShape, t.tail))?;

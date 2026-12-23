@@ -463,10 +463,6 @@ pub fn again_at(l: &Landed, switch: galeed_seal::machine::CliAnchor) -> Option<(
     }
 }
 
-pub fn out_for(q: &Queue, ids: &[String]) -> Option<(Vec<String>, u64, Vec<String>)> {
-    out_on(q, ids, q.chain)
-}
-
 pub fn out_on(q: &Queue, ids: &[String], chain: u64) -> Option<(Vec<String>, u64, Vec<String>)> {
     let (txs, chain) = ids.iter().find_map(|id| q.step_on(id, chain).and_then(Step::awaited))?;
     let all: Vec<String> = q.items.iter().filter(|x| (x.chain == chain || x.chain == 0) && x.step.awaited().is_some_and(|(t, c)| t == txs && c == chain)).map(|x| x.id.clone()).collect();
@@ -1252,14 +1248,14 @@ mod tests {
             let _ = q.push(&id(n), n as u64);
         }
         let _ = q.push_on(&id(4), 8, 4);
-        assert_eq!(out_for(&q, &[id(1), id(2)]), None, "nothing out");
+        assert_eq!(out_on(&q, &[id(1), id(2)], 7), None, "nothing out");
         q.mark(&[id(2), id(3)], Step::Submitted { tx: tx(1), chain: 7, nonce: Some(0) });
         q.mark_on(&[id(4)], 8, Step::Submitted { tx: tx(1), chain: 8, nonce: Some(0) });
-        assert_eq!(out_for(&q, &[id(1), id(2)]), Some((vec![tx(1)], 7, vec![id(2), id(3)])), "the batch out, every entry of it");
+        assert_eq!(out_on(&q, &[id(1), id(2)], 7), Some((vec![tx(1)], 7, vec![id(2), id(3)])), "the batch out, every entry of it");
         q.mark(&[id(5)], Step::Resent { txs: vec![tx(2), tx(3)], chain: 7, nonce: Some(1) });
-        assert_eq!(out_for(&q, &[id(5)]), Some((vec![tx(2), tx(3)], 7, vec![id(5)])), "a resent batch, all its transactions");
+        assert_eq!(out_on(&q, &[id(5)], 7), Some((vec![tx(2), tx(3)], 7, vec![id(5)])), "a resent batch, all its transactions");
         assert_eq!(out_on(&q, &[id(4)], 8), Some((vec![tx(1)], 8, vec![id(4)])), "the same transaction on another chain is another batch");
-        assert_eq!(out_for(&q, &[id(4)]), None, "not out on the anchoring chain");
+        assert_eq!(out_on(&q, &[id(4)], 7), None, "not out on the anchoring chain");
     }
 
     struct Mem(std::cell::RefCell<Queue>);

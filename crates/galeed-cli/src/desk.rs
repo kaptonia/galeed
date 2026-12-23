@@ -77,7 +77,7 @@ pub(crate) fn read_args(a: &Args) -> Vec<(String, String)> {
             (Flag::File, true) => vec![whole_file(&a.need(flag))],
             (Flag::Out, true) => vec![whole_place(&a.need(flag))],
             (Flag::Place, true) => a.one(flag).map(|p| whole_place(&p)).into_iter().collect(),
-            (Flag::File, false) => a.many(flag).into_iter().map(|v| whole_file(&v)).collect(),
+            (Flag::File, false) => a.many(flag).into_iter().map(|v| if crate::desk_own::as_written(a.verb(), flag, &v) { v } else { file_for(a.verb(), flag, &v) }).collect(),
             (Flag::Out | Flag::Place, false) => a.many(flag).into_iter().map(|v| whole_place(&v)).collect(),
             (Flag::Value, _) => a.many(flag),
         };
@@ -101,11 +101,23 @@ fn note_text(path: &str) -> String {
 }
 
 fn whole_file(path: &str) -> String {
-    let given = crate::cmd::path(std::ffi::OsStr::new(path)).unwrap_or_else(|_| std::path::PathBuf::from(path));
-    match std::fs::canonicalize(given) {
-        Ok(p) if p.is_file() && std::fs::File::open(&p).is_ok() => p.display().to_string(),
-        _ => out::misuse(Reason::Unreadable, out::typed(path), Said::Unreadable),
+    match readable(path) {
+        Some(p) => p,
+        None => out::misuse(Reason::Unreadable, out::typed(path), Said::Unreadable),
     }
+}
+
+fn file_for(verb: &str, flag: &'static str, path: &str) -> String {
+    match (readable(path), crate::desk_own::wants(verb, flag)) {
+        (Some(p), _) => p,
+        (None, Some(said)) => out::misuse(Reason::Unreadable, out::Subject::flag(flag), said),
+        (None, None) => out::misuse(Reason::Unreadable, out::typed(path), Said::Unreadable),
+    }
+}
+
+fn readable(path: &str) -> Option<String> {
+    let given = crate::cmd::path(std::ffi::OsStr::new(path)).unwrap_or_else(|_| std::path::PathBuf::from(path));
+    std::fs::canonicalize(given).ok().filter(|p| p.is_file() && std::fs::File::open(p).is_ok()).map(|p| p.display().to_string())
 }
 
 fn whole_dir(path: &str) -> std::path::PathBuf {

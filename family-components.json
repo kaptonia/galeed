@@ -2301,6 +2301,10 @@
      "name": "a_receipt_settles_under_the_lock_it_finds_or_takes"
     },
     {
+     "path": "crates/app/tests/checks_more/send_queue.rs",
+     "name": "b1482_a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again"
+    },
+    {
      "path": "crates/app/tests/checks_more/window_capture.rs",
      "name": "a_failed_chain_read_leaves_gas_not_done"
     },
@@ -5174,6 +5178,10 @@
     {
      "path": "crates/app/tests/checks_more/send_queue.rs",
      "name": "a_receipt_settles_under_the_lock_it_finds_or_takes"
+    },
+    {
+     "path": "crates/app/tests/checks_more/send_queue.rs",
+     "name": "b1482_a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again"
     },
     {
      "path": "crates/app/tests/handoff.rs",

@@ -321,6 +321,22 @@ pub fn read_logs_at(x: LogIndexes) {
     }
 }
 
+pub fn read_logs_also(x: LogIndexes) {
+    let Some(a) = current() else { return };
+    let mut held = a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner());
+    match held.as_mut() {
+        Some(h) => {
+            for n in x.nodes {
+                if !h.nodes.contains(&n) {
+                    h.seeded.extend(x.seeded.iter().find(|s| **s == n).cloned());
+                    h.nodes.push(n);
+                }
+            }
+        }
+        None => *held = Some(x),
+    }
+}
+
 pub fn reads_logs_set() -> bool {
     current().is_some_and(|a| a.0.log_indexes.lock().unwrap_or_else(|e| e.into_inner()).is_some())
 }

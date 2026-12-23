@@ -38,10 +38,31 @@ pub(super) struct GasAsk {
     ask: galeed_send::batch::GasAsk,
     lane: (u64, Vec<String>),
     root: Option<std::path::PathBuf>,
+    who: crate::key::Address,
+    rest: Vec<GasAsk>,
 }
 
 pub(super) fn gas_ask(shell: &Shell, count: usize) -> Result<GasAsk, crate::fault::Fault> {
-    let b = batch(shell, count)?;
+    let top = batch(shell, count).and_then(|b| gas_ask_on(shell, count, b));
+    let others = || -> Vec<GasAsk> {
+        let Some((chain, _)) = shell.next_lane_here(count) else { return Vec::new() };
+        let pile = shell.home.as_ref().and_then(|h| h.ledger().ok()).and_then(|l| l.pile().ok()).map(|p| p.items).unwrap_or_default();
+        crate::placing::other_lanes(shell, chain, &pile).into_iter().filter_map(|(c, ids)| batch_on(shell, c, ids).and_then(|b| gas_ask_on(shell, count, b)).ok()).collect()
+    };
+    if count == 0 {
+        return top;
+    }
+    let mut asks: Vec<GasAsk> = others();
+    let mut a = match top {
+        Ok(a) => a,
+        Err(f) if asks.is_empty() => return Err(f),
+        Err(_) => asks.remove(0),
+    };
+    a.rest = asks;
+    Ok(a)
+}
+
+fn gas_ask_on(shell: &Shell, count: usize, b: Batch) -> Result<GasAsk, crate::fault::Fault> {
     let who = shell.anchor.ok_or_else(|| {
         crate::fault::Fault::known(
             crate::fault::Known::KeychainMissing,
@@ -58,14 +79,46 @@ pub(super) fn gas_ask(shell: &Shell, count: usize) -> Result<GasAsk, crate::faul
         .filter(|e| e.chain == b.chain)
         .cloned()
         .collect();
-    Ok(GasAsk { count, lane: (b.chain, b.ids.clone()), ask: galeed_send::batch::GasAsk { chain: b.chain, call, data, eps }, root: shell.home.as_ref().map(|h| h.root().to_path_buf()) })
+    Ok(GasAsk { count, lane: (b.chain, b.ids.clone()), ask: galeed_send::batch::GasAsk { chain: b.chain, call, data, eps }, root: shell.home.as_ref().map(|h| h.root().to_path_buf()), who, rest: Vec::new() })
 }
 
-pub(super) fn estimate_on(a: GasAsk) -> Result<crate::task::Done, crate::fault::Fault> {
+pub(super) fn estimate_on(mut a: GasAsk) -> Result<crate::task::Done, crate::fault::Fault> {
     crate::chainx::speak();
-    let e = galeed_send::batch::estimate(&a.ask).map_err(|t| crate::placing::stalled(a.root.as_deref(), &a.lane, t.into()))?;
-    let fees_left = e.fees_left.iter().map(crate::chainx::said_of).collect();
-    Ok(crate::task::Done::Gas { count: a.count, gas: e.gas, calldata: e.calldata, fees: e.fees, fees_left, head_time: e.head_time, lane: a.lane })
+    let rest = std::mem::take(&mut a.rest);
+    let several = !rest.is_empty();
+    let (mut short, mut failed) = (None, None);
+    for one in std::iter::once(a).chain(rest) {
+        let got = galeed_send::batch::estimate(&one.ask).map_err(crate::fault::Fault::from);
+        let held = |f| crate::placing::stalled(one.root.as_deref(), &one.lane, f);
+        let e = match got {
+            Ok(e) => e,
+            Err(f) => {
+                let f = held(f);
+                failed.get_or_insert(f);
+                continue;
+            }
+        };
+        let paid = if several { covered(&one, e.fees.cap_wei()) } else { Ok(()) };
+        let fees_left = e.fees_left.iter().map(crate::chainx::said_of).collect();
+        let done = crate::task::Done::Gas { count: one.count, gas: e.gas, calldata: e.calldata, fees: e.fees, fees_left, head_time: e.head_time, lane: one.lane.clone() };
+        match paid {
+            Ok(()) => return Ok(done),
+            Err(f) => {
+                held(f);
+                short.get_or_insert(done);
+            }
+        }
+    }
+    match (short, failed) {
+        (Some(done), _) => Ok(done),
+        (None, Some(f)) => Err(f),
+        (None, None) => Err(crate::fault::Fault::known(crate::fault::Known::QueueEmpty, String::new())),
+    }
+}
+
+fn covered(a: &GasAsk, need: u128) -> Result<(), crate::fault::Fault> {
+    let (have, _) = crate::chainx::balance(&a.ask.eps, a.ask.chain, &a.who)?;
+    Ok(galeed_send::batch::funds_check(need, galeed_send::node::caught_up(&a.ask.eps, a.ask.chain, &a.who.0, have, need))?)
 }
 
 pub(super) fn gas_shown(shell: &Shell, count: usize) -> Result<u64, crate::fault::Fault> {
@@ -82,7 +135,7 @@ pub(super) fn send_batch(shell: &mut Shell, count: usize) -> Result<Spawned, cra
     let gas = Some(gas_shown(shell, count)?);
     shell.may_anchor()?;
     let b = match shell.gas_lane.clone() {
-        Some((chain, ids)) if ids.len() == count && ids.iter().all(|id| shell.queue.step_on(id, chain).is_some_and(|s| !s.in_flight())) => batch_on(shell, chain, ids)?,
+        Some((chain, ids)) if !ids.is_empty() && ids.iter().all(|id| shell.queue.step_on(id, chain).is_some_and(|s| !s.in_flight())) => batch_on(shell, chain, ids)?,
         _ => batch(shell, count)?,
     };
     let secret = signing_key(shell, crate::sign::Use::Anchor)?;
@@ -240,8 +293,8 @@ pub(super) fn anchor_batch(
     ask: crate::exitgate::Ask,
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    let ids = b.ids.clone();
-    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| {
+    let (ids, chain) = (b.ids.clone(), b.chain);
+    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| crate::placing::short_on(Some(&root), chain, f)).map_err(|f| {
         match galeed_send::keep::read(&desk).ok().and_then(|q| galeed_send::batch::out_for(&q, &ids)).and_then(|(txs, _, _)| txs.last().cloned()) {
             Some(tx) => f.sent_out(tx),
             None => f,

@@ -364,7 +364,9 @@ pub(crate) fn hand_over(shell: &mut crate::shell::Shell) {
     judge_held(shell, &root, sending);
     let rows = shell.desk.ledger.as_ref().and_then(|l| l.rows().ok());
     let first = shell.queue.chain;
-    let done: Vec<String> = rows.map(|rows| rows.iter().filter(|r| r.lamp == crate::ledger::Lamp::Ok && shell.queue.step_on(&r.entry_id, first).is_some()).map(|r| r.entry_id.clone()).collect()).unwrap_or_default();
+    let several = crate::placing::set_of(&shell.settings).len() > 1;
+    let on_first = |id: &str| !several || shell.desk.audit.report.as_ref().is_some_and(|r| crate::auditx::anchored_on(r, first).contains(&id.to_ascii_lowercase()));
+    let done: Vec<String> = rows.map(|rows| rows.iter().filter(|r| r.lamp == crate::ledger::Lamp::Ok && shell.queue.step_on(&r.entry_id, first).is_some() && on_first(&r.entry_id)).map(|r| r.entry_id.clone()).collect()).unwrap_or_default();
     if done.is_empty() {
         return;
     }

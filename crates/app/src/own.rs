@@ -7,8 +7,16 @@ pub fn home_follows(from: &Path, to: &Path) -> Result<(), crate::fault::Fault> {
 }
 
 pub fn on_chain(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(String, u64)> {
-    use crate::ledgerx::Lamp;
-    rows.iter().filter(|r| r.lamp == Lamp::Anchored && shell.queue.step_of(&r.id).is_some_and(|s| !s.in_flight())).map(|r| (r.id.clone(), shell.queue.chain)).collect()
+    let _ = rows;
+    let Some(a) = shell.audit.as_ref() else { return Vec::new() };
+    let first = shell.settings.chain_id().unwrap_or(shell.queue.chain);
+    let waiting = shell.queue.items.iter().filter(|i| !i.step.in_flight()).map(|i| (i.id.clone(), if i.chain == 0 { first } else { i.chain }));
+    waiting.filter(|(id, c)| crate::auditx::anchored_on(&a.report, *c).contains(&id.to_ascii_lowercase())).collect()
+}
+
+pub fn chains_read(shell: &crate::shell::Shell) -> Vec<u64> {
+    let read = shell.audit.as_ref().and_then(|a| a.fragment.get("basis").cloned()).map(|b| galeed_cli::basisgen::chain_ids_of(&[b])).unwrap_or_default();
+    shell.basis_chains().into_iter().map(|(c, _, _)| c).filter(|c| read.contains(c)).collect()
 }
 
 pub fn owed(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(String, bool)> {

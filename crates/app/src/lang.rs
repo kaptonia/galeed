@@ -1017,6 +1017,7 @@ pub enum Key {
     StrengthFair,
     StrengthStrong,
     FundsNeedHave,
+    FundsShortOn,
     IdPasswordAgain,
     IdDoBackupGo,
     IdPaths,
@@ -4618,7 +4619,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4502] = [
+    pub const ALL: [Key; 4503] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -5523,6 +5524,7 @@ impl Key {
         Key::StrengthFair,
         Key::StrengthStrong,
         Key::FundsNeedHave,
+        Key::FundsShortOn,
         Key::IdPasswordAgain,
         Key::IdDoBackupGo,
         Key::IdPaths,
@@ -9124,7 +9126,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4502] = [
+pub const TABLE: [(Key, &str, &str); 4503] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -10041,6 +10043,7 @@ pub const TABLE: [(Key, &str, &str); 4502] = [
     (Key::StrengthFair, "强度:中", "Strength: fair"),
     (Key::StrengthStrong, "强度:强", "Strength: strong"),
     (Key::FundsNeedHave, "需 {0},当前 {1}。", "Needs {0}, have {1}."),
+    (Key::FundsShortOn, "在 {0} 上余额不足。", "Insufficient balance on {0}."),
     (Key::IdPasswordAgain, "确认密码", "Confirm password"),
     (Key::IdDoBackupGo, "写出密钥文件", "Write the key file"),
     (Key::IdPaths, "派生路径", "Derivation paths"),

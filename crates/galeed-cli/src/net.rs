@@ -182,13 +182,17 @@ fn log_indexes_given(o: &Opts) -> Result<Vec<(u64, String)>, Misuse> {
     Ok(out)
 }
 
-fn index_logs(o: &Opts, data: Option<&std::path::Path>, reader: Option<&str>) -> Result<Option<galeed_chain::action::Opened>, Misuse> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Says {
+    Index,
+    NodesAlone,
+}
+
+fn index_logs(o: &Opts, data: Option<&std::path::Path>, reader: Option<&str>, says: Says) -> Result<Option<galeed_chain::action::Opened>, Misuse> {
     let given = log_indexes_given(o)?;
-    if galeed_chain::action::reads_logs_set() {
-        return Ok(None);
-    }
+    let set = galeed_chain::action::reads_logs_set();
     let kept = match (data, reader) {
-        (Some(d), Some(r)) => home_indexed_at(d, r),
+        (Some(d), Some(r)) if !set => home_indexed_at(d, r),
         _ => Vec::new(),
     };
     let mut table = galeed_send::node::index_table(&galeed_seal::ground::Ground { list: kept, ..galeed_seal::ground::Ground::default() });
@@ -197,8 +201,14 @@ fn index_logs(o: &Opts, data: Option<&std::path::Path>, reader: Option<&str>) ->
             table.nodes.push(g);
         }
     }
+    if set {
+        galeed_chain::action::read_logs_also(galeed_chain::action::LogIndexes { nodes: table.nodes, seeded: table.seeded, open: std::sync::Arc::new(galeed_send::node::index_at) });
+        return Ok(None);
+    }
     let opened = galeed_chain::action::current().is_none().then(|| galeed_chain::action::open(galeed_chain::action::keeper()));
-    galeed_send::node::read_index_table(table);
+    if says == Says::Index || !table.nodes.is_empty() {
+        galeed_send::node::read_index_table(table);
+    }
     Ok(opened)
 }
 
@@ -557,10 +567,10 @@ impl galeed_chain::settled::Keep for Passing {
 impl Net {
     pub fn from(o: &Opts) -> Result<Net, Misuse> {
         let rpcs: Vec<String> = o.many(names::O_RPC).iter().map(|a| cmd::text(a).map(str::to_string)).collect::<Result<_, _>>()?;
-        Net::from_rpcs(o, rpcs)
+        Net::from_rpcs(o, rpcs, Says::Index)
     }
 
-    fn from_rpcs(o: &Opts, rpcs: Vec<String>) -> Result<Net, Misuse> {
+    fn from_rpcs(o: &Opts, rpcs: Vec<String>, says: Says) -> Result<Net, Misuse> {
         if rpcs.is_empty() {
             return Err(Misuse::flag(names::O_RPC, crate::out::Said::Missing));
         }
@@ -613,7 +623,7 @@ impl Net {
         };
         let bare = if o.get(names::O_REPLAY).is_some() || o.get(names::O_RECORD).is_some() { None } else { BARE.with(|b| b.borrow().clone()) };
         let kits = o.get(names::O_KITS).map(|a| kits_folder(a)).transpose()?;
-        let indexed = index_logs(o, data.as_deref(), reader.as_deref())?;
+        let indexed = index_logs(o, data.as_deref(), reader.as_deref(), says)?;
         Ok(Net { wire, rpcs: aliases, record_to, sends_to: o.get(names::O_SENDS_OUT).cloned(), sends: RefCell::new(Vec::new()), start, starts: BTreeMap::new(), _replayed: replayed, took: RefCell::new(None), data, reader, bare, opened: RefCell::new(BTreeMap::new()), kits, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: !taped(o) && galeed_chain::nodes::call_taped(), _indexed: indexed })
     }
 
@@ -704,15 +714,21 @@ impl Net {
     }
 
     pub fn of_rows(rows: &[Row]) -> Result<Net, Misuse> {
-        const SPEC: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_RPC], dirs: &[] };
+        Net::of_rows_with(rows, &[])
+    }
+
+    pub fn of_rows_with(rows: &[Row], indexes: &[String]) -> Result<Net, Misuse> {
+        const SPEC: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_LOG_INDEX, names::O_RPC], dirs: &[] };
         let mut urls: Vec<&str> = Vec::new();
         for n in rows.iter().flat_map(|r| r.nodes.iter()) {
             if !urls.contains(&n.as_str()) {
                 urls.push(n);
             }
         }
-        let args: Vec<std::ffi::OsString> = urls.iter().flat_map(|u| [std::ffi::OsString::from(format!("--{}", names::O_RPC)), std::ffi::OsString::from(u)]).collect();
-        let mut net = Net::from(&Opts::parse(&args, &SPEC)?)?.started(rows);
+        let named = |flag: &str, x: &str| [std::ffi::OsString::from(format!("--{flag}")), std::ffi::OsString::from(x)];
+        let args: Vec<std::ffi::OsString> = urls.iter().flat_map(|u| named(names::O_RPC, u)).chain(indexes.iter().flat_map(|x| named(names::O_LOG_INDEX, x))).collect();
+        let rpcs = urls.iter().map(|u| u.to_string()).collect();
+        let mut net = Net::from_rpcs(&Opts::parse(&args, &SPEC)?, rpcs, if indexes.is_empty() { Says::NodesAlone } else { Says::Index })?.started(rows);
         net.held = rows.iter().map(|r| (r.chain, r.nodes.iter().filter_map(|n| urls.iter().position(|u| u == n)).map(|i| names::endpoint_alias(i + 1)).collect())).collect();
         Ok(net)
     }
@@ -747,7 +763,7 @@ impl Net {
                 urls.push(n.clone());
             }
         }
-        let mut net = Net::from_rpcs(o, urls.clone())?.started(rows);
+        let mut net = Net::from_rpcs(o, urls.clone(), Says::Index)?.started(rows);
         net.held = rows.iter().map(|r| (r.chain, r.nodes.iter().filter_map(|n| urls.iter().position(|u| u == n)).map(|i| names::endpoint_alias(i + 1)).collect())).collect();
         Ok(net)
     }
@@ -757,7 +773,7 @@ impl Net {
             Some((d, seat)) => (Some(d), Some(seat)),
             None => (o.get(names::O_DATA).map(|a| cmd::path(a)).transpose()?, crate::keysource::acting(o)),
         };
-        if let Some(opened) = index_logs(o, data.as_deref(), reader.as_deref())? {
+        if let Some(opened) = index_logs(o, data.as_deref(), reader.as_deref(), Says::Index)? {
             self._indexed = Some(opened);
         }
         self.data = data;

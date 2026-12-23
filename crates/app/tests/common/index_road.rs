@@ -8,6 +8,10 @@ fn serve(asked: Arc<Mutex<Vec<String>>>) -> String {
     serve_on(LOCAL, asked)
 }
 
+fn floor_of(chain: u64) -> Option<u64> {
+    galeed_chain::deploy::ROWS.iter().find(|r| r.chain_id == chain).map(|r| r.from_block)
+}
+
 fn serve_on(chain: u64, asked: Arc<Mutex<Vec<String>>>) -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}/", l.local_addr().expect("addr"));
@@ -44,7 +48,7 @@ fn serve_on(chain: u64, asked: Arc<Mutex<Vec<String>>>) -> String {
                         asked.lock().unwrap().push(if from.is_empty() { method.clone() } else { format!("{method} {from}") });
                         let member = match method.as_str() {
                             "eth_chainId" => format!("\"result\":\"0x{chain:x}\""),
-                            "eth_blockNumber" => format!("\"result\":\"0x{:x}\"", if chain == GIVEN { 12_100_000u64 } else { 0x64 }),
+                            "eth_blockNumber" => format!("\"result\":\"0x{:x}\"", floor_of(chain).map_or(0x64, |b| b + 163_933)),
                             "eth_getLogs" => "\"result\":[]".to_string(),
                             _ => "\"error\":{\"code\":-32601,\"message\":\"the method does not exist\"}".to_string(),
                         };
@@ -210,6 +214,59 @@ fn a_read_on_a_new_desk_thread_asks_the_log_index_first_and_its_second_trip_goes
     let second: Vec<String> = index_asked.lock().unwrap().iter().filter(|m| m.starts_with("eth_getLogs")).cloned().collect();
     assert!(!second.iter().any(|m| m == "eth_getLogs 0x1"), "victim: a judge whose every sync on a desk thread scans the chain from its first block again: {second:?}");
     assert!(!node_asked.lock().unwrap().iter().any(|m| m.starts_with("eth_getLogs")), "no node was asked for logs: {:?}", node_asked.lock().unwrap());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn each_line_of_one_job_brings_its_log_index_whichever_line_opened_first() {
+    let (a, b) = ("http://127.0.0.1:9/a", "http://127.0.0.1:9/b");
+    let (ia, ib) = ("http://127.0.0.1:9/logs-a", "http://127.0.0.1:9/logs-b");
+    let (_turn, d, me) = home_with(vec![local(LOCAL, galeed_seal::ground::Standing::Watch, a, ia)]);
+    let added = local(LOCAL + 1, galeed_seal::ground::Standing::Watch, b, ib);
+    for first in [record_line(&added).expect("the added chain's line"), Wire::of_nodes(GIVEN, &[b])] {
+        let _action = galeed_chain::action::open(None);
+        crate::publish::net_of(&first).expect("opens");
+        crate::publish::net_of(&chain_line(&d, &me, LOCAL).expect("the home's line")).expect("opens");
+        assert_eq!(galeed_chain::action::log_indexes_of(LOCAL, &table_of(&[a])), vec![ia.to_string()], "victim: a judge adding a chain, whose home chain is read whole from the public nodes because the added chain's line opened first");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_home_on_two_chains_audits_and_passes_its_exit_gate_through_both_log_indexes() {
+    galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    let asked = || Arc::new(Mutex::new(Vec::new()));
+    let (na, nb, xa, xb) = (asked(), asked(), asked(), asked());
+    let (first, other) = (galeed_cli::chain::first().id, LOCAL + 1);
+    let (a, b, ia, ib) = (serve_on(first, na.clone()), serve_on(other, nb.clone()), serve_on(first, xa.clone()), serve_on(other, xb.clone()));
+    let (_turn, d, me) = home_with(vec![local(other, galeed_seal::ground::Standing::Earlier, &b, &ib)]);
+    let home = family_home(&d, &me).expect("the seat's home");
+    let mut kept = crate::settings::Settings::read(&home).expect("its settings");
+    if kept.chain(first).is_none() {
+        kept.put_write(first, crate::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
+    }
+    let c = kept.chain_mut(first).expect("the network it was made on");
+    (c.nodes, c.log_indexes, c.log_indexes_seeded) = (vec![a.clone()], vec![ia.clone()], Vec::new());
+    kept.write(&home).expect("written");
+    let w = chain_line(&d, &me, first).expect("the home's line");
+    let both = w.clone().with_tape(format!("{a}{SEP}{b}"), None, Vec::new());
+    let rows = reader_rows(&d, &me).into_iter().filter(|r| [first, other].contains(&r.chain)).collect::<Vec<_>>();
+    assert_eq!(rows.len(), 2, "both chains' nodes");
+    let logs = |at: &Arc<Mutex<Vec<String>>>| at.lock().unwrap().iter().filter(|m| m.starts_with("eth_getLogs")).count();
+    let filter = vec![(galeed_chain::logs::TOPICS.to_string(), Value::Arr(vec![Value::Str(format!("0x{}", "aa".repeat(32))), Value::Str(format!("0x{}", "bb".repeat(32)))]))];
+    for (what, open) in [("audit", 0), ("exit gate", 1)] {
+        let _action = galeed_chain::action::open(None);
+        let net = if open == 0 { crate::audit::home_net(&d, &me, &w) } else { crate::publish::net_on(&both, &rows).map(|(n, _)| n) }.expect("opens");
+        for (chain, from) in [(first, floor_of(first).map_or(1, |b| b + 10)), (other, 1)] {
+            let eps = net.endpoints(&[chain]).expect("its nodes");
+            let _ = galeed_chain::logs::logs(&net.wire, &eps, chain, &filter, galeed_chain::logs::Subject::At(1), from, Some(from + 50), &mut |_, _| {});
+        }
+        assert_eq!((logs(&na), logs(&nb)), (0, 0), "{what}: victim: a judge on two chains whose window reads both chains' whole history from the public nodes: {:?} {:?}", na.lock().unwrap(), nb.lock().unwrap());
+        assert!(logs(&xa) > 0 && logs(&xb) > 0, "{what}: each chain's index was asked: {:?} {:?}", xa.lock().unwrap(), xb.lock().unwrap());
+        for at in [&na, &nb, &xa, &xb] {
+            at.lock().unwrap().clear();
+        }
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 

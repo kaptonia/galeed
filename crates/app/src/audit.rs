@@ -305,7 +305,7 @@ pub fn home_net(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<gal
     if rows.is_empty() {
         return crate::publish::net_for(w);
     }
-    galeed_cli::net::Net::of_rows(&rows).map_err(|e| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e.text()))
+    galeed_cli::net::Net::of_rows_with(&rows, &crate::publish::indexes_for(w)).map_err(|e| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e.text()))
 }
 
 pub fn once_on(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Value, String> {

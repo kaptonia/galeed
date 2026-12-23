@@ -27,7 +27,7 @@ fn anchor_beside_a_ten_block_node_reads_on_the_other() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, kf, me, d, id, mut raw) = begun("t105-anchor");
+    let (root, kf, me, d, id, mut raw) = begun("t107-anchor");
     let heard = Arc::new(Heard::at(HEAD));
     let (limited, r30, f10) = (node("limited", Kind::Limited, heard.clone()), node("r30k", Kind::Range30k, heard.clone()), node("free10", Kind::Free10, heard.clone()));
     let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
@@ -36,7 +36,7 @@ fn anchor_beside_a_ten_block_node_reads_on_the_other() {
     let (c, v, out) = run(&root, &["anchor", "--key-file", &kf, "--data", &d, "--root", &me, "--chain", "11155111", "--registry", &reg, "--code-hash", &ch, "--entry", &id, "--rpc", &limited, "--rpc", &r30, "--rpc", &f10]);
     raw.push_str(&out);
     raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["limited", "r30k", "free10"]), heard.text()));
-    walk("t105-anchor-ten-block-node", &raw);
+    walk("t107-anchor-ten-block-node", &raw);
     let bytes = genesis_bytes(&d, &id);
     let sent = heard.sent.lock().unwrap().iter().any(|r| r.to_ascii_lowercase().contains(&bytes));
     read_beside_the_ten_block_node(&heard, &out);
@@ -50,7 +50,7 @@ fn amanah_publish_beside_a_ten_block_node_anchors() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, kf, me, d, _, mut raw) = begun("t105-amanah");
+    let (root, kf, me, d, _, mut raw) = begun("t107-amanah");
     let heard = Arc::new(Heard::at(HEAD));
     let (limited, r30, f10) = (node("limited", Kind::Limited, heard.clone()), node("r30k", Kind::Range30k, heard.clone()), node("free10", Kind::Free10, heard.clone()));
     let (c, _, out) = run(&root, &["endpoints-set", "--data", &d, "--root", &me, "--chain", "11155111", "--rpc", &limited, "--rpc", &r30, "--rpc", &f10]);
@@ -68,7 +68,7 @@ fn amanah_publish_beside_a_ten_block_node_anchors() {
     let (c, v, out) = run(&root, &args);
     raw.push_str(&out);
     raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["limited", "r30k", "free10"]), heard.text()));
-    walk("t105-amanah-publish-ten-block-node", &raw);
+    walk("t107-amanah-publish-ten-block-node", &raw);
     for (press, said) in [(anchor_step(&first), &out1), (anchor_step(&v), &out)] {
         assert!(press.0 || press.1 == galeed_cli::exit::R_ONE_WITNESS || press.1.split(':').next() == Some(app::publish::SINGLE_SOURCE) || press.1.starts_with("code-hash"), "went, or told one node's reading or the code check, never a chain unread (exit {c}): {said}");
     }
@@ -81,7 +81,7 @@ fn audit_beside_a_ten_block_node_reads_on_the_other() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, _, me, d, _, mut raw) = begun("t105-audit");
+    let (root, _, me, d, _, mut raw) = begun("t107-audit");
     let heard = Arc::new(Heard::at(HEAD));
     let (limited, r30, f10) = (node("limited", Kind::Limited, heard.clone()), node("r30k", Kind::Range30k, heard.clone()), node("free10", Kind::Free10, heard.clone()));
     let reg = galeed_cli::chain::REGISTRY.to_ascii_lowercase();
@@ -91,7 +91,7 @@ fn audit_beside_a_ten_block_node_reads_on_the_other() {
     let (c, v, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &basis.to_string_lossy(), "--rpc", &limited, "--rpc", &r30, "--rpc", &f10]);
     raw.push_str(&out);
     raw.push_str(&format!("---- {} ms ----\n{}---- asked ----\n{}", started.elapsed().as_millis(), asked(&heard, &["limited", "r30k", "free10"]), heard.text()));
-    walk("t105-audit-ten-block-node", &raw);
+    walk("t107-audit-ten-block-node", &raw);
     assert_ne!(c, 4, "the chain read: {out}");
     assert_eq!(v.get("ok"), Some(&Value::Bool(true)), "{out}");
     read_beside_the_ten_block_node(&heard, &out);

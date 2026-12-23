@@ -341,7 +341,7 @@ fn done_answer(verb: &str, shell: &crate::shell::Shell, name: &str) -> Value {
             m.push((n::K_STATE, cmd::s(state)));
         }
         n::A_ANCHOR_ESTIMATE if name == "Gas" => {
-            if let Some((count, gas)) = shell.gas {
+            if let Some((count, gas)) = shell.gas.map(|(n, g)| (shell.gas_lane.as_ref().map_or(n, |(_, ids)| ids.len()), g)) {
                 m.push((n::K_COUNT, Value::Int(count as u64)));
                 m.push((n::K_GAS, Value::Int(gas)));
             }

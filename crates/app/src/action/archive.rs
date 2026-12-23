@@ -106,6 +106,7 @@ fn other_nodes(shell: &mut Shell, chain: u64, typed: &[crate::chainx::Endpoint])
             x.nodes = nodes.clone();
         }
     })?;
+    shell.endpoints = crate::chainx::nodes_of(&shell.settings);
     shell.chain_reads.retain(|(c, _)| *c != chain);
     Ok(nodes.len())
 }

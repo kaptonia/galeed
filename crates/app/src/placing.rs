@@ -102,17 +102,46 @@ fn home_of(data: &std::path::Path, addr: &str) -> Option<crate::home::Home> {
     crate::home::Home::open(dir).ok()
 }
 
-pub fn passed(home: &crate::home::Home, q: crate::queue::Queue) -> crate::queue::Queue {
+pub fn passed(home: &crate::home::Home, q: crate::queue::Queue, read: Option<&[u64]>) -> crate::queue::Queue {
     let Ok(s) = crate::settings::Settings::read(home) else { return q };
-    let set = set_of(&s);
-    if set.len() < 2 {
+    let all = set_of(&s);
+    if all.len() < 2 {
         return q;
     }
+    let set: Vec<u64> = all.into_iter().filter(|c| read.is_none_or(|r| r.contains(c))).collect();
     let Ok(pile) = home.ledger().and_then(|l| l.pile()) else { return q };
     match crate::queue::amend(home, |q| pass(q, &pile.items, &set, now())) {
         Ok((_, q)) => q,
         Err(_) => q,
     }
+}
+
+pub fn caught_up(home: &crate::home::Home, read: &[u64], at: u64, published: &[String], owed: &crate::queue::Owed, report: &Value) -> Result<crate::queue::Queue, crate::fault::Fault> {
+    let pile = home.ledger()?.pile()?.items;
+    let places = galeed_seal::queue::places_of(&pile);
+    let counted: Vec<(u64, std::collections::BTreeSet<String>)> = read.iter().map(|c| (*c, crate::auditx::anchored_on(report, *c))).collect();
+    crate::queue::amend(home, |q| {
+        for id in crate::queue::uncovered(q, &pile, published) {
+            if !owed.entries.contains(&id) {
+                if owed.complete {
+                    q.passed.push(id);
+                }
+                continue;
+            }
+            for (c, _) in counted.iter().filter(|(c, on)| on.contains(&id) && !q.anchored.contains(&(id.clone(), *c))).collect::<Vec<_>>() {
+                q.anchored.push((id.clone(), *c));
+            }
+            let lanes = match (places.get(&id).and_then(|p| p.carried_on), bytes_of(&pile, &id)) {
+                (Some(c), _) => vec![c],
+                (None, Some(b)) => of_entry(b, read),
+                (None, None) => Vec::new(),
+            };
+            for c in lanes {
+                let _ = q.push_on(&id, c, at);
+            }
+        }
+    })
+    .map(|(_, q)| q)
 }
 
 pub fn queue_on(home: &crate::home::Home, id: &str, at: u64) -> Result<(crate::queue::Pushed, crate::queue::Queue), crate::fault::Fault> {
@@ -259,6 +288,7 @@ pub fn lanes_open(shell: &crate::shell::Shell) -> std::borrow::Cow<'_, crate::qu
 
 fn open_lanes(queue: &crate::queue::Queue, first: u64, reached: impl Fn(u64) -> bool) -> Option<crate::queue::Queue> {
     let lane = |c: u64| if c == 0 { first } else { c };
+    let waits = |c: u64| queue.items.iter().any(|i| lane(i.chain) == c && !i.step.in_flight());
     let mut fresh: Vec<u64> = queue.items.iter().filter(|i| !i.step.in_flight() && !matches!(i.step, crate::queue::Step::Refused { .. }) && reached(lane(i.chain))).map(|i| lane(i.chain)).collect();
     fresh.sort_unstable();
     fresh.dedup();
@@ -267,6 +297,7 @@ fn open_lanes(queue: &crate::queue::Queue, first: u64, reached: impl Fn(u64) -> 
             && match () {
                 _ if fresh.contains(&first) => c == first,
                 _ if !fresh.is_empty() => fresh.contains(&c),
+                _ if waits(first) => c == first,
                 _ => true,
             }
     };
@@ -278,11 +309,47 @@ fn open_lanes(queue: &crate::queue::Queue, first: u64, reached: impl Fn(u64) -> 
     Some(q)
 }
 
-pub fn stalled(root: Option<&std::path::Path>, lane: &(u64, Vec<String>), f: crate::fault::Fault) -> crate::fault::Fault {
-    let Some(home) = root.and_then(|r| crate::home::Home::open(r).ok()) else { return f };
-    if crate::settings::Settings::read(&home).map_or(true, |s| set_of(&s).len() < 2) {
+pub fn other_lanes(shell: &crate::shell::Shell, top: u64, pile: &[Vec<u8>]) -> Vec<(u64, Vec<String>)> {
+    lanes_after(&shell.queue, shell.settings.chain_id().unwrap_or(0), top, reached(shell), pile)
+}
+
+fn lanes_after(queue: &crate::queue::Queue, first: u64, top: u64, reached: impl Fn(u64) -> bool, pile: &[Vec<u8>]) -> Vec<(u64, Vec<String>)> {
+    let lane = |c: u64| if c == 0 { first } else { c };
+    let refused = |c: u64| !queue.items.iter().any(|i| lane(i.chain) == c && !i.step.in_flight() && !matches!(i.step, crate::queue::Step::Refused { .. }));
+    let mut chains: Vec<u64> = queue.items.iter().filter(|i| !i.step.in_flight()).map(|i| lane(i.chain)).filter(|c| *c != top && reached(*c)).collect();
+    chains.sort_by_key(|c| (refused(*c), *c != first, *c));
+    chains.dedup();
+    let places = galeed_seal::queue::places_of(pile);
+    let sizes: std::collections::BTreeMap<String, usize> = pile.iter().map(|b| (galeed::hexform::encode(&galeed::cryptox::sha256(b)), b.len())).collect();
+    chains
+        .into_iter()
+        .filter_map(|c| {
+            let mut one = queue.clone();
+            one.items.retain(|i| lane(i.chain) == c);
+            let (_, mut ids) = one.next_batch(usize::MAX, |id| places.get(&id.to_ascii_lowercase()).copied())?;
+            let held: Vec<usize> = ids.iter().map_while(|id| sizes.get(&id.to_ascii_lowercase()).copied()).collect();
+            ids.truncate(galeed_chain::send::batch_len(&held));
+            (!ids.is_empty()).then_some((c, ids))
+        })
+        .collect()
+}
+
+fn many_chains(root: Option<&std::path::Path>) -> Option<crate::home::Home> {
+    let home = root.and_then(|r| crate::home::Home::open(r).ok())?;
+    crate::settings::Settings::read(&home).is_ok_and(|s| set_of(&s).len() > 1).then_some(home)
+}
+
+pub fn short_on(root: Option<&std::path::Path>, chain: u64, f: crate::fault::Fault) -> crate::fault::Fault {
+    if f.which() != Some(crate::fault::Known::InsufficientFunds) || f.tail().contains(" chain=") || many_chains(root).is_none() {
         return f;
     }
+    let tail = format!("{} chain={chain}", f.tail());
+    f.retold(tail).said_as(Some(crate::lang::both_of(|| crate::lang::fill1(crate::lang::Key::FundsShortOn, &crate::moves::chain_names(&[chain])))))
+}
+
+pub fn stalled(root: Option<&std::path::Path>, lane: &(u64, Vec<String>), f: crate::fault::Fault) -> crate::fault::Fault {
+    let Some(home) = many_chains(root) else { return f };
+    let f = short_on(root, lane.0, f);
     let said = f.which().map(|k| k.as_str().to_string()).unwrap_or_default();
     let _ = crate::queue::amend(&home, |q| q.mark_on(&lane.1, lane.0, crate::queue::Step::Refused { said }));
     f

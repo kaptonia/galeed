@@ -53,7 +53,7 @@ pub fn settle(home: &Home, ids: &[String], anchored: bool, at: Option<&Inclusion
 }
 
 pub fn follow(home: &Home, on_chain: &[(String, u64)], owed: &[(String, bool)], others: &[u64], at: u64) -> Result<Queue, Fault> {
-    galeed_send::keep::follow(&crate::sendx::Desk::of(home), on_chain, owed, others, at).map(|q| crate::placing::passed(home, q))
+    galeed_send::keep::follow(&crate::sendx::Desk::of(home), on_chain, owed, others, at).map(|q| crate::placing::passed(home, q, None))
 }
 
 pub use galeed_send::keep::Owed;
@@ -62,8 +62,12 @@ pub fn uncovered(q: &Queue, pile: &[Vec<u8>], published: &[String]) -> Vec<Strin
     galeed_send::keep::uncovered(q, pile, published)
 }
 
-pub fn caught_up(home: &Home, chain: u64, others: &[u64], at: u64, published: &[String], owed: Owed) -> Result<Queue, Fault> {
-    galeed_send::keep::caught_up(&crate::sendx::Desk::of(home), chain, others, at, published, |_| Ok(owed)).map(|(q, _)| crate::placing::passed(home, q))
+pub fn caught_up(home: &Home, chain: u64, others: &[u64], at: u64, published: &[String], owed: Owed, report: &galeed::json::Value) -> Result<Queue, Fault> {
+    if crate::placing::set_of(&crate::settings::Settings::read(home)?).len() < 2 {
+        return galeed_send::keep::caught_up(&crate::sendx::Desk::of(home), chain, others, at, published, |_| Ok(owed)).map(|(q, _)| q);
+    }
+    let read = [&[chain][..], others].concat();
+    crate::placing::caught_up(home, &read, at, published, &owed, report).map(|q| crate::placing::passed(home, q, Some(&read)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1202,9 +1202,8 @@ impl Shell {
             return;
         }
         let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) else { return };
-        let on_ids: Vec<String> = on_chain.iter().map(|(id, _)| id.clone()).collect();
         let owed_ids: Vec<String> = owed.iter().map(|(id, _)| id.clone()).collect();
-        match crate::onchain::requeue(&crate::home::Home::bare(root), &on_ids, &owed_ids, (self.clock)()) {
+        match crate::onchain::requeue(&crate::home::Home::bare(root), &on_chain, &owed_ids, &crate::own::chains_read(self), (self.clock)()) {
             Ok(q) => {
                 if let Some((rows, _)) = self.rows.as_mut() {
                     for r in rows.iter_mut().filter(|r| owed.iter().any(|(id, _)| id == &r.id)) {
@@ -1241,8 +1240,8 @@ impl Shell {
         let mut entries: Vec<String> = crate::onchain::anchored(&a.report).into_iter().collect();
         entries.extend(unanchored.iter().cloned());
         let owed = crate::queue::Owed { entries, unanchored, complete: a.label == galeed::audit::LABEL_COMPLETE };
-        let others: Vec<u64> = self.basis_chains().into_iter().skip(1).map(|(c, _, _)| c).collect();
-        match crate::queue::caught_up(&crate::home::Home::bare(root), chain, &others, (self.clock)(), &published, owed) {
+        let others: Vec<u64> = crate::own::chains_read(self).into_iter().filter(|c| *c != chain).collect();
+        match crate::queue::caught_up(&crate::home::Home::bare(root), chain, &others, (self.clock)(), &published, owed, &a.report) {
             Ok(q) => self.queue = q,
             Err(f) => self.faults.push(f),
         }

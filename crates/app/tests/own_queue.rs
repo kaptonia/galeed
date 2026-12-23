@@ -120,7 +120,7 @@ fn an_owed_entry_recorded_anchored_joins_the_queue_again(root: &Path) {
     })
     .expect("amended");
     assert!(first.anchored_here(&b) && !first.has(&b), "recorded as anchored, out of the queue");
-    let q = app::onchain::requeue(&home, std::slice::from_ref(&a), std::slice::from_ref(&b), 2).expect("requeued");
+    let q = app::onchain::requeue(&home, &[(a.clone(), 0)], std::slice::from_ref(&b), &[], 2).expect("requeued");
     assert!(!q.anchored_here(&b) && q.has(&b), "owed again: its stale record dropped, queued");
 }
 

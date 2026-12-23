@@ -678,7 +678,7 @@ mod tests {
     }
 
     #[test]
-    fn nodes_set_for_an_added_chain_land_on_that_chain_and_the_first_chain_keeps_its_own() {
+    fn nodes_set_for_an_added_chain_land_on_that_chain_in_the_open_window_too_and_the_first_chain_keeps_its_own() {
         let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x5du8; 16], "judge");
         let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
         crate::action::start(&mut sh);
@@ -694,6 +694,9 @@ mod tests {
         assert_eq!(body.get(n::K_OK), Some(&Value::Bool(true)), "{body:?}");
         let disk = crate::settings::Settings::read(sh.home.as_ref().unwrap()).unwrap();
         assert_eq!(disk.chain(added).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:7/".to_string()]), "the added chain's nodes");
+        let on = |all: &[crate::chainx::Endpoint]| all.iter().filter(|e| e.chain == added).cloned().collect::<Vec<_>>();
+        assert_eq!(on(&sh.endpoints), on(&crate::chainx::nodes_of(&disk)), "victim: a judge who replaced a dead node of the added chain, whose open window goes on asking the dead one until it is opened again");
+        assert_eq!(on(&sh.endpoints).len(), 1, "the one node given");
         assert_eq!(disk.chain(first).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:9/".to_string()]), "the first chain untouched");
         let other = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_CHAIN.to_string(), "42".to_string()), (n::O_RPC.to_string(), "http://127.0.0.1:6/".to_string())] }) {
             crate::action::Applied::Desk(Reply::Answer { body }) => body,

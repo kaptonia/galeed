@@ -138,15 +138,21 @@ pub fn cleared(shell: &Shell) -> Vec<String> {
     out.into_iter().filter(|h| !counted.contains(h)).collect()
 }
 
-pub fn requeue(home: &crate::home::Home, on_chain: &[String], owed: &[String], at: u64) -> Result<crate::queue::Queue, crate::fault::Fault> {
+pub fn requeue(home: &crate::home::Home, on_chain: &[(String, u64)], owed: &[String], read: &[u64], at: u64) -> Result<crate::queue::Queue, crate::fault::Fault> {
     let set = crate::placing::set_of(&crate::settings::Settings::read(home)?);
-    let pile = if owed.is_empty() || set.len() < 2 { Vec::new() } else { home.ledger()?.pile()?.items };
+    let several = set.len() > 1;
+    let pile = if owed.is_empty() || !several { Vec::new() } else { home.ledger()?.pile()?.items };
     crate::queue::amend(home, |q| {
-        q.seen_out(on_chain);
-        q.anchored.retain(|(x, _)| !owed.iter().any(|o| o.eq_ignore_ascii_case(x)));
-        q.blocks.retain(|b| !owed.iter().any(|o| o.eq_ignore_ascii_case(&b.id)));
-        for id in owed {
-            let _ = crate::placing::push(q, id, &pile, &set, at);
+        for (id, c) in on_chain {
+            q.seen_out_on(std::slice::from_ref(id), *c);
+        }
+        let home_chain = q.chain;
+        let taken = |x: &str, c: u64| owed.iter().any(|o| o.eq_ignore_ascii_case(x)) && (!several || read.contains(&if c == 0 { home_chain } else { c }));
+        q.anchored.retain(|(x, c)| !taken(x, *c));
+        q.blocks.retain(|b| !taken(&b.id, b.chain));
+        let on: Vec<u64> = if several { set.iter().copied().filter(|c| read.contains(c)).collect() } else { set.clone() };
+        for id in owed.iter().filter(|_| !several || !on.is_empty()) {
+            let _ = crate::placing::push(q, id, &pile, &on, at);
         }
     })
     .map(|(_, q)| q)

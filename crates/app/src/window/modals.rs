@@ -294,7 +294,7 @@ impl Win {
         } else {
             Phase::Idle
         };
-        let first = fill1(Key::U3FirstN, &count.to_string());
+        let first = fill1(Key::U3FirstN, &self.shell.gas_lane.as_ref().filter(|_| gas.is_some()).map_or(count, |(_, ids)| ids.len()).to_string());
         let title = match self.card_step() {
             Some((k, n)) => format!("{} {k}/{n}", t(Key::U3SendTitle)),
             None => t(Key::U3SendTitle).to_string(),

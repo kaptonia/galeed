@@ -95,11 +95,13 @@ pub struct SeatRow {
 pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut dyn FnMut(&[Value]) -> Result<(), Misuse>) -> Verb {
     let (target, standard) = (&a.target, &a.standard);
     let (terms_hex, terms, expires, now, guild, logs, chain, registry, book_file) = (a.terms_hex.clone(), a.terms, a.expires, a.now, a.guild.clone(), &a.logs, a.chain, &a.registry, &a.book_file);
+    let turn = galeed_store::local::changing();
     let prior = match engagements_of(book_file)? {
         Ok(rows) => rows,
         Err(refusal) => return Ok(refusal),
     };
     cmd::write(book_file, &cmd::canon(&cmd::obj(vec![(n::K_ENGAGEMENTS, Value::Arr(prior.clone()))]))?)?;
+    drop(turn);
     let _ = now;
     let g = match ro::guild_of(logs, chain, &guild) {
         Ok(g) => g,
@@ -122,7 +124,6 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
     }
     let roster_hex = logs.candidate_of(&g.guild, ro::Kind::Roster).map_or_else(|| hexform::encode(&[0u8; 32]), |p| lower(&p.word));
     let roster: [u8; 32] = hexform::decode_form(&roster_hex).try_into().unwrap_or([0u8; 32]);
-    let rows = prior.clone();
     let mut calls: Vec<Value> = Vec::new();
     let (target_addr, target_key, target_code) = match target {
         Target::Venue { contract, code_hash } => {
@@ -185,7 +186,10 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
                 c.defer(book_file, row);
                 Value::Null
             }
-            _ => Value::Int(record_engagement(book_file, rows, row)?),
+            _ => match record_engagement(book_file, row)? {
+                Ok(count) => Value::Int(count),
+                Err(_) => return Err(Misuse::of_value(crate::codes::Reason::Unreadable, book_file, crate::out::Said::NotShape)),
+            },
         }
     } else {
         Value::Null

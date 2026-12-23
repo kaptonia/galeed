@@ -115,6 +115,7 @@ pub fn all(data: &Path, verifier: &str) -> Result<Vec<(String, Issued, String)>,
 }
 
 fn append(data: &Path, verifier: &str, note_hash: &str, got: &[Issued], pair: &str) -> Result<(), String> {
+    let turn = crate::kept::changing();
     let path = book_path(data, verifier).ok_or_else(|| verifier.to_string())?;
     let mut list = rows(data, verifier)?;
     for i in got {
@@ -125,7 +126,7 @@ fn append(data: &Path, verifier: &str, note_hash: &str, got: &[Issued], pair: &s
             (key::PASS.to_string(), Value::Str(hexform::encode(&i.pass))),
         ]));
     }
-    crate::kept::rewrite(&path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(list))]))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(list))]))
 }
 
 fn named(r: &str, extra: Option<(&str, String)>) -> Value {

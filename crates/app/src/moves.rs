@@ -374,6 +374,7 @@ pub fn keep_moved(data: &Path, household: &str, from: &str, to: &str) -> Result<
     if galeed_store::local::seat_dir(data, household) == Some(None) {
         house(household, to)?;
     }
+    let _turn = crate::kept::changing();
     let mut keys = galeed_store::identity::record_keys(data, household);
     for k in [household, from, to] {
         let k = k.to_ascii_lowercase();
@@ -550,6 +551,7 @@ fn read_swept(data: &Path, household: &str) -> Vec<Kept> {
 }
 
 fn keep_settled(data: &Path, household: &str, chain: u64, from: &str, to: &str, s: &Settled) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows = read_swept(data, household);
     let key = (chain, from.to_ascii_lowercase(), to.to_ascii_lowercase());
     if rows.iter().any(|(k, _)| *k == key) {

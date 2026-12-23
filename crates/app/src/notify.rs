@@ -83,6 +83,15 @@ impl Book {
         Some(Book { notified: list.iter().filter_map(|x| x.as_str().map(str::to_string)).collect() })
     }
 
+    pub fn keep(&mut self, data: &Path, addr: &str, before: &[String]) -> Result<(), String> {
+        let _turn = crate::kept::changing();
+        let mut now = Book::read(data, addr).ok_or_else(|| NOTIFIED_FILE.to_string())?;
+        now.notified.extend(self.notified.iter().filter(|k| !before.contains(k)).cloned());
+        now.write(data, addr)?;
+        *self = now;
+        Ok(())
+    }
+
     pub fn write(&self, data: &Path, addr: &str) -> Result<(), String> {
         let path = book_path(data, addr).ok_or_else(|| addr.to_string())?;
         if let Some(parent) = path.parent() {
@@ -158,8 +167,9 @@ pub enum Delivered {
 
 pub fn deliver(data: &Path, addr: &str, notes: &[Note], to: &crate::platform::desk::Notifier) -> Delivered {
     let Some(mut book) = Book::read(data, addr) else { return Delivered::Unread };
+    let before = book.notified.clone();
     let out = run_via(&mut book, notes, to);
-    let unwritten = out.sent > 0 && book.write(data, addr).is_err();
+    let unwritten = out.sent > 0 && book.keep(data, addr, &before).is_err();
     Delivered::Done { out, book, unwritten }
 }
 
@@ -182,6 +192,21 @@ mod tests {
         assert!(!b.fresh("deadline:case-7"), "第二遍不说");
         assert!(b.fresh("deadline:case-8"), "另一个期限是另一件事");
         assert_eq!(b.notified.len(), 2);
+    }
+
+    #[test]
+    fn what_another_run_said_meanwhile_stays_said() {
+        let d = tmp("beside");
+        galeed_store::identity::bed(&d, A).unwrap();
+        let mut mine = Book::read(&d, A).unwrap();
+        let before = mine.notified.clone();
+        mine.fresh("deadline:case-7");
+        let mut other = Book::read(&d, A).unwrap();
+        other.fresh("silence:case-8");
+        other.keep(&d, A, &[]).unwrap();
+        mine.keep(&d, A, &before).unwrap();
+        assert_eq!(Book::read(&d, A).unwrap().notified, vec!["deadline:case-7".to_string(), "silence:case-8".to_string()], "victim: a reminder shown twice because the note of the first was written over");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

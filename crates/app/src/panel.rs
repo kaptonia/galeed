@@ -97,7 +97,7 @@ fn read_json(path: Option<PathBuf>) -> Result<Option<Value>, String> {
 
 fn write_json(path: Option<PathBuf>, v: &Value) -> Result<(), String> {
     let path = path.ok_or_else(|| R_PAPER.to_string())?;
-    crate::kept::rewrite(&path, v)
+    crate::kept::rewrite(&crate::kept::changing(), &path, v)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,6 +180,7 @@ fn row_for(rows: &mut Vec<Sub>, v: &str, now: u64) {
 }
 
 pub fn release(data: &Path, guild: &str, verifier: &str, now: u64) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let v = canon(verifier);
     let mut rows = subs(data, guild)?;
     let mut hit = false;
@@ -205,6 +206,7 @@ pub fn invite(data: &Path, me: &str, seat: &str, verifier: &str, dir: &Path, now
     let bytes = inv.bytes().map_err(|t| t.name().to_string())?;
     let path = crate::served::invitation_at(dir, &v, &bytes);
     crate::actions::land_export(&path, &bytes)?;
+    let _turn = crate::kept::changing();
     let recorded = subs(data, me).and_then(|mut rows| {
         row_for(&mut rows, &v, now);
         write_subs(data, me, &rows)
@@ -272,6 +274,7 @@ pub fn refresh_each(data: &Path, me: &str, mine: &[String], lines: Vec<(u64, cra
 }
 
 fn keep_reads(data: &Path, me: &str, got: &[(u64, Vec<(String, Read)>)], first: u64) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows = subs(data, me)?;
     for r in rows.iter_mut().filter(|r| r.released.is_none()) {
         for (c, list) in got {
@@ -431,6 +434,7 @@ pub fn report_reads(data: &Path, guild: &str) -> Result<Vec<(String, ReportRead)
 }
 
 fn keep_report_read(data: &Path, guild: &str, id: &str, r: &ReportRead) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows: Vec<Value> = report_reads(data, guild)?
         .into_iter()
         .filter(|(x, _)| x != id)
@@ -460,6 +464,7 @@ pub fn claims(data: &Path, guild: &str) -> Result<Vec<Value>, String> {
 }
 
 pub fn claim(data: &Path, guild: &str, verifier: &str, note: &str, memo: &str, now: u64, close: bool) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows = claims(data, guild)?;
     if close {
         for r in rows.iter_mut() {
@@ -1021,6 +1026,7 @@ pub fn with_landed(rows: &mut [Value], landed: &[(String, String, u64)]) -> bool
 }
 
 pub fn mark_landed(data: &Path, guild: &str, landed: &[(String, String, u64)]) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     if landed.is_empty() {
         return Ok(());
     }
@@ -1269,7 +1275,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t120-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t121-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1279,7 +1285,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t136-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t137-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -1377,6 +1383,27 @@ mod draws_tests {
         assert_eq!(got.said.as_deref(), Some(crate::endpoints::NO_SECTION));
         let shown = Draws { said: None, ..on_disk.clone() };
         assert_eq!(draws_landed(&data, g, Some(shown.clone()), Ok(Draws::default())), Draws::default(), "a run that read is its own record");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn choosing_the_draw_key_leaves_every_networks_record_as_it_was() {
+        let data = std::env::temp_dir().join(format!("galeed-draws-networks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let g = "0x00000000000000000000000000000000000000a1";
+        kept(&data, g);
+        let path = || papers(&data, g).map(|p| p.join(DRAWS_FILE));
+        let Some(Value::Obj(mut m)) = read_json(path()).unwrap() else { panic!("the record") };
+        let second = json_obj(vec![("11155420", json_obj(vec![(draw_key::SCANNED, Value::Int(77))]))]);
+        m.push((draw_key::CHAINS.to_string(), second.clone()));
+        write_json(path(), &Value::Obj(m)).unwrap();
+        let mid_scan = Draws::read(&data, g).unwrap();
+        let key = "0x00000000000000000000000000000000000000b9";
+        set_drawer(&data, g, key).unwrap();
+        assert_eq!(read_json(path()).unwrap().and_then(|v| v.get(draw_key::CHAINS).cloned()), Some(second), "victim: a guild on two networks whose second network is scanned again from its start");
+        Draws { scanned: Some(99), ..mid_scan }.write_on(&data, g, 1).unwrap();
+        let now = Draws::read(&data, g).unwrap();
+        assert_eq!((now.drawer.as_str(), now.scanned), (key, Some(99)), "a scan begun before the key was chosen does not put the old key back");
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -1710,6 +1737,7 @@ impl Draws {
     }
 
     pub fn write_on(&self, data: &Path, guild: &str, chain: u64) -> Result<(), String> {
+        let _turn = crate::kept::changing();
         let path = papers(data, guild).map(|p| p.join(DRAWS_FILE));
         let held = read_json(path.clone())?.unwrap_or(Value::Null);
         let mut chains: Vec<(String, Value)> = match held.get(draw_key::CHAINS) {
@@ -1717,7 +1745,8 @@ impl Draws {
             _ => Vec::new(),
         };
         let top = if apart(data, guild, chain).is_none_or(|first| first == chain) {
-            self.face()
+            let drawer = if held == Value::Null { self.drawer.clone() } else { Draws::of(&held).drawer };
+            Draws { drawer, ..self.clone() }.face()
         } else {
             let mut here = self.face();
             if let Value::Obj(m) = &mut here {
@@ -1782,6 +1811,7 @@ impl Draws {
         pending
     }
 
+    #[cfg(test)]
     fn write(&self, data: &Path, guild: &str) -> Result<(), String> {
         write_json(papers(data, guild).map(|p| p.join(DRAWS_FILE)), &self.face())
     }
@@ -1841,13 +1871,19 @@ pub fn draws_landed(data: &Path, guild: &str, shown: Option<Draws>, got: Result<
 }
 
 pub fn set_drawer(data: &Path, guild: &str, drawer: &str) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let drawer = drawer.trim().to_ascii_lowercase();
     if !drawer.is_empty() && !galeed::hexform::is_hex20(&drawer) {
         return Err(R_DRAWER.to_string());
     }
-    let mut d = Draws::read(data, guild)?;
-    d.drawer = drawer;
-    d.write(data, guild)
+    let path = papers(data, guild).map(|p| p.join(DRAWS_FILE));
+    let mut kept = read_json(path.clone())?.unwrap_or_else(|| Draws::default().face());
+    if let Value::Obj(m) = &mut kept {
+        m.retain(|(k, _)| k != draw_key::DRAWER);
+        m.push((draw_key::DRAWER.to_string(), s(&drawer)));
+        m.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    write_json(path, &kept)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

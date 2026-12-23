@@ -102,7 +102,7 @@ fn each_node_of_the_table_is_named_by_network_check_and_by_audit() {
     raw.push_str(&out);
     assert_ne!(c, 0, "a table of one node of another chain reads nothing: {out}");
     assert_eq!(rows(&v).iter().map(|(e, ch, cmp, _)| (e.clone(), ch.clone(), *cmp)).collect::<Vec<_>>(), vec![(host(&other), Value::Int(1), false)], "and the refusal says the node answered another chain: {out}");
-    walk("t149-t44", &raw);
+    walk("t150-t44", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -126,7 +126,7 @@ fn a_node_that_reads_no_logs_beside_one_that_does_leaves_the_audit_agreed_and_a_
     let (c, v, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &b, "--chain", "11155111", "--rpc", &whole, "--rpc", &gone]);
     raw.push_str(&out);
     assert_eq!((c, v.get("sourcing").and_then(Value::as_str)), (0, Some("single-source")), "a node cut off leaves one node: single-source as before: {out}");
-    walk("t149-qi2", &raw);
+    walk("t150-qi2", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -164,7 +164,7 @@ fn a_working_folder_that_keeps_its_chain_and_nodes_is_read_by_the_keyless_verbs_
     let (c, _, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &b]);
     raw.push_str(&out);
     assert_eq!(c, 0, "audit reads the kept nodes without --rpc: {out}");
-    walk("t149-t45", &raw);
+    walk("t150-t45", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -194,9 +194,10 @@ fn held_here(data: &Path, addr: &str) -> bool {
 fn keep_if(data: &Path, addr: &str, book: &Known, moved: bool) {
     if moved && held_here(data, addr) {
         if let Some(path) = book_path(data, addr) {
+            let turn = crate::kept::changing();
             let mut now = known(data, addr);
             now.merge(book.clone());
-            let _ = crate::kept::rewrite(&path, &now.face());
+            let _ = crate::kept::rewrite(&turn, &path, &now.face());
         }
     }
 }

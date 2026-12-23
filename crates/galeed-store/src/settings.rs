@@ -57,6 +57,7 @@ pub fn read(root: &Path, addr: &str) -> Result<Settings, BedError> {
 }
 
 pub fn write(root: &Path, addr: &str, given: &Value) -> Result<Settings, BedError> {
+    let _turn = crate::local::changing();
     let current = crate::identity::read_settings(root, addr)?;
     let s = view(given)?;
     let Value::Obj(mut members) = current else { return Err(BedError::BadSettings(places::SETTINGS)) };

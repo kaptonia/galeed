@@ -245,12 +245,12 @@ pub fn venue_named(s: &Shell, chain: u64, key: &str) -> Option<String> {
 
 pub fn chain_named(s: &Shell, chain: u64) -> String {
     let acct = s.account().unwrap_or_default();
-    crate::kept::held("venue.chain.word", &format!("{acct}:{chain}"), || crate::own::chain_word(&s.data, &acct, chain))
+    crate::kept::held(crate::endpoints::CHAINS_HELD[2], &format!("{acct}:{chain}"), || crate::own::chain_word(&s.data, &acct, chain))
 }
 
 pub fn venue_titled(s: &Shell, chain: u64, key: &str) -> String {
     let acct = s.account().unwrap_or_default();
-    let home = crate::kept::held("venue.home.chains", &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
+    let home = crate::kept::held(crate::endpoints::CHAINS_HELD[3], &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
     crate::venues::on_chain(venue_word(s, chain, key), &home, || chain_named(s, chain))
 }
 

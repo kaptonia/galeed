@@ -319,6 +319,7 @@ fn book(data: &Path, verifier: &str) -> Result<Value, String> {
 }
 
 fn put(data: &Path, verifier: &str, k: &str, v: Option<Value>) -> Result<(), String> {
+    let turn = crate::kept::changing();
     let path = book_path(data, verifier).ok_or_else(|| verifier.to_string())?;
     let mut m = match book(data, verifier)? {
         Value::Obj(m) => m,
@@ -329,7 +330,7 @@ fn put(data: &Path, verifier: &str, k: &str, v: Option<Value>) -> Result<(), Str
         m.push((k.to_string(), v));
     }
     m.sort_by(|a, b| a.0.cmp(&b.0));
-    crate::kept::rewrite(&path, &Value::Obj(m))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(m))
 }
 
 pub fn rows(data: &Path, verifier: &str) -> Result<Vec<Row>, String> {
@@ -362,6 +363,7 @@ pub fn receive(data: &Path, verifier: &str, bytes: &[u8]) -> Result<Row, String>
     if !for_me(&inv.verifier, verifier) && !crate::moves::of_record(data, verifier, &inv.verifier) {
         return Err(R_NOT_FOR_ME.to_string());
     }
+    let _turn = crate::kept::changing();
     let mut all = rows(data, verifier)?;
     all.retain(|r| r.invitation.from != inv.from);
     let row = Row { invitation: inv, state: State::Pending };
@@ -372,6 +374,7 @@ pub fn receive(data: &Path, verifier: &str, bytes: &[u8]) -> Result<Row, String>
 }
 
 pub fn shelve(data: &Path, verifier: &str, from: &str) -> Result<Row, String> {
+    let _turn = crate::kept::changing();
     let mut all = rows(data, verifier)?;
     let r = all.iter_mut().find(|r| r.invitation.from.eq_ignore_ascii_case(from)).ok_or_else(|| R_UNKNOWN.to_string())?;
     r.state = State::Shelved;
@@ -381,6 +384,7 @@ pub fn shelve(data: &Path, verifier: &str, from: &str) -> Result<Row, String> {
 }
 
 fn settle_invitation(data: &Path, verifier: &str, from: &str) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut all = rows(data, verifier)?;
     all.retain(|r| !r.invitation.from.eq_ignore_ascii_case(from));
     write_rows(data, verifier, &all)
@@ -866,7 +870,7 @@ mod tests {
 
     #[test]
     fn inviting_the_same_verifier_again_lands_beside_the_last_invitation() {
-        let dir = std::env::temp_dir().join(format!("gl-t120-invite-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t121-invite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let v = "0x2222222222222222222222222222222222222222";

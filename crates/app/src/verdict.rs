@@ -1477,6 +1477,7 @@ pub fn signed_at(data: &std::path::Path, addr: &str, entry_id: &str) -> Option<u
 }
 
 pub fn record_signed(data: &std::path::Path, addr: &str, case_id: &str, entry_id: &str, at: u64) -> Result<(), String> {
+    let turn = crate::kept::changing();
     use galeed::json::Value;
     let path = signed_book(data, addr).ok_or_else(|| addr.to_string())?;
     let mut rows = signed_rows(data, addr)?;
@@ -1488,7 +1489,7 @@ pub fn record_signed(data: &std::path::Path, addr: &str, case_id: &str, entry_id
         (signed_key::CASE_ID.to_string(), Value::Str(case_id.to_string())),
         (signed_key::ENTRY_ID.to_string(), Value::Str(entry_id.to_string())),
     ]));
-    crate::kept::rewrite(&path, &Value::Obj(vec![(signed_key::ROWS.to_string(), Value::Arr(rows))]))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(signed_key::ROWS.to_string(), Value::Arr(rows))]))
 }
 
 pub fn export_ruling(data: &std::path::Path, me: &str, wire: &crate::publish::Wire, entry_id: &str, name: &str) -> Result<std::path::PathBuf, String> {

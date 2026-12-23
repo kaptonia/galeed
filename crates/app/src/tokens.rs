@@ -76,6 +76,7 @@ pub fn register(data: &Path, rows: &[TokenRow]) -> Result<(), String> {
     let mut chains: Vec<u64> = rows.iter().map(|r| r.chain).collect();
     chains.sort_unstable();
     chains.dedup();
+    let _turn = crate::kept::changing();
     for chain in chains {
         let mut now = list(data, chain);
         let before = now.len();
@@ -179,7 +180,7 @@ pub fn label_in(rows: &[TokenRow], address: &str) -> Option<String> {
     rows.iter().find(|t| t.address.eq_ignore_ascii_case(address)).map(|t| t.label.clone())
 }
 
-fn checked(data: &Path, chain: u64, address: &str, label: &str) -> Result<(String, Vec<TokenRow>), String> {
+fn checked(data: &Path, chain: u64, address: &str, label: &str) -> Result<String, String> {
     let address = address.trim().to_ascii_lowercase();
     if !galeed::hexform::is_hex20(&address) {
         return Err(R_BAD_ADDRESS.to_string());
@@ -187,15 +188,25 @@ fn checked(data: &Path, chain: u64, address: &str, label: &str) -> Result<(Strin
     if label.trim().is_empty() {
         return Err(R_LABEL_EMPTY.to_string());
     }
-    let now = list(data, chain);
-    if now.iter().any(|t| t.address.eq_ignore_ascii_case(&address)) {
+    if list(data, chain).iter().any(|t| t.address.eq_ignore_ascii_case(&address)) {
         return Err(R_REPEATED.to_string());
     }
-    Ok((address, now))
+    Ok(address)
+}
+
+fn put(data: &Path, row: TokenRow) -> Result<(), String> {
+    let _turn = crate::kept::changing();
+    let mut now = list(data, row.chain);
+    if now.iter().any(|t| t.address.eq_ignore_ascii_case(&row.address)) {
+        return Err(R_REPEATED.to_string());
+    }
+    let chain = row.chain;
+    now.push(row);
+    write(data, chain, now)
 }
 
 pub fn add(data: &Path, chain: u64, address: &str, label: &str, read: &dyn Fn(&str) -> Reading) -> Result<Added, String> {
-    let (address, mut now) = checked(data, chain, address, label)?;
+    let address = checked(data, chain, address, label)?;
     let row = |decimals: Option<u8>, source: &str, single: bool| TokenRow { chain, address: address.clone(), label: label.trim().to_string(), decimals, decimals_source: source.to_string(), single_source: single };
     let (r, added) = match read(&address) {
         Reading::NoCode => return Err(R_NO_CODE.to_string()),
@@ -206,8 +217,7 @@ pub fn add(data: &Path, chain: u64, address: &str, label: &str, read: &dyn Fn(&s
             (row(d, &source, false), Added::Pending)
         }
     };
-    now.push(r);
-    write(data, chain, now)?;
+    put(data, r)?;
     Ok(added)
 }
 
@@ -223,7 +233,7 @@ pub fn decimals_typed(text: &str) -> Result<u8, String> {
 pub fn add_typed(data: &Path, chain: u64, address: &str, label: &str, decimals: &str, read: Option<&dyn Fn(&str) -> Reading>) -> Result<(), String> {
     let d = decimals_typed(decimals)?;
     let Some(read) = read else { return add_manual(data, chain, address, label, decimals) };
-    let (address, mut now) = checked(data, chain, address, label)?;
+    let address = checked(data, chain, address, label)?;
     let (source, single) = match read(&address) {
         Reading::NoCode => return Err(R_NO_CODE.to_string()),
         Reading::Unreachable => return Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()),
@@ -231,8 +241,7 @@ pub fn add_typed(data: &Path, chain: u64, address: &str, label: &str, decimals: 
         Reading::Decimals(_, single) => (global::DECIMALS_CHAIN, single),
         Reading::NoDecimals => (global::DECIMALS_MANUAL, false),
     };
-    now.push(TokenRow { chain, address, label: label.trim().to_string(), decimals: Some(d), decimals_source: source.to_string(), single_source: single });
-    write(data, chain, now)
+    put(data, TokenRow { chain, address, label: label.trim().to_string(), decimals: Some(d), decimals_source: source.to_string(), single_source: single })
 }
 
 pub fn table_unread(data: &Path) -> Option<String> {
@@ -256,13 +265,13 @@ pub fn chain_of(data: &Path, account: Option<&str>) -> Result<u64, String> {
 
 pub fn add_manual(data: &Path, chain: u64, address: &str, label: &str, decimals: &str) -> Result<(), String> {
     let d = decimals_typed(decimals)?;
-    let (address, mut now) = checked(data, chain, address, label)?;
-    now.push(TokenRow { chain, address, label: label.trim().to_string(), decimals: Some(d), decimals_source: global::DECIMALS_MANUAL.to_string(), single_source: false });
-    write(data, chain, now)
+    let address = checked(data, chain, address, label)?;
+    put(data, TokenRow { chain, address, label: label.trim().to_string(), decimals: Some(d), decimals_source: global::DECIMALS_MANUAL.to_string(), single_source: false })
 }
 
 pub fn set_manual(data: &Path, chain: u64, address: &str, decimals: &str) -> Result<(), String> {
     let d = decimals_typed(decimals)?;
+    let _turn = crate::kept::changing();
     let mut now = list(data, chain);
     let row = now.iter_mut().find(|t| t.address.eq_ignore_ascii_case(address)).ok_or_else(|| R_UNKNOWN.to_string())?;
     if row.decimals_source != global::DECIMALS_MANUAL && row.decimals_source != global::DECIMALS_PENDING {
@@ -277,16 +286,22 @@ pub fn fill_pending(data: &Path, chain: u64, read: &dyn Fn(&str) -> Reading) -> 
 }
 
 pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Reading) -> Result<(usize, usize), String> {
-    let mut now = list(data, chain);
-    let (mut settled, mut unread) = (0, 0);
-    for r in now.iter_mut().filter(|r| r.decimals_source == global::DECIMALS_PENDING) {
+    let pending = |r: &TokenRow| r.decimals_source == global::DECIMALS_PENDING;
+    let (mut said, mut unread) = (Vec::new(), 0);
+    for r in list(data, chain).into_iter().filter(pending) {
         match read(&r.address) {
-            Reading::Decimals(d, single) => {
-                (r.decimals, r.decimals_source, r.single_source) = (Some(d), global::DECIMALS_CHAIN.to_string(), single);
-                settled += 1;
-            }
+            Reading::Decimals(d, single) => said.push((r.address, d, single)),
             Reading::Unreachable => unread += 1,
             Reading::NoCode | Reading::NoDecimals => {}
+        }
+    }
+    let _turn = crate::kept::changing();
+    let mut now = list(data, chain);
+    let mut settled = 0;
+    for r in now.iter_mut().filter(|r| pending(r)) {
+        if let Some((_, d, single)) = said.iter().find(|(a, ..)| a.eq_ignore_ascii_case(&r.address)) {
+            (r.decimals, r.decimals_source, r.single_source) = (Some(*d), global::DECIMALS_CHAIN.to_string(), *single);
+            settled += 1;
         }
     }
     if settled > 0 {
@@ -296,6 +311,7 @@ pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Readi
 }
 
 pub fn remove(data: &Path, chain: u64, address: &str) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let now = list(data, chain);
     if !now.iter().any(|t| t.address.eq_ignore_ascii_case(address)) {
         return Err(R_UNKNOWN.to_string());
@@ -706,6 +722,26 @@ mod tests {
         assert_eq!(list(&d, op_sepolia).len(), 2, "registered again: nothing doubled");
         register(&d, &[]).unwrap();
         assert_eq!(list(&d, op_sepolia).len(), 2);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_token_added_while_another_is_being_looked_up_stays() {
+        let d = tmp("beside");
+        let a = |i: u64| format!("0x{i:040}");
+        add(&d, CHAIN, &a(1), "one", &|_| {
+            add_manual(&d, CHAIN, &a(2), "two", "6").unwrap();
+            Reading::Decimals(18, false)
+        })
+        .unwrap();
+        let has = |x: &str| list(&d, CHAIN).iter().any(|t| t.address == x);
+        assert!(has(&a(1)) && has(&a(2)), "victim: a token saved while the chain answered about another one, gone from the list");
+        add(&d, CHAIN, &a(3), "three", &|_| Reading::Unreachable).unwrap();
+        let settled = fill_pending(&d, CHAIN, &|_| {
+            remove(&d, CHAIN, &a(1)).unwrap();
+            Reading::Decimals(6, false)
+        });
+        assert_eq!((settled, has(&a(1)), list(&d, CHAIN).iter().find(|t| t.address == a(3)).and_then(|t| t.decimals)), (Ok(1), false, Some(6)), "one removed meanwhile does not come back");
         let _ = std::fs::remove_dir_all(&d);
     }
 

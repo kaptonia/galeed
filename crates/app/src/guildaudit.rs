@@ -44,7 +44,7 @@ pub fn set_options(data: &Path, guild: &str, o: Options) -> Result<(), String> {
     }
     options(data, guild)?;
     let at = path(data, guild).ok_or_else(|| guild.to_string())?;
-    crate::kept::rewrite(&at, &o.face())
+    crate::kept::rewrite(&crate::kept::changing(), &at, &o.face())
 }
 
 pub fn auto(data: &Path, guild: &str) -> bool {
@@ -467,7 +467,7 @@ mod tests {
         use galeed::json::Value;
         use galeed_send::behind::{Audits, Job, Key, State};
         let a: Audits<Value, String> = Audits::new(None);
-        let (k1, k2) = (Key::of(b"t139-panics", b"", b""), Key::of(b"t139-next", b"", b""));
+        let (k1, k2) = (Key::of(b"t140-panics", b"", b""), Key::of(b"t140-next", b"", b""));
         assert!(a.ask(k1, Job { keeper: None, work: super::guarded_with(|| panic!("审计的活崩了")) }));
         assert!(a.ask(k2, Job { keeper: None, work: super::guarded_with(|| Ok(Value::Str("done".into()))) }));
         assert_eq!(a.run(), 2, "两回都跑了");

@@ -49,15 +49,15 @@ fn desk() -> Option<&'static dyn Sealed> {
     SEALED.get().copied()
 }
 
-static ON_READ: OnceLock<fn()> = OnceLock::new();
+static ON_READ: OnceLock<fn(&Path)> = OnceLock::new();
 
-pub fn on_read(f: fn()) -> bool {
+pub fn on_read(f: fn(&Path)) -> bool {
     ON_READ.set(f).is_ok()
 }
 
-fn asked() {
+fn asked(path: &Path) {
     if let Some(f) = ON_READ.get() {
-        f();
+        f(path);
     }
 }
 
@@ -72,6 +72,38 @@ fn changed<T>(path: &Path, done: io::Result<T>) -> io::Result<T> {
         f(path);
     }
     done
+}
+
+struct Turn {
+    by: Option<std::thread::ThreadId>,
+    deep: usize,
+}
+
+static TURN: std::sync::Mutex<Turn> = std::sync::Mutex::new(Turn { by: None, deep: 0 });
+static FREE: std::sync::Condvar = std::sync::Condvar::new();
+
+pub struct Changing(std::marker::PhantomData<*const ()>);
+
+pub fn changing() -> Changing {
+    let me = std::thread::current().id();
+    let mut turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    while turn.by.is_some_and(|by| by != me) {
+        turn = FREE.wait(turn).unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+    turn.by = Some(me);
+    turn.deep += 1;
+    Changing(std::marker::PhantomData)
+}
+
+impl Drop for Changing {
+    fn drop(&mut self) {
+        let mut turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        turn.deep -= 1;
+        if turn.deep == 0 {
+            turn.by = None;
+            FREE.notify_one();
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -130,7 +162,7 @@ pub fn is_open(root: &Path) -> bool {
 }
 
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-    asked();
+    asked(path);
     match sealed(path) {
         Some(d) => d.read(path),
         None => std::fs::read(path),
@@ -191,12 +223,12 @@ pub fn write_plain(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 pub fn read_plain(path: &Path) -> io::Result<Vec<u8>> {
-    asked();
+    asked(path);
     std::fs::read(path)
 }
 
 pub fn is_file(path: &Path) -> bool {
-    asked();
+    asked(path);
     match sealed(path) {
         Some(d) => d.is_file(path),
         None => path.is_file(),
@@ -204,7 +236,7 @@ pub fn is_file(path: &Path) -> bool {
 }
 
 pub fn is_dir(path: &Path) -> bool {
-    asked();
+    asked(path);
     match sealed(path) {
         Some(d) => d.is_dir(path),
         None => path.is_dir(),
@@ -216,7 +248,7 @@ pub fn exists(path: &Path) -> bool {
 }
 
 pub fn list(dir: &Path) -> io::Result<Vec<Child>> {
-    asked();
+    asked(dir);
     let mut out = match sealed(dir) {
         Some(d) => d.list(dir)?,
         None => {
@@ -270,12 +302,12 @@ pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 pub fn modified(path: &Path) -> io::Result<std::time::SystemTime> {
-    asked();
+    asked(path);
     std::fs::metadata(path)?.modified()
 }
 
 pub fn len(path: &Path) -> io::Result<u64> {
-    asked();
+    asked(path);
     Ok(std::fs::metadata(path)?.len())
 }
 
@@ -288,7 +320,7 @@ pub fn machine_room(root: &Path) -> Option<Option<PathBuf>> {
 }
 
 pub fn seats(root: &Path) -> Option<Vec<String>> {
-    asked();
+    asked(root);
     sealed(root).map(|d| d.seats(root))
 }
 
@@ -300,7 +332,7 @@ pub fn append(dir: &Path, name: &EntryName, bytes: &[u8]) -> Result<Stored, Trou
 }
 
 pub fn pile(dir: &Path) -> Result<Pile, Trouble> {
-    asked();
+    asked(dir);
     match sealed(dir) {
         Some(d) => d.pile(dir),
         None => plain_pile(dir),
@@ -313,7 +345,7 @@ fn plain_pile(dir: &Path) -> Result<Pile, Trouble> {
 
 
 pub fn survey(dir: &Path) -> Result<Survey, Trouble> {
-    asked();
+    asked(dir);
     match sealed(dir) {
         Some(d) => d.survey(dir),
         None => LedgerDir::open(dir)?.survey(),

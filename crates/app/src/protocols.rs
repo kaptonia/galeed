@@ -127,12 +127,14 @@ pub fn library(data: &Path, verifier: &str) -> Result<Vec<Row>, String> {
 }
 
 fn write_library(data: &Path, verifier: &str, rows: &[Row]) -> Result<(), String> {
+    let turn = crate::kept::changing();
     let path = book_path(data, verifier).ok_or_else(|| verifier.to_string())?;
     let face = |r: &Row| Value::Obj(vec![(key::BYTES.to_string(), Value::Str(hexform::encode(&r.protocol.bytes()))), (key::HASH.to_string(), Value::Str(r.hash.clone()))]);
-    crate::kept::rewrite(&path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows.iter().map(face).collect()))]))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows.iter().map(face).collect()))]))
 }
 
 pub fn save(data: &Path, verifier: &str, p: &Protocol) -> Result<Row, String> {
+    let _turn = crate::kept::changing();
     p.doc_bytes().map_err(str::to_string)?;
     let mut rows = library(data, verifier)?;
     let row = Row { hash: hash_of(p), protocol: p.clone() };
@@ -145,6 +147,7 @@ pub fn save(data: &Path, verifier: &str, p: &Protocol) -> Result<Row, String> {
 }
 
 pub fn edit(data: &Path, verifier: &str, hash: &str, p: &Protocol) -> Result<Row, String> {
+    let _turn = crate::kept::changing();
     p.doc_bytes().map_err(str::to_string)?;
     let rows = library(data, verifier)?;
     if !rows.iter().any(|r| r.hash.eq_ignore_ascii_case(hash)) {

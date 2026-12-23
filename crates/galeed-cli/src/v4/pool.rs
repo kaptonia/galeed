@@ -469,10 +469,16 @@ pub fn engagements_of(path: &OsString) -> Result<Result<Vec<Value>, Value>, Misu
     })
 }
 
-pub(super) fn record_engagement(path: &OsString, mut rows: Vec<Value>, row: Value) -> Result<u64, Misuse> {
+pub(super) fn record_engagement(path: &OsString, row: Value) -> Result<Result<u64, Value>, Misuse> {
+    let _turn = galeed_store::local::changing();
+    let mut rows = match engagements_of(path)? {
+        Ok(rows) => rows,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     rows.push(row);
+    let count = rows.len() as u64;
     cmd::write(path, &cmd::canon(&cmd::obj(vec![(n::K_ENGAGEMENTS, Value::Arr(rows))]))?)?;
-    Ok(engagements_of(path)?.map_or(0, |r| r.len() as u64))
+    Ok(Ok(count))
 }
 
 
@@ -839,9 +845,8 @@ mod landed_block_tests {
         let file: OsString = dir.join("engagements.json").into_os_string();
         let receipt = json::read_open(br#"{"blockNumber":"0x6b4a2c","status":"0x1","transactionHash":"0x01"}"#).expect("a receipt as a node gives it");
         let row = |block: Value| cmd::obj(vec![(n::K_BLOCK, block), (n::K_KIND, cmd::s(n::ENGAGEMENT_ENGAGE))]);
-        record_engagement(&file, Vec::new(), row(landed_block(Some(&receipt)))).expect("recorded");
-        let rows = engagements_of(&file).expect("the file reads").expect("rows");
-        record_engagement(&file, rows, row(landed_block(None))).expect("recorded");
+        record_engagement(&file, row(landed_block(Some(&receipt)))).expect("recorded").expect("rows");
+        record_engagement(&file, row(landed_block(None))).expect("recorded").expect("rows");
         let rows = engagements_of(&file).expect("the file reads").expect("rows");
         assert_eq!(row_block(&rows[0]), Some(0x6b4a2c), "victim: a guild whose first draw scans the whole chain from its start because the block the engagement landed in did not read");
         assert!(landed_row(&rows[0]));

@@ -1183,6 +1183,7 @@ pub mod drafts {
     }
 
     pub fn roster_save(data: &Path, guild: &str, v: &Value) -> Result<(), String> {
+        let _turn = crate::kept::changing();
         form(v)?;
         let terms = roster_now(data, guild)?.terms_draft;
         let mut draft = Roster::of(v);
@@ -1195,6 +1196,7 @@ pub mod drafts {
     }
 
     pub fn covenant_save(data: &Path, guild: &str, v: &Value) -> Result<(), String> {
+        let _turn = crate::kept::changing();
         form(v)?;
         let mut draft = roster_now(data, guild)?;
         draft.terms_draft = Terms::of(v);
@@ -1222,18 +1224,21 @@ pub mod drafts {
     }
 
     pub fn roster_judge_add(data: &Path, guild: &str, address: &str) -> Result<(), String> {
+        let _turn = crate::kept::changing();
         let mut draft = roster_now(data, guild)?;
         add_judge(&mut draft, address).map_err(str::to_string)?;
         keep_roster(data, guild, &mut draft)
     }
 
     pub fn admission_carry(data: &Path, guild: &str, c: &crate::admission::Case) -> Result<(), String> {
+        let _turn = crate::kept::changing();
         let mut draft = roster_now(data, guild)?;
         crate::admission::carry(&mut draft, c)?;
         keep_roster(data, guild, &mut draft)
     }
 
     pub fn bench_write(data: &Path, me: &str, rows: &[crate::panel::Sub], guild: bool) -> Result<(usize, usize), String> {
+        let _turn = crate::kept::changing();
         if guild {
             let mut draft = roster_now(data, me)?;
             let n = crate::panel::bench_into(&mut draft, rows);

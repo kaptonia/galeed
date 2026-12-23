@@ -922,6 +922,61 @@ mod office_tests {
     }
 
     #[test]
+    fn address_book_commands_one_after_another_through_the_desk_answer_as_they_do_run_directly() {
+        let was = format!("0x{}", "a7".repeat(20));
+        let moved = format!("0x{}", "b8".repeat(20));
+        let steps: Vec<(&str, Vec<(&str, String)>)> = vec![
+            (n::A_ADDRBOOK_ADD, vec![(n::O_ADDRESS, was.clone()), (n::O_LABEL, "one".into())]),
+            (n::A_ADDRBOOK_LIST, Vec::new()),
+            (n::A_ADDRBOOK_RENAME, vec![(n::O_ADDRESS, was.clone()), (n::O_LABEL, "two".into())]),
+            (n::A_ADDRBOOK_READDRESS, vec![(n::O_ADDRESS, was), (n::O_TO, moved.clone())]),
+            (n::A_ADDRBOOK_LIST, Vec::new()),
+            (n::A_ADDRBOOK_REMOVE, vec![(n::O_ADDRESS, moved)]),
+            (n::A_ADDRBOOK_LIST, Vec::new()),
+        ];
+        let (_turn, data, me, mut sh) = open_on(&[0x48; 16], "judge");
+        let account = crate::account::root_of(&data, &me);
+        let mut through = Vec::new();
+        for (verb, args) in &steps {
+            let ask = Ask { verb: verb.to_string(), args: args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect() };
+            let draw = |sh: &Shell| {
+                let _ = crate::roster::labels(&data, &account).expect("the page reads the names");
+                crate::addrbook::book(&sh.desk, &account)
+            };
+            draw(&sh);
+            let body = match apply(&mut sh, ask) {
+                crate::action::Applied::Desk(Reply::Answer { body }) => body,
+                crate::action::Applied::DeskLater(id) => {
+                    let until = std::time::Instant::now() + std::time::Duration::from_secs(40);
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                        draw(&sh);
+                        let got = sh.drain_at(0.0);
+                        match super::landed(&mut sh, id, &got) {
+                            Some(Reply::Answer { body }) => break body,
+                            Some(other) => panic!("{verb}: {other:?}"),
+                            None => assert!(std::time::Instant::now() < until, "{verb}: answered in time"),
+                        }
+                    }
+                }
+                other => panic!("{verb}: {other:?}"),
+            };
+            through.push(galeed::json::canonical_text(&body));
+        }
+        let direct: Vec<String> = steps
+            .iter()
+            .map(|(verb, args)| {
+                let args: Vec<(String, String)> = args.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+                let fill = super::filled(&sh);
+                let body = std::thread::scope(|s| s.spawn(move || galeed_cli::desk_own::run_in(verb, &args, &fill)).join()).expect("run directly");
+                galeed::json::canonical_text(&body)
+            })
+            .collect();
+        assert_eq!(through, direct, "victim: a script renaming then moving a contact through an open desk, each step answered ok and the rename lost");
+        assert!(through[3].contains("\"two\"") && through[5].contains("\"ok\":true") && !through[6].contains("two"), "{through:?}");
+    }
+
+    #[test]
     fn a_register_changed_on_another_thread_is_followed() {
         let (_turn, data, me, mut sh) = open_on(&[7u8; 16], "judge");
         let held = sh.identities.as_ref().and_then(crate::identity::now_row).map(|(r, _)| r.id).expect("the row held");

@@ -75,6 +75,7 @@ fn sources_path(data: &Path, addr: &str) -> Option<PathBuf> {
 }
 
 pub fn record_source(data: &Path, addr: &str, case_id: &str, manifest: &str, from: &Path) -> Result<(), String> {
+    let turn = crate::kept::changing();
     let path = sources_path(data, addr).ok_or_else(|| addr.to_string())?;
     let mut rows: Vec<Value> = match crate::kept::load(Some(&path))? {
         Some(v) => match v.get(ROWS_KEY) {
@@ -89,7 +90,7 @@ pub fn record_source(data: &Path, addr: &str, case_id: &str, manifest: &str, fro
         (SOURCE_FROM.to_string(), Value::Str(from.display().to_string())),
         (BOOK_MANIFEST.to_string(), Value::Str(manifest.to_string())),
     ]));
-    crate::kept::rewrite(&path, &Value::Obj(vec![(ROWS_KEY.to_string(), Value::Arr(rows))]))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(ROWS_KEY.to_string(), Value::Arr(rows))]))
 }
 
 pub fn kit_source(data: &Path, addr: &str, case_id: &str, manifest: &str) -> Option<Result<PathBuf, PathBuf>> {
@@ -449,6 +450,7 @@ fn destroyed_path(data: &Path, addr: &str) -> Option<PathBuf> {
 }
 
 pub fn record(data: &Path, addr: &str, done: &[Destroyed]) -> Result<(), String> {
+    let turn = crate::kept::changing();
     let path = destroyed_path(data, addr).ok_or_else(|| addr.to_string())?;
     let mut rows: Vec<Value> = match crate::kept::load(Some(&path))? {
         Some(v) => match v.get(ROWS_KEY) {
@@ -458,7 +460,7 @@ pub fn record(data: &Path, addr: &str, done: &[Destroyed]) -> Result<(), String>
         None => Vec::new(),
     };
     rows.extend(done.iter().map(record_value));
-    crate::kept::rewrite(&path, &Value::Obj(vec![(ROWS_KEY.to_string(), Value::Arr(rows))]))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(ROWS_KEY.to_string(), Value::Arr(rows))]))
 }
 
 pub fn destroy_and_record(data: &Path, addr: &str, items: &[Held], now: u64) -> Result<(Vec<Destroyed>, Vec<String>), String> {

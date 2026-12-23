@@ -463,6 +463,7 @@ impl Shell {
                 match (step.ok, crate::roster::sent_of_line(&hash)) {
                     (true, Some(sent)) => {
                         if let (None, Some(went), Some(a)) = (&sent.calls, self.roster.covenant_sent.take(), self.account()) {
+                            let _turn = crate::kept::changing();
                             if went.stands(&crate::roster::Draft::read(&self.data, &a)) {
                                 let mut d = went.draft;
                                 match d.write(&self.data, &a) {
@@ -605,6 +606,7 @@ impl Shell {
                 SignedKind::Register => {
                     self.pipeline.amanah_hash = hash;
                     if let (Some(went), Some(a)) = (self.pipeline.minted_from.clone(), self.account()) {
+                        let _turn = crate::kept::changing();
                         if went.stands(&crate::amanah::Draft::read(&self.data, &a)) {
                             if let Err(e) = went.draft.write(&self.data, &a) {
                                 self.fail(crate::actions::Refusal::named(e));

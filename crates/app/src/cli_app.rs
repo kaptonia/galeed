@@ -1482,6 +1482,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         n::A_CARD_SAVE | n::A_GUILD_CARD_DRAFT_SAVE => {
             let who = root(o, &d)?;
             let judge = verb == n::A_CARD_SAVE;
+            let _turn = crate::kept::changing();
             let was = if judge { Ok(crate::desk_action::drafts::judge_card_read(&d, &who)) } else { crate::desk_action::drafts::guild_card_read(&d, &who) };
             let was = match was {
                 Ok(c) => c,
@@ -1629,7 +1630,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         n::A_PANEL_INVITE => answer(crate::panel::invite(&d, &root(o, &d)?, &text(o, n::O_SEAT)?, &address(o, n::O_VERIFIER)?, &place(o, n::O_DIR)?, now()), |p| vec![(n::K_PATH, s(&p.display().to_string()))]),
         n::A_ROSTER_KEEP => {
             let (guild, listed) = (household(o, &d, n::O_GUILD)?, address(o, n::O_LISTED)?);
-            let Some(mut draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
+            let Some(draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
             let w = match line_of(o, &d, &guild) {
                 Ok(w) => w,
                 Err(r) => return r,
@@ -1641,6 +1642,8 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             if !o.on(n::O_FIN) {
                 return answer(crate::tenure::keep_listed(&d, &guild, &listed, &mark), |()| vec![(n::K_MOVED, Value::Bool(false))]);
             }
+            let _turn = crate::kept::changing();
+            let Some(mut draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
             answer(crate::tenure::update_listed(&d, &guild, &mut draft, &listed, &fin, &mark), |moved| vec![(n::K_MOVED, Value::Bool(moved))])
         }
         n::A_PAYOUT_SET => answer(crate::actions::set_payout(&d, &root(o, &d)?, &address(o, n::O_ADDRESS)?).map_err(|r| r.name()), none),
@@ -1831,6 +1834,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             let me = root(o, &d)?;
             let clause = crate::amanah::Clause { category: text(o, n::O_CATEGORY)?.trim().to_string(), title: text(o, n::O_NAME)?.trim().to_string(), text: cmd::read_text(o.req(n::O_FILE)?)?.trim().to_string() };
             let hash = clause.sha256();
+            let _turn = crate::kept::changing();
             let mut rows = crate::amanah::templates_read(&d, &me).unwrap_or_default();
             rows.push(clause);
             answer(crate::amanah::templates_write(&d, &me, &rows), |()| vec![(n::K_HASH, s(&hash))])
@@ -1864,8 +1868,8 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         }
         n::A_ROSTER_REMOVE => {
             let (guild, listed) = (household(o, &d, n::O_GUILD)?, address(o, n::O_LISTED)?);
-            let Some(mut draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
-            let judges = draft.judges.clone();
+            let Some(draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
+            let judges = draft.judges;
             let keys_of = |listed: &str| {
                 let w = crate::endpoints::account_line(&d, &guild, &crate::endpoints::Named { rpcs: Vec::new(), start: None, tape: Vec::new() })?;
                 let logs = crate::moves::successions_kept(&d, &guild, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, &judges)?;
@@ -1875,7 +1879,12 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 let w = crate::endpoints::account_line(&d, &guild, &crate::endpoints::Named { rpcs: Vec::new(), start: None, tape: Vec::new() })?;
                 crate::roster::published_removals_on(&d, &guild, &w)
             };
-            answer(crate::tenure::remove_listed(&d, &guild, &mut draft, &listed, &keys_of, &published), |gone| vec![(n::K_GONE, Value::Bool(gone))])
+            if let Err(e) = crate::tenure::removable(&d, &guild, &listed, &keys_of, &published) {
+                return rule(&e);
+            }
+            let _turn = crate::kept::changing();
+            let Some(mut draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
+            answer(crate::tenure::drop_listed(&d, &guild, &mut draft, &listed), |gone| vec![(n::K_GONE, Value::Bool(gone))])
         }
         n::A_COMPLAINT_CARRY => {
             let (guild, id) = (household(o, &d, n::O_GUILD)?, text(o, n::O_ID)?);
@@ -1890,6 +1899,8 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Err(e) => return rule(e),
             };
             let keys_of = |listed: &str| crate::complaints::row_keys(listed, &[], &[], Some(&logs));
+            let _turn = crate::kept::changing();
+            let Some(draft) = crate::roster::Draft::read(&d, &guild) else { return rule(R_NO_DRAFT) };
             answer(crate::complaints::carry(&d, &guild, draft, &c, &keys_of), |d| vec![(n::K_JUDGES, Value::Int(d.judges.len() as u64))])
         }
         n::A_PANEL_DRAW => {
@@ -2871,7 +2882,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t138-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t139-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2933,7 +2944,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t128-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t129-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");

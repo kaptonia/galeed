@@ -64,7 +64,7 @@ pub fn set_options(data: &Path, guild: &str, o: Options) -> Result<(), String> {
     }
     options(data, guild)?;
     let path = options_path(data, guild).ok_or_else(|| guild.to_string())?;
-    crate::kept::rewrite(&path, &o.face())?;
+    crate::kept::rewrite(&crate::kept::changing(), &path, &o.face())?;
     galeed::marks::mark(galeed::marks::Feature::G9);
     Ok(())
 }
@@ -182,7 +182,7 @@ pub fn deliver(data: &Path, guild: &str, ws: &[Warning], to: &crate::platform::d
     let before = book.notified.clone();
     let said = notes(ws);
     let sent = notify::run_via(&mut book, &said, to);
-    book.write(data, &guild)?;
+    book.keep(data, &guild, &before)?;
     galeed::marks::mark(galeed::marks::Feature::G9);
     let mut seen: Vec<&str> = Vec::new();
     let fates = said

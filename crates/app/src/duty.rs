@@ -511,7 +511,7 @@ mod tests {
         let account = s.account().expect("本席有当前钥");
         let book = galeed_store::places::papers_dir(&s.data, &account).expect("核验席有文书目录").join(galeed_store::places::fixed::REPORTS);
         let signed = |note: &str| Value::Obj(vec![(crate::reports::key::EVIDENCE.to_string(), Value::Str("0xe".into())), (crate::reports::key::NOTE_HASH.to_string(), Value::Str(note.into()))]);
-        crate::kept::rewrite(&book, &Value::Obj(vec![(crate::reports::key::ROWS.to_string(), Value::Arr(vec![signed("0xaa"), signed("0xbb")]))])).expect("签过的两份落盘");
+        crate::kept::rewrite(&crate::kept::changing(), &book, &Value::Obj(vec![(crate::reports::key::ROWS.to_string(), Value::Arr(vec![signed("0xaa"), signed("0xbb")]))])).expect("签过的两份落盘");
         let uncommitted = |s: &Shell| -> Vec<String> { rows_now(s, None, 0).into_iter().filter(|r| r.item == Item::ReportUncommitted).map(|r| r.subject).collect() };
         assert_eq!(uncommitted(&s), vec!["0xaa".to_string(), "0xbb".to_string()], "未读即全列");
         s.duty_extra.committed = Some(vec!["0xAA".to_string()]);

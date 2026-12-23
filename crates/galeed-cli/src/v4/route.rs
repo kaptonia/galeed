@@ -100,8 +100,7 @@ impl<'a> Collect<'a> {
 
     pub fn record_after(&self) -> Result<(), Misuse> {
         for (book, row) in std::mem::take(&mut *self.after.borrow_mut()) {
-            let rows = engagements_of(&book)?.map_err(|_| Misuse::of_value(crate::codes::Reason::Unreadable, &book, crate::out::Said::NotShape))?;
-            record_engagement(&book, rows, row)?;
+            record_engagement(&book, row)?.map_err(|_| Misuse::of_value(crate::codes::Reason::Unreadable, &book, crate::out::Said::NotShape))?;
         }
         Ok(())
     }

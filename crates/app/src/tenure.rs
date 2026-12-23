@@ -213,9 +213,10 @@ pub fn watch_book(data: &Path, guild: &str) -> Result<Vec<(String, String, Strin
 }
 
 fn write_watch(data: &Path, guild: &str, rows: &[(String, String, String)]) -> Result<(), String> {
+    let turn = crate::kept::changing();
     let path = watch_path(data, guild).ok_or_else(|| guild.to_string())?;
     let rows: Vec<Value> = rows.iter().map(|(l, st, m)| Value::Obj(vec![(key::LISTED.to_string(), s(l)), (key::MARK.to_string(), s(m)), (key::STATE.to_string(), s(st))])).collect();
-    crate::kept::rewrite(&path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows))]))
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows))]))
 }
 
 pub fn mark_of(logs: &ro::Logs, listed: &str) -> String {
@@ -276,6 +277,7 @@ fn open_in(rows: &[Value], listed: &str) -> Result<(String, String), String> {
 }
 
 pub fn keep_listed(data: &Path, guild: &str, listed: &str, mark: &str) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut book = watch_book(data, guild)?;
     book.retain(|(l, ..)| *l != canon(listed));
     book.push((canon(listed), STATE_KEPT.to_string(), mark.to_string()));
@@ -288,6 +290,7 @@ pub fn update_listed(data: &Path, guild: &str, draft: &mut roster::Draft, listed
     if crate::key::Address::parse(fin.trim()).is_none() {
         return Err(crate::publish::SHAPE.to_string());
     }
+    let _turn = crate::kept::changing();
     let mut book = watch_book(data, guild)?;
     let moved = draft.move_listed(listed, fin);
     if moved {
@@ -301,9 +304,19 @@ pub fn update_listed(data: &Path, guild: &str, draft: &mut roster::Draft, listed
 }
 
 pub fn remove_listed(data: &Path, guild: &str, draft: &mut roster::Draft, listed: &str, keys_of: &dyn Fn(&str) -> Result<Vec<String>, String>, published: &dyn Fn() -> Result<Vec<(String, String)>, String>) -> Result<bool, String> {
-    if let Some(c) = crate::complaints::removal_for(data, guild, listed, keys_of, published)? {
-        return Err(crate::lang::with_detail(crate::complaints::R_REMOVE_BY_COMPLAINT, &c.id));
+    removable(data, guild, listed, keys_of, published)?;
+    drop_listed(data, guild, draft, listed)
+}
+
+pub fn removable(data: &Path, guild: &str, listed: &str, keys_of: &dyn Fn(&str) -> Result<Vec<String>, String>, published: &dyn Fn() -> Result<Vec<(String, String)>, String>) -> Result<(), String> {
+    match crate::complaints::removal_for(data, guild, listed, keys_of, published)? {
+        Some(c) => Err(crate::lang::with_detail(crate::complaints::R_REMOVE_BY_COMPLAINT, &c.id)),
+        None => Ok(()),
     }
+}
+
+pub fn drop_listed(data: &Path, guild: &str, draft: &mut roster::Draft, listed: &str) -> Result<bool, String> {
+    let _turn = crate::kept::changing();
     let mut book = watch_book(data, guild)?;
     let before = draft.judges.len();
     draft.judges.retain(|j| canon(&j.addr) != canon(listed));

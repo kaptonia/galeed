@@ -154,6 +154,7 @@ pub fn payout(data: &Path, account: &str) -> String {
 }
 
 fn write_section(data: &Path, account: &str, v: Value) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let current = galeed_store::identity::read_settings(data, account).map_err(|e| e.kind().to_string())?;
     let Value::Obj(mut members) = current else { return Err(galeed_store::places::SETTINGS.to_string()) };
     members.retain(|(k, _)| k != SECTION);
@@ -165,23 +166,22 @@ fn write_section(data: &Path, account: &str, v: Value) -> Result<(), String> {
 
 pub fn save(data: &Path, account: &str, on: bool, company: &str, time_check: bool, line: &crate::publish::Line, chain: u64) -> Result<Value, Value> {
     let company = canon(company);
-    let before = setting(data, account);
-    let mut past = before.past.clone();
-    if before.on && galeed::hexform::is_hex20(&before.company) && (!on || before.company != company) && !past.contains(&before.company) {
-        past.push(before.company.clone());
-    }
-    let mut next = Setting { on, company: company.clone(), time_check, ledger: String::new(), past };
+    let mut ledger = None;
     if on {
         if !galeed::hexform::is_hex20(&company) {
             return Err(galeed::answer::refused(R_ADDRESS, vec![]));
         }
         let (net, eps) = line.open(chain).map_err(|e| galeed::answer::refused(&e, vec![]))?;
         vc::opened(&net, &eps, chain, &company)?;
-        let views = vc::views_of(&net, &eps, chain, &company, &[0u8; 20])?;
-        next.ledger = views.ledger;
-    } else {
-        next.ledger = before.ledger;
+        ledger = Some(vc::views_of(&net, &eps, chain, &company, &[0u8; 20])?.ledger);
     }
+    let _turn = crate::kept::changing();
+    let before = setting(data, account);
+    let mut past = before.past.clone();
+    if before.on && galeed::hexform::is_hex20(&before.company) && (!on || before.company != company) && !past.contains(&before.company) {
+        past.push(before.company.clone());
+    }
+    let next = Setting { on, company, time_check, ledger: ledger.unwrap_or(before.ledger), past };
     write_section(data, account, next.face()).map_err(|e| galeed::answer::refused(R_SAVE, vec![(n::K_WHAT, Value::Str(e))]))?;
     crate::desk_trace::mark(galeed::marks::Feature::H2);
     Ok(Value::Obj(vec![(n::K_OK.to_string(), Value::Bool(true)), (SECTION.to_string(), next.face())]))
@@ -204,7 +204,7 @@ fn rewrite(path: Option<PathBuf>, v: &Value) -> Result<(), String> {
     if let Some(parent) = p.parent() {
         galeed_store::local::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    crate::kept::rewrite(&p, v)
+    crate::kept::rewrite(&crate::kept::changing(), &p, v)
 }
 
 fn part_face(p: &vc::Part) -> Value {
@@ -283,11 +283,23 @@ fn write_draft(data: &Path, account: &str, parts: &[vc::Part]) -> Result<(), Str
 }
 
 pub fn draft_add(data: &Path, account: &str, part: vc::Part) -> Result<usize, String> {
+    let _turn = crate::kept::changing();
     let mut parts = draft(data, account)?;
     parts.push(part);
     write_draft(data, account, &parts)?;
     crate::desk_trace::mark(galeed::marks::Feature::G2);
     Ok(parts.len())
+}
+
+fn draft_sent(data: &Path, account: &str, sent: &[vc::Part]) -> Result<(), String> {
+    let _turn = crate::kept::changing();
+    let mut left = draft(data, account)?;
+    for part in sent.iter().map(part_face) {
+        if let Some(i) = left.iter().position(|p| part_face(p) == part) {
+            left.remove(i);
+        }
+    }
+    write_draft(data, account, &left)
 }
 
 pub fn draft_clear(data: &Path, account: &str) -> Result<(), String> {
@@ -366,11 +378,12 @@ pub fn export(data: &Path, account: &str, s: &Setting, key: Option<&galeed::cryp
             row.push((k.to_string(), v.clone()));
         }
     }
+    let _turn = crate::kept::changing();
     let kept = book(data, account).and_then(|mut rows| {
         rows.push(Value::Obj(row));
         write_book(data, account, &rows)
     });
-    let cleared = draft_clear(data, account);
+    let cleared = draft_sent(data, account, &parts);
     crate::desk_trace::mark(galeed::marks::Feature::G2);
     booked(face, kept.and(cleared))
 }
@@ -476,6 +489,7 @@ pub fn refresh(data: &Path, account: &str, line: &crate::publish::Line, chain: u
         m.sort_by(|a, b| a.0.cmp(&b.0));
         read += 1;
     }
+    let _turn = crate::kept::changing();
     let same = |a: &Value, b: &Value| [key::CHAIN, key::HASH, key::AT].iter().all(|k| a.get(k) == b.get(k));
     let merged: Vec<Value> = book(data, account)?.into_iter().map(|cur| rows.iter().find(|r| same(r, &cur)).cloned().unwrap_or(cur)).collect();
     write_book(data, account, &merged)?;
@@ -531,6 +545,22 @@ mod tests {
             items: vec![galeed_anchor::company::Item { what: vc::ITEM_ENGAGE, expiry: 9 }],
         };
         assert_eq!(part_of(&part_face(&p)), Some(p));
+    }
+
+    #[test]
+    fn a_part_drafted_while_the_batch_is_being_exported_stays_in_the_draft() {
+        let d = std::env::temp_dir().join(format!("company-draft-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let a = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+        crate::archive::bed(&d, a).expect("the account's room");
+        let part = |n: u8| vc::Part { to: [n; 20], data: vec![n], target: vc::Target::Book, originals: Vec::new(), tag: vc::TAG_ENGAGE, note: String::new(), items: Vec::new() };
+        draft_add(&d, a, part(1)).unwrap();
+        draft_add(&d, a, part(1)).unwrap();
+        let sent = draft(&d, a).unwrap();
+        draft_add(&d, a, part(2)).unwrap();
+        draft_sent(&d, a, &sent).unwrap();
+        assert_eq!(draft(&d, a).unwrap(), vec![part(2)], "victim: a company whose call, drafted while an earlier batch went out, is dropped unsent");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

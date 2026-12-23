@@ -131,7 +131,7 @@ fn token_line(s: &Shell) -> crate::publish::Wire {
 
 pub fn token_set(s: &Shell) -> Vec<u64> {
     let acct = s.account().unwrap_or_default();
-    let set = crate::kept::held("tokens.page.set", &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
+    let set = crate::kept::held(crate::endpoints::CHAINS_HELD[1], &acct, || crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default());
     if set.len() > 1 { set } else { vec![s.tokens_page_chain()] }
 }
 

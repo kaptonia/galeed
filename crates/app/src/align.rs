@@ -1322,12 +1322,17 @@ fn pending(seat: &Seat, chain: u64) -> Option<Chain> {
 
 fn keep_watch(seat: &Seat, record: &Chain) -> Result<(), String> {
     let home = seat.home().ok_or_else(|| R_NO_HOME.to_string())?;
-    let mut s = crate::settings::Settings::read(&home).map_err(|f| f.said().to_string())?;
+    let s = crate::settings::Settings::read(&home).map_err(|f| f.said().to_string())?;
     if s.chain(record.chain_id).is_some() {
         return Ok(());
     }
-    s.put_chain(Chain { standing: Standing::Watch, ..record.clone() });
-    s.write(&home).map_err(|f| f.said().to_string())
+    let wrote = crate::settings::Settings::amend(&home, |s| {
+        if s.chain(record.chain_id).is_none() {
+            s.put_chain(Chain { standing: Standing::Watch, ..record.clone() });
+        }
+    });
+    crate::endpoints::chains_moved();
+    wrote.map(|_| ()).map_err(|f| f.said().to_string())
 }
 
 fn promote(seat: &Seat, chain: u64) -> Result<(), String> {
@@ -1820,29 +1825,43 @@ pub fn carry_draft(data: &Path, reads: &dyn Reads, draft: &crate::amanah::Draft,
     Ok(DraftMoved { draft: out, venue: venue_to, wrote, moved: Moved { quotes_left, ..moved }, given: given.clone() })
 }
 
-pub fn carry_in_draft(data: &Path, account: &str, reads: &dyn Reads, venue: &str, to: u64, given: &Given) -> Result<DraftMoved, String> {
+fn draft_there(data: &Path, account: &str, guild: bool) -> Result<crate::amanah::Draft, String> {
     let unread = || crate::desk_action::drafts::R_DRAFT_UNREAD.to_string();
-    let roster = (Seat::here(data, account).role == Role::Guild).then(|| crate::roster::Draft::read(data, account).ok_or_else(unread)).transpose()?;
-    let draft = match &roster {
-        Some(r) => r.terms_draft.clone(),
-        None => crate::amanah::Draft::look(data, account).map_err(|_| unread())?,
-    };
-    let low = venue.trim().to_ascii_lowercase();
-    let codes: Vec<String> = draft.items.iter().filter(|it| it.standard && it.chain_id != to && low.ends_with(&it.key_part().trim().to_ascii_lowercase())).map(|it| it.code_hash.trim().to_ascii_lowercase()).collect();
-    let (given, missed) = found_given(reads, &codes, to, given);
-    let m = match carry_draft(data, reads, &draft, venue, to, &given) {
-        Err(why) if why.split(crate::lang::DETAIL_JOIN).next() == Some(crate::panel::R_NO_TARGET) && missed.iter().any(|(_, e)| !e.absent()) => return Err(crate::lang::with_detail(R_START_UNFOUND, missed.iter().filter(|(_, e)| !e.absent()).map(|(_, e)| e.code()).collect::<Vec<_>>().join(" "))),
-        other => other?,
-    };
-    match roster {
-        Some(mut r) => {
-            r.terms_draft = m.draft.clone();
-            crate::desk_action::drafts::keep_roster(data, account, &mut r)?;
-        }
-        None => crate::desk_action::drafts::keep_judge(data, account, &m.draft)?,
+    if guild {
+        return crate::roster::Draft::read(data, account).map(|r| r.terms_draft).ok_or_else(unread);
     }
-    crate::tokens::register(data, &m.moved.fresh)?;
-    Ok(m)
+    crate::amanah::Draft::look(data, account).map_err(|_| unread())
+}
+
+fn draft_onto(data: &Path, account: &str, guild: bool, was: &crate::amanah::Draft, now: &crate::amanah::Draft) -> Result<bool, String> {
+    let _turn = crate::kept::changing();
+    if draft_there(data, account, guild)? != *was {
+        return Ok(false);
+    }
+    if !guild {
+        return crate::desk_action::drafts::keep_judge(data, account, now).map(|()| true);
+    }
+    let mut r = crate::roster::Draft::read(data, account).ok_or_else(|| crate::desk_action::drafts::R_DRAFT_UNREAD.to_string())?;
+    r.terms_draft = now.clone();
+    crate::desk_action::drafts::keep_roster(data, account, &mut r).map(|()| true)
+}
+
+pub fn carry_in_draft(data: &Path, account: &str, reads: &dyn Reads, venue: &str, to: u64, given: &Given) -> Result<DraftMoved, String> {
+    let guild = Seat::here(data, account).role == Role::Guild;
+    let low = venue.trim().to_ascii_lowercase();
+    loop {
+        let draft = draft_there(data, account, guild)?;
+        let codes: Vec<String> = draft.items.iter().filter(|it| it.standard && it.chain_id != to && low.ends_with(&it.key_part().trim().to_ascii_lowercase())).map(|it| it.code_hash.trim().to_ascii_lowercase()).collect();
+        let (given, missed) = found_given(reads, &codes, to, given);
+        let m = match carry_draft(data, reads, &draft, venue, to, &given) {
+            Err(why) if why.split(crate::lang::DETAIL_JOIN).next() == Some(crate::panel::R_NO_TARGET) && missed.iter().any(|(_, e)| !e.absent()) => return Err(crate::lang::with_detail(R_START_UNFOUND, missed.iter().filter(|(_, e)| !e.absent()).map(|(_, e)| e.code()).collect::<Vec<_>>().join(" "))),
+            other => other?,
+        };
+        if draft_onto(data, account, guild, &draft, &m.draft)? {
+            crate::tokens::register(data, &m.moved.fresh)?;
+            return Ok(m);
+        }
+    }
 }
 
 pub fn draft_moved_face(m: &DraftMoved, to: u64, given: &Given) -> Vec<(&'static str, Value)> {
@@ -1968,18 +1987,18 @@ fn finish_given_on(seat: &Seat, chain: u64, given: &Given, reads: &dyn Reads) ->
 }
 
 fn draft_follows(seat: &Seat, reads: &dyn Reads, chain: u64, given: &Given) -> Result<(), String> {
-    let Ok(mut draft) = crate::amanah::Draft::look(&seat.data, &seat.account) else { return Ok(()) };
-    let mut moved = false;
-    for it in draft.items.clone().iter().filter(|it| it.chain_id != chain) {
-        if let Ok(m) = carry_draft(&seat.data, reads, &draft, &crate::amanah::quote_key(it.chain_id, it.key_part(), None), chain, given) {
-            draft = m.draft;
-            moved = true;
+    loop {
+        let Ok(was) = crate::amanah::Draft::look(&seat.data, &seat.account) else { return Ok(()) };
+        let mut draft = was.clone();
+        for it in was.items.iter().filter(|it| it.chain_id != chain) {
+            if let Ok(m) = carry_draft(&seat.data, reads, &draft, &crate::amanah::quote_key(it.chain_id, it.key_part(), None), chain, given) {
+                draft = m.draft;
+            }
+        }
+        if draft == was || draft_onto(&seat.data, &seat.account, false, &was, &draft)? {
+            return Ok(());
         }
     }
-    if moved {
-        crate::desk_action::drafts::keep_judge(&seat.data, &seat.account, &draft)?;
-    }
-    Ok(())
 }
 
 fn carries_to(body: &Value, to: u64) -> bool {

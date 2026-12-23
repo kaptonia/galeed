@@ -130,6 +130,7 @@ impl Refusal {
 }
 
 pub fn set_payout(data: &Path, address: &str, payout: &str) -> Result<(), Refusal> {
+    let _turn = crate::kept::changing();
     let mut now = galeed_store::settings::read(data, address).map_err(|e| Refusal::named(e.kind().to_string()))?;
     let typed = payout.trim().to_lowercase();
     if !typed.is_empty() {

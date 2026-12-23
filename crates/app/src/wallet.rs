@@ -403,6 +403,7 @@ pub fn read(data: &Path, addr: &str) -> Prefs {
 }
 
 pub fn change(data: &Path, addr: &str, edit: impl FnOnce(&mut Prefs)) -> (Prefs, Result<(), String>) {
+    let _turn = crate::kept::changing();
     let mut prefs = read(data, addr);
     edit(&mut prefs);
     let wrote = write(data, addr, &prefs);
@@ -426,6 +427,7 @@ impl Set {
 }
 
 fn write(data: &Path, addr: &str, prefs: &Prefs) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     galeed_store::identity::bed(data, addr).map_err(|e| e.kind().to_string())?;
     let current = galeed_store::identity::read_settings(data, addr).map_err(|e| e.kind().to_string())?;
     let Value::Obj(mut members) = current else { return Err(galeed_store::places::SETTINGS.to_string()) };

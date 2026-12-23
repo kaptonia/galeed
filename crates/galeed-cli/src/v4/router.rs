@@ -36,6 +36,7 @@ pub(crate) fn router_deploy(o: &Opts) -> Verb {
 }
 
 pub fn keep(data: &std::path::Path, address: &str, router: &str) -> Result<(), String> {
+    let _turn = galeed_store::local::changing();
     let mut now = galeed_store::settings::read(data, address).map_err(|e| e.kind().to_string())?;
     let typed = router.trim().to_lowercase();
     now.router = (!typed.is_empty()).then_some(typed);

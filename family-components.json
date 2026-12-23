@@ -2138,7 +2138,7 @@
     },
     {
      "path": "crates/app/src/exitgate.rs",
-     "name": "b1474_a_chains_own_reading_takes_in_what_the_documents_list_on_it_and_nothing_of_another_chain"
+     "name": "a_chains_own_reading_takes_in_what_the_documents_list_on_it_and_nothing_of_another_chain"
     },
     {
      "path": "crates/app/src/window/ledger.rs",
@@ -2302,7 +2302,7 @@
     },
     {
      "path": "crates/app/tests/checks_more/send_queue.rs",
-     "name": "b1482_a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again"
+     "name": "a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again"
     },
     {
      "path": "crates/app/tests/checks_more/window_capture.rs",
@@ -5181,7 +5181,7 @@
     },
     {
      "path": "crates/app/tests/checks_more/send_queue.rs",
-     "name": "b1482_a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again"
+     "name": "a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again"
     },
     {
      "path": "crates/app/tests/handoff.rs",

@@ -599,20 +599,28 @@ fn labels_path(data: &Path, owner: &str) -> Option<std::path::PathBuf> {
     galeed_store::places::papers_dir(data, &written_address(owner)).map(|p| p.join(LABELS_FILE))
 }
 
-type LabelsSeen = (std::path::PathBuf, Option<(std::time::SystemTime, u64)>, std::sync::Arc<Vec<(String, String)>>);
+type Labels = std::sync::Arc<Vec<(String, String)>>;
+type LabelsSeen = (std::path::PathBuf, Option<(std::time::SystemTime, u64)>, Labels);
 
 static LABELS_SEEN: std::sync::Mutex<Vec<LabelsSeen>> = std::sync::Mutex::new(Vec::new());
 
-pub fn labels_now(data: &Path, owner: &str) -> Result<std::sync::Arc<Vec<(String, String)>>, String> {
+fn labels_stamp(path: &Path) -> Option<(std::time::SystemTime, u64)> {
+    std::fs::metadata(path).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+}
+
+pub fn labels_now(data: &Path, owner: &str) -> Result<Labels, String> {
     let Some(path) = labels_path(data, owner) else { return Ok(std::sync::Arc::default()) };
-    let stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
-    let mut seen = LABELS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, _, l)) = seen.iter().find(|(p, s, _)| *p == path && *s == stamp) {
+    let stamp = labels_stamp(&path);
+    let seen = || LABELS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, _, l)) = seen().iter().find(|(p, s, _)| *p == path && *s == stamp) {
         return Ok(l.clone());
     }
-    let l = std::sync::Arc::new(labels(data, owner)?);
-    seen.retain(|(p, _, _)| *p != path);
-    seen.push((path, stamp, l.clone()));
+    let _turn = crate::kept::changing();
+    let stamp = labels_stamp(&path);
+    let l = std::sync::Arc::new(labels_of(crate::kept::from_disk(&path)?));
+    let mut all = seen();
+    all.retain(|(p, _, _)| *p != path);
+    all.push((path, stamp, l.clone()));
     Ok(l)
 }
 
@@ -621,17 +629,21 @@ pub fn forget_labels() {
 }
 
 pub fn labels(data: &Path, owner: &str) -> Result<Vec<(String, String)>, String> {
-    let Some(v) = crate::kept::load(labels_path(data, owner).as_deref())? else { return Ok(Vec::new()) };
-    Ok(match v {
-        Value::Obj(m) => m.into_iter().filter_map(|(k, v)| v.as_str().map(|x| (k, x.to_string()))).collect(),
+    Ok(labels_of(crate::kept::load(labels_path(data, owner).as_deref())?))
+}
+
+fn labels_of(v: Option<Value>) -> Vec<(String, String)> {
+    match v {
+        Some(Value::Obj(m)) => m.into_iter().filter_map(|(k, v)| v.as_str().map(|x| (k, x.to_string()))).collect(),
         _ => Vec::new(),
-    })
+    }
 }
 
 pub fn set_labels(data: &Path, owner: &str, writes: &[(String, String)]) -> Result<(), String> {
     if writes.is_empty() {
         return Ok(());
     }
+    let turn = crate::kept::changing();
     let mut rows = labels(data, owner)?;
     for (addr, label) in writes {
         rows.retain(|(a, _)| *a != written_address(addr));
@@ -641,7 +653,7 @@ pub fn set_labels(data: &Path, owner: &str, writes: &[(String, String)]) -> Resu
     }
     rows.sort();
     let path = labels_path(data, owner).ok_or_else(|| owner.to_string())?;
-    let wrote = crate::kept::rewrite(&path, &Value::Obj(rows.into_iter().map(|(a, l)| (a, Value::Str(l))).collect()));
+    let wrote = crate::kept::rewrite(&turn, &path, &Value::Obj(rows.into_iter().map(|(a, l)| (a, Value::Str(l))).collect()));
     LABELS_SEEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retain(|(p, _, _)| *p != path);
     wrote?;
     galeed::marks::mark(galeed::marks::Feature::G1);
@@ -1100,10 +1112,11 @@ impl Book {
             })
             .collect();
         let v = Value::Obj(vec![(galeed_store::places::KEY_FORMAT_VERSION.to_string(), Value::Int(FORMAT_VERSION)), (key::ROWS.to_string(), Value::Arr(rows))]);
-        crate::kept::rewrite(&path, &v)
+        crate::kept::rewrite(&crate::kept::changing(), &path, &v)
     }
 
     pub fn record_on_disk(data: &Path, guild: &str, built: &Built, sent: &Sent) -> Result<Book, String> {
+        let _turn = crate::kept::changing();
         let mut book = Book::read(data, guild)?;
         book.record(built, sent);
         book.write(data, guild)?;
@@ -1111,8 +1124,9 @@ impl Book {
     }
 
     pub fn confirm_on_disk(data: &Path, guild: &str, logs: &ro::Logs) -> Result<(Book, usize), String> {
-        let mut book = Book::read(data, guild)?;
         let at = on_chain(data, guild, None)?;
+        let _turn = crate::kept::changing();
+        let mut book = Book::read(data, guild)?;
         let n_ = book.confirm(logs, guild) + if at.eq_ignore_ascii_case(guild) { 0 } else { book.confirm(logs, &at) };
         if n_ > 0 {
             book.write(data, guild)?;
@@ -1232,6 +1246,7 @@ pub fn adopt_latest(data: &Path, guild: &str, w: &crate::publish::Wire) -> Resul
     let at = on_chain(data, guild, None)?;
     let logs = fetch(w, &at)?;
     Book::confirm_on_disk(data, guild, &logs)?;
+    let _turn = crate::kept::changing();
     let mut draft = Draft::read(data, guild).ok_or_else(|| DRAFT_REFUSAL.to_string())?;
     adopt_into(&mut draft, &logs, w.chain_id, &at).map_err(str::to_string)?;
     draft.write(data, guild)?;

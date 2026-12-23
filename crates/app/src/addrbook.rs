@@ -136,8 +136,10 @@ pub fn change(data: &Path, owner: &str, book: &Book, c: &Change) -> Result<Vec<W
     if let Some(Err((name, _))) = &book.entries {
         return Err(name.clone());
     }
-    let all = galeed_addrbook::fold(crate::roster::labels(data, owner)?);
-    let w = writes(book, &all, c)?;
+    let _turn = crate::kept::changing();
+    let labels = crate::roster::labels(data, owner)?;
+    let now = Book { me: book.me.clone(), entries: Some(Ok(entries(labels.clone(), &book.venues))), venues: book.venues.clone() };
+    let w = writes(&now, &galeed_addrbook::fold(labels), c)?;
     crate::roster::set_labels(data, owner, &w)?;
     Ok(w)
 }
@@ -147,6 +149,7 @@ pub fn pin(data: &Path, owner: &str, addr: &str, label: &str) -> Result<(), Stri
 }
 
 pub fn pinned(data: &Path, owner: &str, addr: &str, label: &str) -> Result<Vec<Write>, String> {
+    let _turn = crate::kept::changing();
     let all = galeed_addrbook::fold(crate::roster::labels(data, owner)?);
     let w = galeed_addrbook::pin(&all, addr, label);
     crate::roster::set_labels(data, owner, &w)?;
@@ -165,6 +168,70 @@ mod tests {
     fn the_book_lists_named_addresses_and_leaves_out_case_notes_and_this_seats_venues() {
         let labels = vec![(A.to_string(), "Lin".to_string()), (V.to_string(), "Venue".to_string()), (CASE.to_string(), "note".to_string())];
         assert_eq!(entries(labels, &[V.to_string()]), vec![Entry { address: A.to_string(), label: "Lin".to_string() }], "victim: a judge sees a venue contract or a case note offered as a person to send to");
+    }
+
+    fn home(n: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("addrbook-{n}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        galeed_store::identity::bed(&d, A).expect("a home");
+        d
+    }
+
+    fn numbered(i: u64) -> String {
+        format!("0x{i:040}")
+    }
+
+    #[test]
+    fn names_changed_in_the_window_and_behind_it_at_the_same_time_all_stay() {
+        let d = home("both");
+        let start = std::sync::Barrier::new(2);
+        let none = Book { me: A.to_string(), entries: Some(Ok(Vec::new())), venues: Vec::new() };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _held = crate::kept::holding();
+                start.wait();
+                for i in 0..30 {
+                    let _ = crate::roster::labels_now(&d, A).expect("the page draws the book");
+                    change(&d, A, &none, &Change::Add { to: numbered(100 + i), label: format!("window {i}") }).expect("added in the window");
+                }
+            });
+            s.spawn(|| {
+                start.wait();
+                for i in 0..30 {
+                    pin(&d, A, &numbered(200 + i), &format!("behind {i}")).expect("added behind it");
+                }
+            });
+        });
+        let kept = crate::roster::labels(&d, A).expect("the book reads");
+        let lost: Vec<String> = (0..30).flat_map(|i| [numbered(100 + i), numbered(200 + i)]).filter(|a| !kept.iter().any(|(k, _)| k == a)).collect();
+        assert_eq!(lost, Vec::<String>::new(), "victim: a judge whose saved name is written over by a command answered at the same moment");
+        assert_eq!(crate::roster::labels_now(&d, A).expect("read").len(), 60);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_page_drawn_between_a_write_behind_it_and_its_landing_keeps_no_older_book() {
+        let d = home("drawn");
+        let _held = crate::kept::holding();
+        crate::roster::set_labels(&d, A, &[(V.to_string(), "first".to_string())]).unwrap();
+        assert_eq!(crate::roster::labels(&d, A).unwrap(), vec![(V.to_string(), "first".to_string())]);
+        std::thread::scope(|s| s.spawn(|| pin(&d, A, V, "second").unwrap()).join()).expect("the other thread");
+        assert_eq!(crate::roster::labels_now(&d, A).unwrap().as_slice(), &[(V.to_string(), "second".to_string())], "drawn before the window hears the command landed");
+        let behind = std::thread::scope(|s| s.spawn(|| book_at(&d, A).list().to_vec()).join()).expect("the other thread");
+        assert_eq!(behind, vec![Entry { address: V.to_string(), label: "second".to_string() }], "victim: the next command of a script works from the name before the last");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_change_is_worked_out_from_the_book_on_disk_not_the_one_on_the_page() {
+        let d = home("page");
+        crate::roster::set_labels(&d, A, &[(V.to_string(), "Lin".to_string())]).unwrap();
+        let page = book_at(&d, A);
+        pin(&d, A, V, "Wang").unwrap();
+        let to = numbered(7);
+        change(&d, A, &page, &Change::Readdress { was: V.to_string(), to: to.clone() }).expect("moved");
+        assert_eq!(crate::roster::labels(&d, A).unwrap(), vec![(to, "Wang".to_string())], "victim: a contact moved to a new address under the name it had before");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

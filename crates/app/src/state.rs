@@ -1519,7 +1519,7 @@ impl Shell {
     pub fn tokens_page_chain(&self) -> u64 {
         let acct = self.account();
         let key = format!("{}:{:?}", acct.as_deref().unwrap_or_default(), self.tokens_chain);
-        crate::kept::held("tokens.page.chain", &key, || crate::tokens::chain_here(&self.data, acct.as_deref(), self.tokens_chain).ok()).or(self.seat_chain()).unwrap_or(0)
+        crate::kept::held(crate::endpoints::CHAINS_HELD[0], &key, || crate::tokens::chain_here(&self.data, acct.as_deref(), self.tokens_chain).ok()).or(self.seat_chain()).unwrap_or(0)
     }
 
     pub fn zone(&self) -> crate::clock::Zone {

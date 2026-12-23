@@ -316,6 +316,7 @@ pub fn sign_pack(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, no
     }
     write_pack(&at, &built).map_err(|t| named(t.refusal().to_string()))?;
     let path = book_path(data, verifier).ok_or_else(|| named(verifier.to_string()))?;
+    let turn = crate::kept::changing();
     let mut rows = rows_of(data, verifier).map_err(|r| named(r))?;
     rows.push(Value::Obj(vec![
         (key::AT.to_string(), Value::Int(now)),
@@ -324,7 +325,7 @@ pub fn sign_pack(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, no
         (key::PACK.to_string(), Value::Str(built.pack_hash())),
         (key::REPORT.to_string(), Value::Str(hexform::encode(&built.report))),
     ]));
-    crate::kept::rewrite(&path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows))])).map_err(named)?;
+    crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows))])).map_err(named)?;
     galeed::marks::mark(galeed::marks::Feature::R4);
     Ok((at, built))
 }
@@ -334,6 +335,7 @@ pub fn resign_moved(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey,
     let named = |r: String| Value::Obj(vec![("ok".to_string(), Value::Bool(false)), ("refused".to_string(), Value::Str(r))]);
     let me = hexform::encode(&key.address());
     let Some(path) = book_path(data, verifier) else { return named(verifier.to_string()) };
+    let turn = crate::kept::changing();
     let mut rows = match rows_of(data, verifier) {
         Ok(r) => r,
         Err(e) => return named(e),
@@ -375,7 +377,7 @@ pub fn resign_moved(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey,
     if out.is_empty() {
         return Value::Arr(out);
     }
-    if let Err(e) = crate::kept::rewrite(&path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows))])) {
+    if let Err(e) = crate::kept::rewrite(&turn, &path, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(rows))])) {
         return named(e);
     }
     galeed::marks::mark(galeed::marks::Feature::R4);
@@ -553,13 +555,13 @@ mod export_tests {
 
     #[test]
     fn the_report_written_out_is_the_latest_the_book_holds_for_the_note() {
-        let data = std::env::temp_dir().join(format!("gl-t121-report-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gl-t122-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let me = "0x3333333333333333333333333333333333333333";
         let note = "0x".to_string() + &"ab".repeat(32);
         let row = |report: &[u8]| Value::Obj(vec![(key::NOTE_HASH.to_string(), Value::Str(note.clone())), (key::REPORT.to_string(), Value::Str(hexform::encode(report)))]);
         let book = book_path(&data, me).unwrap();
-        crate::kept::rewrite(&book, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(vec![row(b"{\"old\":1}"), row(b"{\"resigned\":1}")]))])).unwrap();
+        crate::kept::rewrite(&crate::kept::changing(), &book, &Value::Obj(vec![(key::ROWS.to_string(), Value::Arr(vec![row(b"{\"old\":1}"), row(b"{\"resigned\":1}")]))])).unwrap();
         let out = data.join("out");
         let at = export_latest(&data, me, &note, &out).expect("取得出");
         assert_eq!(std::fs::read(&at).unwrap(), b"{\"resigned\":1}", "取的是最新那一行");
@@ -572,7 +574,7 @@ mod export_tests {
 
     #[test]
     fn a_report_written_out_is_named_by_its_note_whatever_key_sealed_it() {
-        let base = std::env::temp_dir().join(format!("gl-t122-report-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("gl-t123-report-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let note = "0x".to_string() + &"ef".repeat(32);
         let (one, two) = (base.join("one"), base.join("two"));

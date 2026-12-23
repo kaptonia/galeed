@@ -175,7 +175,7 @@ pub fn book(data: &Path, guild: &str) -> Result<Vec<Complaint>, String> {
 
 fn write_book(data: &Path, guild: &str, rows: &[Complaint]) -> Result<(), String> {
     let path = book_path(data, guild).ok_or_else(|| guild.to_string())?;
-    crate::kept::rewrite(&path, &obj(vec![(key::ROWS, Value::Arr(rows.iter().map(Complaint::face).collect()))]))
+    crate::kept::rewrite(&crate::kept::changing(), &path, &obj(vec![(key::ROWS, Value::Arr(rows.iter().map(Complaint::face).collect()))]))
 }
 
 pub fn filed_line(data: &Path, guild: &str, bytes: &[u8], first: crate::publish::Wire) -> crate::publish::Wire {
@@ -224,15 +224,13 @@ pub fn receive_filed(data: &Path, guild: &str, guild_now: &str, bytes: &[u8], ne
     let audit = f.attached(file::KIND_AUDIT).map(|b| galeed::json::read_open(b).ok_or_else(|| crate::lang::with_detail(file::R_ATTACHMENT, file::KIND_AUDIT))).transpose()?;
     file::on_chain(&f, net, eps, chain, guild_now)?;
     let id = received_id(bytes);
-    let mut rows = book(data, guild)?;
     let judge = roster::written_address(&f.judge);
-    let kept = rows.iter().position(|c| c.id == id);
-    if let Some(i) = kept {
-        if rows[i].judge != judge {
-            return Err(R_OTHER_JUDGE.to_string());
-        }
-    }
-    let due = kept.is_none_or(|i| rows[i].check == Value::Null);
+    let here = |rows: &[Complaint]| match rows.iter().position(|c| c.id == id) {
+        Some(i) if rows[i].judge != judge => Err(R_OTHER_JUDGE.to_string()),
+        at => Ok(at),
+    };
+    let before = book(data, guild)?;
+    let due = here(&before)?.is_none_or(|i| before[i].check == Value::Null);
     let mut own_bench = false;
     let check = match f.attached(file::KIND_DISPATCH).filter(|_| due) {
         Some(note) => {
@@ -253,6 +251,9 @@ pub fn receive_filed(data: &Path, guild: &str, guild_now: &str, bytes: &[u8], ne
         }
         None => None,
     };
+    let _turn = crate::kept::changing();
+    let mut rows = book(data, guild)?;
+    let kept = here(&rows)?;
     let check_added = kept.is_some() && check.is_some();
     match kept {
         Some(_) if check.is_none() => {}
@@ -322,6 +323,7 @@ fn note_case(bytes: &[u8]) -> Option<String> {
 }
 
 pub fn set_case(data: &Path, guild: &str, id: &str, case: Option<&str>) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows = book(data, guild)?;
     let row = rows.iter_mut().find(|c| c.id == id).ok_or_else(|| R_UNKNOWN.to_string())?;
     row.case = case.map(str::trim).unwrap_or_default().to_ascii_lowercase();
@@ -362,6 +364,7 @@ pub fn six_checks(note: &[u8], pass: Option<&[u8]>, ledger: Option<&Value>, benc
 
 
 pub fn keep_check(data: &Path, guild: &str, id: &str, check: Value) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows = book(data, guild)?;
     let row = rows.iter_mut().find(|c| c.id == id).ok_or_else(|| R_UNKNOWN.to_string())?;
     if !row.presented {
@@ -416,6 +419,7 @@ pub fn ledger_compare_on(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoin
 }
 
 pub fn keep_ledger(data: &Path, guild: &str, id: &str, ledger: Value) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let mut rows = book(data, guild)?;
     let row = rows.iter_mut().find(|c| c.id == id).ok_or_else(|| R_UNKNOWN.to_string())?;
     row.ledger = ledger;
@@ -455,6 +459,7 @@ pub fn anchor_refused(c: &Complaint) -> Option<&'static str> {
 
 
 pub fn dispose(data: &Path, guild: &str, id: &str, disposition: &str, note: &str, at: u64) -> Result<Complaint, String> {
+    let _turn = crate::kept::changing();
     if !disposition_ok(disposition) {
         return Err(R_DISPOSITION.to_string());
     }
@@ -634,6 +639,7 @@ pub fn anchor(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &c
     let bytes = anchor_bytes(&row).ok_or_else(|| roster::refused(R_NO_DOC))?;
     let sent = roster::anchor_carried(data, guild, key, line, chain, registry, bytes)?;
     let at = sent.calls.clone().unwrap_or_else(|| sent.face.get(galeed_cli::names::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string());
+    let _turn = crate::kept::changing();
     let mut rows = book(data, guild).map_err(|e| roster::refused(&e))?;
     if let Some(r) = rows.iter_mut().find(|c| c.id == id) {
         r.anchor = at;

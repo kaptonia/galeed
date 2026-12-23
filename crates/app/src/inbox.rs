@@ -135,6 +135,7 @@ fn arr(v: &Value, k: &str) -> Vec<Value> {
 }
 
 fn write_book(data: &Path, verifier: &str, rows: Vec<Value>, abandoned: Vec<Value>, refusals: Vec<Value>) -> Result<(), String> {
+    let _turn = crate::kept::changing();
     let tracks = arr(&book(data, verifier)?, key::TRACKS);
     write_whole(data, verifier, rows, abandoned, refusals, tracks)
 }
@@ -142,6 +143,7 @@ fn write_book(data: &Path, verifier: &str, rows: Vec<Value>, abandoned: Vec<Valu
 fn write_whole(data: &Path, verifier: &str, rows: Vec<Value>, abandoned: Vec<Value>, refusals: Vec<Value>, tracks: Vec<Value>) -> Result<(), String> {
     let path = book_path(data, verifier).ok_or_else(|| verifier.to_string())?;
     crate::kept::rewrite(
+        &crate::kept::changing(),
         &path,
         &Value::Obj(vec![
             (key::ABANDONED.to_string(), Value::Arr(abandoned)),
@@ -221,6 +223,7 @@ pub fn check_tracks_where(data: &Path, verifier: &str, line: &crate::publish::Li
     if judged.is_empty() {
         return Ok(0);
     }
+    let _turn = crate::kept::changing();
     let b = book(data, verifier)?;
     let mut rows: Vec<Value> = arr(&b, key::TRACKS).into_iter().filter(|t| !judged.iter().any(|(h, _)| t.get(key::NOTE_HASH).and_then(Value::as_str) == Some(h.as_str()))).collect();
     for (h, t) in &judged {
@@ -338,6 +341,7 @@ impl Read {
 }
 
 pub fn read(data: &Path, verifier: &str) -> Result<Read, String> {
+    let _turn = crate::kept::changing();
     let b = book(data, verifier)?;
     Ok(Read { notes: notes_of(&b), tracks: tracks_of(&b), refusals: refusals_of(&b) })
 }
@@ -371,6 +375,7 @@ pub fn import_under(data: &Path, verifier: &str, bytes: &[u8], audit: Option<Val
     let note = mine(data, verifier, bytes, audit.clone())?;
     let current = current_text(current);
     let note = Note { current: Some(current.clone()), ..note };
+    let _turn = crate::kept::changing();
     let b = book(data, verifier)?;
     let mut rows: Vec<Value> = arr(&b, key::ROWS).into_iter().filter(|r| r.get(key::NOTE).and_then(Value::as_str).map(hexform::decode_form).is_none_or(|x| x != bytes)).collect();
     rows.push(Value::Obj(vec![(key::AUDIT.to_string(), audit.unwrap_or(Value::Null)), (key::CURRENT.to_string(), Value::Str(current)), (key::NOTE.to_string(), Value::Str(hexform::encode(bytes)))]));
@@ -392,6 +397,7 @@ pub fn scan_on(data: &Path, verifier: &str, note_hash: &str, net: &galeed_cli::n
         Ok(Ok((_, galeed_cli::ledger::Scanned::Failed(face)))) => return Err(crate::roster::reason_of(&face)),
         Ok(Ok((_, galeed_cli::ledger::Scanned::Input { value, .. }))) => value,
     };
+    let _turn = crate::kept::changing();
     let b = book(data, verifier)?;
     let rows: Vec<Value> = arr(&b, key::ROWS)
         .into_iter()
@@ -493,6 +499,7 @@ pub fn abandon(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note
     let manifest = declaration_manifest(&note, verifier, reason).map_err(|t| named(t.name()))?;
     let digest = galeed_evidence::digest(&manifest).map_err(|f| named(f.name()))?;
     let report = galeed_cli::papers::report_doc(key, &galeed::hexform::encode(&key.address()), &note.bytes, paired_protocol(&note, &digest), &hexform::encode(&digest), now, reason)?;
+    let _turn = crate::kept::changing();
     let b = book(data, verifier).map_err(|r| named(&r))?;
     let mut gone = arr(&b, key::ABANDONED);
     gone.push(Value::Obj(vec![
@@ -508,6 +515,7 @@ pub fn abandon(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note
 
 pub fn resign_abandoned(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey) -> Result<Vec<Value>, String> {
     let me = hexform::encode(&key.address());
+    let _turn = crate::kept::changing();
     let b = book(data, verifier)?;
     let mut gone = arr(&b, key::ABANDONED);
     let mut out = Vec::new();
@@ -566,6 +574,7 @@ pub fn refusal(data: &Path, verifier: &str, key: &galeed::cryptox::Privkey, note
         return Err(named(R_PASS_LEFT_KEY));
     }
     let bytes = galeed_cli::papers::refusal_doc(key, &galeed::hexform::encode(&key.address()), &note.bytes, &pass, at, place, order, photos, &current)?;
+    let _turn = crate::kept::changing();
     let b = book(data, verifier).map_err(|r| named(&r))?;
     let mut list = arr(&b, key::REFUSALS);
     list.push(Value::Obj(vec![(key::BYTES.to_string(), Value::Str(hexform::encode(&bytes))), (key::NOTE_HASH.to_string(), Value::Str(note.hash.clone())), (key::PASS.to_string(), Value::Str(hexform::encode(&pass)))]));

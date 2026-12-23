@@ -827,6 +827,7 @@ impl Card {
     }
 
     pub fn write(&self, data: &std::path::Path, addr: &str, before: &Card) -> Result<(), String> {
+        let _turn = crate::kept::changing();
         let at = galeed_store::places::seat_file(data, addr, galeed_store::places::fixed::STUDIO_CARD).ok_or_else(|| "no-key".to_string())?;
         let mut kept: Vec<(String, Value)> = match galeed_store::local::read_opt(&at) {
             Ok(None) => Vec::new(),

@@ -252,14 +252,23 @@ pub const NO_SECTION: &str = "endpoints.none";
 pub const BAD_SHAPE: &str = "endpoints.shape";
 pub const NO_CHAIN: &str = "endpoints.no-chain";
 
+pub const CHAINS_HELD: [&str; 4] = ["tokens.page.chain", "tokens.page.set", "venue.chain.word", "venue.home.chains"];
+
+pub fn chains_moved() {
+    CHAINS_HELD.into_iter().for_each(crate::kept::forget_kind);
+}
+
 pub fn write(data: &Path, addr: &str, section: &Value) -> Result<(), String> {
     if let Some(home) = family(data, addr) {
-        let mut st = crate::settings::Settings::read(&home).map_err(|f| f.said().to_string())?;
-        let table = checked_for(&st, section)?;
-        into_family(&mut st, &table, section);
-        return st.write(&home).map_err(|f| f.said().to_string());
+        let st = crate::settings::Settings::read(&home).map_err(|f| f.said().to_string())?;
+        checked_for(&st, section)?;
+        let mut done = Ok(());
+        crate::settings::Settings::amend(&home, |st| done = checked_for(st, section).map(|table| into_family(st, &table, section))).map_err(|f| f.said().to_string())?;
+        chains_moved();
+        return done;
     }
     checked(section)?;
+    let _turn = crate::kept::changing();
     let current = galeed_store::identity::read_settings(data, addr).map_err(|e| e.kind().to_string())?;
     let Value::Obj(mut members) = current else { return Err(galeed_store::places::SETTINGS.to_string()) };
     members.retain(|(k, _)| k != SECTION);
@@ -287,7 +296,11 @@ pub fn keep(data: &Path, addr: &str) -> Result<Kept, String> {
 impl Kept {
     pub fn put_back(self) -> Result<(), String> {
         match self {
-            Kept::Home(home, s) => s.write(&home).map_err(|f| f.said().to_string()),
+            Kept::Home(home, s) => {
+                let wrote = crate::settings::Settings::amend(&home, |now| (now.chains, now.network) = (s.chains, s.network));
+                chains_moved();
+                wrote.map(|_| ()).map_err(|f| f.said().to_string())
+            }
             Kept::Dir(at, Some(bytes)) => galeed_store::local::write(&at, &bytes).map_err(|e| e.to_string()),
             Kept::Dir(at, None) => match galeed_store::local::remove_file(&at) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
@@ -649,15 +662,18 @@ pub fn registry(data: &Path, addr: &str) -> Option<(u64, String)> {
 pub fn carry(data: &Path, from: &str, to: &str) -> Result<(), String> {
     if let (Some(old), Some(new)) = (family(data, from), family(data, to)) {
         let was = crate::settings::Settings::read(&old).map_err(|f| f.said().to_string())?;
-        let mut st = crate::settings::Settings::read(&new).map_err(|f| f.said().to_string())?;
-        if let Some(w) = was.write_chain() {
-            if !w.nodes.is_empty() {
-                st.network = was.network.clone();
+        let wrote = crate::settings::Settings::amend(&new, |st| {
+            if let Some(w) = was.write_chain() {
+                if !w.nodes.is_empty() {
+                    st.network = was.network.clone();
+                }
+                st.put_chain(w.clone());
             }
-            st.put_chain(w.clone());
-        }
-        return st.write(&new).map_err(|f| f.said().to_string());
+        });
+        chains_moved();
+        return wrote.map(|_| ()).map_err(|f| f.said().to_string());
     }
+    let _turn = crate::kept::changing();
     let old = galeed_store::identity::read_settings(data, from).map_err(|e| e.kind().to_string())?;
     let current = galeed_store::identity::read_settings(data, to).map_err(|e| e.kind().to_string())?;
     let Value::Obj(mut members) = current else { return Err(galeed_store::places::SETTINGS.to_string()) };
@@ -720,16 +736,19 @@ pub fn save_registry_with(data: &Path, addr: &str, chain: u64, address: &str, bo
     let bytes: [u8; 20] = galeed::hexform::is_hex20(&a).then(|| galeed::hexform::decode_form(&a).try_into().ok()).flatten().ok_or((R_REG_SHAPE, Value::Null))?;
     let check = registry_code_checked_over(data, addr, chain, &bytes, over)?;
     if let Some(home) = family(data, addr) {
-        let mut st = crate::settings::Settings::read(&home).map_err(|f| (R_SETTINGS_IO, Value::Str(f.said().to_string())))?;
-        let (from_block, nodes) = st.chain(chain).map(|c| (c.from_block, c.nodes.clone())).unwrap_or_default();
-        st.put_write(chain, crate::key::Address(bytes), from_block, nodes);
-        if let (Some(b), Some(c)) = (book, st.chain_mut(chain)) {
-            c.book = Some(b);
-        }
-        st.write(&home).map_err(|f| (R_SETTINGS_IO, Value::Str(f.said().to_string())))?;
+        let wrote = crate::settings::Settings::amend(&home, |st| {
+            let (from_block, nodes) = st.chain(chain).map(|c| (c.from_block, c.nodes.clone())).unwrap_or_default();
+            st.put_write(chain, crate::key::Address(bytes), from_block, nodes);
+            if let (Some(b), Some(c)) = (book, st.chain_mut(chain)) {
+                c.book = Some(b);
+            }
+        });
+        chains_moved();
+        wrote.map_err(|f| (R_SETTINGS_IO, Value::Str(f.said().to_string())))?;
         crate::desk_trace::mark(galeed::marks::Feature::J3);
         return Ok(check);
     }
+    let _turn = crate::kept::changing();
     let current = galeed_store::identity::read_settings(data, addr).map_err(|e| (R_SETTINGS_IO, Value::Str(e.kind().to_string())))?;
     let Value::Obj(mut members) = current else { return Err((R_REG_SHAPE, Value::Null)) };
     members.retain(|(k, _)| k != REGISTRY_SECTION);

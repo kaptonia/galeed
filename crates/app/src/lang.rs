@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
-pub use crate::lang_own::{slots_of, two_lines, who_detail, who_of_detail, with_detail, Trouble, DETAIL_JOIN};
+pub use crate::lang_own::{slots_of, two_lines, who_detail, who_named, who_of_detail, with_detail, Trouble, Who, DETAIL_JOIN};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Lang {
@@ -3742,6 +3742,7 @@ pub enum Key {
     ChainHttpStatus,
     ChainChainMismatch,
     ChainNodeBehind,
+    ChainReceiptNotKept,
     ChainNotRecorded,
     ChainRecordingContradicts,
     ChainUnreadable,
@@ -3769,6 +3770,7 @@ pub enum Key {
     StuckOfferVoid,
     RosterFeeFallback,
     RefusalWhoEndpoint,
+    RefusalWhoNode,
     RefusalDetailJoin,
     RefusalAmountUnsaved,
     RefusalRandomUnavailable,
@@ -4232,6 +4234,8 @@ pub enum Key {
     CheckPaperMember,
     RefusalDetailNeed,
     RefusalDetailHave,
+    RefusalDetailFundTo,
+    RefusalDetailNeedsMethod,
     WizFinishedSeatOnHome,
     WizOpenSeatSkippedOnHome,
     StudioPublishFourSteps,
@@ -4625,7 +4629,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4509] = [
+    pub const ALL: [Key; 4513] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -8255,6 +8259,7 @@ impl Key {
         Key::ChainHttpStatus,
         Key::ChainChainMismatch,
         Key::ChainNodeBehind,
+        Key::ChainReceiptNotKept,
         Key::ChainNotRecorded,
         Key::ChainRecordingContradicts,
         Key::ChainUnreadable,
@@ -8282,6 +8287,7 @@ impl Key {
         Key::StuckOfferVoid,
         Key::RosterFeeFallback,
         Key::RefusalWhoEndpoint,
+        Key::RefusalWhoNode,
         Key::RefusalDetailJoin,
         Key::RefusalAmountUnsaved,
         Key::RefusalRandomUnavailable,
@@ -8745,6 +8751,8 @@ impl Key {
         Key::CheckPaperMember,
         Key::RefusalDetailNeed,
         Key::RefusalDetailHave,
+        Key::RefusalDetailFundTo,
+        Key::RefusalDetailNeedsMethod,
         Key::WizFinishedSeatOnHome,
         Key::WizOpenSeatSkippedOnHome,
         Key::StudioPublishFourSteps,
@@ -9138,7 +9146,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4509] = [
+pub const TABLE: [(Key, &str, &str); 4513] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -12779,6 +12787,7 @@ pub const TABLE: [(Key, &str, &str); 4509] = [
     (Key::ChainShape, "节点的答不是这一问成形的应答", "The node's answer is not an answer to the question"),
     (Key::ChainHttpStatus, "节点(或它前面的网关)以 HTTP 状态拒了", "The node (or a gateway before it) refused with an HTTP status"),
     (Key::ChainChainMismatch, "节点自称别的链,已剔除", "The node says it serves another chain; it was left out"),
+    (Key::ChainReceiptNotKept, "有一处节点不再保存这笔旧交易的收据", "One node no longer keeps the receipt of this old transaction"),
     (Key::ChainNodeBehind, "有一处节点落后其余太多(逾 64 块)", "One node is too far behind the others (more than 64 blocks)"),
     (Key::ChainNotRecorded, "录档里没有这一问", "The recording does not have this question"),
     (Key::ChainRecordingContradicts, "录档自相矛盾:同一问录了两种答", "The recording contradicts itself: one question with two answers"),
@@ -12807,6 +12816,7 @@ pub const TABLE: [(Key, &str, &str); 4509] = [
     (Key::StuckOfferVoid, "它的序号已被别的交易用掉,这一笔作废了", "Its nonce was used by another transaction; this one is void"),
     (Key::RosterFeeFallback, "链的底费读不出,费用按保底一对算", "The chain's base fee could not be read; the fees are the fallback pair"),
     (Key::RefusalWhoEndpoint, "端点 {0} 答 {1}", "endpoint {0} said {1}"),
+    (Key::RefusalWhoNode, "{0} 答 {1}", "{0} said {1}"),
     (Key::RefusalDetailJoin, ";", "; "),
     (Key::RefusalAmountUnsaved, "有一格金额不合法,没有存", "An amount cell is not valid; nothing was saved"),
     (Key::RefusalRandomUnavailable, "系统的随机源取不到:本机没有标识,不写账本", "The system's random source gave nothing: this machine has no identifier and writes no ledger"),
@@ -13270,6 +13280,8 @@ pub const TABLE: [(Key, &str, &str); 4509] = [
     (Key::CheckPaperMember, "文书里有一项不合格式", "A member of the paper is not in its form"),
     (Key::RefusalDetailNeed, "需要 {0}", "needs {0}"),
     (Key::RefusalDetailHave, "现有 {0}", "holds {0}"),
+    (Key::RefusalDetailNeedsMethod, "没有一台节点答 {0},请为这条网络添加一台提供它的节点", "no node answers {0}; add one that serves it for this network"),
+    (Key::RefusalDetailFundTo, "网络费随时会变,建议备到 {0}", "network fees keep moving, so fund it to {0}"),
     (Key::WizFinishedSeatOnHome, "首次启动已完成;本席尚未开设,见首页横幅", "First run complete; this seat is not open yet, see the banner on Home"),
     (Key::WizOpenSeatSkippedOnHome, "这一席尚未开设,见首页横幅", "This seat is not open yet; see the banner on Home"),
     (Key::StudioPublishFourSteps, "确认后依次做完四步:生成版本、上链、生成判官文件、发布判官文件;其中上链与发布判官文件各发一笔交易。哪一步不成即停在那一步", "Confirming runs four steps in turn: mint the version, anchor it, build the judge document, publish it; anchoring and publishing each send one transaction. A step that fails stops the run there"),

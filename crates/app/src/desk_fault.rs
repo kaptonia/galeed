@@ -698,7 +698,7 @@ impl Known {
             Known::Chain(c) => {
                 use crate::desk_chainx::Known as C;
                 match c {
-                    C::NoEndpoint | C::Address | C::Name | C::Connect | C::Handshake | C::Certificate | C::Timeout | C::Overlong | C::NotJson | C::Shape | C::Closed | C::Status | C::OtherChain | C::Behind | C::Unreadable | C::IndexNoReceipt | C::IndexNotInReceipt | C::IndexNoTxHash | C::IndexBehind | C::NoAddress => Next::Network,
+                    C::NoEndpoint | C::Address | C::Name | C::Connect | C::Handshake | C::Certificate | C::Timeout | C::Overlong | C::NotJson | C::Shape | C::Closed | C::Status | C::OtherChain | C::Behind | C::ReceiptNotKept | C::Unreadable | C::IndexNoReceipt | C::IndexNotInReceipt | C::IndexNoTxHash | C::IndexBehind | C::NoAddress => Next::Network,
                     C::NotRecorded | C::Contradiction => Next::Other,
                     C::OverAsks => Next::OverAsks,
                     C::Node(k) if crate::fault::Known::NETWORK.contains(&k) => Next::Network,
@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn the_table_holds_every_refusal_line_and_no_other() {
-        const NOT_A_REFUSAL: [&str; 3] = ["other", "detail.join", "who.endpoint"];
+        const NOT_A_REFUSAL: [&str; 4] = ["other", "detail.join", "who.endpoint", "who.node"];
         let family = crate::lang_own::FAMILIES.iter().find(|(prefix, _, _)| *prefix == crate::actions::REFUSAL_PREFIX).expect("the refusal family").1;
         let lines: Vec<&str> = family.iter().map(|(n, _)| *n).filter(|k| !NOT_A_REFUSAL.contains(k)).collect();
         let own: Vec<&str> = Name::ALL.iter().map(|n| n.as_str()).collect();

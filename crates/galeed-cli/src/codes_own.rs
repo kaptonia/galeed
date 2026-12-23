@@ -709,6 +709,7 @@ pub enum Key {
     Count,
     Need,
     Have,
+    FundTo,
     Resend,
     Offer,
     BaseNow,
@@ -913,6 +914,7 @@ impl Key {
             Key::Count => crate::names::K_COUNT,
             Key::Need => crate::names::K_NEED,
             Key::Have => crate::names::K_HAVE,
+            Key::FundTo => crate::names::K_FUND_TO,
             Key::Resend => crate::names::K_RESEND,
             Key::Offer => crate::names::K_OFFER,
             Key::BaseNow => crate::names::K_BASE_NOW,
@@ -1045,7 +1047,7 @@ impl Key {
             Key::Unkept => crate::names::K_UNKEPT,
         }
     }
-    pub const ALL: [Key; 199] = [
+    pub const ALL: [Key; 200] = [
         Key::Receipt,
         Key::Address,
         Key::Role,
@@ -1115,6 +1117,7 @@ impl Key {
         Key::Count,
         Key::Need,
         Key::Have,
+        Key::FundTo,
         Key::Resend,
         Key::Offer,
         Key::BaseNow,

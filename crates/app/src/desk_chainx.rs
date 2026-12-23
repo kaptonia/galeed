@@ -32,6 +32,7 @@ pub enum Known {
     OtherChain,
     Node(crate::fault::Known),
     Behind,
+    ReceiptNotKept,
     OverAsks,
     NotRecorded,
     Contradiction,
@@ -44,7 +45,7 @@ pub enum Known {
 }
 
 impl Known {
-    pub const ALL: [Known; 23] = [
+    pub const ALL: [Known; 24] = [
         Known::NoEndpoint,
         Known::Address,
         Known::Name,
@@ -59,6 +60,7 @@ impl Known {
         Known::Status,
         Known::OtherChain,
         Known::Behind,
+        Known::ReceiptNotKept,
         Known::OverAsks,
         Known::NotRecorded,
         Known::Contradiction,
@@ -87,6 +89,7 @@ impl Known {
             Known::OtherChain => "chain.chain-mismatch",
             Known::Node(k) => k.as_str(),
             Known::Behind => "chain.node-behind",
+            Known::ReceiptNotKept => "chain.receipt-not-kept",
             Known::OverAsks => "chain.over-asks",
             Known::NotRecorded => "chain.not-recorded",
             Known::Contradiction => "chain.recording-contradicts",
@@ -116,6 +119,7 @@ impl Known {
             Known::OtherChain => Key::ChainChainMismatch,
             Known::Node(k) => k.what(),
             Known::Behind => Key::ChainNodeBehind,
+            Known::ReceiptNotKept => Key::ChainReceiptNotKept,
             Known::OverAsks => Key::TokScanOverAsks,
             Known::NotRecorded => Key::ChainNotRecorded,
             Known::Contradiction => Key::ChainRecordingContradicts,
@@ -136,6 +140,7 @@ impl Known {
         match t {
             Trouble::NotServed(_) => Known::NotRecorded,
             Trouble::Contradiction(_) => Known::Contradiction,
+            Trouble::Transport(rpc::Broke::Said(w)) if w.starts_with(galeed_chain::consensus::RECEIPT_NOT_KEPT) => Known::ReceiptNotKept,
             Trouble::Transport(_) => match said::refusal(t) {
                 Some(Refusal::Other(_) | Refusal::Coded(_)) => Known::Status,
                 Some(_) => Known::family(t),
@@ -276,6 +281,8 @@ mod tests {
         }
         let unaddressed = ChainError::of("https://node.example/", galeed_chain::judge::Missing::Trouble(Trouble::Transport(rpc::Broke::Said("chain 1 eth_getLogs NO_ADDRESS".into()))));
         assert_eq!((Known::of_error(&unaddressed), Known::of_face(&unaddressed.face())), (Known::NoAddress, Some(Known::NoAddress)), "victim: one told a node failed while no public node was asked");
+        let not_kept = ChainError::of("https://node.example/", galeed_chain::judge::Missing::Trouble(Trouble::Transport(rpc::Broke::Said(format!("{} 5", galeed_chain::consensus::RECEIPT_NOT_KEPT)))));
+        assert_eq!((Known::of_error(&not_kept), Known::of_face(&not_kept.face())), (Known::ReceiptNotKept, Some(Known::ReceiptNotKept)), "victim: one told a node failed while it only keeps no receipt so old");
         let other = ChainError::of("https://logs.example/", galeed_chain::judge::Missing::Unreadable(format!("logs.example {} eth_getLogs NOT_LOGS", galeed_chain::scan::LOG_INDEX)));
         assert_eq!(Known::of_error(&other), Known::Unreadable, "another miss of the log index keeps its sentence");
         let funds = node("insufficient funds");

@@ -128,13 +128,20 @@ pub(crate) const HOLDER_DETAIL: [&str; 1] = [crate::state::GREY_OTHER_WINDOW];
 
 pub(crate) fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
     if let Some(who) = crate::lang::who_of_detail(d) {
-        let n_said: Vec<String> = who.iter().map(|(n, said)| crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said])).collect();
+        let n_said: Vec<String> = who.iter().map(|(n, said)| match n {
+            crate::lang::Who::Nth(n) => crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said]),
+            crate::lang::Who::Named(name) => crate::lang::filln(Key::RefusalWhoNode, &[name, said]),
+        }).collect();
         return Some(n_said.join(t(Key::RefusalDetailJoin)));
+    }
+    if let Some(method) = d.strip_prefix(crate::publish::K_NEEDS).and_then(|m| m.strip_prefix('=')) {
+        return Some(crate::lang::fill1(Key::RefusalDetailNeedsMethod, method));
     }
     if let Some((k, v)) = d.split_once('=') {
         let wei = v.trim().parse::<u128>().ok()?;
         return match k.trim() {
             k if k == galeed_cli::names::K_NEED => Some(crate::lang::fill1(Key::RefusalDetailNeed, &crate::own::gas_said(chain, &eth_cap(wei)))),
+            k if k == galeed_cli::names::K_FUND_TO => Some(crate::lang::fill1(Key::RefusalDetailFundTo, &crate::own::gas_said(chain, &eth_cap(wei)))),
             k if k == galeed_cli::names::K_HAVE => Some(crate::lang::fill1(Key::RefusalDetailHave, &crate::own::gas_said(chain, &eth_held(wei)))),
             _ => None,
         };

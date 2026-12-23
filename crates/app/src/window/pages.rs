@@ -206,6 +206,10 @@ impl Win {
         if inbox {
             return;
         }
+        if reread {
+            self.shell.stale_rows();
+            self.ensure_rows(now);
+        }
         if family.lines > 0 {
             self.alerts_page(ui, now);
         }

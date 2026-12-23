@@ -564,6 +564,10 @@ impl galeed_chain::settled::Keep for Passing {
     }
 }
 
+pub fn fund_to(need: u128) -> u128 {
+    need.saturating_add(need.div_ceil(5))
+}
+
 impl Net {
     pub fn from(o: &Opts) -> Result<Net, Misuse> {
         let rpcs: Vec<String> = o.many(names::O_RPC).iter().map(|a| cmd::text(a).map(str::to_string)).collect::<Result<_, _>>()?;
@@ -797,6 +801,12 @@ impl Net {
         chains.iter().copied().filter(|c| serving.iter().any(|(_, said)| said.is_some_and(|s| other_chain(*c, s).is_none()))).collect()
     }
 
+    pub fn whose(&self, alias: &str) -> Option<(u64, String)> {
+        let mut of = self.held.iter().filter(|(_, held)| held.iter().any(|a| a == alias)).map(|(c, _)| *c);
+        let (chain, more) = (of.next()?, of.next());
+        more.is_none().then(|| (chain, consensus::named_place(&self.wire.place(alias)).split_once("://").map_or_else(String::new, |(_, host)| host.to_string()))).filter(|(_, host)| !host.is_empty())
+    }
+
     fn pool(&self, chain: u64) -> Vec<String> {
         self.held.get(&chain).cloned().unwrap_or_else(|| self.rpcs.clone())
     }
@@ -961,7 +971,7 @@ impl Net {
     pub fn funds(&self, eps: &Endpoints, chain: u64, sender: &str, need: u128) -> Result<(), Value> {
         match settle::balance_first(&self.wire, eps, chain, sender) {
             Ok(have) if have >= need => Ok(()),
-            Ok(have) => Err(cmd::refused(crate::codes::Reason::Funds, vec![(names::K_HAVE, cmd::s(&have.to_string())), (names::K_NEED, cmd::s(&need.to_string())), (names::K_CHAIN, Value::Int(chain))])),
+            Ok(have) => Err(cmd::refused(crate::codes::Reason::Funds, vec![(names::K_HAVE, cmd::s(&have.to_string())), (names::K_NEED, cmd::s(&need.to_string())), (names::K_FUND_TO, cmd::s(&fund_to(need).to_string())), (names::K_CHAIN, Value::Int(chain))])),
             Err(errors) => Err(balance_unread(errors)),
         }
     }
@@ -2010,6 +2020,8 @@ mod tests {
         let short = n.funds(&eps(), 5, "0xab", 101).unwrap_err();
         assert_eq!((reason(&short), short.get(names::K_NEED).and_then(Value::as_str), short.get(names::K_HAVE).and_then(Value::as_str)), (Some(names::R_FUNDS), Some("101"), Some("100")));
         assert_eq!(short.get(names::K_CHAIN), Some(&Value::Int(5)), "the refusal names the chain the fee is paid on");
+        assert_eq!(short.get(names::K_FUND_TO).and_then(Value::as_str), Some("122"), "a fifth more than the need of this minute; victim: one who sends exactly the amount the refusal names and is refused again a minute later");
+        assert_eq!((fund_to(0), fund_to(1), fund_to(171_482_586_334) > 171_630_249_336, fund_to(u128::MAX)), (0, 2, true, u128::MAX));
         let (n, _) = net(|_, _, _, _| Err(late()), &["a", "b"]);
         assert_eq!(reason(&n.funds(&eps(), 5, "0xab", 1).unwrap_err()), Some(names::R_READ), "读不出不猜");
     }
@@ -2534,6 +2546,8 @@ mod kept_tests {
         assert_eq!(net.held.get(&31_337), Some(&vec![names::endpoint_alias(1)]));
         assert_eq!(net.held.get(&ADDED), Some(&vec![names::endpoint_alias(2), names::endpoint_alias(1)]));
         assert_eq!(net.pool(424_999), net.rpcs, "a chain outside the rows takes every node");
+        assert_eq!(net.whose(&names::endpoint_alias(2)), Some((ADDED, "127.0.0.1:8".to_string())), "victim: one told only a node's place in a list they never see");
+        assert_eq!(net.whose(&names::endpoint_alias(1)), None, "one node on two chains is no one chain's");
     }
 }
 

@@ -218,8 +218,8 @@ pub fn author(
         None => row(Item::Unanchored, Light::Unknown, 0, String::new(), gap(Say::UnanchoredRead, 1, None, Page::Ledger)),
         Some(r) => {
             use crate::ledgerx::Lamp;
-            let behind = r.iter().filter(|x| x.lamp != Lamp::Anchored && !x.lamp.local()).count() as u64;
-            let counted = r.iter().filter(|x| x.lamp == Lamp::Anchored).count();
+            let behind = r.iter().filter(|x| x.lamp != Lamp::Included && !x.lamp.confirmed() && !x.lamp.local()).count() as u64;
+            let counted = r.iter().filter(|x| x.lamp.confirmed()).count();
             let landed = r.iter().filter(|x| x.lamp == Lamp::Landed).count() as u64;
             row(
                 Item::Unanchored,

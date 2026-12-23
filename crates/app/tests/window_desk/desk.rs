@@ -124,6 +124,10 @@ fn a_read_failure_and_a_face_that_came_up_as_text_are_said_by_their_names() {
     let face = galeed_scan::scan::ScanError::NotBorne { what: "logs", reading: "disagreed".into(), who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())], unread: Vec::new() }.face();
     let said = say(&crate::publish::says_of(&face));
     assert!(said.starts_with(t(Key::RefusalNoAuditThisRound)) && said.contains("端点 2 答 [0]") && !said.contains(other), "{said}");
+    let named = |host: &str| crate::lang::who_named(&format!("OP Sepolia \u{b7} {host}"));
+    let face = galeed_scan::scan::ScanError::NotBorne { what: "receipt", reading: "disagreed".into(), who: vec![(named("sepolia.optimism.io"), "ab12".into()), (named("127.0.0.1:8545"), "cd34".into())], unread: Vec::new() }.face();
+    let said = say(&crate::publish::says_of(&face));
+    assert!(said.contains("OP Sepolia \u{b7} sepolia.optimism.io 答 ab12") && said.contains("OP Sepolia \u{b7} 127.0.0.1:8545 答 cd34") && !said.contains(other), "victim: one told that node 4 differs, with no way to tell which node that is: {said}");
 }
 
 #[test]

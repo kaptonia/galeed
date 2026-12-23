@@ -338,3 +338,44 @@ fn a_judge_who_skipped_the_ledger_is_told_the_seat_is_not_open_as_the_banner_say
     assert!(!s.seat_unopened(true));
     assert_eq!(crate::window::wizard_own::finished_words(&s, false), Key::WizFinished);
 }
+
+#[test]
+fn a_record_confirmed_before_is_not_counted_as_waiting_when_a_later_sync_failed() {
+    use crate::ledgerx::{Lamp, Row};
+    let row = |lamp| Row { seq: 1, kind: galeed::tokens::EntryType::Annotation, summary: String::new(), work: None, facts: Default::default(), id: "0x01".into(), prev: None, author: String::new(), lamp, tx: None, bytes: 0, anchored_at: None };
+    let said = |lamps: &[Lamp]| {
+        let rows: Vec<Row> = lamps.iter().map(|l| row(*l)).collect();
+        let all = crate::watchx::author(Some(&rows), 0, (None, None, None), None, None, None);
+        let r = all.into_iter().find(|r| r.item == crate::watchx::Item::Unanchored).expect("the row");
+        (r.gap.map(|g| (g.say, g.n)), r.detail)
+    };
+    assert_eq!(said(&[Lamp::Remembered, Lamp::RememberedStale, Lamp::Anchored, Lamp::Included]).0, None, "victim: a judge whose sync failed once, told that every record waits to be sent while the home page says all are on chain");
+    assert_eq!(said(&[Lamp::Remembered, Lamp::Queued]), (Some((crate::watchx::Say::Queue, 1)), "1 / 2".to_string()));
+    assert_eq!(said(&[Lamp::Remembered, Lamp::Landed]).0, Some((crate::watchx::Say::Unanchored, 1)));
+}
+
+#[test]
+fn an_unanchored_record_is_said_with_the_networks_it_waits_on() {
+    let (_t, mut s, _) = judge(33);
+    s.home_chain = Some(11_155_111);
+    let name = |c: u64| crate::own::chain_named(c).expect("a known chain");
+    let (one, two) = (format!("0x{}", "01".repeat(32)), format!("0x{}", "02".repeat(32)));
+    let mut book = crate::ledger::Read::default();
+    book.waits = vec![(one.clone(), 1), (one.clone(), 10)];
+    s.ledger = Some(book);
+    let on = |id: &str| crate::window::desk::alerts::waits_on(&s, id);
+    assert_eq!(on(&one), format!("{}{}{}", name(1), t(Key::ListJoin), name(10)), "victim: a judge on several networks, unable to tell which one a record waits on");
+    assert_eq!(on(&two), name(11_155_111), "one not queued waits on the network of the ledger");
+    assert_eq!(on(&format!("{one}:more")), on(&one));
+}
+
+#[test]
+fn a_kit_not_kept_says_what_no_node_serves_and_what_node_to_add() {
+    let (_turn, _) = crate::desk_port::bench::empty();
+    crate::lang::set(crate::lang::Lang::Zh);
+    let short = galeed_anchor::kitcap::CaptureError::Unread { what: "raw-tx", reading: galeed_chain::consensus::SOURCING_UNAVAILABLE.into(), who: vec![("rpc-1".into(), "method is not available".into())] };
+    let said = crate::window::desk::refusal_sentence(&Refusal::named(crate::publish::kit_unkept(&short)));
+    assert!(said.contains(&crate::lang::fill1(Key::RefusalDetailNeedsMethod, "eth_getRawTransactionByHash")) && said.contains("method is not available"), "victim: a judge whose kit is not kept, told neither what is missing nor what node to add: {said}");
+    let apart = galeed_anchor::kitcap::CaptureError::Unread { what: "receipt", reading: galeed_chain::consensus::SOURCING_DISAGREED.into(), who: Vec::new() };
+    assert!(!crate::publish::kit_unkept(&apart).contains(crate::publish::K_NEEDS), "nodes that differ do serve it");
+}

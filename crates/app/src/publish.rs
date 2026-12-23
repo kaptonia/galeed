@@ -1530,6 +1530,7 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
 }
 
 pub const KIT_NOT_KEPT: &str = "kit-not-kept:";
+pub const K_NEEDS: &str = "needs";
 
 fn unrulable(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, now: &crate::watch::Seat) -> Option<String> {
     if galeed_venue::seat::is_final(&now.state_name) {
@@ -1593,6 +1594,10 @@ pub fn kit_unkept(e: &galeed_anchor::kitcap::CaptureError) -> String {
     match e {
         galeed_anchor::kitcap::CaptureError::Unread { what, reading, who } => {
             let said = crate::lang::with_detail(&crate::lang::with_detail(e.kind(), what), reading);
+            let said = match galeed_anchor::kitcap::method_of(what).filter(|_| reading == galeed_chain::consensus::SOURCING_UNAVAILABLE) {
+                Some(method) => crate::lang::with_detail(&said, format!("{K_NEEDS}={method}")),
+                None => said,
+            };
             if who.is_empty() { said } else { crate::lang::with_detail(&said, crate::lang::who_detail(who)) }
         }
         _ => crate::roster::reason_of(&e.face()),

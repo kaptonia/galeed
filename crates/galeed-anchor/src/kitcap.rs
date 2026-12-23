@@ -60,6 +60,17 @@ impl CaptureError {
     }
 }
 
+pub fn method_of(what: &str) -> Option<&'static str> {
+    Some(match what {
+        "receipt" => RECEIPT_METHOD,
+        "block" | "parent-block" => BLOCK_METHOD,
+        "block-receipts" => BLOCK_RECEIPTS_METHOD,
+        "account-proof" => PROOF_METHOD,
+        "raw-tx" => RAW_TX_METHOD,
+        _ => return None,
+    })
+}
+
 pub const OF_THE_LANDED_BLOCK: [&str; 4] = [BLOCK_METHOD, BLOCK_RECEIPTS_METHOD, PROOF_METHOD, RAW_TX_METHOD];
 
 fn read(rpc: &Nodes, eps: &Endpoints, chain: u64, method: &str, params: Value, what: &'static str, weakest: &mut &'static str) -> Result<Value, CaptureError> {
@@ -296,16 +307,32 @@ fn whole_block(rpc: &Nodes, names: &[String], number: u64) -> Option<galeed_chai
     rpc.channels(names).into_iter().find_map(|(_, mut ep)| galeed_chain::patience::ask(ep.as_mut(), BLOCK_METHOD, &block_params(number, true)).ok().filter(|w| !w.is_null()))
 }
 
+pub const DEPOSIT_TYPE: u8 = 0x7e;
+
+pub fn raw_of(tx: &galeed_chain::wire::W) -> Option<Vec<u8>> {
+    let word = |k: &str| tx.member(k).and_then(|v| v.as_str());
+    let ty = word("type").and_then(hex_quantity).unwrap_or(0);
+    if ty != u64::from(DEPOSIT_TYPE) {
+        return galeed_chain::tx::read(tx).ok().map(|t| t.raw).filter(|raw| !raw.is_empty());
+    }
+    let bytes = |k: &str| word(k).and_then(hex_bytes);
+    let amount = |k: &str| word(k).map_or(Some(Vec::new()), qty_bytes);
+    let system = match tx.member("isSystemTx").map(|v| &v.body) {
+        Some(galeed_chain::wire::Body::Bool(true)) => vec![1u8],
+        _ => Vec::new(),
+    };
+    let fields = [bytes("sourceHash")?, bytes("from")?, bytes("to").unwrap_or_default(), amount("mint")?, amount("value")?, amount("gas")?, system, bytes("input")?];
+    let mut raw = vec![DEPOSIT_TYPE];
+    raw.extend(rlp::encode(&Rlp::List(fields.iter().map(|f| Rlp::Bytes(f)).collect())));
+    Some(raw)
+}
+
 fn block_raws(rpc: &Nodes, eps: &Endpoints, chain_id: u64, block_hash: &[u8; 32], hashes: &[[u8; 32]], whole: Option<galeed_chain::wire::W>) -> Result<Vec<Vec<u8>>, CaptureError> {
     let mut raws: Vec<Option<Vec<u8>>> = vec![None; hashes.len()];
     let named = |w: &galeed_chain::wire::W| galeed_chain::tx::data(w, "hash").and_then(|b| pad32(&b)).as_ref() == Some(block_hash);
     if let Some(objs) = whole.as_ref().filter(|w| named(w)).and_then(|w| w.member("transactions")).and_then(|t| t.as_arr()).filter(|objs| objs.len() == hashes.len()) {
         for ((slot, h), obj) in raws.iter_mut().zip(hashes).zip(objs) {
-            if let Ok(t) = galeed_chain::tx::read(obj) {
-                if !t.raw.is_empty() && t.hash == *h && cryptox::keccak256(&t.raw) == *h {
-                    *slot = Some(t.raw);
-                }
-            }
+            *slot = raw_of(obj).filter(|raw| cryptox::keccak256(raw) == *h);
         }
     }
     let by_hash = |h: &[u8; 32]| Value::Arr(vec![Value::Str(hexform::encode(h))]);
@@ -449,6 +476,27 @@ mod tests {
         assert_eq!(super::unknown_field(&block), None);
     }
 
+
+    #[test]
+    fn a_block_on_an_op_chain_gives_every_original_byte_when_no_node_serves_the_original_transaction() {
+        use galeed_chain::endpoints::{Endpoints, Nodes};
+        let at = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/landed-txs/txs.json");
+        let rows = galeed::json::read_open(&std::fs::read(at).unwrap()).unwrap();
+        let txs: Vec<super::Value> = rows.as_arr().unwrap().iter().map(|r| r.get("tx").unwrap().clone()).collect();
+        let hashes: Vec<[u8; 32]> = txs.iter().map(|t| super::hex_of(t, "hash").and_then(|b| super::pad32(&b)).unwrap()).collect();
+        let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":10,"endpoints":["alpha","beta"]}]}"#).unwrap();
+        let none = Nodes::answering("kitraw", &[("alpha", vec![]), ("beta", vec![])]);
+        let whole = |txs: &[super::Value]| Some(galeed_chain::wire::from_core(&super::Value::Obj(vec![("hash".into(), super::Value::Str(format!("0x{}", "07".repeat(32)))), ("transactions".into(), super::Value::Arr(txs.to_vec()))])));
+        let raws = super::block_raws(&none, &eps, 10, &[7; 32], &hashes, whole(&txs)).expect("victim: a judge on OP whose ruling landed and whose evidence kit waits on the one node that serves original transactions");
+        assert!(raws.iter().zip(&hashes).all(|(r, h)| galeed::cryptox::keccak256(r) == *h));
+        let mut forged = txs.clone();
+        if let super::Value::Obj(m) = &mut forged[0] {
+            m.iter_mut().filter(|(k, _)| k == "value").for_each(|(_, v)| *v = super::Value::Str("0x99".into()));
+        }
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        assert!(matches!(super::block_raws(&none, &eps, 10, &[7; 32], &hashes, whole(&forged)), Err(super::CaptureError::Unread { what: "raw-tx", .. })), "a field changed is never taken for the transaction");
+        assert_eq!(super::method_of("raw-tx"), Some(super::RAW_TX_METHOD));
+    }
 
     #[test]
     fn a_header_that_does_not_hash_is_named_by_the_member_this_build_does_not_know() {

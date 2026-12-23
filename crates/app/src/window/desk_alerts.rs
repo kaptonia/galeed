@@ -264,6 +264,18 @@ fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+pub(crate) fn waits_on(s: &Shell, id: &str) -> String {
+    let id = id.split(crate::lang::DETAIL_JOIN).next().unwrap_or_default();
+    let book = s.ledger.as_ref();
+    let sent = book.and_then(|l| l.rows().ok()).and_then(|rows| rows.iter().find(|r| r.entry_id.eq_ignore_ascii_case(id))).and_then(|r| r.anchor_chain);
+    let mut on: Vec<u64> = book.map(|l| l.waits.iter().filter(|(h, c)| h.eq_ignore_ascii_case(id) && *c != 0).map(|(_, c)| *c).collect()).unwrap_or_default();
+    if on.is_empty() {
+        on.extend(sent.or_else(|| s.seat_chain()));
+    }
+    on.dedup();
+    on.iter().map(|c| crate::window::desk::cases::chain_named(s, *c)).collect::<Vec<_>>().join(t(Key::ListJoin))
+}
+
 fn details(ui: &mut egui::Ui, s: &mut Shell) {
     let book = s.notified.clone().unwrap_or_default();
     let report = s.audit.report.clone();
@@ -278,12 +290,17 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
         head if head.starts_with("0x") => crate::window::desk::rail::short(head),
         head => head.to_string(),
     };
+    let placed = |record: bool, words: String, subject: &str| match record.then(|| waits_on(s, subject)).filter(|w| !w.is_empty()) {
+        Some(on) => format!("{on}{STATUS_JOIN}{words}"),
+        None => words,
+    };
     galeed_ui::card::form(ui, |ui, fm| {
         let _ = fm.fold(ui, "alerts.raw", t(Key::SetEvidence), "", |ui, fm| {
             for r in &s.duty {
                 let from = crate::window::desk::member(crate::lang::Key::of_duty_src(&(r.source)));
                 let words = subject_words(s, r, &labels);
                 let subject = if words.is_empty() { short(&r.subject) } else { words };
+                let subject = placed(r.item == crate::duty::Item::Unanchored, subject, &r.subject);
                 line(fm, ui, t(r.item.title()), &format!("{from} · {subject}"), &r.subject);
             }
             for (seat, what) in crate::duty::NOT_HERE {
@@ -294,9 +311,10 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
             line(fm, ui, &fill1(Key::AlertsSaid, &(book.notified.len()).to_string()), "", "");
             for key in &book.notified {
                 let mut parts = key.splitn(2, crate::lang::DETAIL_JOIN);
-                let matter = crate::lang::Key::of_duty_item(parts.next().unwrap_or_default()).unwrap_or(Key::RefusalOther);
+                let item = parts.next().unwrap_or_default();
+                let matter = crate::lang::Key::of_duty_item(item).unwrap_or(Key::RefusalOther);
                 let subject = parts.next().unwrap_or_default();
-                line(fm, ui, t(matter), &short(subject), subject);
+                line(fm, ui, t(matter), &placed(item == crate::duty::Item::Unanchored.name(), short(subject), subject), subject);
             }
             if let Some(r) = report.as_ref() {
                 let g = crate::audit::gaps(r);

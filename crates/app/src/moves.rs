@@ -860,7 +860,8 @@ fn short_of(face: &Value) -> Option<String> {
         let said = face.get(part)?;
         let (need, have) = (said.get(n::K_NEED)?.as_str()?, said.get(n::K_HAVE)?.as_str()?);
         let chain = said.get(n::K_CHAIN).and_then(Value::as_int).map(|c| format!("{}={c}:", n::K_CHAIN)).unwrap_or_default();
-        Some(crate::lang::with_detail(n::R_FUNDS, format!("{chain}{}={need}:{}={have}:{}", n::K_NEED, n::K_HAVE, face.get(who)?.as_str()?)))
+        let fund_to = said.get(n::K_FUND_TO).and_then(Value::as_str).map(|x| format!("{}={x}:", n::K_FUND_TO)).unwrap_or_default();
+        Some(crate::lang::with_detail(n::R_FUNDS, format!("{chain}{}={need}:{}={have}:{fund_to}{}", n::K_NEED, n::K_HAVE, face.get(who)?.as_str()?)))
     })
 }
 
@@ -1125,7 +1126,7 @@ mod carried_tests {
     fn a_key_short_of_gas_on_the_network_left_behind_is_said_with_its_address_and_the_amount() {
         let old = "0x00000000000000000000000000000000000000a1";
         let text = |x: &str| Value::Str(x.to_string());
-        let short = galeed_cli::cmd::refused(galeed_cli::codes::Reason::Funds, vec![(n::K_HAVE, text("5")), (n::K_NEED, text("2000000000000000")), (n::K_CHAIN, Value::Int(10))]);
+        let short = galeed_cli::cmd::refused(galeed_cli::codes::Reason::Funds, vec![(n::K_HAVE, text("5")), (n::K_NEED, text("2000000000000000")), (n::K_FUND_TO, text("2400000000000000")), (n::K_CHAIN, Value::Int(10))]);
         let face = galeed_cli::cmd::obj(vec![(n::K_ACCEDE, Value::Null), (n::K_DECLARE, short), (n::K_HOLDER, text(old)), (n::K_LANDED, Value::Bool(false)), (n::K_OK, Value::Bool(false)), (n::RD_TO, text("0xb2"))]);
         let carried = vec![(10u64, carried_of(&face))];
         let said = left_undone(&carried_face(Value::Obj(Vec::new()), &carried));
@@ -1133,7 +1134,7 @@ mod carried_tests {
         crate::lang::set(crate::lang::Lang::Zh);
         let (sentence, words) = crate::deskcore::refusal_parts(&said[0]);
         let words = words.unwrap_or_default();
-        assert!(sentence == crate::lang::t(crate::lang::Key::RefusalInsufficientFunds) && words.contains(old) && words.contains("0.002"), "victim: a judge told only that the change did not reach a network: {sentence} {words}");
+        assert!(sentence == crate::lang::t(crate::lang::Key::RefusalInsufficientFunds) && words.contains(old) && words.contains("0.002") && words.contains(&crate::lang::fill1(crate::lang::Key::RefusalDetailFundTo, "0.0024 ETH")), "victim: a judge told only that the change did not reach a network: {sentence} {words}");
     }
 
     #[test]

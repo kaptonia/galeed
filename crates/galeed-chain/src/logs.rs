@@ -140,6 +140,7 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
     told.tell(urls, on_ask);
     let named = |place: &str| urls.iter().find(|u| nodes.place(u) == place).cloned().unwrap_or_else(|| place.to_string());
     let mut gave_way: Vec<ChainError> = Vec::new();
+    let mut never_asked: Vec<String> = Vec::new();
     let refused_raw: Vec<crate::scan::Refusal> = got.refused.iter().map(|(_, r)| r.clone()).collect();
     let refused: Vec<(String, Trouble)> = got
         .refused
@@ -149,11 +150,16 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
                 gave_way.push(ChainError::over_asks(&named(&place), cap, r.detail()));
                 None
             }
-            None => Some((named(&place), trouble_of(r))),
+            None => {
+                if matches!(r, Refusal::Unanswered { asked: Asked::NoAddress, .. }) {
+                    never_asked.push(named(&place));
+                }
+                Some((named(&place), trouble_of(r)))
+            }
         })
         .collect();
     if got.answered > 0 {
-        for (n, t) in &refused {
+        for (n, t) in refused.iter().filter(|(n, _)| !never_asked.contains(n)) {
             nodes.heard(n, LOGS_METHOD, &Err(t.clone()));
         }
     }
@@ -1156,7 +1162,12 @@ mod tests {
                             let held: Vec<String> = (f..=t).filter(|b| b % self.2 == 0).map(log_at).collect();
                             Ok(w(&format!("[{}]", held.join(","))))
                         }
-                        crate::chaintime::RECEIPT_METHOD if self.1 => Ok(w("null")),
+                        crate::chaintime::RECEIPT_METHOD if self.1 => {
+                            if self.0.contains("late") {
+                                std::thread::sleep(std::time::Duration::from_millis(300));
+                            }
+                            Ok(w("null"))
+                        }
                         crate::chaintime::RECEIPT_METHOD => {
                             let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
                             if b % self.2 == 0 { receipt_of(params) } else { Ok(w("null")) }
@@ -1190,6 +1201,20 @@ mod tests {
         assert_eq!(index.lock().unwrap().first().copied(), Some((1, 100)), "the index gave the part up to its head");
         assert!(asked_of(&asked, "a").is_empty() && asked_of(&asked, "b").is_empty(), "no node is asked the tail; victim: an auditor whose events past the index head come from public nodes that never answer a question with no address");
         assert!(matches!(e, LogsError::Unread { .. }) && format!("{e:?}").contains("BEHIND"), "unread, the index named behind: {e:?}");
+        drop(opened);
+    }
+
+    #[test]
+    fn a_node_left_out_of_a_read_by_event_alone_is_still_asked_everything_else_that_round() {
+        zero_waits();
+        let (opened, _) = with_index("\"0x1\"");
+        let (n, _) = vouching(&["b-late"], 3);
+        let two = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b-late"]}]}"#).unwrap();
+        let _round = crate::phase::open();
+        let by_event = vec![(TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
+        let got = logs(&n, &two, 1, &by_event, SUBJECT, 1, Some(30), &mut |_, _| {}).expect("one node vouched");
+        assert!(got.unread.iter().any(|e| e.endpoint == "b-late"), "named in this read: {:?}", got.unread);
+        assert!(crate::phase::passed_over(&n.place("b-late")).is_none(), "never asked for logs is no fault of the node; victim: a judge whose evidence kit is not kept because the node that has the rest is asked nothing more that round");
         drop(opened);
     }
 

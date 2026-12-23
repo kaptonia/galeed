@@ -106,7 +106,7 @@ impl Reading {
     }
 }
 
-fn named_place(endpoint: &str) -> String {
+pub fn named_place(endpoint: &str) -> String {
     galeed_net::parse(endpoint).map_or_else(|| endpoint.to_string(), |t| t.sayable())
 }
 
@@ -173,7 +173,7 @@ pub fn load_bearing(nodes: &Nodes, eps: &Endpoints, chain_id: u64, method: &str,
         return r;
     }
     let urls = eps.of(chain_id);
-    let reading = if urls.is_empty() { Reading::Unavailable { errors: vec![ChainError::no_endpoint(chain_id)] } } else { judged(nodes, urls, method, params) };
+    let reading = if urls.is_empty() { Reading::Unavailable { errors: vec![ChainError::no_endpoint(chain_id)] } } else { judged(nodes, urls, chain_id, method, params) };
     crate::phase::keep(nodes, eps, chain_id, method, params, &reading);
     reading
 }
@@ -188,15 +188,38 @@ pub const BEHIND_PAUSES: [std::time::Duration; 6] = [
 ];
 
 const TX_METHOD: &str = "eth_getTransactionByHash";
+const RECEIPT_METHOD: &str = "eth_getTransactionReceipt";
 
-fn judged(nodes: &Nodes, urls: &[String], method: &str, params: &Value) -> Reading {
+pub const RECEIPT_NOT_KEPT: &str = "RECEIPT_NOT_KEPT";
+
+type Answer = (String, Result<W, Trouble>);
+
+fn receipts_not_kept(nodes: &Nodes, chain_id: u64, answers: &mut [Answer], not_yet: &[String]) -> bool {
+    let Some(block) = answers.iter().filter_map(|(_, a)| crate::wire::to_core(&a.as_ref().ok()?.member("blockNumber").cloned()?)?.as_str().and_then(crate::chaintime::hex_quantity)).max() else { return false };
+    let margin = crate::settled::margin_of(chain_id);
+    let mut any = false;
+    for (u, a) in answers.iter_mut().filter(|(u, a)| not_yet.contains(u) && matches!(a, Ok(w) if w.is_null())) {
+        if well_past(&mut nodes.node(u), block, margin) {
+            *a = Err(Trouble::Transport(crate::rpc::Broke::Said(format!("{RECEIPT_NOT_KEPT} {block}"))));
+            any = true;
+        }
+    }
+    any
+}
+
+fn well_past(ep: &mut dyn crate::rpc::Endpoint, block: u64, margin: u64) -> bool {
+    let head = crate::patience::ask(ep, HEAD_METHOD, &Value::Arr(Vec::new())).ok().and_then(|w| crate::wire::to_core(&w)).and_then(|v| v.as_str().and_then(crate::chaintime::hex_quantity));
+    head.and_then(|h| h.checked_sub(block)).is_some_and(|deep| deep > margin)
+}
+
+fn judged(nodes: &Nodes, urls: &[String], chain_id: u64, method: &str, params: &Value) -> Reading {
     let split_pauses = judge::not_yet_pauses();
     let behind_pauses = &split_pauses;
     let mut round = 0usize;
     let mut last = false;
     loop {
         let all = nodes.ask(urls, method, params);
-        let (answers, aside): (Vec<_>, Vec<_>) = all.into_iter().partition(|(u, _)| !unheard(&nodes.place(u)));
+        let (mut answers, aside): (Vec<_>, Vec<_>) = all.into_iter().partition(|(u, _)| !unheard(&nodes.place(u)));
         for (u, _) in &aside {
             crate::fates::out(&nodes.place(u), &chain_pending());
         }
@@ -209,7 +232,12 @@ fn judged(nodes: &Nodes, urls: &[String], method: &str, params: &Value) -> Readi
         }
         let mut judged = crate::judge_own::judge(method, params, answers.clone());
         if let Err(NoReading::NotYet { not_yet, .. }) = &judged {
-            if !judge::NOT_YET_METHODS.contains(&method) {
+            if method == RECEIPT_METHOD {
+                let not_yet = not_yet.clone();
+                if receipts_not_kept(nodes, chain_id, &mut answers, &not_yet) {
+                    judged = crate::judge_own::judge(method, params, answers.clone());
+                }
+            } else if !judge::NOT_YET_METHODS.contains(&method) {
                 if last || round >= split_pauses.len() {
                     judged = crate::judge_own::judge_settled(method, params, answers.clone());
                 } else if not_yet.iter().all(|u| crate::patience::past_it(&mut nodes.node(u), method, params)) {
@@ -991,6 +1019,68 @@ mod tests {
         assert!(matches!(&got, Reading::Disagreed { .. }), "{got:?}");
         assert_eq!(got.who().len(), 2);
     }
+
+    struct Keeps {
+        name: String,
+        asked: std::sync::Arc<std::sync::Mutex<Vec<(String, String)>>>,
+    }
+
+    impl crate::rpc::Endpoint for Keeps {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            self.asked.lock().unwrap().push((self.name.clone(), method.to_string()));
+            let kind = self.name.split('-').next().unwrap_or_default();
+            let receipt = |status: &str| galeed::json::read_open(format!("{{\"blockNumber\":\"0x10\",\"status\":\"{status}\"}}").as_bytes()).unwrap();
+            let v = match (method, kind) {
+                (RECEIPT_METHOD, "has") => receipt("0x1"),
+                (TX_METHOD, "has") => galeed::json::read_open(format!(r#"{{"blockHash":"0xbb","blockNumber":"0x10","from":"0x01","hash":"0x{}","input":"0x","nonce":"0x3"}}"#, "01".repeat(32)).as_bytes()).unwrap(),
+                (RECEIPT_METHOD, "other") => receipt("0x0"),
+                (RECEIPT_METHOD, "refuses") => return Err(Trouble::Node(r#"{"code":-32602,"message":"Archive requests require a personal token"}"#.into())),
+                (HEAD_METHOD, "pruned") => Value::Str(format!("0x{:x}", 0x10 + crate::settled::margin_of(1) + 1)),
+                (HEAD_METHOD, "fresh") => Value::Str(format!("0x{:x}", 0x10 + crate::settled::margin_of(1))),
+                (HEAD_METHOD, _) => return Err(Trouble::Node("busy".into())),
+                _ => Value::Null,
+            };
+            Ok(crate::wire::from_core(&v))
+        }
+        fn name(&self) -> String {
+            self.name.clone()
+        }
+        fn place(&self) -> String {
+            format!("keeps-{}", self.name)
+        }
+    }
+
+    #[test]
+    fn an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let read = |method: &str, names: &[&str]| {
+            let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let a = asked.clone();
+            let n = Nodes::new(move |name| (format!("keeps-{name}"), Ok(Box::new(Keeps { name: name.to_string(), asked: a.clone() }) as Box<dyn crate::rpc::Endpoint + Send>)));
+            let row = names.iter().map(|x| format!("\"{x}\"")).collect::<Vec<_>>().join(",");
+            let eps = Endpoints::from_json(format!("{{\"formatVersion\":1,\"chains\":[{{\"chainId\":1,\"endpoints\":[{row}]}}]}}").as_bytes()).unwrap();
+            let r = load_bearing(&n, &eps, 1, method, &Value::Arr(vec![Value::Str(format!("0x{}", "01".repeat(32)))]));
+            let times = asked.lock().unwrap().iter().filter(|(n, m)| n == names[1] && m == method).count();
+            (r, times)
+        };
+        let rounds = 1 + judge::NOT_YET_PAUSES.len();
+        let (r, times) = read(RECEIPT_METHOD, &["has-a", "pruned-b"]);
+        assert!(matches!(&r, Reading::SingleSource { endpoint, errors, .. } if endpoint == "has-a" && errors.len() == 1 && errors[0].endpoint == "pruned-b" && errors[0].tail().contains(RECEIPT_NOT_KEPT)), "victim: one whose self-audit reads an old record while one node keeps no receipt so old: {r:?}");
+        assert_eq!(times, 1, "read at once, not waited for");
+        let (r, _) = read(RECEIPT_METHOD, &["has-c", "pruned-d", "refuses-e"]);
+        assert!(matches!(&r, Reading::SingleSource { errors, .. } if errors.len() == 2), "victim: the same, a third node wanting a token: {r:?}");
+        let (r, _) = read(RECEIPT_METHOD, &["has-f", "refuses-g"]);
+        assert!(matches!(&r, Reading::SingleSource { endpoint, .. } if endpoint == "has-f"), "{r:?}");
+        for beside in ["fresh-h", "silent-i"] {
+            let (r, times) = read(RECEIPT_METHOD, &["has-j", beside]);
+            assert!(matches!(&r, Reading::Disagreed { .. }), "{beside}: not deep on that node's own head, or its head unread: {r:?}");
+            assert_eq!(times, rounds, "{beside}: waited for as before");
+        }
+        let (r, _) = read(RECEIPT_METHOD, &["has-k", "other-l", "pruned-m"]);
+        assert!(matches!(&r, Reading::Disagreed { answers } if answers.len() == 2), "two that differ are said to differ: {r:?}");
+        let (r, times) = read(TX_METHOD, &["has-n", "pruned-o"]);
+        assert!(matches!(&r, Reading::Disagreed { .. }) && times == rounds, "a transaction is waited for as before: {times} {r:?}");
+    }
 }
 
 #[cfg(test)]
@@ -1263,7 +1353,7 @@ mod t132_tests {
         assert_eq!(got[2].1, Served::Pending, "the question that never went is no word of the node: {got:?}");
         std::thread::sleep(std::time::Duration::from_millis(800));
         assert_eq!(c_chain.load(Ordering::SeqCst), 0, "the stop kept the single question in");
-        let r = judged(&n, &names, "eth_getCode", &Value::Arr(vec![]));
+        let r = judged(&n, &names, 1, "eth_getCode", &Value::Arr(vec![]));
         assert!(matches!(&r, Reading::Agreed { value: Value::Str(v), .. } if v == "0x60"), "a and c alike make the reading: {r:?}");
         assert_eq!(c_chain.load(Ordering::SeqCst), 1, "c asked its chain once, at its next question");
     }

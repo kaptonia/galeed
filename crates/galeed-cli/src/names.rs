@@ -329,6 +329,7 @@ pub const R_GAS_OVER_CAP: &str = "gas-over-cap";
 pub const R_FUNDS: &str = "insufficient-funds";
 pub const K_NEED: &str = "need";
 pub const K_HAVE: &str = "have";
+pub const K_FUND_TO: &str = "fundTo";
 pub const R_NO_RESEND: &str = "no-resend";
 pub const R_RESEND_ABOVE: &str = "resend-above-shown";
 pub const K_RESEND: &str = "resend";

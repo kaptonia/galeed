@@ -62,6 +62,7 @@ pub struct Read {
     rows: Vec<Row>,
     pub broken: Option<Broken>,
     pub refused: Option<String>,
+    pub waits: Vec<(String, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +110,9 @@ pub fn read(data: &Path, addr: &str) -> Read {
     };
     let mut pending = pending_ids(&papers);
     let mut sent: Vec<Sent> = Vec::new();
+    let mut waits: Vec<(String, u64)> = Vec::new();
     if let Some(q) = family_queue(data, addr) {
+        waits.extend(q.items.iter().map(|i| (i.id.to_ascii_lowercase(), i.chain)));
         pending.extend(q.items.iter().map(|i| i.id.to_ascii_lowercase()));
         sent.extend(q.anchored.iter().map(|(id, _)| (id.to_ascii_lowercase(), None, None)));
         sent.extend(q.blocks.iter().map(|b| (b.id.to_ascii_lowercase(), Some(b.tx.clone()), Some(b.chain))));
@@ -162,7 +165,7 @@ pub fn read(data: &Path, addr: &str) -> Read {
         });
     }
     let broken = break_of(&rows);
-    Read { rows: ordered(rows), broken, refused: None }
+    Read { rows: ordered(rows), broken, refused: None, waits }
 }
 
 pub fn ordered(mut rows: Vec<Row>) -> Vec<Row> {

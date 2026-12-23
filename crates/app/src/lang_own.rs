@@ -120,9 +120,26 @@ pub fn who_detail(who: &[(String, String)]) -> String {
     who.iter().map(|(e, s)| format!("{e}{WHO_SAID}{}", plain(s))).collect::<Vec<_>>().join(WHO_JOIN)
 }
 
-pub fn who_of_detail(detail: &str) -> Option<Vec<(usize, String)>> {
-    detail.split(WHO_JOIN).map(|piece| piece.split_once(WHO_SAID).and_then(|(e, s)| Some((galeed_cli::names::endpoint_index(e)?, s.to_string())))).collect()
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Who {
+    Nth(usize),
+    Named(String),
 }
+
+pub fn who_named(name: &str) -> String {
+    format!("{WHO_NAMED}{}", WHO_HELD.iter().fold(name.to_string(), |n, (mark, held)| n.replace(mark, held)))
+}
+
+pub fn who_of_detail(detail: &str) -> Option<Vec<(Who, String)>> {
+    let who = |e: &str| match e.strip_prefix(WHO_NAMED) {
+        Some(name) => Some(Who::Named(WHO_HELD.iter().fold(name.to_string(), |n, (mark, held)| n.replace(held, mark)))),
+        None => galeed_cli::names::endpoint_index(e).map(Who::Nth),
+    };
+    detail.split(WHO_JOIN).map(|piece| piece.split_once(WHO_SAID).and_then(|(e, s)| Some((who(e)?, s.to_string())))).collect()
+}
+
+const WHO_NAMED: &str = "@";
+const WHO_HELD: [(&str, &str); 3] = [(DETAIL_JOIN, "\u{1}"), (WHO_SAID, "\u{2}"), (WHO_JOIN, "\u{3}")];
 
 const WHO_SAID: &str = "=";
 const WHO_JOIN: &str = ",";
@@ -364,7 +381,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 558] = [
+const REFUSAL: [(&str, Key); 559] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -812,6 +829,7 @@ const REFUSAL: [(&str, Key); 558] = [
     ("version-unresolved", Key::RefusalVersionUnresolved),
     ("wallet.nothing-claimable", Key::RefusalWalletNothingClaimable),
     ("who.endpoint", Key::RefusalWhoEndpoint),
+    ("who.node", Key::RefusalWhoNode),
     ("word-count", Key::RefusalWordCount),
     ("words-check", Key::RefusalWordsCheck),
     ("worker-busy", Key::RefusalWorkerBusy),

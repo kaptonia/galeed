@@ -180,3 +180,63 @@ fn the_add_network_card_shows_the_log_index_filled_in_follows_the_nodes_typed_an
         assert!(has(6, "https://three.example") && !has(6, INDEX), "one cleared is not filled in again by the next edit; victim: one who cleared it and finds it kept: {:?}", said[6]);
     }
 }
+
+const REG: [u8; 20] = [0x11; 20];
+
+fn two_chain_home(name: &str) -> (app::shell::Shell, std::path::PathBuf) {
+    super::vault_open();
+    let dir = std::env::temp_dir().join(format!("gl-node-table-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let ctx = galeed_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+    let home = app::home::Home::open_or_create(&dir).expect("a home");
+    shell.lock = Some(app::lock::take(&home).expect("the lock"));
+    shell.home = Some(home);
+    (shell, dir)
+}
+
+fn refused(a: app::action::Applied) -> String {
+    match a {
+        app::action::Applied::Trouble(f) => f.said().split([' ', ':']).next().unwrap_or_default().to_string(),
+        other => panic!("refused by name: {other:?}"),
+    }
+}
+
+#[test]
+fn the_last_node_of_one_chain_removed_leaves_the_other_chains_nodes_as_they_were() {
+    let (first, added) = (11_155_111u64, 424_248u64);
+    let table = |s: &app::settings::Settings, id: u64| s.chain(id).map(|c| c.nodes.clone()).unwrap_or_default();
+    let two = |tag: &str| {
+        let (mut shell, dir) = two_chain_home(tag);
+        shell
+            .commit_settings(|s| {
+                s.put_write(first, app::key::Address(REG), 7, vec!["http://127.0.0.1:9/".into(), "http://127.0.0.1:8/".into(), "http://127.0.0.1:7/".into()]);
+                s.put_chain(galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:6/".into()], ..galeed_seal::ground::Chain::new(added, galeed_seal::ground::Standing::Earlier, REG, 3) });
+            })
+            .expect("two chains");
+        (shell, dir)
+    };
+    for (gone, kept) in [(added, first), (first, added)] {
+        let (mut shell, dir) = two(&format!("last-node-{gone}"));
+        let was = table(&shell.settings, kept);
+        assert!(!was.is_empty());
+        let got = app::action::apply(&mut shell, app::action::Action::SetEndpoints { specs: format!("{gone}=") });
+        assert!(matches!(got, app::action::Applied::Endpoints(_)), "{got:?}");
+        assert_eq!((table(&shell.settings, gone), table(&shell.settings, kept)), (Vec::new(), was.clone()), "victim: one who removes the last node of an added network and loses every node of the first");
+        let on_disk = app::settings::Settings::read(shell.home.as_ref().expect("a home")).expect("reads");
+        assert_eq!((table(&on_disk, gone), table(&on_disk, kept)), (Vec::new(), was), "on disk too");
+        assert_eq!(shell.settings.chain(gone).map(|c| (c.registry, c.from_block)), Some((REG, if gone == first { 7 } else { 3 })), "the chain itself stays");
+        drop(shell);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let (mut shell, dir) = two("no-node-named");
+    let was = shell.settings.chains.clone();
+    for nothing in ["", "  "] {
+        assert!(refused(app::action::apply(&mut shell, app::action::Action::SetEndpoints { specs: nothing.into() })).starts_with("FIELD_MISSING"), "nothing given is refused by name");
+        assert_eq!(shell.settings.chains, was, "and nothing is written");
+    }
+    let got = app::action::apply(&mut shell, app::action::Action::SetEndpoints { specs: "77=".into() });
+    assert!(matches!(got, app::action::Applied::Trouble(_)) && shell.settings.chains == was, "a chain the home does not have: {got:?}");
+    drop(shell);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -95,6 +95,7 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
         }
     }
     let code = family_code(shell);
+    let owed = owed_code(shell);
     let open = shell.unlocked();
     let seat = shell.identities.as_ref().and_then(crate::identity::now_row).map_or_else(|| seat_of(shell.settings.role), |(_, s)| seat_of(s));
     let auto_anchor = shell.settings.auto_anchor;
@@ -159,6 +160,9 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
     d.edits_follow(home);
     if code != d.family_code {
         d.family_code = code;
+        if std::mem::replace(&mut d.owed_code, owed) != owed {
+            d.audit.on = None;
+        }
         if d.vault.is_some() {
             d.reread();
         }
@@ -382,10 +386,17 @@ pub(crate) fn hand_over(shell: &mut crate::shell::Shell) {
     }
 }
 
+fn owed_code(shell: &crate::shell::Shell) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (shell.book_mark, format!("{:?}", shell.queue)).hash(&mut h);
+    h.finish()
+}
+
 pub(crate) fn family_code(shell: &crate::shell::Shell) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (shell.book_mark, shell.rows_gen, shell.gas_epoch, shell.unlocked(), shell.anchor.map(|a| a.hex())).hash(&mut h);
+    (shell.book_mark, shell.gas_epoch, shell.unlocked(), shell.anchor.map(|a| a.hex())).hash(&mut h);
     shell.home.as_ref().map(|home| home.root().to_path_buf()).hash(&mut h);
     format!("{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}", shell.settings, shell.machine, shell.endpoints, shell.queue, shell.identities, shell.handed, shell.pen).hash(&mut h);
     h.finish()

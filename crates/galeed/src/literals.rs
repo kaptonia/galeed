@@ -62,7 +62,7 @@ pub const DATA_ROUTER_CODE_HASH: &str = "routerCodeHash";
 pub const DATA_ROUTER_INIT_HASH: &str = "routerInitHash";
 
 pub fn succession_book(chain: u64) -> Option<String> {
-    let reg = parse(REGISTRY_TEXT)?;
+    let reg = registry()?;
     let want = chain.to_string();
     reg.entries.iter().filter(|e| e.role == ROLE_SUCCESSION_BOOK).find_map(|e| {
         let (c, addr) = e.literal.split_once(PREFIX_SEP)?;
@@ -150,6 +150,11 @@ fn literal_of(e: &Value) -> Option<String> {
     e.get("literal").and_then(Value::as_str).map(str::to_string)
 }
 
+fn registry() -> Option<&'static Registry> {
+    static READ: std::sync::OnceLock<Option<Registry>> = std::sync::OnceLock::new();
+    READ.get_or_init(|| parse(REGISTRY_TEXT)).as_ref()
+}
+
 pub fn parse(md: &str) -> Option<Registry> {
     let v = json::read_open(fenced_json(md)?.as_bytes())?;
     let roles: Vec<String> = v.get("roles")?.as_obj()?.iter().map(|(k, _)| k.clone()).collect();
@@ -234,29 +239,29 @@ impl Registry {
 }
 
 pub fn embedded_signing_domains() -> Vec<String> {
-    parse(REGISTRY_TEXT).map(|r| r.of_role(ROLE_SIGNING_DOMAIN)).unwrap_or_default()
+    registry().map(|r| r.of_role(ROLE_SIGNING_DOMAIN)).unwrap_or_default()
 }
 
 
 pub fn embedded_domains_by_seat() -> Vec<(String, String)> {
-    parse(REGISTRY_TEXT).map(|r| r.domains_by_seat()).unwrap_or_default()
+    registry().map(|r| r.domains_by_seat()).unwrap_or_default()
 }
 
 
 pub fn derivation_purpose(use_name: &str) -> Option<String> {
-    parse(REGISTRY_TEXT)?.purpose(use_name)
+    registry()?.purpose(use_name)
 }
 
 pub fn by_use(use_name: &str) -> Option<String> {
-    parse(REGISTRY_TEXT)?.entries.into_iter().find(|e| e.purpose_use.as_deref() == Some(use_name)).map(|e| e.literal)
+    registry()?.entries.iter().find(|e| e.purpose_use.as_deref() == Some(use_name)).map(|e| e.literal.clone())
 }
 
 pub fn of_role(role: &str) -> Vec<String> {
-    parse(REGISTRY_TEXT).map(|r| r.of_role(role)).unwrap_or_default()
+    registry().map(|r| r.of_role(role)).unwrap_or_default()
 }
 
 pub fn derivation_path(family: &str, role: &str) -> Option<String> {
-    parse(REGISTRY_TEXT)?.derivation.into_iter().find(|d| d.family == family && d.role == role).map(|d| d.path)
+    registry()?.derivation.iter().find(|d| d.family == family && d.role == role).map(|d| d.path.clone())
 }
 
 fn derivation_form_ok(d: &Derivation) -> bool {

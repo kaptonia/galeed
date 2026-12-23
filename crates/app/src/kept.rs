@@ -107,6 +107,10 @@ fn read_here(path: &Path) {
     });
 }
 
+pub(crate) fn leans_on(path: &Path) {
+    read_here(path);
+}
+
 fn on_disk(path: &Path) {
     read_here(path);
     #[cfg(test)]

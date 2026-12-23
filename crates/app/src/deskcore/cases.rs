@@ -61,7 +61,7 @@ pub(crate) fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>
             return;
         }
     };
-    let rows_here = crate::ledger::read(&s.data, &addr).rows().map(<[_]>::len).unwrap_or(0);
+    let rows_here = s.ledger.as_ref().map(|l| l.rows().map(<[_]>::len).unwrap_or(0)).unwrap_or_else(|| crate::ledger::read(&s.data, &addr).rows().map(<[_]>::len).unwrap_or(0));
     if versions.is_empty() && rows_here > 0 && s.left_watch().is_empty() {
         clear_chain(s);
         s.cases_read = true;

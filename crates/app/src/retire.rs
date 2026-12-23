@@ -187,6 +187,31 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_kit_is_judged_once_and_again_when_its_file_moves() {
+        let raw = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/kit-carried-counted.json")).expect("the kit fixture");
+        let kits = std::env::temp_dir().join(format!("gl-judged-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&kits);
+        std::fs::create_dir_all(&kits).unwrap();
+        let galeed::kit::Judgment::Shows(s) = galeed::kit::judge(&galeed::json::read_open(&raw).unwrap()) else { panic!("the fixture shows a record") };
+        let id = galeed::hexform::encode(&s.hash);
+        let at = kits.join(galeed_cli::names::kit_file(&id));
+        let shown = || crate::onchain::kit_kept(&kits, &id).of(&id).is_some();
+        let judged = crate::onchain::judgings;
+        assert!(!shown(), "no file: nothing");
+        std::fs::write(&at, &raw).unwrap();
+        let from = judged();
+        assert!(shown() && shown() && shown());
+        assert_eq!(judged() - from, 1, "victim: a judge with a thousand kits whose window proves each of them again at every reading");
+        std::fs::write(&at, b"{}").unwrap();
+        assert!(!shown(), "the file moved: judged again");
+        std::fs::remove_file(&at).unwrap();
+        assert!(!shown(), "the file went: nothing");
+        std::fs::write(&at, &raw).unwrap();
+        assert!(shown());
+        let _ = std::fs::remove_dir_all(&kits);
+    }
+
+    #[test]
     fn a_kit_of_a_record_sent_after_its_senders_retirement_counts_nothing() {
         let raw = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/kit-carried-counted.json")).expect("the kit fixture");
         let kits = std::env::temp_dir().join(format!("gl-retire-kits-{}", std::process::id()));

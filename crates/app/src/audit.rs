@@ -480,12 +480,13 @@ pub struct Clock {
     pub landed: u64,
     pub says: Option<String>,
     pub checked: Option<(u64, usize)>,
+    pub on: Option<u64>,
 }
 
 impl Default for Clock {
     fn default() -> Clock {
         let (tx, rx) = std::sync::mpsc::channel();
-        Clock { tx, rx, running: None, last: 0, report: None, landed: 0, says: None, checked: None }
+        Clock { tx, rx, running: None, last: 0, report: None, landed: 0, says: None, checked: None, on: None }
     }
 }
 

@@ -44,8 +44,8 @@ Three chains come preset: Ethereum mainnet, the Sepolia testnet and OP Mainnet; 
 | Network | Chain ID | Registry start block | Succession book start block | Preset nodes |
 |---|---|---|---|---|
 | Ethereum mainnet | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
-| Sepolia testnet | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io` |
-| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
+| Sepolia testnet | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` |
+| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com`<br>`https://optimism.drpc.org` |
 
 Each home is made on a ledger root chain chosen when it is made (in the first-run wizard's seat step, "Ethereum mainnet" or "Custom", or "Test mode" fixed on Sepolia; the same on the "New identity" and "Import key" sheets; the command line without `--chain` takes Ethereum mainnet) and stays on it: the chain ID, registry contract and start block go with that chain, and neither the window nor the command line changes them. Later, "Add network" in Settings > Network adds a chain (OP Mainnet preset, or a custom chain whose two contracts pass the check), the home's covenant, judge document, rosters and cards are carried over (venues and tokens not found on the new chain are filled in by the judge seat while adding, or later with "Add to …" on the covenant page), and from then on every chain is read and published together; an added network cannot be removed, and a home in test mode can add custom chains only. One machine can hold homes on different chains, each of its own identity.
 

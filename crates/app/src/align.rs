@@ -2205,12 +2205,20 @@ fn check_record(seat: &Seat, record: &Chain, things: &[Thing]) -> Shown {
     Shown { rows: things.iter().filter_map(|t| judged(*t, &want, &read, &seat.me).map(|have| Row { chain: record.chain_id, thing: *t, have })).collect(), sent: Vec::new(), unquoted: Vec::new() }
 }
 
+fn doc_named_now(seat: &Seat) -> Result<String, String> {
+    crate::publish::doc_entry_of(&seat.data, &seat.account, galeed_cli::v3::DocPick::Kept(kept_entry(seat).as_deref()))
+}
+
 pub fn doc_stands(seat: &Seat, chains: &[u64]) -> bool {
-    doc_bytes(&seat.data, &seat.account).is_some_and(|doc| doc_lists(seat, chains) && crate::publish::judge_doc_refused(&seat.data, &seat.account, &seat.me, &doc).is_none())
+    let current = || match (doc_named_now(seat), kept_entry(seat)) {
+        (Ok(now), Some(kept)) => now.eq_ignore_ascii_case(&kept),
+        _ => true,
+    };
+    doc_bytes(&seat.data, &seat.account).is_some_and(|doc| doc_lists(seat, chains) && current() && crate::publish::judge_doc_refused(&seat.data, &seat.account, &seat.me, &doc).is_none())
 }
 
 pub fn doc_due(seat: &Seat, chains: &[u64]) -> bool {
-    doc_owed(seat).is_some() || (doc_bytes(&seat.data, &seat.account).is_some() && !doc_stands(seat, chains))
+    doc_owed(seat).is_some() || (doc_bytes(&seat.data, &seat.account).is_some() && doc_named_now(seat).is_ok() && !doc_stands(seat, chains))
 }
 
 fn doc_lists(seat: &Seat, chains: &[u64]) -> bool {
@@ -2249,7 +2257,7 @@ pub fn doc_over(data: &Path, account: &str, judge: &str, chains: &[u64], entry_i
 }
 
 fn doc_now(seat: &Seat, signer: &crate::account::Signer, chains: &[u64]) -> Result<(), String> {
-    let entry = crate::publish::doc_entry_of(&seat.data, &seat.account, galeed_cli::v3::DocPick::Kept(kept_entry(seat).as_deref()))?;
+    let entry = doc_named_now(seat)?;
     let card = crate::amanah::Card::read(&seat.data, &seat.account);
     doc_over(&seat.data, &seat.account, signer.key(), chains, &entry, &card).map(|_| ())
 }

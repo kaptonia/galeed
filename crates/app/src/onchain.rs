@@ -14,26 +14,64 @@ pub fn kit_counted_if(kits: &std::path::Path, bytes: &[u8], keep: impl Fn(&galee
     kit_kept(kits, &galeed::hexform::encode(&galeed::cryptox::sha256(bytes))).counts(bytes, keep)
 }
 
+#[derive(Clone)]
 pub struct KitKept {
-    shown: Option<galeed::kit::Shown>,
+    shown: Option<std::sync::Arc<galeed::kit::Shown>>,
+}
+
+type Judged = std::collections::HashMap<std::path::PathBuf, (crate::reads::Stamp, KitKept)>;
+
+static JUDGED: std::sync::Mutex<Option<Judged>> = std::sync::Mutex::new(None);
+
+const JUDGED_HELD: usize = 65_536;
+
+#[cfg(test)]
+thread_local! {
+    static JUDGINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub fn judgings() -> usize {
+    JUDGINGS.with(std::cell::Cell::get)
 }
 
 pub fn kit_kept(kits: &std::path::Path, entry_id: &str) -> KitKept {
-    let raw = galeed_store::local::read(&kits.join(galeed_cli::names::kit_file(entry_id))).ok();
+    use galeed_store::local;
+    let path = kits.join(galeed_cli::names::kit_file(entry_id));
+    crate::kept::leans_on(&path);
+    let stamp = local::is_file(&path).then(|| crate::reads::Stamp { len: local::len(&path).unwrap_or(0), modified: local::modified(&path).ok() }).filter(|s| s.modified.is_some());
+    let held = |f: &mut dyn FnMut(&mut Judged) -> Option<KitKept>| f(JUDGED.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Judged::new));
+    if let Some(k) = stamp.as_ref().and_then(|s| held(&mut |j| j.get(&path).filter(|(at, _)| at == s).map(|(_, k)| k.clone()))) {
+        return k;
+    }
+    #[cfg(test)]
+    JUDGINGS.with(|n| n.set(n.get() + 1));
+    let raw = local::read(&path).ok();
     let shown = raw.as_deref().and_then(galeed::json::read_open).and_then(|kit| match galeed::kit::judge(&kit) {
-        galeed::kit::Judgment::Shows(s) => Some(s),
+        galeed::kit::Judgment::Shows(s) => Some(std::sync::Arc::new(s)),
         galeed::kit::Judgment::Nothing(_) => None,
     });
-    KitKept { shown }
+    let found = raw.is_some();
+    let kept = KitKept { shown };
+    if let Some(s) = stamp.filter(|_| found) {
+        held(&mut |j| {
+            if j.len() >= JUDGED_HELD {
+                j.clear();
+            }
+            j.insert(path.clone(), (s.clone(), kept.clone()));
+            None
+        });
+    }
+    kept
 }
 
 impl KitKept {
     pub fn of(&self, entry_id: &str) -> Option<&galeed::kit::Shown> {
-        self.shown.as_ref().filter(|s| galeed::hexform::encode(&s.hash).eq_ignore_ascii_case(entry_id))
+        self.shown.as_deref().filter(|s| galeed::hexform::encode(&s.hash).eq_ignore_ascii_case(entry_id))
     }
 
     pub fn shown(&self) -> Option<&galeed::kit::Shown> {
-        self.shown.as_ref()
+        self.shown.as_deref()
     }
 
     pub fn counts(&self, bytes: &[u8], keep: impl Fn(&galeed::kit::Shown) -> bool) -> bool {

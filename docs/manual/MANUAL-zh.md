@@ -796,7 +796,7 @@ Galeed 是一个本机桌面应用，是 GALEED 一家的判官桌：判官把�
 | 链 ID | 1 | 11155111 | 10 |
 | 登记合约 | `0x5dA2894FC5260832330305f50F948401b3C904d8` | `0x5dA2894FC5260832330305f50F948401b3C904d8` | `0x5dA2894FC5260832330305f50F948401b3C904d8` |
 | 起始区块 | 26496122 | 11936067 | 160086536 |
-| 节点 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io` | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
+| 节点 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com`<br>`https://optimism.drpc.org` |
 | 日志索引节点 | `https://logs.galeed.xyz/mainnet` | `https://logs.galeed.xyz/sepolia` | `https://logs.galeed.xyz/optimism` |
 
 登记合约是一次部署，在它部署到的每条链上地址相同（工厂与盐固定）；起始区块是它在那条链上部署的区块。

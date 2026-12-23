@@ -670,7 +670,8 @@ impl Win {
     }
 
     pub(super) fn own_chain_nodes_set(&self, chain: u64, urls: &[String]) -> Action {
-        Action::SetEndpoints { specs: urls.iter().map(|u| format!("{chain}={u}")).collect::<Vec<_>>().join(" ") }
+        let specs = if urls.is_empty() { format!("{chain}=") } else { urls.iter().map(|u| format!("{chain}={u}")).collect::<Vec<_>>().join(" ") };
+        Action::SetEndpoints { specs }
     }
 
     pub(super) fn own_chain_node_refused(&self, chain: u64, typed: &str, nodes: &[String]) -> Option<String> {
@@ -1436,6 +1437,19 @@ mod head_tests {
         assert!(!super::head_fixed(false, true, false));
         assert!(!super::head_fixed(false, false, true));
         assert!(super::head_fixed(true, true, true), "test mode gives no menu");
+    }
+
+    #[test]
+    fn the_last_node_taken_off_a_card_still_says_which_chain_it_was() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x60u8; 16], "judge");
+        let shell = super::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        let win = super::fresh_win(shell, super::Typed::default(), super::Ux::default());
+        let said = |urls: &[&str]| match win.own_chain_nodes_set(10, &urls.iter().map(|u| u.to_string()).collect::<Vec<_>>()) {
+            super::Action::SetEndpoints { specs } => specs,
+            other => panic!("the nodes set: {other:?}"),
+        };
+        assert_eq!(said(&[]), "10=", "victim: one who removes the last node of an added network and loses every node of the first");
+        assert_eq!(said(&["https://a.example", "https://b.example"]), "10=https://a.example 10=https://b.example");
     }
 }
 

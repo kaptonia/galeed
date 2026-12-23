@@ -69,9 +69,19 @@ pub(super) fn set_log_asks(shell: &mut Shell, n: u64) -> Result<u64, crate::faul
     Ok(n)
 }
 
+fn cleared_chain(specs: &str) -> Option<u64> {
+    specs.trim().strip_suffix('=').and_then(|c| c.parse().ok())
+}
+
 pub(super) fn set_endpoints(shell: &mut Shell, specs: &str) -> Result<usize, crate::fault::Fault> {
-    let typed = endpoints_typed(specs)?;
-    let said = match typed.first().map(|e| e.chain) {
+    let (cleared, typed) = match cleared_chain(specs) {
+        Some(c) => (Some(c), Vec::new()),
+        None => (None, endpoints_typed(specs)?),
+    };
+    let Some(chain) = cleared.or_else(|| typed.first().map(|e| e.chain)) else {
+        return Err(crate::fault::Fault::known(crate::fault::Known::FieldMissing, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::SetNodes).to_string())));
+    };
+    let said = match Some(chain) {
         Some(c) if typed.iter().any(|e| e.chain != c) => return Err(other_chain()),
         Some(c) if shell.settings.chain_id().is_some_and(|home| home != c) && shell.settings.chain(c).is_some() => return other_nodes(shell, c, &typed),
         Some(c) if shell.settings.chain_id().is_some_and(|home| home != c) => return Err(other_chain()),

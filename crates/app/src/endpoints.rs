@@ -413,6 +413,14 @@ impl Wire {
         std::iter::once(own).chain(self.more.iter().cloned()).collect()
     }
 
+    pub fn asked_on(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        (self.chain_id, &self.registry, &self.endpoint, self.start, &self.indexes).hash(h);
+        for r in self.reader_rows() {
+            (r.chain, r.nodes, r.start).hash(h);
+        }
+    }
+
     pub fn held(&self) -> bool {
         self.held
     }

@@ -155,7 +155,8 @@ fn endpoints_set(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
             };
             let written = format!("{}=", table.chain_ids().first().copied().unwrap_or(0));
             let specs: Vec<String> = next.endpoints().into_iter().filter(|e| e.starts_with(&written)).collect();
-            match kept.map(|()| crate::action::apply(shell, crate::action::Action::SetEndpoints { specs: specs.join(" ") })) {
+            let specs = if specs.is_empty() { written } else { specs.join(" ") };
+            match kept.map(|()| crate::action::apply(shell, crate::action::Action::SetEndpoints { specs })) {
                 Ok(crate::action::Applied::Endpoints(_)) => galeed_cli::cmd::obj(vec![(n::K_OK, Value::Bool(true))]),
                 Ok(crate::action::Applied::Trouble(f)) | Err(f) => crate::cli_app::ruled(&crate::actions::Refusal::of(&f).name()),
                 Ok(_) => crate::cli_app::ruled(crate::fault::Known::OutcomeLost.as_str()),
@@ -562,6 +563,7 @@ pub fn landed(shell: &mut Shell, id: u64, landed: &[crate::task::Outcome]) -> Op
         shell.desk.door_runs.audits.remove(at);
         if let Some(r) = report {
             shell.desk.audit.took(r);
+            shell.desk.lamps_follow_audit();
         }
         shell.desk.refresh();
         return Some(reply);
@@ -703,6 +705,28 @@ mod tests {
             other => panic!("answered at once: {other:?}"),
         };
         assert_eq!(other.get(n::K_OK), Some(&Value::Bool(false)), "a chain outside the set is refused by name: {other:?}");
+    }
+
+    #[test]
+    fn an_empty_table_through_the_door_clears_that_chain_alone() {
+        let (first, added) = (galeed_cli::chain::ROWS[0].id, galeed_cli::names::OP_MAINNET);
+        for (tag, gone, kept) in [(0x5eu8, added, first), (0x5f, first, added)] {
+            let (_turn, _data, _me) = crate::desk_port::bench::vault(&[tag; 16], "judge");
+            let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+            crate::action::start(&mut sh);
+            let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+            sh.commit_settings(|s| s.put_write(first, registry, 7, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+            sh.commit_settings(|s| s.put_chain(galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8/".to_string()], ..galeed_seal::ground::Chain::new(added, galeed_seal::ground::Standing::Earlier, registry.0, 0) })).expect("the added chain");
+            sh.door_sync();
+            let was = sh.settings.chain(kept).map(|c| c.nodes.clone());
+            let body = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_CHAIN.to_string(), gone.to_string())] }) {
+                crate::action::Applied::Desk(Reply::Answer { body }) => body,
+                other => panic!("answered at once: {other:?}"),
+            };
+            let disk = crate::settings::Settings::read(sh.home.as_ref().unwrap()).unwrap();
+            assert_eq!(body.get(n::K_OK), Some(&Value::Bool(true)), "{body:?}");
+            assert_eq!((disk.chain(kept).map(|c| c.nodes.clone()), disk.chain(gone).map(|c| c.nodes.len())), (was, Some(0)), "victim: one who empties {gone} and loses the nodes of {kept}: {body:?}");
+        }
     }
 
     #[test]

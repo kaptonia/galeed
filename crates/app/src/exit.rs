@@ -180,7 +180,7 @@ pub fn of(w: &crate::publish::Wire) -> Wire<'_> {
 }
 
 pub fn check(data: &Path, addr: &str, w: &Wire<'_>) -> Result<Gate, Refusal> {
-    check_witnessed(data, addr, w).map(|(g, _)| g)
+    check_witnessed(data, addr, w, false).map(|(g, _)| g)
 }
 
 pub fn touched(set: &[u64], chain: u64) -> Option<Vec<u64>> {
@@ -223,15 +223,43 @@ fn lines_on(data: &Path, addr: &str, w: &Wire<'_>, keep: &[u64]) -> Result<(gale
     crate::publish::net_on(&joined, &[row(&home, *first), row(x, *other)]).map_err(|_| unset(*first))
 }
 
-fn check_witnessed(data: &Path, addr: &str, w: &Wire<'_>) -> Result<(Gate, bool), Refusal> {
+fn carries_the_ledger(exit: Exit) -> bool {
+    match exit {
+        Exit::BundleExport => true,
+        Exit::Anchor | Exit::JudgeDocPublish | Exit::VenueRule | Exit::VenueResign | Exit::DispatchIssue | Exit::DispatchExport | Exit::VerdictExport => false,
+    }
+}
+
+fn unread_chain(net: &galeed_cli::net::Net, chains: &[u64]) -> Option<u64> {
+    chains.iter().copied().find(|c| {
+        let Ok(eps) = net.endpoints(&[*c]) else { return true };
+        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+        galeed_cli::exit::chain_head(net.read_value(&eps, *c, galeed_cli::names::M_BLOCK_NUMBER, Value::Arr(vec![]), &mut weakest)).is_err()
+    })
+}
+
+fn opened(data: &Path, addr: &str, w: &Wire<'_>, whole: bool) -> Result<(galeed_cli::net::Net, galeed_chain::endpoints::Endpoints), String> {
+    match &w.line {
+        Line::Wire(x) if whole => {
+            let net = crate::audit::home_net(data, addr, x)?;
+            let eps = net.endpoints(&[w.chain]).map_err(|e| e.text())?;
+            Ok((net, eps))
+        }
+        line => line.open(w.chain),
+    }
+}
+
+fn check_witnessed(data: &Path, addr: &str, w: &Wire<'_>, whole: bool) -> Result<(Gate, bool), Refusal> {
     let (root, dir) = crate::publish::ledger_at(data, addr).ok_or_else(|| Refusal::named(crate::audit::NO_KEY.into()))?;
-    let scoped = crate::endpoints::home_chains(data, addr).map(|set| adding(data, addr, set, w.chain)).and_then(|set| touched(&set, w.chain));
+    let home = crate::endpoints::home_chains(data, addr).map(|set| adding(data, addr, set, w.chain));
+    let scoped = home.as_ref().filter(|_| !whole).and_then(|set| touched(set, w.chain));
+    let unread = |net: &galeed_cli::net::Net| if whole { unread_chain(net, home.as_deref().unwrap_or(&[w.chain])) } else { None };
     let (net, eps) = match scoped.as_deref() {
         Some(keep) => match lines_on(data, addr, w, keep) {
             Ok(x) => x,
             Err(g) => return Ok((g, false)),
         },
-        None => match w.line.open(w.chain) {
+        None => match opened(data, addr, w, whole) {
             Ok(x) => x,
             Err(_) => return Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(w.chain), who: Vec::new() }, false)),
         },
@@ -246,8 +274,8 @@ fn check_witnessed(data: &Path, addr: &str, w: &Wire<'_>) -> Result<(Gate, bool)
     let registry = (!w.registry.trim().is_empty()).then(|| (w.chain, w.registry.trim()));
     let basis = match w.basis.cloned().map(Ok).map(Ok).unwrap_or_else(|| galeed_cli::exit::basis(&net, &dir, &docs, &root, amanah.as_ref(), registry)) {
         Ok(Ok(b)) => b,
-        Ok(Err(face)) => return Ok((Gate::Unreadable { why: galeed_cli::exit::unread_of(&face), chain: None, who: galeed_chain::consensus::who_in(&face) }, false)),
-        Err(_) => return Ok((Gate::Unreadable { why: Unread::Unreachable, chain: None, who: Vec::new() }, false)),
+        Ok(Err(face)) => return Ok((Gate::Unreadable { why: galeed_cli::exit::unread_of(&face), chain: unread(&net), who: galeed_chain::consensus::who_in(&face) }, false)),
+        Err(_) => return Ok((Gate::Unreadable { why: Unread::Unreachable, chain: unread(&net), who: Vec::new() }, false)),
     };
     let basis = match scoped.as_deref() {
         Some(keep) => basis_on(&basis, keep),
@@ -256,7 +284,11 @@ fn check_witnessed(data: &Path, addr: &str, w: &Wire<'_>) -> Result<(Gate, bool)
     if let Some(c) = uncovered_chain(data, addr, w.chain, &basis) {
         return Ok((Gate::Unreadable { why: Unread::Unset, chain: Some(c), who: Vec::new() }, false));
     }
-    galeed_cli::exit::check_witnessed(&net, &basis, &root, &pile).map(|(g, single)| (g, single && several)).map_err(|e| Refusal::named(e.text()))
+    let (g, single) = galeed_cli::exit::check_witnessed(&net, &basis, &root, &pile).map_err(|e| Refusal::named(e.text()))?;
+    Ok(match g {
+        Gate::Unreadable { why, chain: None, who } => (Gate::Unreadable { why, chain: unread(&net), who }, single && several),
+        g => (g, single && several),
+    })
 }
 
 fn uncovered_chain(data: &Path, addr: &str, line_chain: u64, basis: &Value) -> Option<u64> {
@@ -268,16 +300,20 @@ fn uncovered_chain(data: &Path, addr: &str, line_chain: u64, basis: &Value) -> O
 
 pub fn gate(data: &Path, addr: &str, act: Act, w: &Wire<'_>, local: &dyn Fn() -> Result<(), Refusal>) -> Result<(), Refusal> {
     local()?;
-    let Some(_) = act.exit() else { return Ok(()) };
+    let Some(exit) = act.exit() else { return Ok(()) };
     if galeed_chain::nodes::undeployed(w.chain, w.registry.trim()) {
         return Err(Refusal::named(galeed_chain::logs::UNDEPLOYED.into()));
     }
-    let (g, single) = check_witnessed(data, addr, w)?;
+    let whole = carries_the_ledger(exit);
+    let (g, single) = check_witnessed(data, addr, w, whole)?;
     settle(data, addr, &g, false)?;
     match g.refusal() {
         None => witnessed(data, addr, act, single),
         Some(r) if r == R_BROKEN => Err(Refusal::named(crate::state::GREY_BROKEN_CHAIN.into())),
-        Some(r) => Err(Refusal::named(r.to_string())),
+        Some(r) => Err(Refusal::named(match &g {
+            Gate::Unreadable { chain: Some(c), .. } if whole => crate::lang::with_detail(r, crate::own::chain_word(data, addr, *c)),
+            _ => r.to_string(),
+        })),
     }
 }
 

@@ -819,14 +819,14 @@ mod tests {
         let mut id = None;
         let out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let edit = ui.make_persistent_id((ID_HEAD, "t96"));
+                let edit = ui.make_persistent_id((ID_HEAD, "t99"));
                 ui.memory_mut(|m| m.request_focus(edit));
                 if let Some((a, b)) = set {
                     let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit).unwrap_or_default();
                     st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
                     st.store(ui.ctx(), edit);
                 }
-                md_editor(ui, "t96", src, tools, 200.0, |_| {});
+                md_editor(ui, "t99", src, tools, 200.0, |_| {});
                 id = Some(edit);
             });
         });

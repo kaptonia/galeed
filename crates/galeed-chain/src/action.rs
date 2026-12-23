@@ -28,7 +28,7 @@ struct Inner {
     indexed: Mutex<BTreeMap<(u64, String, u64), Indexed>>,
     indexed_out: std::sync::Condvar,
     index_missed: Mutex<Vec<crate::scan::IndexMiss>>,
-    unvouched: Mutex<Vec<(u64, String)>>,
+    unvouched: Mutex<Vec<(u64, String, String)>>,
     lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
     borrowing: Mutex<Vec<u64>>,
     behind: bool,
@@ -362,23 +362,23 @@ pub fn log_index_serves(chain: u64, table: &str) -> bool {
     !log_indexes_of(chain, table).is_empty() && index_misses(chain).is_empty()
 }
 
-pub fn log_index_serves_for(chain: u64, table: &str, filter: &str) -> bool {
-    !log_indexes_of(chain, table).is_empty() && !index_doubted(chain, filter)
+pub fn log_index_serves_for(chain: u64, table: &str, filter: &str, place: &str) -> bool {
+    !log_indexes_of(chain, table).is_empty() && !index_doubted(chain, filter, place)
 }
 
-pub(crate) fn index_unvouched(chain: u64, filter: &str) {
+pub(crate) fn index_unvouched(chain: u64, filter: &str, place: &str) {
     if let Some(a) = current() {
         let mut held = a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner());
-        if !held.iter().any(|(c, f)| *c == chain && f == filter) {
-            held.push((chain, filter.to_string()));
+        if !held.iter().any(|(c, f, p)| *c == chain && f == filter && p == place) {
+            held.push((chain, filter.to_string(), place.to_string()));
         }
     }
 }
 
-pub(crate) fn index_doubted(chain: u64, filter: &str) -> bool {
+pub(crate) fn index_doubted(chain: u64, filter: &str, place: &str) -> bool {
     let Some(a) = current() else { return false };
     let unread = a.0.indexed.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|((c, f, _), x)| *c == chain && f == filter && matches!(x, Indexed::Unread));
-    unread || a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(c, f)| *c == chain && f == filter)
+    unread || a.0.unvouched.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(c, f, p)| *c == chain && f == filter && p == place)
 }
 
 pub(crate) fn index_missed(m: crate::scan::IndexMiss) {
@@ -605,7 +605,34 @@ fn logs_within(answer: &W, from: u64, to: u64) -> Option<W> {
     crate::wire::parse(format!("[{}]", kept.join(",")).as_bytes())
 }
 
+thread_local! {
+    static ANEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn anew<R>(ask: impl FnOnce() -> R) -> R {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            ANEW.with(|a| a.set(self.0));
+        }
+    }
+    let _back = Back(ANEW.with(|a| a.replace(true)));
+    ask()
+}
+
+pub fn receipt_anew(ep: &mut dyn crate::rpc::Endpoint, tx: &[u8; 32]) -> Result<W, crate::rpc::Trouble> {
+    anew(|| crate::patience::ask(ep, "eth_getTransactionReceipt", &Value::Arr(vec![Value::Str(galeed::hexform::encode(tx))])))
+}
+
 pub fn answer_for(at: &str, method: &str, params: &Value) -> Option<W> {
+    if ANEW.with(std::cell::Cell::get) {
+        if let Some(a) = current() {
+            let q = question(at, method, params);
+            a.0.answers.lock().unwrap_or_else(|e| e.into_inner()).remove(&q);
+            a.0.once.lock().unwrap_or_else(|e| e.into_inner()).remove(&q);
+        }
+        return None;
+    }
     if let Some(w) = answered(at, method, params) {
         return Some(w);
     }

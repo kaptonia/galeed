@@ -110,6 +110,7 @@ fn the_window_answers_while_other_networks_are_asked_and_the_refusal_is_said_whe
         assert!(worst.max(shown) < HELD / 2, "every frame of the wait is drawn: the longest took {worst:?}");
         if n == 0 {
             w.until("the refusal is on the window", |w| w.shows(t(Key::GenesisUnasked)));
+            w.settle();
             assert!(w.p.shell().rows.as_ref().is_none_or(|(r, _)| r.is_empty()) && !w.p.shell().rooted, "nothing was written");
         }
     }

@@ -468,11 +468,19 @@ pub fn ordered_of(rows: Vec<InRow>) -> Vec<InRow> {
     ordered(rows)
 }
 
-fn ordered(mut rows: Vec<InRow>) -> Vec<InRow> {
-    rows.sort_by(|a, b| a.note.deadline.cmp(&b.note.deadline).then_with(|| a.note.hash.cmp(&b.note.hash)));
+fn ordered(rows: Vec<InRow>) -> Vec<InRow> {
+    by_deadline(rows, |r| &r.note)
+}
+
+fn by_deadline<T>(mut rows: Vec<T>, note: impl Fn(&T) -> &Note) -> Vec<T> {
+    rows.sort_by(|a, b| note(a).deadline.cmp(&note(b).deadline).then_with(|| note(a).hash.cmp(&note(b).hash)));
     rows
 }
 
+
+pub fn open_notes(data: &Path, verifier: &str) -> Result<Vec<Note>, String> {
+    Ok(by_deadline(all_notes(data, verifier)?.into_iter().filter(|n| !n.abandoned).collect(), |n| n))
+}
 
 pub fn find(data: &Path, verifier: &str, note_hash: &str) -> Result<Note, String> {
     all_notes(data, verifier)?.into_iter().find(|n| n.hash.eq_ignore_ascii_case(note_hash)).ok_or_else(|| R_UNKNOWN.to_string())

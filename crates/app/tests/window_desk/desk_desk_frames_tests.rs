@@ -35,11 +35,20 @@ fn verifier_window(rows: u8, scope: usize) -> (std::sync::MutexGuard<'static, ()
     let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     let mut t = 0.0;
     let _ = p.seat(crate::roles::Role::Verifier, t);
-    for _ in 0..5 {
-        t += 0.5;
-        let _ = frame(&mut p, &ctx, t, Vec::new());
-    }
+    opened(&mut p, &ctx, &mut t);
     (turn, d, me, p, ctx, t)
+}
+
+fn opened(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: &mut f64) {
+    for _ in 0..5 {
+        *t += 0.5;
+        let _ = frame(p, ctx, *t, Vec::new());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while p.shell().tasks.in_flight(crate::task::Kind::Audit) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let _ = frame(p, ctx, *t, Vec::new());
+        }
+    }
 }
 
 fn frame(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: f64, events: Vec<egui::Event>) -> std::time::Duration {
@@ -104,7 +113,7 @@ fn a_job_that_wrote_shows_on_the_next_frame() {
     t += 0.02;
     let _ = frame(&mut p, &ctx, t, Vec::new());
     assert!(has(&mut p, "窗内"), "本窗的键存了规程,下一帧即见");
-    let outside = std::env::temp_dir().join(format!("t100-door-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("t103-door-{}", std::process::id()));
     std::fs::create_dir_all(&outside).unwrap();
     let draft = outside.join("door-protocol.json");
     std::fs::write(&draft, "{\"items\":[],\"name\":\"经门\",\"scene\":\"\",\"text_md\":\"\"}").unwrap();
@@ -157,7 +166,7 @@ fn twice_the_rows_the_same_frame() {
         assert_eq!(read, 0, "{rows} 行:带输入的帧一本账也不读");
         let face = format!("{{\"rows\":{rows},\"inboxBytes\":{bytes},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T136_OUT") {
+        if let Ok(out) = std::env::var("T139_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("frames-{rows}.json")), &face);
         }
         if rows == 50 {
@@ -186,7 +195,7 @@ fn the_books_held_are_this_seats_now() {
 #[test]
 #[ignore]
 fn entering_a_page_measured() {
-    if std::env::var("T136_OUT").is_err() {
+    if std::env::var("T139_OUT").is_err() {
         return;
     }
     let (_turn, d, me, mut p, ctx, mut t) = verifier_window(50, 47_000);
@@ -202,7 +211,7 @@ fn entering_a_page_measured() {
     }
     let face = format!("{{\"rows\":50,\"inboxBytes\":{bytes},\"enterMs\":{ms:?}}}");
     eprintln!("### {face}");
-    if let Ok(out) = std::env::var("T136_OUT") {
+    if let Ok(out) = std::env::var("T139_OUT") {
         let _ = std::fs::write(std::path::Path::new(&out).join("enter.json"), &face);
     }
 }
@@ -260,10 +269,7 @@ fn audited_window(rows: u8, entries: usize, due: u64) -> (std::sync::MutexGuard<
     let mut p = crate::window::desk_frames::Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     let mut t = 0.0;
     let _ = p.seat(crate::roles::Role::Verifier, t);
-    for _ in 0..5 {
-        t += 0.5;
-        let _ = frame(&mut p, &ctx, t, Vec::new());
-    }
+    opened(&mut p, &ctx, &mut t);
     (turn, d, me, p, ctx, t)
 }
 
@@ -327,7 +333,7 @@ fn the_checks_held_are_the_checks_worked_out_now() {
 #[test]
 #[ignore]
 fn audited_frames_measured() {
-    if std::env::var("T137_OUT").is_err() {
+    if std::env::var("T140_OUT").is_err() {
         return;
     }
     for rows in [20u8, 40] {
@@ -347,7 +353,7 @@ fn audited_frames_measured() {
         let (read, ms) = moving(&mut p, &ctx, &mut t);
         let face = format!("{{\"rows\":{rows},\"entriesEach\":80,\"inboxBytes\":{bytes},\"setupMs\":{setup:.1},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3},\"enterMs\":{enter:?}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T137_OUT") {
+        if let Ok(out) = std::env::var("T140_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("audited-{rows}.json")), &face);
         }
         drop(p);
@@ -418,7 +424,7 @@ fn a_guild_frame_reads_no_book() {
         let (read, _) = moving(&mut p, &ctx, &mut t);
         assert_eq!(read, 0, "{page:?}:带输入的三十帧,一本账也不读");
     }
-    let path = std::env::temp_dir().join(format!("t154-held-probe-{}.json", std::process::id()));
+    let path = std::env::temp_dir().join(format!("t157-held-probe-{}.json", std::process::id()));
     let _ = d;
     crate::kept::rewrite(&crate::kept::changing(), &path, &galeed::json::Value::Obj(vec![("n".into(), galeed::json::Value::Int(1))])).unwrap();
     assert_eq!(crate::kept::load(Some(&path)).unwrap().and_then(|v| v.get("n").cloned()), Some(galeed::json::Value::Int(1)));

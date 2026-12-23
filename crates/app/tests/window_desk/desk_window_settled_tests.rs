@@ -70,3 +70,90 @@ fn an_entry_the_background_already_anchored_is_not_owed_and_says_nothing_red() {
         other => panic!("{other:?}"),
     }
 }
+
+fn seated_with_one_entry(tag: u8) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, crate::shell::Shell, String) {
+    let (turn, d, me) = crate::desk_port::bench::vault(&[tag; 16], "judge");
+    let mut sh = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+    crate::action::start(&mut sh);
+    super::follow(&mut sh);
+    let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+    sh.commit_settings(|s| s.put_write(1, registry, 0, vec!["http://127.0.0.1:9/".to_string()])).expect("the writing chain");
+    let signer = sh.desk.signer().expect("the desk signs as the open seat");
+    let (root, dir) = crate::publish::ledger_at(&d, &me).expect("the seat's ledger");
+    let body = Value::Obj(vec![(galeed_cli::names::B_STATEMENT_MD.to_string(), Value::Str("the start".into()))]);
+    let minted = galeed_cli::v1::mint(galeed_cli::v1::Mint { key: crate::publish::signing_key(&d, &signer).expect("the seat's key"), root, dir, entry_type: galeed::body::GENESIS, body });
+    let id = minted.get(galeed_cli::names::K_ENTRY_ID).and_then(Value::as_str).expect("minted").to_ascii_lowercase();
+    sh.book_changed();
+    super::follow(&mut sh);
+    super::follow(&mut sh);
+    (turn, d, me, sh, id)
+}
+
+fn counting(id: &str) -> Value {
+    use galeed::tokens::Key;
+    let anchor = Value::Obj(vec![(Key::ChainId.as_str().into(), Value::Int(1)), (Key::Tx.as_str().into(), Value::Str(format!("0x{}", "ab".repeat(32))))]);
+    let row = Value::Obj(vec![(Key::EntryId.as_str().into(), Value::Str(id.into())), (Key::Anchors.as_str().into(), Value::Arr(vec![anchor]))]);
+    Value::Obj(vec![("label".into(), Value::Str("COMPLETE".into())), (Key::Anchored.as_str().into(), Value::Arr(vec![row]))])
+}
+
+#[test]
+fn an_audit_of_the_home_that_lands_makes_the_desk_read_nothing_again_and_a_new_entry_does() {
+    let (_turn, _d, _me, mut sh, _) = seated_with_one_entry(0x51);
+    let reads = || crate::state::reads::LEDGER_READS.with(std::cell::Cell::get);
+    let before = (sh.desk.rereads, reads());
+    sh.stale_rows();
+    super::follow(&mut sh);
+    assert_eq!((sh.desk.rereads, reads()), before, "victim: a judge with a thousand records whose idle window reads and verifies the whole ledger again every five minutes");
+    sh.book_changed();
+    super::follow(&mut sh);
+    assert_eq!(sh.desk.rereads, before.0 + 1, "the ledger moved: read again");
+}
+
+#[test]
+fn a_self_audit_stands_while_nothing_it_reads_moved_and_is_run_again_when_the_line_or_the_ledger_did() {
+    let (_turn, d, me, mut sh, id) = seated_with_one_entry(0x52);
+    let s = &mut sh.desk;
+    (s.audit.on, s.audit.last) = (s.audit_ground(), 77);
+    assert!(s.audit.on.is_some());
+    s.audit.took(counting(&id));
+    s.reread();
+    assert_eq!((s.audit.last, s.audit.report.is_some()), (77, true), "victim: whoever opens the window and waits out the same scan twice");
+    s.audit.says = Some("unread".into());
+    s.reread();
+    assert_eq!((s.audit.last, s.audit.report.is_some()), (0, false), "one that failed is tried again");
+    (s.audit.on, s.audit.last) = (s.audit_ground(), 78);
+    s.audit.took(counting(&id));
+    let home = crate::endpoints::family_home(&d, &me).expect("the home");
+    crate::settings::Settings::amend(&home, |x| x.put_write(1, crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").unwrap(), 0, vec!["http://127.0.0.1:8/".to_string()])).expect("another node");
+    s.reread();
+    assert_eq!(s.audit.last, 0, "another node: read again");
+    let audited = |sh: &mut crate::shell::Shell| {
+        let s = &mut sh.desk;
+        (s.audit.on, s.audit.last) = (s.audit_ground(), 79);
+        s.audit.took(counting(&id));
+    };
+    audited(&mut sh);
+    sh.gas_epoch += 1;
+    super::follow(&mut sh);
+    assert_eq!(sh.desk.audit.last, 79, "the desk read again for a cause that is not the ledger's: the audit stands");
+    audited(&mut sh);
+    let _ = sh.queue.push(&format!("0x{}", "e7".repeat(32)), 1);
+    super::follow(&mut sh);
+    assert_eq!(sh.desk.audit.last, 0, "victim: a judge whose record just landed and whose self-audit went on saying it waits: what is owed moved, so it is read again at once");
+}
+
+#[test]
+fn the_lamps_follow_an_audit_that_lands_after_the_ledger_was_read() {
+    let (_turn, d, me, mut sh, id) = seated_with_one_entry(0x53);
+    let lamp = |s: &crate::state::Shell| s.ledger.as_ref().and_then(|l| l.rows().ok()).and_then(|r| r.iter().find(|r| r.entry_id.eq_ignore_ascii_case(&id))).map(|r| r.lamp);
+    assert_ne!(lamp(&sh.desk), Some(crate::ledger::Lamp::Ok));
+    crate::audit::keep(&d, &me, &counting(&id)).expect("kept");
+    sh.desk.audit.took(counting(&id));
+    sh.desk.lamps_follow_audit();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while lamp(&sh.desk) != Some(crate::ledger::Lamp::Ok) && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        sh.desk.settle_reads();
+    }
+    assert_eq!(lamp(&sh.desk), Some(crate::ledger::Lamp::Ok), "victim: a judge without evidence kits, told on the home page that every record waits while the self-audit found them all on chain");
+}

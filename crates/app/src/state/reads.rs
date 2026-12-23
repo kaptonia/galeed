@@ -29,7 +29,11 @@ impl Shell {
         }
         let same = (self.seat, self.account(), self.key().map(str::to_string)) == who;
         let kept = same.then(|| self.chain_reading());
+        let audited = (same && self.audit.says.is_none() && self.audit.on.is_some() && self.audit.on == self.audit_ground()).then(|| (self.audit.report.clone(), self.audit.last));
         self.forget_duty();
+        if let Some((report, last)) = audited {
+            (self.audit.report, self.audit.last) = (report, last);
+        }
         if let Some(k) = kept {
             self.restore_chain_reading(k);
             self.duty = crate::duty::rows(self, None, crate::deskcore::now());

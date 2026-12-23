@@ -379,3 +379,34 @@ fn a_kit_not_kept_says_what_no_node_serves_and_what_node_to_add() {
     let apart = galeed_anchor::kitcap::CaptureError::Unread { what: "receipt", reading: galeed_chain::consensus::SOURCING_DISAGREED.into(), who: Vec::new() };
     assert!(!crate::publish::kit_unkept(&apart).contains(crate::publish::K_NEEDS), "nodes that differ do serve it");
 }
+
+#[test]
+fn a_verifiers_notices_come_from_one_reading_of_the_inbox_and_check_no_note_again() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[34; 16], "verifier");
+    let mut s = Shell::new(d.clone());
+    s.seat = crate::state::SEATS[2];
+    s.seat_key = Some(me.clone());
+    let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
+    for i in 1..=6u64 {
+        let case = galeed::json::read_open(format!("{{\"chainId\":1,\"codeHash\":\"0x{}\",\"contract\":\"0x{}\",\"id\":\"0x{i:064x}\",\"kind\":\"evm\",\"seat\":0}}", "33".repeat(32), "44".repeat(20)).as_bytes()).unwrap();
+        let text = |x: String| galeed::json::Value::Str(x);
+        let members = vec![
+            (galeed_cli::names::D_CASE, case),
+            (galeed_cli::names::D_DEADLINE, galeed::json::Value::Int(1_900_000_000 - i)),
+            (galeed_cli::names::D_ISSUED, galeed::json::Value::Int(1_700_000_000)),
+            (galeed_cli::names::D_JUDGE, text(galeed::hexform::encode(&judge.address()))),
+            (galeed_cli::names::D_PROTOCOL, text(format!("0x{}", "22".repeat(32)))),
+            (galeed_cli::names::D_SCOPE_MD, text("look".into())),
+            (galeed_cli::names::D_VERIFIER, text(me.clone())),
+        ];
+        let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
+        crate::inbox::import(&d, &me, &note, None, 1_700_000_100).unwrap();
+    }
+    let by_queue: Vec<String> = crate::inbox::queue(&d, &me, 1_800_000_000).unwrap().into_iter().map(|r| r.note.hash).collect();
+    let from = crate::inbox::WORK.with(std::cell::Cell::get);
+    let rows = crate::duty::rows(&s, None, 1_800_000_000);
+    let said: Vec<String> = rows.iter().filter(|r| r.item == crate::duty::Item::NoteDeadline).map(|r| r.subject.clone()).collect();
+    assert_eq!(said, by_queue, "the same notes in the same order");
+    let done = crate::inbox::WORK.with(std::cell::Cell::get) - from;
+    assert_eq!(done, 0, "victim: a verifier with three hundred notes whose window stops for seconds at every reminder, checking each of them for a list that shows only deadlines");
+}

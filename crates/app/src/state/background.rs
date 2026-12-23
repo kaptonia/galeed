@@ -231,12 +231,13 @@ impl Shell {
             let signed = crate::reports::signed(&data, &acct).unwrap_or_default();
             let who = me.clone();
             crate::desk_action::read(self, ctx, false, crate::duty::READ_UNCOMMITTED, move || {
+                let notes = crate::inbox::all_notes(&data, &acct).unwrap_or_default();
                 let mut committed: Vec<String> = Vec::new();
                 let mut landed: Vec<(String, u64)> = Vec::new();
                 let mut said: Vec<String> = Vec::new();
                 let mut by_chain: Vec<(u64, Vec<(crate::publish::CommittedAsk, crate::verdict::Submitters)>)> = Vec::new();
                 for (note, _, _) in &signed {
-                    let Ok(n) = crate::inbox::find(&data, &acct, note) else { continue };
+                    let Some(n) = notes.iter().find(|n| n.hash.eq_ignore_ascii_case(note)) else { continue };
                     let chain = match n.case.get(galeed_cli::names::B_CHAIN_ID) {
                         Some(galeed::json::Value::Int(x)) => *x,
                         _ => 0,
@@ -253,7 +254,7 @@ impl Shell {
                     crate::publish::submissions_ahead(&crate::endpoints::read_line(&data, &acct, *chain), asks);
                 }
                 for (note, pack, _) in &signed {
-                    let Ok(n) = crate::inbox::find(&data, &acct, note) else { continue };
+                    let Some(n) = notes.iter().find(|n| n.hash.eq_ignore_ascii_case(note)) else { continue };
                     let int = |k: &str| match n.case.get(k) {
                         Some(galeed::json::Value::Int(x)) => *x,
                         _ => 0,
@@ -438,8 +439,34 @@ impl Shell {
         self.notify_status = status.join(crate::deskcore::alerts::STATUS_JOIN);
     }
 
+    pub(crate) fn audit_ground(&self) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let addr = self.account()?;
+        let wire = crate::audit::wire_of(&self.data, &addr)?.with_home_nodes(&self.data, &addr);
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        addr.hash(&mut h);
+        wire.asked_on(&mut h);
+        for r in self.ledger.as_ref()?.rows().ok()? {
+            r.entry_id.hash(&mut h);
+        }
+        crate::amanah::stored_docs(&self.data, &addr).hash(&mut h);
+        Some(h.finish())
+    }
+
+    pub(crate) fn lamps_follow_audit(&mut self) {
+        let (Some(report), Some(rows)) = (self.audit.report.as_ref(), self.ledger.as_ref().and_then(|l| l.rows().ok())) else { return };
+        let on_chain = crate::onchain::anchored(report);
+        if rows.iter().any(|r| (r.lamp == crate::ledger::Lamp::Ok) != on_chain.contains(&r.entry_id.to_ascii_lowercase())) {
+            self.read_ledger_behind();
+        }
+    }
+
     pub fn audit_tick(&mut self, now: u64, wake: Option<crate::work::Handle>) {
+        let was = self.audit.landed;
         self.audit.take();
+        if self.audit.landed != was {
+            self.lamps_follow_audit();
+        }
         if !self.audit.due(now, self.locked()) {
             return;
         }
@@ -454,6 +481,7 @@ impl Shell {
             self.audit.says = Some(crate::endpoints::NO_SECTION.to_string());
             return;
         };
+        self.audit.on = self.audit_ground();
         self.audit.start(now, self.data.clone(), addr, wire, wake);
         crate::desk_trace::mark(galeed::marks::Feature::J13);
     }

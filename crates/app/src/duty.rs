@@ -384,12 +384,12 @@ fn guild(s: &Shell, me: &str, chain: Option<u64>) -> Vec<Row> {
 
 fn verifier(s: &Shell, me: &str) -> Vec<Row> {
     let mut out = Vec::new();
-    let queue = crate::inbox::queue(&s.data, me, s.chain_now.secs()).unwrap_or_default();
+    let queue = crate::inbox::open_notes(&s.data, me).unwrap_or_default();
     let signed: Vec<String> = crate::reports::signed(&s.data, me).map(|v| v.into_iter().map(|(n, _, _)| n).collect()).unwrap_or_default();
-    for r in &queue {
-        out.push(Row::new(Item::NoteDeadline, &r.note.hash, Some(r.note.deadline), 0, source::NOTE, r.note.judge.clone()));
-        if !signed.contains(&r.note.hash) {
-            out.push(Row::new(Item::ReportMissing, &r.note.hash, None, 0, source::REPORTS, String::new()));
+    for note in &queue {
+        out.push(Row::new(Item::NoteDeadline, &note.hash, Some(note.deadline), 0, source::NOTE, note.judge.clone()));
+        if !signed.contains(&note.hash) {
+            out.push(Row::new(Item::ReportMissing, &note.hash, None, 0, source::REPORTS, String::new()));
         }
     }
     for (note, issued, _) in crate::passes::all(&s.data, me).unwrap_or_default() {

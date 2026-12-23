@@ -136,7 +136,9 @@ fn others(s: &Shell, me: &str) -> Vec<String> {
 fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
     let gone = || crate::moves::Ended::Stopped(crate::actions::Refusal::named(crate::work::WORKER_GONE.to_string()));
     let ended = s.rotate_steps.as_ref().and_then(|st| st.ended().or_else(|| (!s.worker.busy()).then(gone)).map(|how| (st.now(), how)));
-    if let Some((at, how)) = ended {
+    if ended.is_some() && ctx.current_pass_index() > 0 {
+        ctx.request_repaint();
+    } else if let Some((at, how)) = ended {
         s.rotate_steps = None;
         match how {
             crate::moves::Ended::Moved => return close(s),

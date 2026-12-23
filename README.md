@@ -43,8 +43,8 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 | 网络 | 链号 | 登记合约起始区块 | 换钥簿起始区块 | 出厂节点 |
 |---|---|---|---|---|
 | 以太坊主网 | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
-| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io` |
-| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
+| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` |
+| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com`<br>`https://optimism.drpc.org` |
 
 每个家建立时定一条账本根链（首次启动向导的选席一步选「以太坊主网」或「自定义」，或打开「测试模式」钉在 Sepolia；「新建身份」「导入密钥」的单上同此；命令行不给 `--chain` 即以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了。之后可以在「设置 > 网络」「添加网络」添链（预置 OP Mainnet，或检测过两份合约的自定义链），这个家已有的约法、判官文件、名单与名片照搬过去（新链上自动找不到的场所与币，判官席在添加时补填，或添链后在约法页「添加到 …」补），此后各条链同读同发；添过的网络不能移除，测试模式的家只能添加自定义链。一台机器上可以有建在不同链上的家，各属自己的身份。
 

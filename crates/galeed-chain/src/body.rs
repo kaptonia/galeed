@@ -346,6 +346,13 @@ mod tests {
         assert_eq!(choice_of("pac://x"), Err(NotAProxy::Shape));
     }
 
+    fn only_in_tests(p: &std::path::Path) -> bool {
+        let Some(name) = p.file_stem().and_then(|n| n.to_str()).filter(|n| *n == "tests" || n.ends_with("_tests")) else { return false };
+        let Some(dir) = p.parent() else { return false };
+        let declared = |f: std::path::PathBuf| std::fs::read_to_string(f).is_ok_and(|t| t.contains(&format!("#[cfg(test)]\nmod {name};")));
+        declared(dir.with_extension("rs")) || declared(dir.join("mod.rs")) || declared(dir.join("lib.rs"))
+    }
+
     #[test]
     fn no_product_crate_opens_a_connection_of_its_own() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -361,6 +368,9 @@ mod tests {
                             stack.push(p);
                         }
                     } else if p.extension().is_some_and(|x| x == "rs") {
+                        if only_in_tests(&p) {
+                            continue;
+                        }
                         let text = std::fs::read_to_string(&p).unwrap();
                         let code = text.split("#[cfg(test)]").next().unwrap_or("");
                         found.extend(forms.iter().filter(|f| code.contains(*f)).map(|f| format!("{} {f}", p.display())));

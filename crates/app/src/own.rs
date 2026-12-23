@@ -450,6 +450,30 @@ pub fn seed_log_indexes(c: &mut galeed_seal::ground::Chain) -> bool {
     changed
 }
 
+pub fn mark_nodes(c: &mut galeed_seal::ground::Chain) {
+    for a in galeed_chain::deploy::added_to(c.chain_id, &c.registry) {
+        if !c.nodes_seeded.iter().any(|x| x == a.node) {
+            c.nodes_seeded.push(a.node.to_string());
+        }
+    }
+}
+
+pub fn seed_nodes(c: &mut galeed_seal::ground::Chain) -> bool {
+    let mut changed = false;
+    for a in galeed_chain::deploy::added_to(c.chain_id, &c.registry) {
+        let held = c.nodes.iter().any(|x| galeed_net::place_key(x).trim_end_matches('/') == galeed_net::place_key(a.node).trim_end_matches('/'));
+        if c.nodes_seeded.iter().any(|x| x == a.node) || !(held || a.shipped.iter().any(|s| c.nodes == *s)) {
+            continue;
+        }
+        if !held {
+            c.nodes.push(a.node.to_string());
+        }
+        c.nodes_seeded.push(a.node.to_string());
+        changed = true;
+    }
+    changed
+}
+
 pub fn prefilled(k: Contract, chain: Option<u64>) -> String {
     let home = crate::deploy::of_kind(crate::deploy::Kind::Wizard).next().map_or(1, |d| d.chain_id);
     chain.and_then(|c| k.table(c)).or_else(|| k.table(home)).map(|a| a.hex()).unwrap_or_default()
@@ -990,23 +1014,23 @@ mod deploy_own {
     use crate::deploy::{CUSTOM, DEFAULT, KNOWN};
 
     #[test]
-    fn each_preset_row_lists_its_three_nodes_read_in_one_place_and_a_build_without_public_nodes_has_none() {
-        let want = [
-            (1, ["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"]),
-            (11_155_111, ["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io"]),
-            (10, ["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"]),
+    fn each_preset_row_lists_its_nodes_read_in_one_place_and_a_build_without_public_nodes_has_none() {
+        let want: [(u64, &[&str]); 3] = [
+            (1, &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"]),
+            (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"]),
+            (10, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com", "https://optimism.drpc.org"]),
         ];
         for d in KNOWN {
-            assert_eq!(d.nodes.len(), 3, "{}: three nodes", d.name);
+            assert!(d.nodes.len() >= 3, "{}: three nodes and more", d.name);
             assert!(d.nodes.iter().all(|u| u.starts_with("https://")), "{:?}", d.nodes);
             assert_eq!(d.endpoint_specs(), d.nodes.iter().map(|u| format!("{}={u}", d.chain_id)).collect::<Vec<_>>());
-            assert_eq!(super::preset_record(d.chain_id).map_or(0, |r| super::nodes_in(&r).len()), if cfg!(feature = "no-public-nodes") { 0 } else { 3 }, "the chain is asked through the same row");
+            assert_eq!(super::preset_record(d.chain_id).map_or(0, |r| super::nodes_in(&r).len()), if cfg!(feature = "no-public-nodes") { 0 } else { d.nodes.len() }, "the chain is asked through the same row");
             assert_eq!(super::preset_cells(&d)[crate::chainpages::NODES], d.nodes.join("\n"), "the add-chain form and the wizard prefill the same row");
             let row = want.iter().find(|(c, _)| *c == d.chain_id).map(|(_, u)| u).expect("one row each");
             if cfg!(feature = "no-public-nodes") {
                 assert_eq!(d.nodes, &super::CLOSED_NODES[..], "a build kept off the net names no public node");
             } else {
-                assert_eq!(d.nodes, &row[..]);
+                assert_eq!(&d.nodes, row);
             }
         }
     }

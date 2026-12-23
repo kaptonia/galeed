@@ -3974,6 +3974,7 @@ pub enum Key {
     SetPenReadOnly,
     TailRestLogsBehind,
     TailHeadBehind,
+    TailReceiptNotKept,
     SaidDeclarationWithdrawn,
     TaskPersona,
     FaceUnprovenHint,
@@ -4629,7 +4630,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4513] = [
+    pub const ALL: [Key; 4514] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -8491,6 +8492,7 @@ impl Key {
         Key::SetPenReadOnly,
         Key::TailRestLogsBehind,
         Key::TailHeadBehind,
+        Key::TailReceiptNotKept,
         Key::SaidDeclarationWithdrawn,
         Key::TaskPersona,
         Key::FaceUnprovenHint,
@@ -9146,7 +9148,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4513] = [
+pub const TABLE: [(Key, &str, &str); 4514] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -13020,6 +13022,7 @@ pub const TABLE: [(Key, &str, &str); 4513] = [
     (Key::SetPenReadOnly, "本机只读", "Read-only here"),
     (Key::TailRestLogsBehind, "该服务的日志尚未收录到这些区块", "the service's logs have not reached these blocks yet"),
     (Key::TailHeadBehind, "区块高度尚未到达要读取的区块", "its head has not reached the block to be read yet"),
+    (Key::TailReceiptNotKept, "未保存这笔交易的回执", "it no longer keeps this transaction's receipt"),
     (Key::SaidDeclarationWithdrawn, "声明已撤回。", "Declaration withdrawn."),
     (Key::TaskPersona, "读取身份的面", "Reading persona"),
     (Key::FaceUnprovenHint, "有 {0} 条记录节点未能证实,请换一个能返回全部状态的节点重新读取。", "{0} anchor records could not be proven. Read again with a node that returns every state."),

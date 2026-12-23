@@ -796,7 +796,7 @@ A home is made on one chain (chosen when it is made: its ledger root chain) and 
 | Chain ID | 1 | 11155111 | 10 |
 | Registry contract | `0x5dA2894FC5260832330305f50F948401b3C904d8` | `0x5dA2894FC5260832330305f50F948401b3C904d8` | `0x5dA2894FC5260832330305f50F948401b3C904d8` |
 | Start block | 26496122 | 11936067 | 160086536 |
-| Nodes | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io` | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com` |
+| Nodes | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com`<br>`https://optimism.drpc.org` |
 | Log index node | `https://logs.galeed.xyz/mainnet` | `https://logs.galeed.xyz/sepolia` | `https://logs.galeed.xyz/optimism` |
 
 The registry is one deployment at the same address on every chain it is deployed to (a fixed factory and salt); the start block is the block it was deployed in on that chain.

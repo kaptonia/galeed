@@ -138,6 +138,7 @@ pub fn broke_face(b: &Broke) -> Value {
         Broke::NoKey { node } => at("NO_KEY_HERE", vec![(K_NODE, s(node))]),
         Broke::LogsBehind { node } => at("LOGS_NOT_YET", vec![(K_NODE, s(node))]),
         Broke::HeadBehind { node, block } => at("HEAD_NOT_YET", vec![(K_NODE, s(node)), ("block", Value::Int(*block))]),
+        Broke::ReceiptNotKept { node, block } => at("RECEIPT_NOT_KEPT", vec![(K_NODE, s(node)), ("block", Value::Int(*block))]),
         Broke::Proof(g) => {
             let (gap, said) = gap_name(g);
             let mut rest = vec![("gap", Value::Str(gap.to_string()))];
@@ -197,6 +198,7 @@ pub fn broke_of_face(v: &Value) -> Option<Broke> {
         "NO_KEY_HERE" => Broke::NoKey { node: text(K_NODE)? },
         "LOGS_NOT_YET" => Broke::LogsBehind { node: text(K_NODE)? },
         "HEAD_NOT_YET" => Broke::HeadBehind { node: text(K_NODE)?, block: int("block")? },
+        "RECEIPT_NOT_KEPT" => Broke::ReceiptNotKept { node: text(K_NODE)?, block: int("block")? },
         "PROOF" => Broke::Proof(match v.get("gap")?.as_str()? {
             "TX_UNREAD" => ProofGap::TxUnread(text(K_SAID)?),
             "NOT_IN_BLOCK" => ProofGap::NotInBlock,

@@ -14,3 +14,7 @@ Thumbs.db
 
 # Packaging output
 dist/
+
+# Nix build output
+result
+result-*

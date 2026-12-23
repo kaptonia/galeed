@@ -807,7 +807,7 @@ impl Win {
     }
 }
 
-fn chain_label(s: &crate::settings::Settings, chain: u64) -> String {
+pub(super) fn chain_label(s: &crate::settings::Settings, chain: u64) -> String {
     chain_called(chain, s.chain(chain).and_then(|c| c.name.as_deref())).0
 }
 

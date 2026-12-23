@@ -823,7 +823,7 @@ impl Net {
         let rows: Vec<Value> = chains
             .iter()
             .map(|c| {
-                let nodes: Vec<Value> = if serving.is_empty() {
+                let nodes: Vec<Value> = if serving.is_empty() || self.held.get(c).is_some_and(|h| serving.iter().filter(|(r, _)| h.contains(r)).all(|(_, said)| said.is_none())) {
                     self.pool(*c).iter().map(|r| cmd::s(r)).collect()
                 } else {
                     serving.iter().filter(|(r, said)| said.is_some_and(|s| other_chain(*c, s).is_none()) && self.held.get(c).is_none_or(|h| h.contains(r))).map(|(r, _)| cmd::s(r)).collect()
@@ -2310,6 +2310,15 @@ mod tests {
 #[cfg(test)]
 mod acting_tests {
     use super::*;
+
+    #[test]
+    fn a_network_whose_nodes_do_not_answer_keeps_them_in_the_table() {
+        let row = |chain: u64, port: u16| Row { chain, nodes: vec![format!("http://127.0.0.1:{port}")], start: None };
+        let table = Net::of_rows(&[row(1, 1), row(10, 2)]).ok().expect("a net").endpoints(&[1, 10]).ok().expect("a table");
+        for c in [1, 10] {
+            assert!(table.of(c).len() == 1, "victim: one whose node is down, told network {c} has no node in the table");
+        }
+    }
 
     const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_KEY, names::O_AS, names::O_ROOT, names::O_RECORD], multi: &[names::O_RPC], dirs: &[] };
 

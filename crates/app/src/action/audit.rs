@@ -78,7 +78,7 @@ pub(super) fn run_audit(
     let mut parts = crate::audit::parts_at(&pile.items, &seat_root, &g.data, &g.addr, g.chain, Some(&g.registry))
         .map_err(|why| crate::fault::Fault::known(crate::fault::Known::AuditInput, why))?;
     let landed = landed_blocks(&home, eps);
-    let head = |c: u64| crate::scanx::serving_head(eps, c).map(|n| n.max(landed.iter().find(|(x, _)| *x == c).map_or(0, |(_, b)| *b)));
+    let head = |c: u64| crate::scanx::serving_head(eps, c).map_err(|f| crate::placing::named_on(Some(root), c, f)).map(|n| n.max(landed.iter().find(|(x, _)| *x == c).map_or(0, |(_, b)| *b)));
     let mut starts = vec![(g.chain, g.from_block)];
     for (c, registry, from) in &g.others {
         if head(*c).is_ok() {

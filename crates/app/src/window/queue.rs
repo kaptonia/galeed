@@ -1,6 +1,41 @@
 use super::*;
 
+struct Nets(Vec<(u64, String)>, u64);
+
+impl Nets {
+    fn lane(&self, chain: u64) -> u64 {
+        if chain == 0 { self.1 } else { chain }
+    }
+
+    fn name(&self, chain: u64) -> String {
+        let c = self.lane(chain);
+        self.0.iter().find(|(x, _)| *x == c).map_or_else(|| c.to_string(), |(_, n)| n.clone())
+    }
+}
+
+fn step_lamp(s: &crate::queue::Step) -> crate::ledgerx::Lamp {
+    use crate::{ledgerx::Lamp, queue::Step};
+    match s {
+        Step::Queued => Lamp::Queued,
+        Step::Submitted { .. } | Step::Resent { .. } => Lamp::Submitted,
+        Step::Reverted { .. } => Lamp::Reverted,
+        Step::Refused { .. } => Lamp::Refused,
+    }
+}
+
+fn step_said(s: &crate::queue::Step) -> String {
+    match s {
+        crate::queue::Step::Refused { said } if !said.is_empty() => crate::fault::refusal_words(said),
+        _ => lamp_label(step_lamp(s), true, None),
+    }
+}
+
 impl Win {
+    fn nets(&self) -> Option<Nets> {
+        let set = crate::placing::set_of(&self.shell.settings);
+        (set.len() > 1).then(|| Nets(set.iter().map(|c| (*c, own::chain_label(&self.shell.settings, *c))).collect(), self.shell.settings.chain_id().unwrap_or(0)))
+    }
+
     pub(super) fn audit_unread(&self) -> Option<String> {
         if self.shell.audit.is_some() {
             return None;
@@ -12,6 +47,7 @@ impl Win {
         self.ensure_rows(now);
         let items = self.shell.queue.items.clone();
         let rows_all: Vec<crate::ledgerx::Row> = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
+        let nets = self.nets();
         let mut query = self.ux.search.get("queue").cloned().unwrap_or_default();
         let mut open: Option<String> = None;
         let mut confirm: Option<U3Confirm> = None;
@@ -30,7 +66,10 @@ impl Win {
             })
             .collect();
         stagger(ui, 1, |ui| {
-            let cols = [table::SEQ, table::TYPE, table::col("", table::Col::Fr(1.0)), table::col("", table::Col::Px(96.0)), table::MARK, table::CHEV];
+            let mut cols = vec![table::SEQ, table::TYPE, table::col("", table::Col::Fr(1.0)), table::col("", table::Col::Px(96.0)), table::MARK, table::CHEV];
+            if nets.is_some() {
+                cols.insert(3, table::col("", table::Col::Px(128.0)));
+            }
             let row_of = |i: usize| {
                 let (q, row) = shown[i];
                 let (tag, summary) = row.map(|x| {
@@ -38,16 +77,20 @@ impl Win {
                     (f.0.to_string(), f.1)
                 })
                 .unwrap_or_else(|| (t(Key::None_).to_string(), t(Key::UnnamedRecord).to_string()));
-                let lamp = row.map(|x| x.lamp).unwrap_or(crate::ledgerx::Lamp::Queued);
+                let lamp = if nets.is_some() { step_lamp(&q.step) } else { row.map(|x| x.lamp).unwrap_or(crate::ledgerx::Lamp::Queued) };
+                let mut cells = vec![
+                    row.map(|x| table::Cell::Seq(x.seq)).unwrap_or(table::Cell::Empty),
+                    table::Cell::Tag(tag),
+                    table::Cell::Text(summary),
+                    table::Cell::Mono(crate::when::day(q.at)),
+                    table::Cell::Mark(lamp_mark(lamp)),
+                    table::Cell::Chev,
+                ];
+                if let Some(n) = &nets {
+                    cells.insert(3, table::Cell::Note(n.name(q.chain)));
+                }
                 table::Row {
-                    cells: vec![
-                        row.map(|x| table::Cell::Seq(x.seq)).unwrap_or(table::Cell::Empty),
-                        table::Cell::Tag(tag),
-                        table::Cell::Text(summary),
-                        table::Cell::Mono(crate::when::day(q.at)),
-                        table::Cell::Mark(lamp_mark(lamp)),
-                        table::Cell::Chev,
-                    ],
+                    cells,
                     click: true,
                     gone: false,
                     on: false,
@@ -58,6 +101,9 @@ impl Win {
                 use std::hash::{Hash, Hasher};
                 let mut h = std::collections::hash_map::DefaultHasher::new();
                 (self.shell.rows_gen, items.len(), shown.len(), &query).hash(&mut h);
+                if nets.is_some() {
+                    shown.iter().for_each(|(q, _)| (q.chain, q.step.as_str()).hash(&mut h));
+                }
                 h.finish()
             };
             if let Some(i) = table::table_with(ui, "queue", table::Spec::new(&cols, generation).empty(empty), shown.len(), row_of).clicked {
@@ -75,6 +121,10 @@ impl Win {
                     let est = match self.shell.gas {
                         Some((n, g)) if n == can && n > 0 => fill2(Key::U3BatchEstimate, &n.to_string(), &g.to_string()),
                         _ => fill1(Key::U3BatchNoEstimate, &can.to_string()),
+                    };
+                    let est = match (&nets, self.shell.next_lane(usize::MAX)) {
+                        (Some(n), Some((c, _))) => format!("{} \u{b7} {est}", n.name(c)),
+                        _ => est,
                     };
                     kv::kv(ui, &[(t(Key::U3BatchLabel), Val::text(est))]);
                     hint(ui, t(Key::V2PendingNote));
@@ -116,13 +166,16 @@ impl Win {
         };
         let rows_all: Vec<crate::ledgerx::Row> = self.shell.rows.as_ref().map(|(r, _)| r.clone()).unwrap_or_default();
         let row = rows_all.iter().find(|x| x.id == q.id).cloned();
-        let pos = items.iter().filter(|x| !x.step.in_flight()).position(|x| x.id == q.id);
+        let nets = self.nets();
+        let of_lane = |x: &&crate::queue::Queued| nets.as_ref().is_none_or(|n| n.lane(x.chain) == n.lane(q.chain));
+        let goes_next = nets.as_ref().is_none_or(|n| self.shell.next_lane(usize::MAX).is_some_and(|(c, _)| n.lane(c) == n.lane(q.chain)));
+        let pos = items.iter().filter(|x| !x.step.in_flight()).filter(of_lane).position(|x| x.id == q.id);
         let (tag, summary) = row.as_ref().map(|x| {
             let f = queued_face(x);
             (f.0.to_string(), f.1)
         })
         .unwrap_or_else(|| (t(Key::None_).to_string(), t(Key::UnnamedRecord).to_string()));
-        let lamp = row.as_ref().map(|x| x.lamp).unwrap_or(crate::ledgerx::Lamp::Queued);
+        let lamp = if nets.is_some() { step_lamp(&q.step) } else { row.as_ref().map(|x| x.lamp).unwrap_or(crate::ledgerx::Lamp::Queued) };
         let at = self.shell.remembered.as_ref().map(|r| r.at);
         let mut confirm = None;
         stagger(ui, 0, |ui| {
@@ -130,23 +183,19 @@ impl Win {
             card::hero(ui, &title, &summary, false, &[lamp_hero(lamp, at)]);
         });
         stagger(ui, 1, |ui| {
-            kv_section(
-                ui,
-                t(Key::BasicInfo),
-                &[
-                    (t(Key::U3Entry), Val::text(summary.clone())),
-                    (t(Key::U3QueuedAt), Val::mono(crate::when::when(q.at))),
-                    (t(Key::U3SendsWith), Val::text(match pos {
-                        Some(k) => fill1(Key::U3FirstN, &(k + 1).to_string()),
-                        None => t(Key::U3Submitted).to_string(),
-                    })),
-                    (t(Key::U4RecordFirstAt), Val::mono(first_anchor_say(row.as_ref().and_then(|r| r.anchored_at)))),
-                ],
-            );
+            let waits: Vec<(String, String)> = nets.as_ref().map(|n| items.iter().filter(|x| x.id == q.id).map(|x| (n.name(x.chain), step_said(&x.step))).collect()).unwrap_or_default();
+            let mut facts = vec![(t(Key::U3Entry), Val::text(summary.clone())), (t(Key::U3QueuedAt), Val::mono(crate::when::when(q.at)))];
+            facts.extend(waits.iter().map(|(at, said)| (at.as_str(), Val::text(said.clone()))));
+            facts.push((t(Key::U3SendsWith), Val::text(match pos {
+                Some(k) => fill1(Key::U3FirstN, &(k + 1).to_string()),
+                None => t(Key::U3Submitted).to_string(),
+            })));
+            facts.push((t(Key::U4RecordFirstAt), Val::mono(first_anchor_say(row.as_ref().and_then(|r| r.anchored_at)))));
+            kv_section(ui, t(Key::BasicInfo), &facts);
         });
         if let Some(k) = pos {
             stagger(ui, 2, |ui| {
-                if page::Guide::key(ui, t(Key::U3SendNow), true).clicked() {
+                if page::Guide::key(ui, t(Key::U3SendNow), goes_next).clicked() {
                     confirm = Some(U3Confirm::Send { count: k + 1 });
                 }
             });

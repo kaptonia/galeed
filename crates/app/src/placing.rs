@@ -339,17 +339,24 @@ fn many_chains(root: Option<&std::path::Path>) -> Option<crate::home::Home> {
     crate::settings::Settings::read(&home).is_ok_and(|s| set_of(&s).len() > 1).then_some(home)
 }
 
-pub fn short_on(root: Option<&std::path::Path>, chain: u64, f: crate::fault::Fault) -> crate::fault::Fault {
-    if f.which() != Some(crate::fault::Known::InsufficientFunds) || f.tail().contains(" chain=") || many_chains(root).is_none() {
-        return f;
+pub fn named_on(root: Option<&std::path::Path>, chain: u64, f: crate::fault::Fault) -> crate::fault::Fault {
+    use crate::lang::{both_of, fill1, t, Key};
+    let Some(home) = many_chains(root) else { return f };
+    let kept = crate::settings::Settings::read(&home).ok();
+    let at = crate::own::chain_name(kept.as_ref().and_then(|s| s.chain(chain)).and_then(|c| c.name.as_deref()), chain).unwrap_or_else(|| chain.to_string());
+    if f.which() == Some(crate::fault::Known::InsufficientFunds) {
+        let tail = format!("{} chain={chain}", f.tail());
+        return f.retold(tail).said_as(Some(both_of(|| fill1(Key::FundsShortOn, &at))));
     }
-    let tail = format!("{} chain={chain}", f.tail());
-    f.retold(tail).said_as(Some(crate::lang::both_of(|| crate::lang::fill1(crate::lang::Key::FundsShortOn, &crate::moves::chain_names(&[chain])))))
+    match f.what_key() {
+        Some(k) => f.said_as(Some(both_of(|| format!("{at} \u{b7} {}", t(k))))),
+        None => f,
+    }
 }
 
 pub fn stalled(root: Option<&std::path::Path>, lane: &(u64, Vec<String>), f: crate::fault::Fault) -> crate::fault::Fault {
     let Some(home) = many_chains(root) else { return f };
-    let f = short_on(root, lane.0, f);
+    let f = named_on(root, lane.0, f);
     let said = f.which().map(|k| k.as_str().to_string()).unwrap_or_default();
     let _ = crate::queue::amend(&home, |q| q.mark_on(&lane.1, lane.0, crate::queue::Step::Refused { said }));
     f

@@ -357,7 +357,7 @@ fn a_home_on_its_fixed_network_adds_a_log_index_to_the_chain_it_added_naming_no_
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let name = "t59_a_home_on_its_fixed_network_adds_a_log_index_to_the_chain_it_added_naming_no_seat";
+    let name = "a_home_on_its_fixed_network_adds_a_log_index_to_the_chain_it_added_naming_no_seat";
     const ALONE: &str = "GL_B1397_ALONE";
     if std::env::var_os(ALONE).is_none() {
         let out = Command::new(std::env::current_exe().expect("this test binary")).args([name, "--exact", "--nocapture", "--test-threads=1"]).env(ALONE, "1").output().expect("runs");

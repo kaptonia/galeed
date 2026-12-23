@@ -1609,7 +1609,10 @@ impl Fault {
     }
 
     pub fn evidence(&self) -> String {
-        format!("{} · {}", self.said, self.tail)
+        match (self.which(), self.words.as_deref()) {
+            (Some(k), Some(w)) => format!("{}:{} · {}", k.as_str(), w.spoken(), self.tail),
+            _ => format!("{} · {}", self.said, self.tail),
+        }
     }
 
     pub fn tail(&self) -> &str {

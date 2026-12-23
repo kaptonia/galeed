@@ -294,7 +294,7 @@ pub(super) fn anchor_batch(
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
     let (ids, chain) = (b.ids.clone(), b.chain);
-    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| crate::placing::short_on(Some(&root), chain, f)).map_err(|f| {
+    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| crate::placing::named_on(Some(&root), chain, f)).map_err(|f| {
         match galeed_send::keep::read(&desk).ok().and_then(|q| galeed_send::batch::out_for(&q, &ids)).and_then(|(txs, _, _)| txs.last().cloned()) {
             Some(tx) => f.sent_out(tx),
             None => f,

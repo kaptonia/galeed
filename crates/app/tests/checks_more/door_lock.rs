@@ -27,7 +27,6 @@ impl Bench {
         let home = root.join("h");
         let machine = app::home::machine_dir().expect("machine");
         std::fs::create_dir_all(&machine).expect("machine");
-        let machine = std::fs::canonicalize(&machine).expect("machine");
         let mut shell = boot();
         let home = home_with_genesis(&mut shell, &home);
         shell.drain();
@@ -261,6 +260,70 @@ fn a_request_waiting_when_the_desktop_locks_is_told_it_closed() {
     assert_eq!(head(&shell), before, "nothing of it was written");
 }
 
+fn in_hand(shell: &mut Shell, verb: &str, args: &[(&str, &str)], doing: impl FnOnce(std::sync::mpsc::Sender<Reply>) -> app::door::Doing) -> std::sync::mpsc::Receiver<Reply> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    shell.door_asked = Some((verb.into(), args.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()));
+    shell.door_doing = Some(doing(tx));
+    rx
+}
+
+fn unsure(r: Option<Reply>, verb: &str, look: &str) -> bool {
+    matches!(r, Some(Reply::Refused { code, tail, network: true, next: Some((zh, en)), .. }) if code == app::fault::Known::OutcomeLost.as_str() && tail == verb && zh.contains(look) && en.contains(look))
+}
+
+#[test]
+fn a_command_begun_when_the_desktop_locks_is_told_it_may_have_gone_out_and_one_not_begun_that_it_closed() {
+    if super::alone_in(module_path!(), "a_command_begun_when_the_desktop_locks_is_told_it_may_have_gone_out_and_one_not_begun_that_it_closed") {
+        return;
+    }
+    use app::door::Doing;
+    let (b, mut shell) = Bench::new("cut");
+    let unlock = |shell: &mut Shell| {
+        answers!(app::action::apply_settled(shell, Action::Unlock { pin: PIN.into() }), Applied::Unlocked);
+        shell.drain();
+        assert!(shell.door.is_some());
+    };
+    let sent = in_hand(&mut shell, "anchor", &[], |answer| Doing::Send { answer, serial: 9_001 });
+    let _ = apply(&mut shell, Action::Lock);
+    assert!(unsure(sent.try_recv().ok(), "anchor", "anchor-resume"), "victim: a program told the desktop had closed, which sends the same thing a second time");
+    unlock(&mut shell);
+    let measured = in_hand(&mut shell, "anchor", &[], |answer| Doing::Estimate { answer, count: 1, serial: 9_002 });
+    let _ = apply(&mut shell, Action::Lock);
+    assert_eq!(measured.try_recv().ok(), Some(Reply::Closed), "still being estimated: nothing had gone out");
+    unlock(&mut shell);
+    for (verb, args, reads) in [("tail-check", vec![], true), ("audit", vec![], true), ("audit", vec![("input-out", "d")], false), ("a-verb-added-later", vec![], false)] {
+        let rx = in_hand(&mut shell, verb, &args, |answer| Doing::Desk { answer, id: 9_003 });
+        let _ = apply(&mut shell, Action::Lock);
+        let r = rx.try_recv().ok();
+        match reads {
+            true => assert_eq!(r, Some(Reply::Closed), "{verb}: a reading cut off changed nothing"),
+            false => assert!(unsure(r.clone(), verb, ""), "{verb} {args:?}: not known to be a reading, so not said to be undone: {r:?}"),
+        }
+        unlock(&mut shell);
+    }
+    let quit = in_hand(&mut shell, "chain-bridge", &[], |answer| Doing::Desk { answer, id: 9_004 });
+    apply(&mut shell, Action::Quit);
+    assert!(unsure(quit.try_recv().ok(), "chain-bridge", "chain-bridge-list"), "quitting waits for nothing either");
+    drop(b);
+}
+
+#[test]
+fn a_command_begun_when_another_home_opens_is_answered_before_the_door_shuts() {
+    if super::alone_in(module_path!(), "a_command_begun_when_another_home_opens_is_answered_before_the_door_shuts") {
+        return;
+    }
+    use app::door::Doing;
+    let (b, mut shell) = Bench::new("moved");
+    let first = b.place();
+    let rx = in_hand(&mut shell, "anchor", &[], |answer| Doing::Send { answer, serial: 9_005 });
+    let _ = home_with_genesis(&mut shell, &b.root.join("h2"));
+    shell.drain();
+    assert!(rx.try_recv().is_err() && galeed_os::door::connect(&first).is_ok(), "the vault is open and the send goes on: the door waits for it");
+    shell.door_turn(&[app::task::Outcome { kind: app::task::Kind::Anchor, serial: 9_005, result: Ok(app::task::Done::Submitted { tx: "0xgone".into(), chain: 31337, url: app::chainx::NodeAddr::new("http://127.0.0.1:1"), ids: Vec::new(), gas: None, queue: Default::default() }), epoch: 0, stale: true, earlier: true, nodes: 0, renoded: false, cut_short: false, seen: None, part: false }]);
+    assert_eq!(rx.try_recv().ok(), Some(Reply::NotYet { tx: "0xgone".into(), waited: 0 }), "with what became of it");
+    assert_eq!(galeed_os::door::connect(&first).err().map(|e| e.kind()), Some(std::io::ErrorKind::NotFound), "then the first home's door is shut");
+}
+
 #[test]
 fn anchor_goes_the_way_the_setting_says() {
     if super::alone_in(module_path!(), "anchor_goes_the_way_the_setting_says") {
@@ -296,6 +359,13 @@ fn anchor_goes_the_way_the_setting_says() {
     assert_eq!(served(&mut shell, send(&b.place(), b.ask("anchor", &[]).to_bytes().expect("a request in range"))), Some(Reply::Queued { count: queued as u64 }));
     assert_eq!(shell.queue, q_before, "nothing sent, the queue as it was");
     assert!(matches!(shell.door_told.as_slice(), [Applied::SendAsked { count }] if *count == queued), "the request is told: {:?}", shell.door_told);
+    let (_, less) = app::queue::amend(&app::home::Home::bare(b.home.clone()), |q| {
+        q.items.pop();
+    }).expect("one row fewer");
+    shell.queue = less;
+    assert!(shell.queue_uncovered_now(), "an entry of the ledger the queue does not hold");
+    assert_eq!(served(&mut shell, send(&b.place(), b.ask("anchor", &[]).to_bytes().expect("a request in range"))), Some(Reply::Queued { count: queued as u64 - 1 }), "no node to ask what is owed: the count in hand");
+    shell.queue = app::queue::amend(&app::home::Home::bare(b.home.clone()), |q| q.items = q_before.items.clone()).expect("as it was").1;
     answers!(apply(&mut shell, Action::SetCliAnchor { to: app::machine::CliAnchor::Send }), Applied::CliAnchorSet(_));
     let r = served(&mut shell, send(&b.place(), b.ask("anchor", &[]).to_bytes().expect("a request in range")));
     assert_eq!(code(r), app::fault::Known::NoChainId.as_str(), "sent the send key's way: the estimate first, refused by its name");

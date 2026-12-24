@@ -134,15 +134,17 @@ pub(crate) fn with_reason(subject: String, r: &crate::duty::Row) -> String {
 
 fn seat_of(s: &Shell, r: &crate::duty::Row) -> Option<usize> {
     let (id, seat) = r.case.as_ref()?;
-    s.seats.iter().position(|x| x.case_id.eq_ignore_ascii_case(id) && seat.is_none_or(|n| x.seat == n))
+    let here = |i: &usize| s.seats[*i].case_id.eq_ignore_ascii_case(id) && seat.is_none_or(|n| s.seats[*i].seat == n);
+    let on = |i: &usize| r.chain.is_none_or(|c| s.seat_items.get(*i).is_some_and(|it| it.chain_id == c));
+    (0..s.seats.len()).filter(here).find(on).or_else(|| (0..s.seats.len()).find(here))
 }
 
-fn subject_words(s: &Shell, r: &crate::duty::Row, labels: &[(String, String)]) -> String {
+fn subject_words(s: &Shell, r: &crate::duty::Row, _labels: &[(String, String)], names: &crate::window::desk::cases::CaseNames) -> String {
     if r.item == crate::duty::Item::PoolCheck && r.subject == crate::duty::POOL_UNREAD {
         return super::refusal_sentence(&crate::actions::Refusal::named(r.detail.clone()));
     }
-    if let Some(x) = seat_of(s, r).and_then(|i| s.seats.get(i)) {
-        return format!("{} · {}", crate::window::desk::cases::parties_line(labels, x), fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string()));
+    if let Some((i, x)) = seat_of(s, r).and_then(|i| Some((i, s.seats.get(i)?))) {
+        return format!("{} · {}", names.at(i), fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string()));
     }
     let head = r.subject.split(':').next().unwrap_or_default();
     if !head.starts_with("0x") {
@@ -157,6 +159,7 @@ fn subject_words(s: &Shell, r: &crate::duty::Row, labels: &[(String, String)]) -
 fn duty_list(ui: &mut egui::Ui, s: &mut Shell, family: Family) {
     let chain = s.chain_now.known().then(|| s.chain_now.secs());
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+    let names = crate::window::desk::cases::CaseNames::of(s, &labels);
     let mut open: Option<crate::duty::Row> = None;
     let book_n = s.notified.as_ref().map_or(0, |b| b.notified.len());
     let mut clear = false;
@@ -180,7 +183,7 @@ fn duty_list(ui: &mut egui::Ui, s: &mut Shell, family: Family) {
             let page = r.item.page();
             let leads = page != Page::Alerts;
             let value = if leads { galeed_ui::card::Value::NavWith(&when) } else { galeed_ui::card::Value::Text(&when) };
-            let note = with_reason(subject_words(s, r, &labels), r);
+            let note = with_reason(subject_words(s, r, &labels, &names), r);
             if fm.row_with(ui, Some(mark), name, &note, value, |_| {}).clicked() && leads {
                 open = Some(r.clone());
             }
@@ -280,6 +283,7 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
     let book = s.notified.clone().unwrap_or_default();
     let report = s.audit.report.clone();
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+    let names = crate::window::desk::cases::CaseNames::of(s, &labels);
     let line = |fm: &mut galeed_ui::card::Form, ui: &mut egui::Ui, title: &str, note: &str, whole: &str| {
         let r = fm.row_with(ui, None, title, note, galeed_ui::card::Value::None, |_| {});
         if !whole.is_empty() && whole != note {
@@ -298,7 +302,7 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
         let _ = fm.fold(ui, "alerts.raw", t(Key::SetEvidence), "", |ui, fm| {
             for r in &s.duty {
                 let from = crate::window::desk::member(crate::lang::Key::of_duty_src(&(r.source)));
-                let words = subject_words(s, r, &labels);
+                let words = subject_words(s, r, &labels, &names);
                 let subject = if words.is_empty() { short(&r.subject) } else { words };
                 let subject = placed(r.item == crate::duty::Item::Unanchored, subject, &r.subject);
                 line(fm, ui, t(r.item.title()), &format!("{from} · {subject}"), &r.subject);

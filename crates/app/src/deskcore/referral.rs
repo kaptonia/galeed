@@ -132,7 +132,7 @@ pub fn read_cases(s: &mut Shell, pressed: bool) {
     let seats = rr::seats_on(&s.seats, &s.seat_items);
     let found_off: Vec<(u64, String)> = if judge { s.chains_unread.iter().map(|(c, _, why)| (*c, why.clone())).collect() } else { Vec::new() };
     crate::desk_action::read(s, None, pressed, crate::desk_task::Read::PayoutCases, move || {
-        let got = if judge { rr::judge_cases_on(&data, &addr, &wire, &seats).map(|c| (c.rows, seats.iter().map(|(_, _, x)| x.parties.clone()).collect(), c.unread)) } else { rr::guild_cases_read(&data, &addr, &wire).map(|(rows, parties)| (rows, parties, Vec::new())) };
+        let got = if judge { rr::judge_cases_on(&data, &addr, &wire, &seats).map(|c| (c.rows, seats.iter().map(|(_, _, x)| x.parties.clone()).collect(), c.unread)) } else { rr::guild_cases_read(&data, &addr, &wire).map(|(c, parties)| (c.rows, parties, Vec::new())) };
         let (got, parties, unread) = match got {
             Ok((rows, parties, unread)) => (Ok(build_cases(&rows)), Some(parties), rr::unread_with(found_off, unread)),
             Err(why) => (Err(why), None, Vec::new()),

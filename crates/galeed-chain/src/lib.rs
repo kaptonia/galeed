@@ -12,6 +12,7 @@ pub mod deploy;
 pub mod endpoints;
 pub mod input;
 pub mod judge;
+pub mod node;
 pub mod oneread;
 pub mod patience;
 pub mod proofs;
@@ -23,6 +24,7 @@ pub mod settled;
 pub mod rpc;
 pub mod said;
 pub mod trie;
+pub mod trouble;
 pub mod tx;
 pub mod wire;
 

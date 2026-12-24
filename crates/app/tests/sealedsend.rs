@@ -43,6 +43,8 @@ fn landed(receipt: galeed_send::batch::Receipt, offer: Option<galeed_send::batch
         input: vec![3],
         sent: Fees::fallback(),
         unpriced: (offer == galeed_send::batch::Offer::PriceUnread).then_some(galeed_send::batch::Unpriced::Unread),
+        need: None,
+        replay: None,
         offer,
         left: Vec::new(),
     });
@@ -93,9 +95,7 @@ fn entries_an_agreed_reading_holds_leave_unless_a_transaction_of_theirs_is_out()
             Queued { id: id(0xa1), at: 5, step: Step::Queued, chain: 1 },
         ],
         chain: 31337,
-        anchored: Vec::new(),
-        blocks: Vec::new(),
-        passed: Vec::new(),
+        ..Queue::default()
     };
     let bare = |n: u8| format!("{n:02x}").repeat(32);
     let reading = vec![bare(0xa1), bare(0xb2), bare(0xc3)];
@@ -113,9 +113,7 @@ fn names_the_refusal_gives_with_0x_match_the_queue_either_way() {
             Queued { id: hex(0xb2).to_ascii_uppercase(), at: 2, step: Step::Queued, chain: 31337 },
         ],
         chain: 31337,
-        anchored: Vec::new(),
-        blocks: Vec::new(),
-        passed: Vec::new(),
+        ..Queue::default()
     };
     let named = vec![format!("0x{}", hex(0xa1)), format!("0x{}", hex(0xb2).to_ascii_uppercase())];
     assert_eq!(galeed_cli::sealedsend::leaving(&q, &named, 31337), vec![(format!("0x{}", hex(0xa1)), 31337), (hex(0xb2).to_ascii_uppercase(), 31337)], "a name with 0x, as the refusal gives it, matches the queue's row with or without 0x");

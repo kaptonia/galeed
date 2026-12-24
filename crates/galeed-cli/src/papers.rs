@@ -531,11 +531,16 @@ pub(crate) fn note_sign(o: &Opts) -> Verb {
         Err(refusal) => return Ok(refusal),
     };
     let case = &members[0].1;
-    if case_seat(case).is_some() {
+    if let Some((there, ..)) = case_seat(case) {
         let verifier = cmd::address(o.req(n::O_VERIFIER)?)?;
-        let registry = cmd::address(o.req(n::O_REGISTRY)?)?;
+        let said = cmd::chain(o)?;
+        let kept = crate::net::home_kept(o).into_iter().find(|c| there != said && c.chain_id == there);
+        let (net, registry) = match kept {
+            Some(c) => (Net::wide(o, said)?, hexform::encode(&c.registry)),
+            None => (Net::from(o)?, cmd::address(o.req(n::O_REGISTRY)?)?),
+        };
         let own = ledger::lineage_keys(&dir, &root);
-        match note_conflict(&Net::from(o)?, case, &verifier, &own, &registry)? {
+        match note_conflict(&net, case, &verifier, &own, &registry)? {
             Ok(None) => {}
             Ok(Some(c)) => return Ok(cmd::refused_by(crate::codes::Reason::Conflict, c.name(), vec![(n::D_VERIFIER, cmd::s(&verifier))])),
             Err(face) => return Ok(face),
@@ -1157,7 +1162,7 @@ mod conflict_tests {
 }
 
 #[cfg(test)]
-mod t123_tests {
+mod t145_tests {
     use super::*;
 
     fn key(k: u8) -> galeed::cryptox::Privkey {

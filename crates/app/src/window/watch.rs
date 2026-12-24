@@ -52,18 +52,9 @@ impl Win {
 
     pub(super) fn tick(&mut self, ctx: &egui::Context, now: f64) {
         let mut wake: Option<f64> = self.shell.follow_wake(now);
-        if self.shell.home.is_some() && !self.shell.endpoints.is_empty() {
-            for (every, kind) in [(self.shell.settings.audit_every, crate::task::Kind::Audit)] {
-                if every > 0 {
-                    let last = self.shell.tasks.landed_at(kind).unwrap_or(self.last_tick);
-                    let due = last + every as f64 - now;
-                    wake = Some(wake.map_or(due, |w: f64| w.min(due)));
-                }
-            }
-            if let Some(at) = self.shell.audit_lag_at().filter(|_| !self.shell.tasks.in_flight(crate::task::Kind::Audit)) {
-                let due = at - now;
-                wake = Some(wake.map_or(due, |w: f64| w.min(due)));
-            }
+        if let Some(at) = self.shell.next_reading_at(self.last_tick) {
+            let due = at - now;
+            wake = Some(wake.map_or(due, |w: f64| w.min(due)));
         }
         if let Some(d) = wake {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(d.max(0.5)));
@@ -112,6 +103,9 @@ impl Win {
             }
             let key = if self.shell.settings.audit_every > 0 { Key::U3LagStopped } else { Key::U3LagStoppedHand };
             out.push(AlertLine { mark: Mark::Warn, title: t(Key::ItemAuditLabel).to_string(), said: fill1(key, &named.join(t(Key::ListJoin))), go: None, to: None, item: None });
+        }
+        for at in &self.shell.set_aside {
+            out.push(AlertLine { mark: Mark::Warn, title: t(Key::OldDataTitle).to_string(), said: fill1(Key::SaidOldDataAside, &at.display().to_string()), go: None, to: None, item: None });
         }
         out
     }

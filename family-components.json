@@ -55,13 +55,16 @@
      "path": "crates/galeed-net/tests/default_way.rs"
     },
     {
+     "path": "crates/galeed-net/tests/dial_again.rs"
+    },
+    {
+     "path": "crates/galeed-net/tests/dial_again_refused.rs"
+    },
+    {
      "path": "crates/galeed-net/tests/edges.rs"
     },
     {
      "path": "crates/galeed-net/tests/engine_sources.rs"
-    },
-    {
-     "path": "crates/galeed-net/tests/loopback_only.rs"
     },
     {
      "path": "crates/galeed-net/tests/fixtures/self-signed-cert.der"
@@ -94,6 +97,12 @@
      "path": "crates/galeed-net/tests/fixtures/tls/localhost.key.der"
     },
     {
+     "path": "crates/galeed-net/tests/host.rs"
+    },
+    {
+     "path": "crates/galeed-net/tests/loopback_only.rs"
+    },
+    {
      "path": "crates/galeed-net/tests/proxy.rs"
     },
     {
@@ -107,12 +116,6 @@
     },
     {
      "path": "crates/galeed-net/tests/user_agent.rs"
-    },
-    {
-     "path": "crates/galeed-net/tests/dial_again.rs"
-    },
-    {
-     "path": "crates/galeed-net/tests/dial_again_refused.rs"
     }
    ],
    "tests": [
@@ -445,6 +448,14 @@
      "name": "the_environments_proxy_is_followed_with_nothing_chosen"
     },
     {
+     "path": "crates/galeed-net/tests/dial_again.rs",
+     "name": "a_handshake_that_fails_once_is_dialled_once_more_and_answered"
+    },
+    {
+     "path": "crates/galeed-net/tests/dial_again_refused.rs",
+     "name": "a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not"
+    },
+    {
      "path": "crates/galeed-net/tests/edges.rs",
      "name": "an_answer_past_the_cap_is_refused_at_the_cap"
     },
@@ -537,12 +548,12 @@
      "name": "the_engines_c_sources_leave_no_names_in_the_build"
     },
     {
-     "path": "crates/galeed-net/tests/loopback_only.rs",
-     "name": "a_process_held_to_loopback_dials_nothing_else_and_cannot_be_let_go"
+     "path": "crates/galeed-net/tests/host.rs",
+     "name": "a_host_named_once_is_what_every_request_and_every_limit_goes_by"
     },
     {
      "path": "crates/galeed-net/tests/loopback_only.rs",
-     "name": "every_program_cargo_starts_here_is_held_to_loopback"
+     "name": "a_process_held_to_loopback_dials_nothing_else_and_cannot_be_let_go"
     },
     {
      "path": "crates/galeed-net/tests/proxy.rs",
@@ -611,14 +622,6 @@
     {
      "path": "crates/galeed-net/tests/user_agent.rs",
      "name": "every_request_carries_the_products_name_and_nothing_more"
-    },
-    {
-     "path": "crates/galeed-net/tests/dial_again.rs",
-     "name": "a_handshake_that_fails_once_is_dialled_once_more_and_answered"
-    },
-    {
-     "path": "crates/galeed-net/tests/dial_again_refused.rs",
-     "name": "a_connect_refused_once_is_dialled_once_more_and_a_deadline_spent_is_not"
     }
    ]
   },
@@ -659,6 +662,9 @@
      "path": "crates/galeed-chain/src/ahead/tests.rs"
     },
     {
+     "path": "crates/galeed-chain/src/node.rs"
+    },
+    {
      "path": "crates/galeed-chain/src/oneread.rs"
     },
     {
@@ -678,6 +684,9 @@
     },
     {
      "path": "crates/galeed-chain/src/trie.rs"
+    },
+    {
+     "path": "crates/galeed-chain/src/trouble.rs"
     },
     {
      "path": "crates/galeed-chain/src/wire.rs"
@@ -984,6 +993,106 @@
      "name": "a_batch_refused_question_by_question_with_status_400_is_cut_to_the_size_the_node_takes"
     },
     {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_table_question_holds_its_bound"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_late_answer_is_kept_nowhere"
+    },
+    {
      "path": "crates/galeed-chain/src/oneread.rs",
      "name": "a_receipt_asked_alone_is_not_held_to_one_ask"
     },
@@ -1054,6 +1163,10 @@
     {
      "path": "crates/galeed-chain/src/rest.rs",
      "name": "a_row_with_no_key_here_asks_nothing"
+    },
+    {
+     "path": "crates/galeed-chain/src/rest.rs",
+     "name": "a_service_that_needs_no_key_is_asked_without_one"
     },
     {
      "path": "crates/galeed-chain/src/rest.rs",
@@ -1392,6 +1505,10 @@
      "name": "the_data_is_found_where_nodes_put_it_and_the_member_stays_the_same"
     },
     {
+     "path": "crates/galeed-chain/tests/revert.rs",
+     "name": "a_declared_error_is_named_from_the_table_a_product_gives"
+    },
+    {
      "path": "crates/galeed-chain/tests/wire_numbers.rs",
      "name": "a_number_with_a_leading_zero_is_not_a_number"
     },
@@ -1402,106 +1519,6 @@
     {
      "path": "crates/galeed-send/src/node.rs",
      "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_table_question_holds_its_bound"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_late_answer_is_kept_nowhere"
     }
    ]
   },
@@ -1784,6 +1801,10 @@
     {
      "path": "crates/galeed-chain/src/scan/vouch_tests.rs",
      "name": "a_question_with_no_address_waits_for_an_index_whose_head_is_below_the_window"
+    },
+    {
+     "path": "crates/galeed-chain/src/scan/vouch_tests.rs",
+     "name": "an_action_asks_the_log_index_its_head_once_for_every_question_it_already_covers"
     },
     {
      "path": "crates/galeed-chain/src/scan/width_tests.rs",
@@ -2082,6 +2103,9 @@
     },
     {
      "path": "crates/galeed-chain/src/send.rs"
+    },
+    {
+     "path": "crates/galeed-chain/src/trouble.rs"
     },
     {
      "path": "crates/galeed-chain/src/tx.rs"
@@ -2514,6 +2538,10 @@
     },
     {
      "path": "crates/galeed-chain/src/send.rs",
+     "name": "one_sent_before_goes_again_as_it_was_unless_what_was_read_says_it_no_longer_can"
+    },
+    {
+     "path": "crates/galeed-chain/src/send.rs",
      "name": "the_gas_limit_follows_the_estimate"
     },
     {
@@ -2691,10 +2719,6 @@
     {
      "path": "crates/galeed-chain/tests/asking.rs",
      "name": "a_stop_reaches_the_askings_inside"
-    },
-    {
-     "path": "crates/galeed-chain/tests/asking.rs",
-     "name": "the_reading_crates_start_threads_in_one_place"
     },
     {
      "path": "crates/galeed-chain/tests/asking.rs",
@@ -2910,10 +2934,6 @@
     },
     {
      "path": "crates/galeed-send/tests/closure.rs",
-     "name": "the_senders_closure_is_the_anchoring_crates_and_the_sealed_layers"
-    },
-    {
-     "path": "crates/galeed-send/tests/closure.rs",
      "name": "the_sender_depends_on_no_third_party_crate"
     },
     {
@@ -2923,6 +2943,10 @@
     {
      "path": "crates/galeed-send/tests/on_chain_said.rs",
      "name": "a_node_that_refuses_the_question_cannot_say"
+    },
+    {
+     "path": "crates/galeed-send/tests/on_chain_said.rs",
+     "name": "what_is_on_chain_is_answered_as_the_lists_read_out_say"
     },
     {
      "path": "crates/galeed-send/tests/send_nodes.rs",
@@ -3008,10 +3032,16 @@
      "path": "crates/galeed-chain/src/judge.rs"
     },
     {
+     "path": "crates/galeed-chain/src/node.rs"
+    },
+    {
      "path": "crates/galeed-chain/src/oneread.rs"
     },
     {
      "path": "crates/galeed-chain/src/patience.rs"
+    },
+    {
+     "path": "crates/galeed-chain/src/trouble.rs"
     },
     {
      "path": "crates/galeed-chain/tests/anchoring.rs"
@@ -3020,10 +3050,16 @@
      "path": "crates/galeed-chain/tests/asking.rs"
     },
     {
+     "path": "crates/galeed-chain/tests/fact_tables.rs"
+    },
+    {
      "path": "crates/galeed-chain/tests/fee_lower_median.rs"
     },
     {
      "path": "crates/galeed-chain/tests/gaps.rs"
+    },
+    {
+     "path": "crates/galeed-chain/tests/late_chain.rs"
     },
     {
      "path": "crates/galeed-chain/tests/log_index_default.rs"
@@ -3032,10 +3068,22 @@
      "path": "crates/galeed-chain/tests/places.rs"
     },
     {
+     "path": "crates/galeed-chain/tests/reading.rs"
+    },
+    {
      "path": "crates/galeed-send/src/agree.rs"
     },
     {
      "path": "crates/galeed-send/src/node.rs"
+    },
+    {
+     "path": "crates/galeed-send/tests/names_kept.rs"
+    },
+    {
+     "path": "crates/galeed-send/tests/open_nodes.rs"
+    },
+    {
+     "path": "crates/galeed-send/tests/own_open.rs"
     },
     {
      "path": "crates/galeed-send/tests/send_nodes.rs"
@@ -3170,6 +3218,10 @@
      "name": "a_keys_file_the_window_starts_with_keys_a_row_left_without_one"
     },
     {
+     "path": "crates/app/tests/checks_more/rest_rows.rs",
+     "name": "only_etherscan_asks_for_a_key_before_its_row_is_added"
+    },
+    {
      "path": "crates/app/tests/estimate_family.rs",
      "name": "a_marker_about_the_call_is_the_calls"
     },
@@ -3275,10 +3327,6 @@
     },
     {
      "path": "crates/galeed-chain/src/action.rs",
-     "name": "every_read_of_logs_by_several_nodes_goes_through_the_one_entry"
-    },
-    {
-     "path": "crates/galeed-chain/src/action.rs",
      "name": "every_read_of_logs_by_a_node_asks_the_log_index_node_through_the_one_entry"
     },
     {
@@ -3327,14 +3375,6 @@
     },
     {
      "path": "crates/galeed-chain/src/action.rs",
-     "name": "the_file_of_the_two_doors_is_known_by_its_parts_whichever_way_a_system_writes_a_path"
-    },
-    {
-     "path": "crates/galeed-chain/src/action.rs",
-     "name": "every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_named_doors"
-    },
-    {
-     "path": "crates/galeed-chain/src/action.rs",
      "name": "a_wait_that_makes_way_for_a_limited_node_keeps_the_head_the_action_already_heard"
     },
     {
@@ -3376,6 +3416,106 @@
     {
      "path": "crates/galeed-chain/src/endpoints/limit_tests.rs",
      "name": "a_batchs_limits_are_left_to_the_batch_table"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_table_question_holds_its_bound"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
+    },
+    {
+     "path": "crates/galeed-chain/src/node.rs",
+     "name": "a_late_answer_is_kept_nowhere"
     },
     {
      "path": "crates/galeed-chain/src/oneread.rs",
@@ -3507,10 +3647,6 @@
     },
     {
      "path": "crates/galeed-chain/tests/asking.rs",
-     "name": "the_reading_crates_start_threads_in_one_place"
-    },
-    {
-     "path": "crates/galeed-chain/tests/asking.rs",
      "name": "a_receipt_one_node_has_and_another_not_yet_is_split_naming_both_sides"
     },
     {
@@ -3566,6 +3702,10 @@
      "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds"
     },
     {
+     "path": "crates/galeed-chain/tests/fact_tables.rs",
+     "name": "tables_given_once_are_what_every_answer_is_compared_by_and_one_left_empty_is_this_products_own"
+    },
+    {
      "path": "crates/galeed-chain/tests/fee_lower_median.rs",
      "name": "the_fee_history_is_read_by_its_own_rule"
     },
@@ -3596,6 +3736,14 @@
     {
      "path": "crates/galeed-chain/tests/gaps.rs",
      "name": "a_node_whose_worker_panics_keeps_its_name"
+    },
+    {
+     "path": "crates/galeed-chain/tests/late_chain.rs",
+     "name": "nodes_whose_chain_is_not_heard_yet_make_no_agreement_and_one_late_on_the_right_chain_still_counts"
+    },
+    {
+     "path": "crates/galeed-chain/tests/late_chain.rs",
+     "name": "the_wait_for_a_second_node_goes_with_the_action_to_every_thread_that_works_for_it"
     },
     {
      "path": "crates/galeed-chain/tests/log_index_default.rs",
@@ -3634,6 +3782,14 @@
      "name": "a_rest_place_and_a_node_on_its_host_are_one_place"
     },
     {
+     "path": "crates/galeed-chain/tests/reading.rs",
+     "name": "the_chain_is_read_through_this_crate_alone"
+    },
+    {
+     "path": "crates/galeed-chain/tests/reading.rs",
+     "name": "every_node_is_opened_in_the_one_place_a_given_way_reaches"
+    },
+    {
      "path": "crates/galeed-send/src/agree.rs",
      "name": "a_rest_rows_round_runs_with_the_json_rpc_rounds"
     },
@@ -3670,104 +3826,28 @@
      "name": "a_seeded_log_index_node_is_read_only_when_the_table_of_that_read_holds_a_public_node"
     },
     {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "heads_apart_are_judged_by_the_time_between_them_not_a_count_of_blocks"
+     "path": "crates/galeed-send/tests/names_kept.rs",
+     "name": "a_program_written_to_the_senders_names_reads_through_the_same_types_and_the_same_one_registration"
     },
     {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_table_whose_every_node_was_passed_over_is_answered_at_once_and_not_waited_for"
+     "path": "crates/galeed-send/tests/open_nodes.rs",
+     "name": "a_way_to_open_nodes_given_once_opens_every_node_the_process_asks_and_is_never_replaced"
     },
     {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_transaction_held_by_none_is_told_apart_from_one_no_node_answered"
+     "path": "crates/galeed-send/tests/open_nodes.rs",
+     "name": "a_heavy_read_is_given_the_time_its_caller_names_and_a_light_one_five_seconds"
     },
     {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_transaction_known_to_any_node_is_known_whichever_refuses"
+     "path": "crates/galeed-send/tests/open_nodes.rs",
+     "name": "the_sender_opens_no_node_past_the_one_place_a_given_way_reaches"
     },
     {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_block_time_two_places_give_alike_stands_beside_a_third"
+     "path": "crates/galeed-send/tests/own_open.rs",
+     "name": "with_no_way_given_the_table_is_dialled_and_each_node_is_opened_once_beside_its_address"
     },
     {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "two_places_that_have_not_heard_of_a_transaction_do_not_outvote_the_one_holding_it"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_load_bearing_read_gives_each_question_one_asks_time"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_that_lacks_a_method_is_still_asked_the_reads_other_questions_and_never_that_method_again"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_refusal_the_patience_table_has_no_row_for_is_asked_once_more_before_the_node_is_passed_over"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_range_a_node_refused_is_asked_of_it_once_more_and_again_in_the_next_read"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_rest_row_is_asked_every_question_with_the_json_rpc_nodes_and_bears_witness_alike"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "only_the_block_slot_of_a_read_makes_it_wait_for_a_node_saying_the_block_is_not_there"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_that_passed_the_block_while_it_was_waited_for_is_judged_on_the_head_it_gives_after_the_wait"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_saying_the_block_is_not_there_to_a_receipt_or_a_transaction_is_not_counted_at_once"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "after_its_action_reads_a_receipt_a_head_stands_on_that_block"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "after_a_receipt_two_nodes_at_its_block_are_read_and_the_one_behind_is_passed_over"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_receipt_of_another_chain_is_no_floor_of_this_one"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_table_answers_each_question_by_the_nodes_that_can"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_table_question_holds_its_bound"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_node_table_hands_back_the_answer_its_number_rule_picks"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_rest_row_whose_logs_stop_short_is_not_yet_there"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "two_alike_are_enough_and_the_third_is_not_waited_for"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_block_one_place_gives_beside_a_null_is_waited_for_until_two_alike_or_the_null_has_passed_it"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "an_old_receipt_a_node_no_longer_keeps_is_that_nodes_absence_and_a_new_one_is_waited_for"
-    },
-    {
-     "path": "crates/galeed-send/src/node.rs",
-     "name": "a_late_answer_is_kept_nowhere"
+     "path": "crates/galeed-send/tests/own_open.rs",
+     "name": "the_time_a_caller_names_is_the_time_the_node_is_given"
     },
     {
      "path": "crates/galeed-send/tests/send_nodes.rs",
@@ -4304,6 +4384,10 @@
     {
      "path": "crates/app/src/home.rs",
      "name": "a_canonical_path_is_shown_plainly"
+    },
+    {
+     "path": "crates/app/src/home.rs",
+     "name": "one_place_written_with_and_without_the_long_path_prefix_is_one_place"
     },
     {
      "path": "crates/app/src/identity.rs",
@@ -5046,6 +5130,10 @@
     {
      "path": "crates/app/tests/checks_more/frame_turn.rs",
      "name": "writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves_the_command_line_its_turn"
+    },
+    {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "a_window_that_reads_writes_once_the_first_is_gone"
     },
     {
      "path": "crates/app/tests/checks_more/gaps.rs",
@@ -5842,6 +5930,10 @@
      "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
     },
     {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
+    },
+    {
      "path": "crates/app/tests/checks_more/recovery_seals.rs",
      "name": "a_recovery_word_primary_recovers_with_its_words_or_either_seat_key"
     },
@@ -6398,6 +6490,10 @@
     {
      "path": "crates/app/tests/checks_more/gate_landing.rs",
      "name": "a_backup_that_fails_anywhere_in_its_task_is_recorded"
+    },
+    {
+     "path": "crates/app/tests/checks_more/gate_landing.rs",
+     "name": "a_backup_picked_anew_leaves_the_last_ones_failure_behind"
     }
    ]
   },
@@ -7106,6 +7202,10 @@
     },
     {
      "path": "crates/galeed-ui/src/material.rs",
+     "name": "a_tip_floats_on_the_shadow_a_menu_has"
+    },
+    {
+     "path": "crates/galeed-ui/src/material.rs",
      "name": "glass_keeps_its_translucency"
     },
     {
@@ -7135,6 +7235,10 @@
     {
      "path": "crates/galeed-ui/src/table.rs",
      "name": "narrow_the_free_words_give_way_then_the_body_and_last_what_is_kept"
+    },
+    {
+     "path": "crates/galeed-ui/src/table.rs",
+     "name": "a_word_column_keeps_the_width_it_asks_for_before_anything_shrinks_past_it"
     },
     {
      "path": "crates/galeed-ui/src/width.rs",
@@ -7689,6 +7793,10 @@
      "name": "a_row_that_comes_while_the_window_scrolls_on_its_own_still_opens_in"
     },
     {
+     "path": "crates/galeed-ui/tests/reveal.rs",
+     "name": "the_key_that_leaves_a_page_stands_at_the_left_end_of_its_row_as_in_a_sheet"
+    },
+    {
      "path": "crates/galeed-ui/tests/row_geometry.rs",
      "name": "a_reading_line_in_a_row_sits_on_the_keys_middle_line"
     },
@@ -8071,6 +8179,10 @@
      "name": "a_canonical_path_is_shown_plainly"
     },
     {
+     "path": "crates/app/src/home.rs",
+     "name": "one_place_written_with_and_without_the_long_path_prefix_is_one_place"
+    },
+    {
      "path": "crates/app/src/landing.rs",
      "name": "every_kind_has_one_row"
     },
@@ -8211,6 +8323,34 @@
      "name": "a_refreshed_table_is_drawn_until_the_new_reading_lands"
     },
     {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_reading_that_says_what_the_last_one_said_rebuilds_nothing_and_one_that_differs_does"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "the_window_knows_it_holds_the_lock_while_a_write_goes_on_behind"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "the_proxy_asked_for_every_question_is_the_one_last_written"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "faults_told_are_held_up_to_a_bound"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_measure_pressed_while_the_unlock_counts_is_done_and_unlocking_measures_nothing_more"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "a_home_with_no_ledger_is_not_woken_for_an_audit_that_never_starts"
+    },
+    {
+     "path": "crates/app/tests/checks_more/refresh_steady.rs",
+     "name": "an_audit_still_starts_when_its_time_comes_and_the_window_is_woken_for_it"
+    },
+    {
      "path": "crates/app/tests/checks_more/seat_switch.rs",
      "name": "a_seat_switch_runs_in_the_background_and_the_last_press_stands"
     },
@@ -8345,6 +8485,22 @@
     {
      "path": "crates/app/tests/tasks.rs",
      "name": "an_audit_worked_out_again_here_without_the_chain_moves_neither_the_last_sync_nor_the_balance"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_reading_of_the_chain_is_dropped_once_the_nodes_or_the_source_moved_and_nothing_that_sends_or_signs_ever_is"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_reading_nobody_waits_for_any_more_stops_asking_the_nodes"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_short"
+    },
+    {
+     "path": "crates/app/tests/tasks.rs",
+     "name": "a_look_that_found_nothing_moved_wakes_no_window_and_every_other_landing_does"
     },
     {
      "path": "crates/app/tests/thread_start.rs",
@@ -8837,6 +8993,9 @@
      "path": "crates/app/src/about.rs"
     },
     {
+     "path": "crates/galeed-os/src/version.rs"
+    },
+    {
      "path": "crates/galeed-pack/Cargo.toml"
     },
     {
@@ -8891,13 +9050,13 @@
      "path": "crates/galeed-pack/tests/packaging.rs"
     },
     {
-     "path": "crates/galeed-os/src/version.rs"
-    },
-    {
      "path": "packaging/linux/build-server.sh"
     },
     {
      "path": "packaging/linux/build.sh"
+    },
+    {
+     "path": "packaging/linux/check-packages.sh"
     },
     {
      "path": "packaging/linux/control"
@@ -8937,6 +9096,14 @@
     {
      "path": "crates/app/src/about.rs",
      "name": "the_notices_are_split_once"
+    },
+    {
+     "path": "crates/galeed-os/src/version.rs",
+     "name": "a_release_says_three_numbers_and_a_small_version_four"
+    },
+    {
+     "path": "crates/galeed-os/src/version.rs",
+     "name": "the_small_number_is_read_with_or_without_its_line_end"
     },
     {
      "path": "crates/galeed-pack/src/elf.rs",
@@ -9200,19 +9367,15 @@
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_flake_builds_from_what_the_tree_holds"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_workflow_tests_a_named_test_by_hand_and_whole_cells_otherwise"
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_preview_packaging_workflow_reads_only_and_starts_only_by_a_four_part_tag_or_by_hand"
-    },
-    {
-     "path": "crates/galeed-os/src/version.rs",
-     "name": "a_release_says_three_numbers_and_a_small_version_four"
-    },
-    {
-     "path": "crates/galeed-os/src/version.rs",
-     "name": "the_small_number_is_read_with_or_without_its_line_end"
     }
    ]
   },
@@ -9225,6 +9388,9 @@
     "previous": 8
    },
    "home": [
+    {
+     "path": ".github/workflows/package-preview.yml"
+    },
     {
      "path": ".github/workflows/package-windows.yml"
     },
@@ -9275,6 +9441,10 @@
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
      "name": "the_deb_is_summed_before_the_appimage_is_tried"
+    },
+    {
+     "path": "crates/galeed-pack/tests/packaging.rs",
+     "name": "the_flake_builds_from_what_the_tree_holds"
     },
     {
      "path": "crates/galeed-pack/tests/packaging.rs",
@@ -10041,6 +10211,10 @@
      "name": "a_canonical_path_is_shown_plainly"
     },
     {
+     "path": "crates/app/src/home.rs",
+     "name": "one_place_written_with_and_without_the_long_path_prefix_is_one_place"
+    },
+    {
      "path": "crates/app/src/machine.rs",
      "name": "unknown_members_and_the_proxy_cell_are_carried"
     },
@@ -10138,6 +10312,14 @@
     },
     {
      "path": "crates/app/tests/checks_more/door_lock.rs",
+     "name": "a_command_begun_when_the_desktop_locks_is_told_it_may_have_gone_out_and_one_not_begun_that_it_closed"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_lock.rs",
+     "name": "a_command_begun_when_another_home_opens_is_answered_before_the_door_shuts"
+    },
+    {
+     "path": "crates/app/tests/checks_more/door_lock.rs",
      "name": "anchor_goes_the_way_the_setting_says"
     },
     {
@@ -10223,6 +10405,10 @@
     {
      "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
      "name": "a_reading_over_a_replaced_node_table_lands_nothing"
+    },
+    {
+     "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
+     "name": "a_reading_dropped_for_new_nodes_or_a_lock_is_told_as_no_fault_and_one_that_failed_still_is"
     },
     {
      "path": "crates/app/tests/checks_more/bilingual_evidence.rs",
@@ -10411,6 +10597,10 @@
     {
      "path": "crates/app/tests/desk.rs",
      "name": "a_refusal_through_the_desktop_says_what_to_do_next_on_its_second_line"
+    },
+    {
+     "path": "crates/galeed-cli/src/desk.rs",
+     "name": "a_folder_that_carries_the_machines_mark_is_its_own_machine_folder"
     },
     {
      "path": "crates/galeed-cli/src/out.rs",
@@ -11001,6 +11191,10 @@
     {
      "path": "crates/app/tests/checks_more/chain_set.rs",
      "name": "a_home_with_no_ledger_watching_sepolia_takes_the_test_row_with_sepolia_its_writing_chain"
+    },
+    {
+     "path": "crates/app/tests/checks_more/chain_set.rs",
+     "name": "a_home_already_in_test_mode_choosing_the_test_row_again_moves_nothing"
     }
    ]
   },
@@ -11162,6 +11356,10 @@
     {
      "path": "crates/galeed-ui/src/own/mdedit.rs",
      "name": "words_still_composing_never_reach_the_text"
+    },
+    {
+     "path": "crates/galeed-ui/src/own/mdedit.rs",
+     "name": "a_box_of_text_scrolls_only_once_it_is_full"
     },
     {
      "path": "crates/galeed-ui/src/own/mdedit.rs",
@@ -11444,6 +11642,10 @@
      "name": "writing_alone_a_window_open_in_another_process_makes_this_one_read_and_leaves_the_command_line_its_turn"
     },
     {
+     "path": "crates/app/tests/checks_more/frame_turn.rs",
+     "name": "a_window_that_reads_writes_once_the_first_is_gone"
+    },
+    {
      "path": "crates/app/tests/frame_reads.rs",
      "name": "every_pressed_landing_on_the_road_is_there"
     },
@@ -11507,7 +11709,7 @@
   {
    "id": "identity-page",
    "nameZh": "身份页",
-   "familyVersion": 5,
+   "familyVersion": 6,
    "origin": {
     "by": "ERAVON",
     "previous": 4
@@ -11728,7 +11930,7 @@
   {
    "id": "chain-pages",
    "nameZh": "网络页、添加网络与向导选网络",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "ZIKARON",
     "previous": 4
@@ -11969,6 +12171,10 @@
     },
     {
      "path": "crates/galeed-record/src/book.rs",
+     "name": "each_entry_is_named_with_its_earliest_anchor"
+    },
+    {
+     "path": "crates/galeed-record/src/book.rs",
      "name": "the_office_moves_once_per_position_and_a_migration_closes_it"
     },
     {
@@ -12042,6 +12248,10 @@
     {
      "path": "crates/galeed-recordkit/src/kitdir.rs",
      "name": "each_part_of_the_kit_path_rule_is_named_with_where"
+    },
+    {
+     "path": "crates/galeed-recordkit/src/v2/read.rs",
+     "name": "every_entrys_first_anchor_is_the_one_found_by_asking_each_anchor_in_turn"
     },
     {
      "path": "crates/galeed-recordkit/tests/kit_corners.rs",
@@ -12692,6 +12902,9 @@
      "path": "crates/galeed-casepost/src/nip44.rs"
     },
     {
+     "path": "crates/galeed-casepost/src/observe.rs"
+    },
+    {
      "path": "crates/galeed-casepost/src/outbox.rs"
     },
     {
@@ -12702,6 +12915,9 @@
     },
     {
      "path": "crates/galeed-casepost/src/relay.rs"
+    },
+    {
+     "path": "crates/galeed-casepost/src/resting.rs"
     },
     {
      "path": "crates/galeed-casepost/src/sha1.rs"
@@ -12720,9 +12936,6 @@
     },
     {
      "path": "crates/galeed-casepost/src/ws.rs"
-    },
-    {
-     "path": "crates/galeed-casepost/src/observe.rs"
     }
    ],
    "tests": [
@@ -12904,6 +13117,10 @@
     },
     {
      "path": "crates/galeed-casepost/src/post.rs",
+     "name": "a_relay_told_of_one_key_is_still_owed_another_and_one_written_before_is_told_once_more"
+    },
+    {
+     "path": "crates/galeed-casepost/src/post.rs",
      "name": "two_letters_sent_in_one_second_carry_increasing_times_so_readers_keep_their_order"
     },
     {
@@ -12917,6 +13134,10 @@
     {
      "path": "crates/galeed-casepost/src/relay.rs",
      "name": "a_filter_lists_each_part_once"
+    },
+    {
+     "path": "crates/galeed-casepost/src/resting.rs",
+     "name": "a_station_that_does_not_answer_is_not_waited_for_again_while_another_stands"
     },
     {
      "path": "crates/galeed-casepost/src/sha1.rs",
@@ -13004,13 +13225,6 @@
      "crates/galeed-os/small-version"
     ],
     "why": "this product's own fourth version number (0 for a stable release): `galeed_os::version` reads it when each program is built; each product keeps its own."
-   },
-   {
-    "paths": [
-     ".github/workflows/package-preview.yml",
-     "packaging/linux/check-packages.sh"
-    ],
-    "why": "the workflow that packages a preview release and the script that checks the Linux packages, taken from ZIKARON ahead of its next release; they belong to `ci-toolchain` 9 and `packaging-release` 10 and are listed there once this list is compared with a release that has them."
    },
    {
     "paths": [
@@ -13153,6 +13367,7 @@
      "crates/app/src/background.rs",
      "crates/app/src/blocktime.rs",
      "crates/app/src/chaintime.rs",
+     "crates/app/src/chatmoves.rs",
      "crates/app/src/checked.rs",
      "crates/app/src/cli_app.rs",
      "crates/app/src/cli_family.rs",
@@ -13173,10 +13388,12 @@
      "crates/app/src/desk_trace.rs",
      "crates/app/src/desk_watch.rs",
      "crates/app/src/dispatching.rs",
+     "crates/app/src/door_cut.rs",
      "crates/app/src/doorcheck.rs",
      "crates/app/src/dossier.rs",
      "crates/app/src/duty.rs",
      "crates/app/src/endpoints.rs",
+     "crates/app/src/entry_words.rs",
      "crates/app/src/entryx.rs",
      "crates/app/src/exit.rs",
      "crates/app/src/firstrun.rs",
@@ -13198,6 +13415,7 @@
      "crates/app/src/offers.rs",
      "crates/app/src/onchain.rs",
      "crates/app/src/outcome.rs",
+     "crates/app/src/owed.rs",
      "crates/app/src/panel.rs",
      "crates/app/src/passes.rs",
      "crates/app/src/passscan.rs",
@@ -13231,8 +13449,7 @@
      "crates/app/src/wallet.rs",
      "crates/app/src/watch.rs",
      "crates/app/src/work.rs",
-     "crates/app/src/zikaron.rs",
-     "crates/app/src/chatmoves.rs"
+     "crates/app/src/zikaron.rs"
     ],
     "why": "this product's own desktop modules (the three seats' books and actions, the command-line wiring and the wiring outside the components), declared by the app's `lib.rs`; each product writes its own."
    },
@@ -13505,6 +13722,12 @@
     "paths": [
      "crates/app/tests/checks_more/log_floor.rs"
     ]
+   },
+   {
+    "paths": [
+     "flake.nix"
+    ],
+    "why": "the Nix package recipe, written by an outside contributor after this product's own packages; the product it is modelled on keeps its own outside every component too, and the packaging component's test reads it."
    }
   ],
   "tests": [

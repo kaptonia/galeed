@@ -128,3 +128,170 @@ fn an_audit_worked_out_again_here_without_the_chain_moves_neither_the_last_sync_
     let asked = landed(&mut tasks, Kind::Audit, Ok(audited(false)));
     assert!(app::landing::chain_answered(asked.result.as_ref().unwrap()) && app::landing::rereads_gas(&asked, &tasks), "an audit that asked the chain moves the last sync and reads the balance again");
 }
+
+#[test]
+fn a_reading_of_the_chain_is_dropped_once_the_nodes_or_the_source_moved_and_nothing_that_sends_or_signs_ever_is() {
+    type Move = fn(&mut Tasks);
+    let (nodes, source): (Move, Move) = (|t| t.nodes_moved(), |t| t.new_epoch());
+    for kind in Kind::ALL {
+        if kind.cut_when_dropped() {
+            assert!(!kind.carries() && !kind.waited_at_quit(), "{kind:?}; victim: one whose send stops half way because a node was changed");
+        }
+        for (what, move_on, reads) in [("nodes", nodes, kind.reads_nodes()), ("source", source, kind.follows_source())] {
+            let mut tasks = Tasks::new();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            let (said, heard) = std::sync::mpsc::channel::<bool>();
+            assert_eq!(tasks.spawn(kind, move || {
+                let _ = said.send(galeed_chain::action::unwanted());
+                let _ = wait.recv();
+                let _ = said.send(galeed_chain::action::unwanted());
+                Ok(balance())
+            }), app::task::Spawned::Started);
+            let patience = std::time::Duration::from_secs(30);
+            assert_eq!(heard.recv_timeout(patience), Ok(false), "{kind:?} {what}: wanted while nothing moved");
+            move_on(&mut tasks);
+            let _ = go.send(());
+            assert_eq!(heard.recv_timeout(patience), Ok(kind.cut_when_dropped() && reads), "{kind:?} {what}");
+        }
+    }
+}
+
+
+#[derive(Clone, Default)]
+struct Slow(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl galeed_chain::rpc::Endpoint for Slow {
+    fn call(&mut self, _: &str, _: &galeed::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        Ok(galeed_chain::wire::parse(b"\"0x1\"").expect("json"))
+    }
+    fn asks_a_node(&self) -> bool {
+        true
+    }
+    fn name(&self) -> String {
+        "slow".into()
+    }
+    fn place(&self) -> String {
+        "slow".into()
+    }
+}
+
+fn asking(t: &mut Tasks, kind: Kind) -> (std::sync::Arc<std::sync::atomic::AtomicUsize>, std::sync::mpsc::Receiver<usize>) {
+    let ep = Slow::default();
+    let (asked, (done, ends)) = (ep.0.clone(), std::sync::mpsc::channel());
+    let _ = t.spawn(kind, move || {
+        let action = galeed_chain::action::current().expect("the task's own");
+        let mut ep = ep;
+        let n = std::thread::spawn(move || {
+            let _in = galeed_chain::action::enter(action);
+            (0..400).take_while(|_| galeed_chain::patience::ask(&mut ep, "eth_blockNumber", &galeed::json::Value::Null).is_ok()).count()
+        });
+        let _ = done.send(n.join().expect("asked"));
+        Err(Fault::known(Known::Unreachable, String::new()))
+    });
+    while asked.load(std::sync::atomic::Ordering::SeqCst) < 3 {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    (asked, ends)
+}
+
+#[test]
+fn a_reading_nobody_waits_for_any_more_stops_asking_the_nodes() {
+    let wait = std::time::Duration::from_secs(30);
+    let mut t = Tasks::new();
+    let (_, ends) = asking(&mut t, Kind::Audit);
+    t.nodes_moved();
+    assert!(ends.recv_timeout(wait).expect("it ended") < 400, "the nodes changed; victim: one who changed them three times, with three old readings still asking");
+    let (_, ends) = asking(&mut t, Kind::Reconcile);
+    t.nodes_moved();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    t.new_epoch();
+    let n = ends.recv_timeout(wait).expect("it ended");
+    assert!(n > 5 && n < 400, "a reading the nodes' change does not drop goes on until the home is left: {n}");
+    let (_, ends) = asking(&mut t, Kind::Archive);
+    t.nodes_moved();
+    t.new_epoch();
+    assert_eq!(ends.recv_timeout(wait).expect("it ended"), 400, "a task whose answer still lands asks to its end");
+}
+
+#[derive(Clone, Default)]
+struct Batching(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl galeed_chain::rpc::Endpoint for Batching {
+    fn call(&mut self, _: &str, _: &galeed::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(galeed_chain::wire::parse(b"\"0x1\"").expect("json"))
+    }
+    fn call_batch(&mut self, asks: &[galeed_chain::rpc::Ask<'_>]) -> Option<Result<galeed_chain::rpc::Batched, galeed_chain::rpc::Trouble>> {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        Some(Ok(asks.iter().map(|(m, p)| Some(self.call(m, p))).collect()))
+    }
+    fn name(&self) -> String {
+        "batching".into()
+    }
+    fn place(&self) -> String {
+        "batching".into()
+    }
+}
+
+#[test]
+fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_short() {
+    for (kind, lock) in [(Kind::Audit, false), (Kind::Reconcile, true), (Kind::Archive, true)] {
+        let mut t = Tasks::new();
+        let node = Batching::default();
+        let (asked, (done, ends)) = (node.0.clone(), std::sync::mpsc::channel());
+        let _ = t.spawn(kind, move || {
+            let mut ep = galeed_chain::endpoints::remembering("batching", Box::new(node));
+            let two = |n: usize| [2 * n, 2 * n + 1].map(|i| ("eth_getTransactionReceipt", galeed::json::Value::Arr(vec![galeed::json::Value::Str(format!("0x{i:x}"))])));
+            let n = (0..400).take_while(|n| matches!(ep.call_batch(&two(*n)), Some(Ok(_)))).count();
+            let _ = done.send(n);
+            Err(Fault::known(Known::Unreachable, String::new()))
+        });
+        while asked.load(std::sync::atomic::Ordering::SeqCst) < 6 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        if lock { t.new_epoch() } else { t.nodes_moved() }
+        let n = ends.recv_timeout(std::time::Duration::from_secs(30)).expect("it ended");
+        let o = loop {
+            if let Some(o) = t.drain().into_iter().next() {
+                break o;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        };
+        match kind {
+            Kind::Archive => assert!(n == 400 && !o.cut_short, "a task whose answer still lands asks to its end: {n}"),
+            _ => assert!(n < 400 && o.stale && o.cut_short, "{kind:?}: victim: one who changed the nodes and whose old node is still asked every receipt: {n}"),
+        }
+    }
+}
+
+#[test]
+fn a_look_that_found_nothing_moved_wakes_no_window_and_every_other_landing_does() {
+    let root = std::env::temp_dir().join(format!("gl-still-look-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("a folder");
+    let blank = app::shell::Base { r#gen: 0, entries: None, queue: None, pens: None, rooted: false };
+    let first = app::shell::look(&root, blank);
+    let base = app::shell::Base { entries: Some(first.now.entries), queue: Some(first.now.queue), pens: first.pens, ..blank };
+    let mut t = Tasks::new();
+    let woken = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let rung = woken.clone();
+    t.wake_with(Some(std::sync::Arc::new(move || {
+        rung.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    })));
+    let rung = || woken.load(std::sync::atomic::Ordering::SeqCst);
+    let (at, seen) = (root.clone(), base);
+    let _ = t.spawn(Kind::Look, move || Ok(Done::Looked(Box::new(app::shell::look(&at, seen)))));
+    land(&mut t, Kind::Look);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert_eq!(rung(), 0, "nothing moved on disk: no frame for it");
+    let at = root.clone();
+    let _ = t.spawn(Kind::Look, move || Ok(Done::Looked(Box::new(app::shell::look(&at, app::shell::Base { entries: Some(9), ..base })))));
+    land(&mut t, Kind::Look);
+    let _ = t.spawn(Kind::Chain, || Err(Fault::known(Known::Unreachable, String::new())));
+    land(&mut t, Kind::Chain);
+    std::thread::sleep(std::time::Duration::from_millis(30));
+    assert_eq!(rung(), 2, "what moved, and a landing of any other kind, wake the window");
+    assert!(!t.polled(), "a window that is woken does not poll");
+    let _ = std::fs::remove_dir_all(&root);
+}

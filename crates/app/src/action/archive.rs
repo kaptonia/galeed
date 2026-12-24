@@ -175,13 +175,15 @@ pub fn log_index_refused(chain: u64, typed: &str) -> Option<crate::fault::Fault>
 pub(super) fn add_log_index(shell: &mut Shell, chain: &str, url: &str) -> Result<(String, bool), crate::fault::Fault> {
     shell.may_save_settings()?;
     let c = log_index_chain(shell, chain)?;
-    let url = log_index_url(c, url)?;
-    if shell.settings.chain(c).is_some_and(|x| x.log_indexes.contains(&url)) {
+    let typed = log_index_url(c, url)?;
+    let url = shell.settings.chain(c).map_or(typed.clone(), |x| crate::own::index_spelled(c, &x.registry, typed));
+    if shell.settings.chain(c).is_some_and(|x| x.log_indexes.iter().any(|u| crate::own::index_spelled(c, &x.registry, u.clone()) == url)) {
         return Ok((url, false));
     }
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(c) {
             x.log_indexes.push(url.clone());
+            crate::own::index_listed(x);
         }
     })?;
     watched_changed(shell, &[c]);
@@ -202,6 +204,7 @@ pub(super) fn remove_log_index(shell: &mut Shell, chain: &str, url: &str) -> Res
     }
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(c) {
+            crate::own::index_listed(x);
             x.log_indexes.retain(|u| !ours(u));
         }
     })?;
@@ -243,6 +246,7 @@ pub(super) fn network_into(s: &mut crate::settings::Settings, n: crate::deploy::
                 }
                 if let Some(said) = &c.log_indexes {
                     w.log_indexes = said.clone();
+                    crate::own::index_offered(w, said.is_empty());
                 }
             }
             s.network = Some(crate::deploy::CUSTOM.to_string());

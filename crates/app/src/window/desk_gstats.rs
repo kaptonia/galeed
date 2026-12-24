@@ -9,7 +9,7 @@ pub fn period_labels() -> [&'static str; 4] {
     [t(Key::GstatsMonth), t(Key::GstatsQuarter), t(Key::GstatsYear), t(Key::U3FilterAll)]
 }
 
-pub fn money_cell(s: &Shell, sums: &[(String, Raw)]) -> Cell {
+pub fn money_cell(s: &Shell, sums: &[(u64, String, Raw)]) -> Cell {
     if sums.is_empty() {
         return Cell::Note("—".to_string());
     }
@@ -17,15 +17,18 @@ pub fn money_cell(s: &Shell, sums: &[(String, Raw)]) -> Cell {
     Cell::Money(a.shown, a.whole)
 }
 
-fn sums_amount(s: &Shell, sums: &[(String, Raw)]) -> galeed_ui::layer::Amount {
-    let each: Vec<galeed_ui::layer::Amount> = sums.iter().map(|(token, n)| crate::money::amount(&s.token_rows, token, n)).collect();
+fn sums_amount(s: &Shell, sums: &[(u64, String, Raw)]) -> galeed_ui::layer::Amount {
+    let each: Vec<galeed_ui::layer::Amount> = sums.iter().map(|(chain, token, n)| crate::money::amount(&s.tokens_on(*chain), token, n)).collect();
     galeed_ui::layer::Amount::new(each.iter().map(|a| a.shown.as_str()).collect::<Vec<_>>().join(" · "), each.iter().map(|a| a.whole.as_str()).collect::<Vec<_>>().join(" · "))
 }
 
-fn tile_money(s: &Shell, sums: &[(String, Raw)]) -> (galeed_ui::layer::Amount, String) {
+fn tile_money(s: &Shell, sums: &[(u64, String, Raw)]) -> (galeed_ui::layer::Amount, String) {
     match sums {
         [] => (galeed_ui::layer::Amount::new("0", "0"), String::new()),
-        [(token, n)] => (crate::money::figure_amount(crate::money::decimals(&s.token_rows, token), n), crate::money::name(&s.token_rows, token)),
+        [(chain, token, n)] => {
+            let coins = s.tokens_on(*chain);
+            (crate::money::figure_amount(crate::money::decimals(&coins, token), n), crate::money::name(&coins, token))
+        }
         _ => (sums_amount(s, sums), String::new()),
     }
 }
@@ -155,13 +158,13 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
     let rows: Vec<Vec<Cell>> = mine
         .iter()
         .map(|f| {
-            let fee = |x: Option<u128>| x.map_or_else(|| Cell::Note("—".to_string()), |v| crate::money::cell(&s.token_rows, &f.token, &Raw::units(v)));
+            let fee = |x: Option<u128>| x.map_or_else(|| Cell::Note("—".to_string()), |v| crate::money::cell(&s.tokens_on(f.chain), &f.token, &Raw::units(v)));
             let (standby, litigation) = match f.fees {
                 Some(fees) if !fees.unread => (fee(fees.standby), fee(fees.litigation)),
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.token_rows, &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
+            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
         })
         .collect();
     let open = crate::window::desk::common::section(ui, t(Key::GstatsByCase), "", |ui| galeed_ui::own::table::stacked(ui, "gstats.cases", &cols, &rows, true, true, t(Key::GuildIncomeNone)));
@@ -176,9 +179,9 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
     }
 }
 
-fn money_text(s: &Shell, sums: &[(String, Raw)]) -> String {
+fn money_text(s: &Shell, sums: &[(u64, String, Raw)]) -> String {
     if sums.is_empty() {
         return "0".to_string();
     }
-    sums.iter().map(|(token, n)| crate::money::show(&s.token_rows, token, n)).collect::<Vec<_>>().join(" · ")
+    sums.iter().map(|(chain, token, n)| crate::money::show(&s.tokens_on(*chain), token, n)).collect::<Vec<_>>().join(" · ")
 }

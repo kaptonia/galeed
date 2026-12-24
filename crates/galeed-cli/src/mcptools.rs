@@ -486,7 +486,7 @@ fn told(tool: &str) -> &'static str {
         crate::names::A_CHAIN_TEST => ("只测一条链上的必要合约,不存", "Check a chain's required contracts without saving it"),
         crate::names::A_CHAIN_ADD => ("添一条链并把这个家的那一套照搬过去,可续;表外的链给标准项的起始区块、地址项与币的新地址", "Add a chain and carry this home's set over to it; resumable; for a chain outside the table give standard venues' first blocks and the new addresses of venues and tokens"),
         crate::names::A_CHAIN_REMOVE => ("移除一条链(一律拒)", "Remove a chain (always refused)"),
-        crate::names::A_CHAIN_ALIGN => ("多链对齐检查,带 --fix on 即补发", "Check that every chain holds the same set; --fix on sends what is missing"),
+        crate::names::A_CHAIN_ALIGN => ("多链对齐检查,带 --fix on 即补发;--home-rulings 开关「在账本根链同步锚定裁决」", "Check that every chain holds the same set; --fix on sends what is missing; --home-rulings on|off sets whether rulings are also anchored on the ledger root chain"),
         crate::names::A_CHAIN_BRIDGE => ("经官方桥把 ETH 从 --chain 所指的链(不给即家的写入链)搬到 --to-chain:从主网到 L2 是存入,从 OP 回主网是提取,要等七天;--amount 填 ETH 数或 all,带 --estimate on 只试算", "Move ETH over the official bridge from the chain --chain names (the home's writing chain without it) to --to-chain: mainnet to an L2 is a deposit, OP back to mainnet a withdrawal that takes seven days; --amount takes an ETH figure or all; --estimate on only prices it"),
         crate::names::A_CHAIN_BRIDGE_NEXT => ("发一笔提取的下一步(证明或领取);--id 给记录号,带 --estimate on 只试算", "Send a withdrawal's next step (prove or claim); --id names the record; --estimate on only prices it"),
         crate::names::A_ADDRBOOK_LIST => ("列出地址簿;--query 按备注名或地址筛选", "List the address book; --query narrows it by saved name or address"),

@@ -128,7 +128,7 @@ impl Walk {
     }
 
     pub fn land(&self, name: &str, text: &str) {
-        if let Ok(d) = std::env::var("T133_OUT").or_else(|_| std::env::var("T141_OUT")) {
+        if let Ok(d) = std::env::var("T155_OUT").or_else(|_| std::env::var("T163_OUT")) {
             let _ = std::fs::create_dir_all(&d);
             let _ = std::fs::write(std::path::Path::new(&d).join(name), text);
         }

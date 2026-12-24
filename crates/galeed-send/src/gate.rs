@@ -289,41 +289,45 @@ fn judged<E: End>(r: Reading, ask: &Ask, end: &E, touches: &Touches) -> Result<P
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::batch::tests::Told;
 
-    struct Told(std::cell::Cell<bool>);
+    struct Witnessed(std::cell::Cell<bool>);
 
-    impl End for Told {
-        type Fail = crate::Trouble;
-        fn code_of(f: &crate::Trouble) -> Option<String> {
-            Some(f.code.as_str().to_string())
+    impl End for Witnessed {
+        type Fail = Told;
+        fn code_of(f: &Told) -> Option<String> {
+            Some(f.0.code.as_str().to_string())
         }
-        fn read_queue(&self) -> Result<galeed_seal::queue::Queue, crate::Trouble> {
-            Ok(galeed_seal::queue::Queue::default())
-        }
-        fn write_queue(&self, _: &galeed_seal::queue::Queue) -> Result<(), crate::Trouble> {
-            Ok(())
-        }
-        fn pile(&self) -> Result<Vec<Vec<u8>>, crate::Trouble> {
-            Ok(Vec::new())
-        }
-        fn behind(&self, lacks: &[String]) -> crate::Trouble {
-            crate::Trouble::text(crate::Code::NewerElsewhere, lacks.len().to_string())
-        }
-        fn lift(&self) -> Result<(), crate::Trouble> {
-            Ok(())
-        }
-        fn unread(&self, f: crate::Trouble) -> crate::Trouble {
+        fn put_out(f: Told, _tx: &str) -> Told {
             f
         }
-        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, crate::Trouble> {
+        fn read_queue(&self) -> Result<galeed_seal::queue::Queue, Told> {
+            Ok(galeed_seal::queue::Queue::default())
+        }
+        fn write_queue(&self, _: &galeed_seal::queue::Queue) -> Result<(), Told> {
+            Ok(())
+        }
+        fn pile(&self) -> Result<Vec<Vec<u8>>, Told> {
+            Ok(Vec::new())
+        }
+        fn behind(&self, lacks: &[String]) -> Told {
+            Told(crate::Trouble::text(crate::Code::NewerElsewhere, lacks.len().to_string()))
+        }
+        fn lift(&self) -> Result<(), Told> {
+            Ok(())
+        }
+        fn unread(&self, f: Told) -> Told {
+            f
+        }
+        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Told> {
             Ok(None)
         }
-        fn machine(&self) -> Result<PathBuf, crate::Trouble> {
+        fn machine(&self) -> Result<PathBuf, Told> {
             Ok(PathBuf::new())
         }
-        fn witnessed(&self, single: bool) -> Result<(), crate::Trouble> {
+        fn witnessed(&self, single: bool) -> Result<(), Told> {
             if single && !self.0.replace(true) {
-                return Err(crate::Trouble::text(crate::Code::Disagree, "one-witness"));
+                return Err(crate::Trouble::text(crate::Code::Disagree, "one-witness").into());
             }
             Ok(())
         }
@@ -332,12 +336,12 @@ mod tests {
     #[test]
     fn a_reading_one_node_bore_is_the_ends_to_decide_and_a_missing_anchor_refuses_first() {
         let ask = Ask { root: PathBuf::from("/h"), lanes: Vec::new(), own: None, basis: None };
-        let end = Told(std::cell::Cell::new(false));
+        let end = Witnessed(std::cell::Cell::new(false));
         let one = Reading { single_source: true, ..Reading::default() };
-        assert_eq!(judged(one.clone(), &ask, &end, &Touches::All).unwrap_err().code, crate::Code::Disagree, "第一次按下:只有一家作证,交给人定");
+        assert_eq!(judged(one.clone(), &ask, &end, &Touches::All).unwrap_err().0.code, crate::Code::Disagree, "第一次按下:只有一家作证,交给人定");
         assert!(judged(one.clone(), &ask, &end, &Touches::All).is_ok(), "再按一次即发");
-        assert!(judged(Reading::default(), &ask, &Told(std::cell::Cell::new(false)), &Touches::All).is_ok(), "两家作证照过");
+        assert!(judged(Reading::default(), &ask, &Witnessed(std::cell::Cell::new(false)), &Touches::All).is_ok(), "两家作证照过");
         let behind = Reading { single_source: true, missing: vec!["ab".into()], ..Reading::default() };
-        assert_eq!(judged(behind, &ask, &Told(std::cell::Cell::new(false)), &Touches::All).unwrap_err().code, crate::Code::NewerElsewhere, "缺条目先拒");
+        assert_eq!(judged(behind, &ask, &Witnessed(std::cell::Cell::new(false)), &Touches::All).unwrap_err().0.code, crate::Code::NewerElsewhere, "缺条目先拒");
     }
 }

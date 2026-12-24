@@ -41,7 +41,7 @@ pub fn load(s: &mut Shell, h: &Here, me: &str) {
     let Ok(c) = cp::case_ref(h.chain, &h.venue, &h.case) else { return };
     s.post.store_loading = Some(want.clone());
     let (data, me) = (s.data.clone(), me.to_string());
-    crate::desk_action::read(s, None, false, cp::READ, move || {
+    let started = crate::desk_action::read(s, None, false, cp::READ, move || {
         let got = ex::list(&data, &me, &c).map_err(|e| cp::said_text(&e));
         Box::new(move |s: &mut Shell| {
             if s.post.store_loading.as_ref() == Some(&want) {
@@ -50,6 +50,9 @@ pub fn load(s: &mut Shell, h: &Here, me: &str) {
             s.post.store = Some((want.0, want.1, got));
         })
     });
+    if !started {
+        s.post.store_loading = None;
+    }
 }
 
 pub fn what(r: &ex::Row) -> Option<String> {
@@ -83,9 +86,30 @@ fn when(s: &Shell, r: &ex::Row) -> String {
     }
 }
 
-fn sub_of(s: &Shell, labels: &[(String, String)], r: &ex::Row) -> String {
-    let parts: Vec<String> = [who(labels, r), when(s, r), crate::window::desk::chat::short(&r.manifest)].into_iter().filter(|x| !x.is_empty()).collect();
+pub fn sub_of(s: &Shell, labels: &[(String, String)], r: &ex::Row) -> String {
+    let note = r.note.as_ref().map(|n| crate::lang::with_detail(t(Key::StudioCardNote), n.split_whitespace().collect::<Vec<_>>().join(" "))).unwrap_or_default();
+    let parts: Vec<String> = [who(labels, r), when(s, r), crate::window::desk::chat::short(&r.manifest), note].into_iter().filter(|x| !x.is_empty()).collect();
     parts.join(crate::verdict::LABEL_SEP)
+}
+
+pub fn standing(r: &ex::Row) -> (galeed_ui::mark::Mark, Option<(&'static str, galeed_ui::palette::Tone, bool)>) {
+    use galeed_ui::{mark::Mark, palette::Tone};
+    match r.state {
+        ex::ROW_LANDED if r.savable() => (Mark::Ok, None),
+        ex::ROW_LANDED => (Mark::Todo, Some((t(Key::HomeNotOpen), Tone::Grey, false))),
+        ex::ROW_WAITING if r.refused.is_some() => (Mark::Warn, None),
+        ex::ROW_WAITING => (Mark::Busy, Some((t(Key::StoreWaiting), Tone::Blue, true))),
+        ex::ROW_MISSING => (Mark::Todo, Some((t(Key::GovNotReceived), Tone::Grey, false))),
+        state => {
+            let said = crate::window::desk::chat::evidence_pill(state, r.why.as_deref().unwrap_or_default());
+            (match state { ex::UNMATCHED => Mark::Bad, ex::CHECKING => Mark::Busy, _ => Mark::Todo }, Some(said))
+        }
+    }
+}
+
+pub fn pill(ui: &mut egui::Ui, said: (&str, galeed_ui::palette::Tone, bool)) {
+    let (words, tone, live) = said;
+    let _ = if live { galeed_ui::mark::pill_live(ui, words, tone) } else { galeed_ui::mark::pill(ui, words, tone) };
 }
 
 const NAV_ROOM: f32 = 15.0;
@@ -111,7 +135,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
         return;
     };
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-    let any_landed = rows.iter().any(|r| r.state == ex::ROW_LANDED);
+    let any_landed = rows.iter().any(ex::Row::savable);
     let busy = crate::window::desk::chat::busy(s);
     let save_all = crate::window::desk::common::keys_row(ui, |ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::window::desk::keys::key(ui, t(Key::StoreSaveAll), galeed_ui::button::Role::Secondary, any_landed && !busy).clicked()).inner
@@ -141,12 +165,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
                 for r in &mine {
                     f.key(("store-row", r.manifest.clone()));
                     let refused = r.refused.clone().filter(|_| r.state == ex::ROW_WAITING);
-                    let lead = match r.state {
-                        ex::ROW_WAITING if refused.is_some() => galeed_ui::mark::Mark::Warn,
-                        ex::ROW_WAITING => galeed_ui::mark::Mark::Busy,
-                        ex::ROW_MISSING => galeed_ui::mark::Mark::Todo,
-                        _ => galeed_ui::mark::Mark::Ok,
-                    };
+                    let (lead, said) = standing(r);
                     let nav = s.submissions.iter().any(|c| c.manifest.eq_ignore_ascii_case(&r.manifest));
                     let title = title_of(r);
                     let sub = match &refused {
@@ -158,7 +177,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
                             ui.allocate_exact_size(egui::vec2(NAV_ROOM, 1.0), egui::Sense::hover());
                         }
                         match r.state {
-                            ex::ROW_LANDED => galeed_ui::button::icon_key(ui, galeed_ui::icons::Glyph::Down, 26.0, !busy, t(Key::ReadNetSave)).clicked(),
+                            ex::ROW_LANDED if r.savable() => galeed_ui::button::icon_key(ui, galeed_ui::icons::Glyph::Down, 26.0, !busy, t(Key::ReadNetSave)).clicked(),
                             ex::ROW_WAITING if refused.is_some() => {
                                 if galeed_ui::button::icon_key(ui, galeed_ui::icons::Glyph::No, 26.0, !busy, t(Key::KitRemove)).clicked() {
                                     again = Some((false, r.manifest.clone()));
@@ -168,12 +187,10 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
                                 }
                                 false
                             }
-                            ex::ROW_WAITING => {
-                                let _ = galeed_ui::mark::pill_live(ui, t(Key::StoreWaiting), galeed_ui::palette::Tone::Blue);
-                                false
-                            }
                             _ => {
-                                let _ = galeed_ui::mark::pill(ui, t(Key::GovNotReceived), galeed_ui::palette::Tone::Grey);
+                                if let Some(said) = said {
+                                    pill(ui, said);
+                                }
                                 false
                             }
                         }
@@ -224,7 +241,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
 
 pub fn parties_of(s: &Shell, h: &Here) -> String {
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-    s.seats.iter().find(|x| x.case_id.eq_ignore_ascii_case(&h.case) && x.seat == h.seat).map(|x| crate::window::desk::cases::parties_line(&labels, x)).unwrap_or_default()
+    s.seats.iter().position(|x| x.case_id.eq_ignore_ascii_case(&h.case) && x.seat == h.seat).map(|i| crate::window::desk::cases::case_name(s, &labels, i)).unwrap_or_default()
 }
 
 pub fn open_save(s: &mut Shell, key: &str, manifest: Option<&str>, parties: &str) {

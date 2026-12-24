@@ -240,3 +240,182 @@ fn the_last_node_of_one_chain_removed_leaves_the_other_chains_nodes_as_they_were
     drop(shell);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+type Heard = Arc<Mutex<Vec<String>>>;
+
+fn node_at(chain: u64, limits: bool) -> (String, Heard) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/", l.local_addr().expect("addr"));
+    let heard = Heard::default();
+    let kept = heard.clone();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let (mut raw, mut buf) = (Vec::new(), [0u8; 4096]);
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let len: usize = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                    if body.len() >= len {
+                        break body.to_string();
+                    }
+                };
+                let q = galeed::json::read_open(body.as_bytes()).unwrap_or(Value::Null);
+                let of = |q: &Value| {
+                    let method = q.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let id = q.get("id").map(galeed::json::canonical_text).unwrap_or_else(|| "1".into());
+                    let said = if method == "eth_chainId" { format!("\"0x{chain:x}\"") } else { "\"0x5\"".to_string() };
+                    (method, format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{said}}}"#))
+                };
+                let (methods, body): (Vec<String>, String) = match &q {
+                    Value::Arr(all) => {
+                        let (m, b): (Vec<String>, Vec<String>) = all.iter().map(of).unzip();
+                        (m, format!("[{}]", b.join(",")))
+                    }
+                    one => {
+                        let (m, b) = of(one);
+                        (vec![m], b)
+                    }
+                };
+                let refused = limits && !methods.iter().any(|m| m == "eth_chainId");
+                kept.lock().unwrap().push(methods.join("+"));
+                let (status, body) = if refused { ("429 Too Many Requests", String::new()) } else { ("200 OK", body) };
+                if !limits {
+                    std::thread::sleep(std::time::Duration::from_millis(60));
+                }
+                let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            });
+        }
+    });
+    (url, heard)
+}
+
+#[test]
+fn two_nodes_each_resting_for_three_methods_are_still_asked_a_fourth() {
+    if super::alone_in(module_path!(), "two_nodes_each_resting_for_three_methods_are_still_asked_a_fourth") {
+        return;
+    }
+    use galeed_chain::endpoints::{place_of, resting};
+    const CHAIN: u64 = 31_381;
+    let ((a, on_a), (b, on_b)) = (node_at(CHAIN, true), node_at(CHAIN, true));
+    let b = b.replace("127.0.0.1", "localhost");
+    let net = galeed_cli::net::Net::of_rows(&[galeed_cli::net::Row { chain: CHAIN, nodes: vec![a.clone(), b.clone()], start: None }]).ok().expect("a net");
+    let eps = net.endpoints(&[CHAIN]).ok().expect("a table");
+    let two = Value::Arr(vec![Value::Str("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c".into()), Value::Str("latest".into())]);
+    let ask = |m: &str| {
+        let mut weakest = "AGREED";
+        let params = if m.starts_with("eth_get") { two.clone() } else { Value::Arr(Vec::new()) };
+        let _ = net.read_value(&eps, CHAIN, m, params, &mut weakest);
+    };
+    let tired = ["eth_getBalance", "eth_getTransactionCount", "eth_getCode"];
+    for _ in 0..3 {
+        galeed_chain::endpoints::move_limit_clock_all(std::time::Duration::from_secs(1));
+        tired.iter().for_each(|m| ask(m));
+    }
+    for (url, heard) in [(&a, &on_a), (&b, &on_b)] {
+        assert!(tired.iter().all(|m| resting(&place_of(url), m).is_some()), "each of the three rests on {url}: {:?}", heard.lock().unwrap());
+        assert!(resting(&place_of(url), "eth_gasPrice").is_none(), "and nothing else does");
+    }
+    ask("eth_gasPrice");
+    for (url, heard) in [(&a, &on_a), (&b, &on_b)] {
+        assert!(heard.lock().unwrap().iter().any(|m| m == "eth_gasPrice"), "{url}: victim: a judge whose two nodes tired at once, and every reading on that network fails without being asked");
+    }
+}
+
+#[test]
+fn a_waiting_ring_stands_still_under_reduced_motion_and_asks_for_no_frame() {
+    use galeed_ui::egui;
+    let ctx = egui::Context::default();
+    let drawn = |at: f64| {
+        let mut p = 0.0;
+        let input = egui::RawInput { time: Some(at), ..Default::default() };
+        let out = ctx.run_ui(input, |ui| p = galeed_ui::motion::cycle(ui.ctx(), 1.0));
+        (p, out.viewport_output.values().map(|v| v.repaint_delay).min().expect("a window"))
+    };
+    let _ = (drawn(1.0), drawn(1.1), drawn(1.2));
+    let ((a, wait), (b, _)) = (drawn(1.3), drawn(1.4));
+    assert!(a != b, "it turns");
+    assert!(wait > std::time::Duration::ZERO && wait <= galeed_ui::motion::CYCLE_FRAME, "and is drawn about thirty times a second, not as fast as the screen goes: {wait:?}");
+    galeed_ui::motion::set_reduced(&ctx, true);
+    let _ = (drawn(2.0), drawn(2.1), drawn(2.2));
+    let ((a, wait), (b, _)) = (drawn(2.3), drawn(2.7));
+    assert_eq!(a, b, "victim: one who asked the system for less motion and sees a ring turn");
+    assert!(wait > std::time::Duration::from_secs(1), "and the window asks for no frame: {wait:?}");
+}
+
+#[test]
+fn a_reading_no_longer_wanted_asks_the_desks_nodes_nothing_more_one_by_one_or_in_a_batch_and_a_transaction_still_goes() {
+    use galeed_chain::action;
+    const CHAIN: u64 = 31_382;
+    let (url, heard) = node_at(CHAIN, false);
+    let net = galeed_cli::net::Net::of_rows(&[galeed_cli::net::Row { chain: CHAIN, nodes: vec![url], start: None }]).ok().expect("a net");
+    let name = net.endpoints(&[CHAIN]).ok().expect("a table").of(CHAIN)[0].clone();
+    let none = Value::Arr(Vec::new());
+    let _action = action::open(None);
+    let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let told = gone.clone();
+    action::unwanted_when(Arc::new(move || told.load(std::sync::atomic::Ordering::SeqCst)));
+    let mut node = net.wire.node(&name);
+    let two = [("eth_gasPrice", none.clone()), ("eth_blockNumber", none.clone())];
+    assert!(node.call_batch(&two).is_some_and(|b| b.is_ok()), "wanted: it is asked");
+    let before = heard.lock().unwrap().len();
+    gone.store(true, std::sync::atomic::Ordering::SeqCst);
+    let fresh = [("eth_maxPriorityFeePerGas", none.clone()), ("eth_syncing", none.clone())];
+    assert!(node.call_batch(&fresh).is_none_or(|b| b.is_err()));
+    assert!(node.call("eth_maxPriorityFeePerGas", &none).is_err());
+    assert!(node.call_within("eth_syncing", &none, std::time::Duration::from_secs(5)).is_err());
+    assert_eq!(heard.lock().unwrap().len(), before, "victim: one whose locked window goes on spending a node's allowance on an answer it throws away: {:?}", heard.lock().unwrap());
+    let _ = node.call(galeed_chain::rpc::BROADCAST, &Value::Arr(vec![Value::Str("0x02".into())]));
+    assert!(heard.lock().unwrap().last().is_some_and(|m| m == galeed_chain::rpc::BROADCAST), "a transaction is handed over all the same");
+}
+
+#[test]
+fn a_network_refused_for_an_empty_cell_brings_that_cell_into_sight() {
+    use app::lang::{t, Key};
+    if super::alone_in(module_path!(), "a_network_refused_for_an_empty_cell_brings_that_cell_into_sight") {
+        return;
+    }
+    vault_open();
+    app::lang::set(app::lang::Lang::Zh);
+    let ctx = galeed_ui::egui::Context::default();
+    let shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+    let mut cells = cp::blank(&[String::new(), String::new()]);
+    cells[cp::CHAIN] = "12345".into();
+    cells[cp::NODES] = NODES[0].into();
+    let (_, said) = app::window::probe_add_network(&ctx, shell, cells, &[(t(Key::WizardNext), "x")], 1100.0, 420.0);
+    let label = t(app::own::Contract::ALL[0].label());
+    let has = |i: usize| said[i].iter().any(|w| w == label);
+    assert!(!has(1), "the window is short: the cell lies below: {:?}", said[1]);
+    assert!(has(2), "victim: one who presses Next, sees nothing change and is not told which cell is empty: {:?}", said[2]);
+}
+
+#[test]
+fn a_log_index_not_in_use_says_whether_the_network_has_no_node_or_none_that_is_public() {
+    use app::lang::{t, Key};
+    if super::alone_in(module_path!(), "a_log_index_not_in_use_says_whether_the_network_has_no_node_or_none_that_is_public") {
+        return;
+    }
+    app::lang::set(app::lang::Lang::Zh);
+    for (nodes, says, not) in [(Vec::new(), Key::NetLogIndexNoNode, Key::NetLogIndexIdle), (vec!["http://127.0.0.1:9/".to_string()], Key::NetLogIndexIdle, Key::NetLogIndexNoNode)] {
+        let (mut shell, dir) = two_chain_home(&format!("index-idle-{}", nodes.len()));
+        shell
+            .commit_settings(|s| {
+                s.put_write(11_155_111, app::key::Address(REG), 7, vec!["http://127.0.0.1:8/".into()]);
+                s.put_chain(Chain { nodes: nodes.clone(), log_indexes: vec![INDEX.to_string()], log_indexes_seeded: vec![INDEX.to_string()], ..Chain::new(11_155_420, galeed_seal::ground::Standing::Earlier, REG, 3) });
+            })
+            .expect("a network with a log index");
+        let ctx = galeed_ui::egui::Context::default();
+        let _ = galeed_ui::skin::dress(&ctx);
+        let (shell, seen) = app::window::probe_face_landed(&ctx, shell, app::nav::Place::Settings(app::nav::Section::Network), 1180.0, 2400.0);
+        let words: Vec<&str> = seen.texts.iter().map(String::as_str).collect();
+        assert!(words.contains(&t(says)) && !words.contains(&t(not)), "victim: one with no node set up, told that its nodes are all on this machine: {words:?}");
+        drop(shell);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

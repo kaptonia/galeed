@@ -26,11 +26,10 @@ fn the_token_sheet_keeps_its_rows_inside_its_card_and_offers_the_decimals_key_on
     s.seat = crate::state::SEATS[0];
     s.seat_key = Some(me);
     let chain = s.tokens_page_chain();
-    let factory = crate::tokens::rows_in(Vec::new(), chain).into_iter().find(|r| r.decimals.is_some()).expect("a built-in token");
+    let factory = crate::tokens::coins_in(None, chain).into_iter().find(|r| r.decimals.is_some()).expect("a built-in token");
     let typed = galeed_store::global::TokenRow { address: format!("0x{}", "d4".repeat(20)), label: "Mine".into(), decimals: Some(8), decimals_source: galeed_store::global::DECIMALS_MANUAL.into(), single_source: false, ..factory.clone() };
     crate::tokens::add_manual(&d, chain, &typed.address, &typed.label, "8").expect("a token typed by hand");
-    s.global = galeed_store::global::read(&d).ok();
-    s.token_rows = s.tokens_on(chain);
+    s.reread_tokens();
     assert!(s.tokens_on(chain).iter().any(|r| r.address == typed.address) && s.tokens_on(chain).iter().any(|r| r.address == factory.address), "both rows are on the page's chain");
     for (row, keyed) in [(factory, false), (typed, true)] {
         for lang in [crate::lang::Lang::En, crate::lang::Lang::Zh] {

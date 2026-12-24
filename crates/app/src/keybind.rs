@@ -184,7 +184,7 @@ mod tests {
         let row = |seq: u64, id: &str, recipient: &str| {
             let body = galeed_cli::v1::keybinding_body(recipient, 1_790_000_000 + seq).unwrap();
             let v = galeed::json::Value::Obj(vec![(galeed::envelope::KEY_BODY.to_string(), body)]);
-            crate::ledger::Row { entry_id: id.into(), kind: galeed::body::KEYBINDING.into(), seq, prev: None, summary: String::new(), lamp: crate::ledger::Lamp::Off, bytes: galeed::json::canonical(&v).unwrap(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
+            crate::ledger::Row { entry_id: id.into(), kind: galeed::body::KEYBINDING.into(), seq, prev: None, lamp: crate::ledger::Lamp::Off, bytes: galeed::json::canonical(&v).unwrap(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
         };
         let r = |b: u8| galeed::cryptox::vault::receive_identity(&[b; crate::family::ENTROPY_BYTES]).unwrap().recipient();
         let rows = vec![row(3, "0x03", &r(1)), row(5, "0x05", &r(2)), row(7, "0x07", &r(3))];
@@ -327,7 +327,7 @@ mod current_tests {
             self.entries
                 .iter()
                 .enumerate()
-                .map(|(i, b)| crate::ledger::Row { entry_id: hexform::encode(&galeed::cryptox::sha256(b)), kind: String::new(), seq: i as u64, prev: None, summary: String::new(), lamp: crate::ledger::Lamp::Off, bytes: b.clone(), anchor_tx: None, anchor_chain: None, proven: false, at: None })
+                .map(|(i, b)| crate::ledger::Row { entry_id: hexform::encode(&galeed::cryptox::sha256(b)), kind: String::new(), seq: i as u64, prev: None, lamp: crate::ledger::Lamp::Off, bytes: b.clone(), anchor_tx: None, anchor_chain: None, proven: false, at: None })
                 .collect()
         }
 

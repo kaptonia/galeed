@@ -4,6 +4,9 @@ use galeed::json::Value;
 use galeed_chain::rpc;
 use galeed_chain::scan;
 
+pub use galeed_chain::node::node_list;
+pub use galeed_chain::trouble::scan_tail;
+
 pub struct Agreed {
     pub fragment: Value,
     pub unanswered: Vec<Why>,
@@ -238,10 +241,6 @@ fn answered_empty(runs: &[(String, Value)], places: &[Vec<(u64, String)>]) -> Ve
     out
 }
 
-pub fn node_list(eps: &[Endpoint], chain: u64) -> String {
-    galeed_chain::settled::nodes_of(galeed_chain::endpoints::places_of(eps.iter().filter(|e| e.chain == chain).map(|e| e.url.for_transport())).iter().map(String::as_str))
-}
-
 pub fn rounds(eps: &[Endpoint]) -> usize {
     let mut n = 1;
     for e in eps {
@@ -261,10 +260,6 @@ pub fn nth_for(eps: &[Endpoint], chain: u64, k: usize) -> Option<String> {
 
 pub fn open_nth(eps: &[Endpoint], chain: u64, k: usize) -> Option<Box<dyn rpc::Endpoint + Send>> {
     endpoint_at(&nth_for(eps, chain, k)?)
-}
-
-pub fn scan_tail(r: &scan::Refusal) -> String {
-    format!("{}:{}", r.code(), r.detail())
 }
 
 fn round_refused(used: &[(u64, String)], r: &scan::Refusal) -> Why {

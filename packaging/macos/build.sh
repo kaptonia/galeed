@@ -55,6 +55,7 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/
 # is built first and gives the flags, from the one table of path mappings (`galeed-pack rustflags`).
 cargo build --release --locked -p galeed-pack
 VERSION="$("$PACK" version)"
+
 if [ -z "$FROM" ]; then
   CARGO_ENCODED_RUSTFLAGS="$("$PACK" rustflags --target-dir "$TARGET_DIR")"
   export CARGO_ENCODED_RUSTFLAGS

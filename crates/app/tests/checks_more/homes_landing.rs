@@ -10,7 +10,7 @@ fn a_key_file_written_is_never_below_the_backup_floor() {
     assert_eq!(app::keystore::Params::standard(), floor, "the level written is the floor");
     let ctx = galeed_ui::egui::Context::default();
     let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
-    let dir = std::env::temp_dir().join(format!("gl-t143-keyfile-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("gl-t165-keyfile-{}", std::process::id()));
     super::seated(&mut shell, &dir.join("home"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("dir");
@@ -175,8 +175,8 @@ fn a_node_address_is_said_without_its_key() {
 
 #[test]
 fn a_node_address_gives_its_written_form_to_nobody_outside() {
-    let read = |f: &str| super::code_only(&std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../galeed-send/src").join(f)).expect("sender source"));
-    let node = read("node.rs");
+    let read = |c: &str, f: &str| super::code_only(&super::read_crate_file(c, f).expect("sender and reader source"));
+    let node = read("galeed-chain", "node.rs");
     assert!(node.contains("pub struct NodeAddr(String);"), "the written form is a private field");
     let at = node.find("impl NodeAddr {").expect("impl");
     let body = &node[at..at + node[at..].find("\n}\n").expect("end")];
@@ -195,11 +195,11 @@ fn a_node_address_gives_its_written_form_to_nobody_outside() {
     );
     assert!(node.contains("pub url: NodeAddr,"), "an endpoint's address is the type, not a string");
     let readers = [".for_transport()", ".spec()", ".place()"];
-    let sender_ok = ["node.rs", "agree.rs", "batch.rs", "scanx.rs"];
-    for f in ["lib.rs", "node.rs", "agree.rs", "gate.rs", "keep.rs", "batch.rs", "sent.rs", "scanx.rs"] {
-        let code = read(f);
+    let written_ok = [("galeed-chain", "node.rs"), ("galeed-send", "node.rs"), ("galeed-send", "agree.rs"), ("galeed-send", "batch.rs"), ("galeed-send", "scanx.rs")];
+    for (c, f) in super::SENDER_AND_READER {
+        let code = read(c, f);
         if readers.iter().any(|r| code.contains(r)) {
-            assert!(sender_ok.contains(&f), "{f} reads a node's written form");
+            assert!(written_ok.contains(&(c, f)), "{c}/{f} reads a node's written form");
         }
     }
     let app_ok = ["archive.rs", "check.rs", "audit.rs", "deploy.rs"];

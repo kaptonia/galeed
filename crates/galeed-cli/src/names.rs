@@ -1265,6 +1265,7 @@ pub const O_PRESET: &str = "preset";
 pub const O_ENDPOINT: &str = "endpoint";
 pub const O_BOOK_ADDRESS: &str = "book-address";
 pub const O_FIX: &str = "fix";
+pub const O_HOME_RULINGS: &str = "home-rulings";
 pub const K_CHAINS: &str = "chains";
 pub const K_CONTRACTS: &str = "contracts";
 pub const K_SERVED: &str = "served";

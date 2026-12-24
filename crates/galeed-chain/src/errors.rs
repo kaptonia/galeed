@@ -139,6 +139,7 @@ pub fn broke_face(b: &Broke) -> Value {
         Broke::LogsBehind { node } => at("LOGS_NOT_YET", vec![(K_NODE, s(node))]),
         Broke::HeadBehind { node, block } => at("HEAD_NOT_YET", vec![(K_NODE, s(node)), ("block", Value::Int(*block))]),
         Broke::ReceiptNotKept { node, block } => at("RECEIPT_NOT_KEPT", vec![(K_NODE, s(node)), ("block", Value::Int(*block))]),
+        Broke::OtherChain { node, serves, chain } => at("OTHER_CHAIN", vec![(K_NODE, s(node)), ("serves", Value::Int(*serves)), ("chain", Value::Int(*chain))]),
         Broke::Proof(g) => {
             let (gap, said) = gap_name(g);
             let mut rest = vec![("gap", Value::Str(gap.to_string()))];
@@ -199,6 +200,7 @@ pub fn broke_of_face(v: &Value) -> Option<Broke> {
         "LOGS_NOT_YET" => Broke::LogsBehind { node: text(K_NODE)? },
         "HEAD_NOT_YET" => Broke::HeadBehind { node: text(K_NODE)?, block: int("block")? },
         "RECEIPT_NOT_KEPT" => Broke::ReceiptNotKept { node: text(K_NODE)?, block: int("block")? },
+        "OTHER_CHAIN" => Broke::OtherChain { node: text(K_NODE)?, serves: int("serves")?, chain: int("chain")? },
         "PROOF" => Broke::Proof(match v.get("gap")?.as_str()? {
             "TX_UNREAD" => ProofGap::TxUnread(text(K_SAID)?),
             "NOT_IN_BLOCK" => ProofGap::NotInBlock,

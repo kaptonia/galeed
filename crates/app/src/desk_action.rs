@@ -407,6 +407,11 @@ fn apply_one(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, a: Action) ->
             return Applied::Idle;
         }
     }
+    if let Action::Sign { what, .. } = &a {
+        if let Some(why) = what.paused() {
+            return refuse(s, Refusal::named(why.to_string()));
+        }
+    }
     if !a.reads_only() {
         crate::kept::forget();
     }
@@ -442,7 +447,7 @@ fn apply_one(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, a: Action) ->
             s.probe_now.set(true);
             s.read_verifier(wrote);
             if tokens {
-                s.token_rows = crate::tokens::list(&s.data, s.seat_chain().unwrap_or(0));
+                s.reread_tokens();
                 s.tokens_unread = crate::tokens::table_unread(&s.data);
             }
             got

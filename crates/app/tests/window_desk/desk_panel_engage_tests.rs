@@ -74,6 +74,9 @@ fn the_engagement_card_says_its_fee_as_the_roster_publication_does() {
     open(&mut w, Some(Ok((90_000, 94_500_000_000_000, true))));
     assert!(w.shows(t(Key::RosterFeeFallback)), "后备费率照实说");
     open(&mut w, Some(Err(crate::roster::ESTIMATE_REVERT.to_string())));
+    w.idle(8);
+    let card = galeed_ui::probe::sheets(&w.ctx).into_iter().last().expect("the sheet").card.width();
+    assert!(card < 700.0, "victim: a guild whose sheet lies across the whole window for two time fields a few points too narrow: {card}");
     let revert = crate::window::desk::refusal_parts(&crate::actions::Refusal::named(crate::roster::ESTIMATE_REVERT.into())).0;
     assert!(w.shows(&revert) && !w.shows(&figure), "链说会失败,具名说,不写数:{:?}", w.painted());
     open(&mut w, None);
@@ -89,6 +92,9 @@ fn the_engagement_card_says_its_fee_as_the_roster_publication_does() {
     let got = w.p.shell().desk.panel.fee.clone();
     let Some(Err(why)) = &got else { panic!("进卡读一回,这里读不成:{got:?}") };
     assert!(!why.is_empty(), "读不成有名字");
+    let at: u64 = w.p.shell().desk.panel.form.expires.parse().expect("the sheet opens with an expiry");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    assert!(at > now + 86_000 && at <= now + 86_400, "victim: a guild whose engagement ended the next day without the sheet saying so");
     w.idle(2);
     let said = crate::window::desk::roster::fee_not_figured(Some(why), false);
     assert!(!said.is_empty() && w.shows(&said), "卡上具名,不留空:{said} {:?}", w.painted());

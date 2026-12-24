@@ -33,14 +33,15 @@ pub enum Thing {
     Service,
     Members,
     Referral,
+    Rulings,
 }
 
 impl Thing {
-    pub const ALL: [Thing; 10] = [Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Card, Thing::Roster, Thing::Covenant, Thing::Service, Thing::Members, Thing::Referral];
+    pub const ALL: [Thing; 11] = [Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Card, Thing::Roster, Thing::Covenant, Thing::Service, Thing::Members, Thing::Referral, Thing::Rulings];
 
     pub fn of(seat: Role) -> &'static [Thing] {
         match seat {
-            Role::Judge => &[Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Referral],
+            Role::Judge => &[Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Rulings, Thing::Referral],
             Role::Guild => &[Thing::Moves, Thing::Card, Thing::Roster, Thing::Covenant, Thing::Status, Thing::Members, Thing::Referral],
             Role::Verifier => &[Thing::Moves, Thing::Service],
         }
@@ -58,6 +59,7 @@ impl Thing {
             Thing::Service => "service",
             Thing::Members => "members",
             Thing::Referral => "referral",
+            Thing::Rulings => "rulings",
         }
     }
 
@@ -77,6 +79,7 @@ impl Thing {
             Thing::Service => Key::AlignService,
             Thing::Members => Key::AlignMembers,
             Thing::Referral => Key::RefDetailTitle,
+            Thing::Rulings => Key::RailVerdicts,
         }
     }
 
@@ -95,6 +98,7 @@ impl Thing {
             Thing::Covenant => Along::Press(&[("CovenantPublish", Role::Guild)]),
             Thing::Service => Along::Service,
             Thing::Members => Along::Unsent,
+            Thing::Rulings => Along::ByHand,
             Thing::Referral => Along::Press(&[("ReferralDeclare", Role::Judge), ("ReferralClient", Role::Judge), ("ReferralPublish", Role::Guild), ("DuesPublish", Role::Guild)]),
         }
     }
@@ -113,6 +117,7 @@ pub enum Along {
     Carry,
     Service,
     Unsent,
+    ByHand,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -384,6 +389,7 @@ struct Want {
     moves: Vec<String>,
     moved: bool,
     versions: Vec<String>,
+    rulings: Vec<String>,
     doc: Option<String>,
     doc_owed: bool,
     status: Option<bool>,
@@ -629,8 +635,8 @@ fn read_on(seat: &Seat, w: &Wire, things: &[Thing], want: &Want) -> Read {
     if things.iter().any(|t| matches!(t, Thing::Doc | Thing::Status | Thing::Card | Thing::Roster | Thing::Covenant)) {
         r.logs = galeed_cli::v4::identity_logs(&net, &eps, w.chain_id, &w.registry.trim().to_ascii_lowercase(), 0, std::slice::from_ref(&seat.me)).map(|(l, _)| l).map_err(|f| crate::roster::reason_of(&f));
     }
-    if things.iter().any(|t| matches!(t, Thing::Moves | Thing::Amanah)) {
-        let ids: Vec<String> = want.moves.iter().chain(want.versions.iter()).cloned().collect();
+    if things.iter().any(|t| matches!(t, Thing::Moves | Thing::Amanah | Thing::Rulings)) {
+        let ids: Vec<String> = want.moves.iter().chain(want.versions.iter()).chain(want.rulings.iter()).cloned().collect();
         r.held = held_on(seat, w, &ids);
     }
     if want.moved && things.contains(&Thing::Moves) {
@@ -704,6 +710,12 @@ fn judged(thing: Thing, want: &Want, read: &Read, me: &str) -> Option<Have> {
                 return None;
             }
             pick(&want.versions)
+        }
+        Thing::Rulings => {
+            if want.rulings.is_empty() {
+                return None;
+            }
+            pick(&want.rulings)
         }
         Thing::Doc => {
             if want.doc.is_none() && !want.doc_owed {
@@ -793,6 +805,16 @@ fn judged(thing: Thing, want: &Want, read: &Read, me: &str) -> Option<Have> {
     })
 }
 
+fn rulings_left_out(seat: &Seat) -> Vec<String> {
+    let Some((s, home)) = seat.settings().zip(seat.home()) else { return Vec::new() };
+    let set = crate::placing::set_of(&s);
+    let (Some(first), true) = (set.first().copied(), crate::placing::rulings_on_home(&s)) else { return Vec::new() };
+    use crate::queue::Kept;
+    let (Ok(q), Ok(pile)) = (crate::queue::Queue::read(&home), home.ledger().and_then(|l| l.pile())) else { return Vec::new() };
+    let waits = |id: &String| q.items.iter().any(|i| i.id.eq_ignore_ascii_case(id) && (if i.chain == 0 { q.chain } else { i.chain }) == first);
+    crate::placing::rulings_off_home(&pile.items, &set).into_iter().filter(|id| !waits(id)).collect()
+}
+
 fn want_of(seat: &Seat, first: &Wire, things: &[Thing]) -> Result<Want, String> {
     let rows = seat.ledger();
     let mut want = Want::default();
@@ -802,6 +824,9 @@ fn want_of(seat: &Seat, first: &Wire, things: &[Thing]) -> Result<Want, String> 
     }
     if things.contains(&Thing::Amanah) {
         want.versions = versions(&rows);
+    }
+    if things.contains(&Thing::Rulings) {
+        want.rulings = rulings_left_out(seat);
     }
     if things.contains(&Thing::Doc) {
         let set = seat.set();
@@ -861,7 +886,7 @@ pub fn check_on(seat: &Seat, chains: &[u64], only: &[Thing]) -> Shown {
     let want = match want_of(seat, &first_line, &things) {
         Ok(w) => w,
         Err(e) => {
-            let local: Vec<Thing> = things.iter().copied().filter(|t| matches!(t, Thing::Moves | Thing::Amanah | Thing::Doc) || (*t == Thing::Referral && seat.role != Role::Guild)).collect();
+            let local: Vec<Thing> = things.iter().copied().filter(|t| matches!(t, Thing::Moves | Thing::Amanah | Thing::Doc | Thing::Rulings) || (*t == Thing::Referral && seat.role != Role::Guild)).collect();
             let mut s = unread_all(&e);
             if !local.is_empty() {
                 s.rows.retain(|r| !local.contains(&r.thing));
@@ -888,7 +913,7 @@ pub fn check_on(seat: &Seat, chains: &[u64], only: &[Thing]) -> Shown {
     for (c, read) in &reads {
         for t in &things {
             let shared = matches!(t, Thing::Status | Thing::Card | Thing::Roster | Thing::Covenant | Thing::Service | Thing::Members | Thing::Referral);
-            if shared && *c == first {
+            if (shared && *c == first) || (*t == Thing::Rulings && *c != first) {
                 continue;
             }
             if let Some(have) = judged(*t, &want, read, &seat.me) {
@@ -930,7 +955,7 @@ pub fn fix_row(seat: &Seat, signer: &crate::account::Signer, row: &Row, now: u64
     };
     let ask = crate::company::Ask::Export;
     match row.thing {
-        Thing::Moves | Thing::Amanah => {
+        Thing::Moves | Thing::Amanah | Thing::Rulings => {
             let ids = match &row.have {
                 Have::Lack(ids) => ids.clone(),
                 _ => Vec::new(),
@@ -1573,14 +1598,14 @@ struct Finder<'a> {
     reads: &'a dyn Reads,
     given: &'a Given,
     to: u64,
-    tables: std::cell::RefCell<Vec<(u64, Vec<galeed_store::global::TokenRow>)>>,
+    tables: std::cell::RefCell<Vec<(u64, crate::tokens::Coins)>>,
     found: std::cell::RefCell<Vec<((u64, String), Option<String>)>>,
     fresh: std::cell::RefCell<Vec<galeed_store::global::TokenRow>>,
     refused: std::cell::RefCell<Option<String>>,
 }
 
 impl Finder<'_> {
-    fn table(&self, chain: u64) -> Vec<galeed_store::global::TokenRow> {
+    fn table(&self, chain: u64) -> crate::tokens::Coins {
         if let Some((_, t)) = self.tables.borrow().iter().find(|(c, _)| *c == chain) {
             return t.clone();
         }
@@ -2249,9 +2274,13 @@ pub fn basis_over(data: &Path, account: &str, chains: &[u64]) -> Result<(Value, 
     Ok((galeed_cli::basisgen::merge(&parts, &heads), issued.unwrap_or(0)))
 }
 
-pub fn doc_over(data: &Path, account: &str, judge: &str, chains: &[u64], entry_id: &str, card: &crate::amanah::Card) -> Result<Vec<u8>, String> {
+pub fn doc_built(data: &Path, account: &str, judge: &str, chains: &[u64], entry_id: &str, card: &crate::amanah::Card) -> Result<Vec<u8>, String> {
     let (basis, issued) = basis_over(data, account, chains)?;
-    let doc = crate::amanah::judge_doc(judge, issued, entry_id, account, basis, card).map_err(|t| t.name().to_string())?;
+    crate::amanah::judge_doc(judge, issued, entry_id, account, basis, card).map_err(|t| t.name().to_string())
+}
+
+pub fn doc_over(data: &Path, account: &str, judge: &str, chains: &[u64], entry_id: &str, card: &crate::amanah::Card) -> Result<Vec<u8>, String> {
+    let doc = doc_built(data, account, judge, chains, entry_id, card)?;
     crate::amanah::keep_doc(data, account, entry_id, &doc)?;
     Ok(doc)
 }
@@ -3160,7 +3189,7 @@ mod tests {
 
     #[test]
     fn each_seat_aligns_its_own_closed_set_and_carries_it_in_its_own_order() {
-        assert_eq!(Thing::of(Role::Judge), &[Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Referral]);
+        assert_eq!(Thing::of(Role::Judge), &[Thing::Moves, Thing::Amanah, Thing::Doc, Thing::Status, Thing::Rulings, Thing::Referral]);
         assert_eq!(Thing::of(Role::Guild), &[Thing::Moves, Thing::Card, Thing::Roster, Thing::Covenant, Thing::Status, Thing::Members, Thing::Referral]);
         assert_eq!(Thing::of(Role::Verifier), &[Thing::Moves, Thing::Service]);
         assert_eq!(Leg::of(Role::Judge), &[Leg::Moves, Leg::Amanah, Leg::Set, Leg::Doc, Leg::Status, Leg::Referral], "the judge file is built after the chain is written, so its basis lists every chain");

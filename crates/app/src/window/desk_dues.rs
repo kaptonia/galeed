@@ -53,7 +53,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
         galeed_ui::own::formrow::kv_card(ui, &rows);
         let hidden: Vec<usize> = if live { vec![] } else { vec![0] };
-        crate::window::desk::common::row_keys(ui, |_| {}, &[(Role::Secondary, t(Key::DuesStop))], &hidden).is_some()
+        page::paused_keys(ui, "", &[(Role::Secondary, t(Key::DuesStop))], &hidden, 0).is_some()
     });
     if stop {
         page::open_card(s, Draft::Dues(DuesAsk { stop: true, ..DuesAsk::default() }));

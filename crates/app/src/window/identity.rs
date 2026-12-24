@@ -464,7 +464,6 @@ impl Win {
                             };
                             go = Some(Action::ImportIdentity { form, seat: into_seat, label: me.ux.id_new_label.clone(), network: me.id_network_now() });
                         }
-                        close = foot_cancel(ui, true);
                         if busy {
                             busy_note(ui);
                         } else if tab == ImportTab::Key && makes_primary {
@@ -482,10 +481,12 @@ impl Win {
                 close |= back;
                 if let Some(p) = dropped.as_ref().and_then(|d| self.one_drop(d, now)) {
                     self.ux.id_ks_path = p;
+                    self.ux.id_trouble = None;
                 }
                 if let Some(p) = picked {
                     if tab == ImportTab::File {
                         self.ux.id_ks_path = p;
+                        self.ux.id_trouble = None;
                     } else {
                         self.ux.id_dir = p;
                     }
@@ -967,6 +968,7 @@ const IMPORT_PAGE_W: f32 = 520.0;
 fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &str)>, head: impl FnOnce(&mut egui::Ui, &mut T), body: impl FnOnce(&mut egui::Ui, &mut T), foot: impl FnOnce(&mut egui::Ui, &mut T)) -> (bool, bool) {
     let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     let mut back = false;
+    let mut left = false;
     let card_of = |ui: &mut egui::Ui, state: &mut T, head: Option<Box<dyn FnOnce(&mut egui::Ui, &mut T) + '_>>| {
         card::card_pad(ui, egui::vec2(24.0, 24.0), |ui| {
             if let Some(h) = head {
@@ -974,7 +976,11 @@ fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &
             }
             body(ui, state);
             ui.add_space(tk::S3);
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), galeed_ui::tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| foot(ui, state));
+            let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), galeed_ui::tokens::KEY_H), egui::Sense::hover());
+            let mut leaving = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            left = foot_cancel(&mut leaving, true);
+            let doing = egui::Rect::from_min_max(egui::pos2(leaving.min_rect().right() + sheet::LEAVE_APART, row.top()), row.max);
+            foot(&mut ui.new_child(egui::UiBuilder::new().max_rect(doing).layout(egui::Layout::right_to_left(egui::Align::Center))), state);
         });
     };
     match main {
@@ -1008,7 +1014,7 @@ fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &
             });
         }
     }
-    (esc, back)
+    (esc, back || left)
 }
 
 fn strange_words(at: &[String]) -> String {

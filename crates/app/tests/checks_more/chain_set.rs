@@ -234,3 +234,21 @@ fn a_home_with_no_ledger_watching_sepolia_takes_the_test_row_with_sepolia_its_wr
     assert_eq!(set, vec![(test.chain_id, Standing::Write)], "the watched row turned writing, no second row");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_home_already_in_test_mode_choosing_the_test_row_again_moves_nothing() {
+    if super::alone_in(module_path!(), "a_home_already_in_test_mode_choosing_the_test_row_again_moves_nothing") {
+        return;
+    }
+    let (mut shell, dir) = shell_with_home("test-again");
+    let test = app::deploy::test_row().expect("the test row");
+    assert!(matches!(apply(&mut shell, Action::ChooseNetwork { name: test.name.into() }), Applied::NetworkChosen { .. }));
+    shell.commit_settings(|s| s.put_chain(Chain::new(31_337, Standing::Watch, [0x22; 20], 0))).expect("a chain of its own, as test mode lets it");
+    let before = shell.settings.clone();
+    for name in [test.name] {
+        let got = apply(&mut shell, Action::ChooseNetwork { name: name.into() });
+        assert!(matches!(got, Applied::NetworkChosen { filled: true, .. }), "{name}: victim: one who walks the setup again before opening a ledger and is told to remove the chain test mode just let them add: {got:?}");
+        assert!(shell.settings.chains == before.chains && shell.settings.test_mode(), "{name}: nothing moves");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

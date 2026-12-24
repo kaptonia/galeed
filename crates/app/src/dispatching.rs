@@ -98,6 +98,9 @@ pub fn verifier_current(data: &std::path::Path, me: &str, seat_key: &str, wire: 
 pub struct Signed {
     pub hash: String,
     pub verifier: String,
+    pub scope_md: String,
+    pub protocol: String,
+    pub deadline: u64,
     pub issued: u64,
     pub entry: Option<String>,
     pub anchored: bool,
@@ -124,12 +127,13 @@ pub fn signed_for(data: &std::path::Path, me: &str, case_id: &str, rows: &[crate
             case.eq_ignore_ascii_case(case_id.trim()).then_some(())?;
             let hash = galeed::hexform::encode(&id);
             let minted = entries.iter().find(|(h, _, _)| *h == hash);
+            let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
             Some(Signed {
-                verifier: v.get(n::D_VERIFIER).and_then(Value::as_str).unwrap_or_default().to_string(),
-                issued: match v.get(n::D_ISSUED) {
-                    Some(Value::Int(i)) => *i,
-                    _ => 0,
-                },
+                verifier: text(n::D_VERIFIER),
+                scope_md: text(n::D_SCOPE_MD),
+                protocol: text(n::D_PROTOCOL),
+                deadline: v.get(n::D_DEADLINE).and_then(Value::as_int).unwrap_or(0),
+                issued: v.get(n::D_ISSUED).and_then(Value::as_int).unwrap_or(0),
                 entry: minted.map(|(_, e, _)| e.clone()),
                 anchored: minted.is_some_and(|(_, _, a)| *a),
                 hash,

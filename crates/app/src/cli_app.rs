@@ -433,7 +433,7 @@ fn referral_reading(verb: &'static str, o: &Opts, w: &crate::publish::Wire, me: 
                     Ok(mut sh) => rr::cases_of(&mut sh, w),
                     Err(r) => return r,
                 },
-                false => rr::guild_cases(d, a, w).map(|rows| rr::Cases { rows, unread: Vec::new() }),
+                false => rr::guild_cases(d, a, w),
             };
             answer(got, |c| c.face())
         }
@@ -977,6 +977,12 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
     };
     let carrying = crate::moves::carry_of(&d, signer.account()).is_some_and(|c| c.from.eq_ignore_ascii_case(signer.key()));
     let carry_line = || if carrying { line_of(o, &d, signer.account()) } else { line() };
+    if let Some(why) = crate::publish::referral::paused(verb) {
+        let nowhere = line().is_ok_and(|w| crate::publish::referral::registry_here(&w).is_err());
+        if !nowhere {
+            return Err(rule(why));
+        }
+    }
     let m = |r: Result<String, Misuse>| r.map_err(Err);
     let at = || o.get(n::O_NOW).map(|a| cmd::int(a)).transpose().map(|t| t.unwrap_or_else(now)).map_err(Err);
     Ok(match verb {
@@ -1061,10 +1067,18 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             if let Some(c) = only.filter(|c| !seat.set().contains(c)) {
                 return Err(rule(crate::lang::with_detail(crate::align::R_NOT_ADDED, c)));
             }
+            if o.get(n::O_HOME_RULINGS).is_some() {
+                let home = crate::endpoints::family_home(&d, &seat.account).ok_or_else(|| rule(crate::align::R_NO_HOME.to_string()))?;
+                if seat.role != crate::roles::Role::Judge {
+                    return Err(rule(n::R_SEAT.to_string()));
+                }
+                crate::placing::turn_rulings_on_home(&home, o.on(n::O_HOME_RULINGS)).map_err(|f| Ok(crate::cli_family::fault_answer(&f)))?;
+            }
             if !o.on(n::O_FIX) {
                 let set = seat.set();
                 let chains: Vec<u64> = set.into_iter().filter(|c| only.is_none_or(|o| o == *c)).collect();
                 let shown = crate::align::check_on(&seat, &chains, &[]);
+                crate::owed::checked(&seat.data, &seat.account, &shown);
                 return Err(done(vec![(n::K_GATE, shown.face())]));
             }
             Press::Desk(DeskJob::AlignFix { role: seat.role, only, at: at()? })
@@ -1117,18 +1131,10 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
         }
         n::A_SUCCESSION_SWEEP => {
             let wire = line_of(o, &d, signer.account())?;
-            let own = signer.key().to_ascii_lowercase();
-            let (from, to) = match crate::moves::successor(&d, &own) {
-                Some(to) => (own, to),
-                None => {
-                    let household = crate::account::root_of(&d, &own);
-                    let due = crate::moves::sweeps_due(&d, wire.chain_id).into_iter().find(|x| x.household.eq_ignore_ascii_case(&household)).ok_or_else(|| rule(crate::moves::R_SWEEP_NOT_MOVED))?;
-                    (due.from, due.to)
-                }
-            };
+            let crate::moves::Former { from, to, pay_to, .. } = crate::moves::former_of(&d, &wire, signer.key()).map_err(rule)?;
             let pay_to = match o.get(n::O_PAYOUT) {
                 Some(_) => m(address(o, n::O_PAYOUT))?,
-                None => crate::moves::in_office(&d, &from),
+                None => pay_to,
             };
             Press::Sign(Signing::Sweep { wire, from, to, pay_to, leave: o.on(n::O_LEAVE) })
         }
@@ -2699,6 +2705,24 @@ mod press_tests {
     }
 
     #[test]
+    fn the_old_payout_verbs_are_refused_by_name_before_anything_is_read_or_sent() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x62; 16], "judge");
+        let data = d.display().to_string();
+        for (verb, on) in [(n::V_REFERRAL_DECLARE, true), (n::V_REFERRAL_PUBLISH, true), (n::V_REFERRAL_CLIENT_ADD, false), (n::V_DUES_DECLARE, true)] {
+            let (spec, _) = galeed_cli::rows_own::row(verb).expect("its row");
+            for more in [vec![], vec!["--estimate", "on"]] {
+                if !on && !more.is_empty() {
+                    continue;
+                }
+                let args: Vec<&str> = ["--data", &data, "--as", &me].into_iter().chain(more).collect();
+                let o = Opts::parse(&args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), spec).expect("its flags");
+                let Err(Ok(got)) = press(verb, &o) else { panic!("{verb} {args:?}") };
+                assert_eq!((got.get(n::K_REASON).and_then(Value::as_str), got.get(n::K_TOKEN).and_then(Value::as_str)), (Some("E_DESK_RULE"), Some(crate::publish::referral::R_PAUSED)), "{verb} {args:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_verb_that_sends_is_a_press_or_a_run_of_presses() {
         let family: Vec<&str> = crate::door::verbs().iter().map(|(v, _)| *v).collect();
         for &v in galeed_cli::verbs::VERBS.iter() {
@@ -2882,7 +2906,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t144-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t166-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -2944,7 +2968,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t134-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t156-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");

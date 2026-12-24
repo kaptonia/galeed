@@ -27,8 +27,9 @@ impl Shell {
             Outcome::Signed { followed, .. } => {
                 let owed: Vec<u64> = followed.iter().filter(|(_, c)| matches!(c, crate::moves::Carried::Owed(_))).map(|(c, _)| *c).collect();
                 if !owed.is_empty() {
-                    self.toast.say(crate::lang::fill1(crate::lang::Key::CarryLegStopped, &crate::moves::chain_names(&owed)));
+                    self.toast.say_alert(crate::lang::fill1(crate::lang::Key::CarryLegStopped, &crate::moves::chain_names(&owed)), "");
                 }
+                self.aligned = None;
             }
             Outcome::Read(r) => self.took(r),
             Outcome::Desk(d) => {
@@ -79,7 +80,7 @@ impl Shell {
         match r {
             Readout::Profiles { guild, profiles } => {
                 if self.key() == Some(guild.as_str()) {
-                    self.quality.profiles = profiles.clone();
+                    self.quality.profiles = crate::quality::landed(&self.quality.profiles, profiles.clone());
                     crate::desk_trace::mark(galeed::marks::Feature::G7);
                 }
             }
@@ -195,7 +196,7 @@ impl Shell {
                 }
                 return;
             }
-            SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::Anchor(crate::work::AnchorFor::Dispatch) if self.dispatch_in_flight.take().is_some_and(|o| o != self.dispatch_steps.owner) => {
+            SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::Anchor(crate::work::AnchorFor::Dispatch) if self.dispatch_in_flight.take().is_some_and(|o| o != self.dispatch_at()) => {
                 if step.ok {
                     self.toast.say(crate::lang::t(Key::DispatchLandedElsewhere));
                     self.read_ledger();
@@ -257,8 +258,11 @@ impl Shell {
                 } else {
                     self.fail(crate::actions::Refusal::named(step.says.clone()));
                 }
-                self.sweep_to.retain(|(k, _)| !k.eq_ignore_ascii_case(&hash));
-                self.sweeps = crate::moves::sweeps_due(&self.data, self.seat_chain().unwrap_or(0));
+                if let Some(chain) = galeed::json::read_open(&doc).and_then(|f| f.get(galeed_cli::names::RD_CHAIN_ID).and_then(galeed::json::Value::as_int)) {
+                    self.sweep_to.retain(|((c, k), _)| *c != chain || !k.eq_ignore_ascii_case(&hash));
+                    self.sweeps.retain(|d| d.chain != chain || !d.of.from.eq_ignore_ascii_case(&hash));
+                }
+                self.gas_read_async(None, true);
                 return;
             }
             SignedKind::Bridge | SignedKind::BridgeBack => {
@@ -423,12 +427,27 @@ impl Shell {
                                 Err(e) => self.fail(crate::actions::Refusal::named(e)),
                             }
                         }
+                        if let (None, Some(went), Some(a)) = (&sent.calls, self.roster.roster_sent.take(), self.account()) {
+                            let _turn = crate::kept::changing();
+                            let disk = crate::roster::Draft::read(&self.data, &a);
+                            if let (true, Some(disk)) = (went.stands(&disk), disk) {
+                                let mut d = crate::roster::Draft { terms_draft: disk.terms_draft, carried_quotes: disk.carried_quotes, covenant_carried: disk.covenant_carried, ..*went.draft };
+                                match d.write(&self.data, &a) {
+                                    Ok(()) => self.roster_kept = Some(d),
+                                    Err(e) => self.fail(crate::actions::Refusal::named(e)),
+                                }
+                            }
+                        }
                         self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { Key::LampAnchored }));
                         self.roster.shown = None;
+                        crate::panel::forget_pool(&mut self.panel);
                         self.receipt(what, sent);
                         crate::desk_trace::mark(galeed::marks::Feature::G2);
                     }
-                    _ => self.fail(crate::actions::Refusal::named(step.says.clone())),
+                    _ => {
+                        self.roster.roster_sent = None;
+                        self.fail(crate::actions::Refusal::named(step.says.clone()));
+                    }
                 }
                 return;
             }
@@ -443,16 +462,17 @@ impl Shell {
                             _ => (Key::PanelEngaged, galeed::marks::Feature::G11),
                         };
                         let left = what == SignedKind::Succeed && self.left_undone(&sent.face);
+                        let not_on = if what == SignedKind::Engage { crate::panel::not_engaged_on(&sent.face) } else { Vec::new() };
                         match crate::moves::owed_in(&sent.face) {
                             owed if what == SignedKind::Succeed && !owed.is_empty() => self.toast.say(crate::lang::fill1(Key::RotateOwedOn, &crate::moves::chain_names(&owed))),
                             _ if left => {}
+                            _ if !not_on.is_empty() => self.toast.say_alert(crate::lang::fill1(Key::PanelNotEngagedOn, &crate::moves::chain_names(&not_on)), ""),
                             _ => self.toast.say(crate::lang::t(if sent.calls.is_some() { Key::RosterSentCalldata } else { word })),
                         }
                         if what == SignedKind::Succeed {
                             self.tenure.form = crate::tenure::SucceedForm::default();
                         }
                         if what == SignedKind::Engage {
-                            self.panel.last = Some(sent.face.clone());
                             crate::panel::forget_pool(&mut self.panel);
                         }
                         self.receipt(what, sent);
@@ -467,10 +487,16 @@ impl Shell {
                     (true, Some(sent)) => {
                         if let (None, Some(went), Some(a)) = (&sent.calls, self.roster.covenant_sent.take(), self.account()) {
                             let _turn = crate::kept::changing();
+                            self.roster.version_typed = None;
                             if went.stands(&crate::roster::Draft::read(&self.data, &a)) {
                                 let mut d = went.draft;
                                 match d.write(&self.data, &a) {
-                                    Ok(()) => self.roster_kept = Some(*d),
+                                    Ok(()) => {
+                                        if let Some(hand) = self.roster.draft.as_mut() {
+                                            hand.terms_draft.version = d.terms_draft.version;
+                                        }
+                                        self.roster_kept = Some(*d)
+                                    }
                                     Err(e) => self.fail(crate::actions::Refusal::named(e)),
                                 }
                             }
@@ -511,13 +537,17 @@ impl Shell {
             SignedKind::AcceptSeat => {
                 if step.ok {
                     self.toast.say(crate::lang::t(Key::DoneAccepted));
-                    if let Some((case, seat)) = self.accepting.clone() {
+                    if let Some((case, seat)) = self.accepting.clone().filter(|(c, n)| !self.seats.iter().any(|x| x.case_id == *c && x.seat == *n && x.accepted > 0)) {
                         self.accept_sent.push((case, seat, step.says.clone()));
                     }
                 } else if let Some((crate::publish::R_COVENANT_BEHIND, pointer)) = step.says.split_once(crate::lang::DETAIL_JOIN) {
                     self.copy_behind = Some(pointer.to_string());
                 } else {
-                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                    let why = crate::actions::Refusal::named(step.says.clone());
+                    if let Some((case, seat)) = self.accepting.clone() {
+                        self.accept_unsent.push((case, seat, why.clone()));
+                    }
+                    self.fail(why);
                 }
                 self.accepting = None;
                 return;
@@ -699,7 +729,7 @@ pub fn rereads(what: crate::work::SignedKind) -> &'static [Reread] {
     use crate::work::SignedKind as K;
     match what {
         K::RosterPublish | K::CovenantPublish | K::RosterStatus | K::Succeed | K::ReferralPublish | K::ReferralClientPublish | K::DuesPublish => &[Reread::Roster],
-        K::CardPublish => &[Reread::Card],
+        K::CardPublish => &[Reread::Card, Reread::Roster],
         K::SetStatus => &[Reread::Status],
         K::SetPayout | K::Withdraw | K::AcceptSeat | K::RuleSeat | K::ResignSeat | K::AdvanceSeat => &[Reread::Seats],
         _ => &[],

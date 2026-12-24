@@ -313,8 +313,8 @@ pub(crate) fn found_on(a: &Ask, wire: &crate::publish::Wire) -> Result<Landed, S
     record.save_said();
     let mut f = found?;
     f.seats.retain(|(item, seat, _)| a.only.as_deref().is_none_or(|at| seat.venue_at(item).eq_ignore_ascii_case(at)));
-    for (_, seat, _) in &f.seats {
-        crate::money::learn(&a.data, &a.addr, &seat.token);
+    for (item, seat, _) in &f.seats {
+        crate::money::learn(&a.data, &a.addr, item.chain_id, &seat.token);
     }
     let blocks: Vec<u64> = f.seats.iter().filter(|(item, _, _)| item.chain_id == wire.chain_id).filter_map(|(_, seat, _)| seat.block).collect();
     let known = crate::blocktime::settle_wire(&a.data, &a.addr, wire, &blocks);

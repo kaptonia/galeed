@@ -244,66 +244,8 @@ pub fn laid(data: &Path, now: u64) -> Home {
     Home { data: data.to_path_buf(), now }
 }
 
-const PUBLISHED: &str = "pub:";
-
-fn published_by(owner: &str) -> String {
-    format!("pub@{}:", owner.to_ascii_lowercase())
-}
-
-fn own_record(shelf: Shelf, name: &str) -> bool {
-    matches!(shelf, Shelf::Post) && name == post::SELF_ID
-}
-
-pub fn self_view(owner: &str, kept: Vec<(String, String)>) -> Vec<(String, String)> {
-    let mine = published_by(owner);
-    kept.into_iter()
-        .filter_map(|(k, v)| match k.strip_prefix(&mine) {
-            Some(relay) => Some((format!("{PUBLISHED}{relay}"), v)),
-            None if k.starts_with(PUBLISHED) || k.starts_with("pub@") => None,
-            None => Some((k, v)),
-        })
-        .collect()
-}
-
-pub fn self_kept(owner: &str, before: Vec<(String, String)>, written: &[(String, String)]) -> Vec<(String, String)> {
-    let mine = published_by(owner);
-    let mut out: Vec<(String, String)> = written.iter().map(|(k, v)| match k.strip_prefix(PUBLISHED) {
-        Some(relay) => (format!("{mine}{relay}"), v.clone()),
-        None => (k.clone(), v.clone()),
-    }).collect();
-    out.extend(before.into_iter().filter(|(k, _)| k.starts_with("pub@") && !k.starts_with(&mine)));
-    out
-}
-
 impl Store for Home {
     fn fields(&self, owner: &str, shelf: Shelf, name: &str) -> Result<Option<Vec<(String, String)>>, Said> {
-        let kept = self.fields_kept(owner, shelf, name)?;
-        Ok(if own_record(shelf, name) { kept.map(|k| self_view(owner, k)) } else { kept })
-    }
-
-    fn part(&self, owner: &str, shelf: Shelf, name: &str, part: &str) -> Result<Option<Vec<u8>>, Said> {
-        self.part_kept(owner, shelf, name, part)
-    }
-
-    fn put(&self, owner: &str, shelf: Shelf, name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), Said> {
-        if !own_record(shelf, name) {
-            return self.put_kept(owner, shelf, name, fields, parts);
-        }
-        let before = self.fields_kept(owner, shelf, name)?.unwrap_or_default();
-        self.put_kept(owner, shelf, name, &self_kept(owner, before, fields), parts)
-    }
-
-    fn names(&self, owner: &str, shelf: Shelf) -> Result<Vec<String>, Said> {
-        self.names_kept(owner, shelf)
-    }
-
-    fn delete(&self, owner: &str, shelf: Shelf, name: &str) -> Result<(), Said> {
-        self.delete_kept(owner, shelf, name)
-    }
-}
-
-impl Home {
-    fn fields_kept(&self, owner: &str, shelf: Shelf, name: &str) -> Result<Option<Vec<(String, String)>>, Said> {
         let p = record_dir(&self.data, owner, shelf, name)?.join(FIELDS);
         let Some(bytes) = galeed_store::local::read_opt(&p).map_err(|e| io_said(e, &p))? else { return Ok(None) };
         let v = galeed::json::read_open(&bytes).ok_or_else(|| no(post::E_STORE, format!("{} does not read", p.display())))?;
@@ -318,7 +260,7 @@ impl Home {
             .map(Some)
     }
 
-    fn part_kept(&self, owner: &str, shelf: Shelf, name: &str, part: &str) -> Result<Option<Vec<u8>>, Said> {
+    fn part(&self, owner: &str, shelf: Shelf, name: &str, part: &str) -> Result<Option<Vec<u8>>, Said> {
         if !safe(part) || part == FIELDS {
             return Err(no(post::E_STORE, format!("{part:?} is not a part name")));
         }
@@ -326,7 +268,7 @@ impl Home {
         galeed_store::local::read_opt(&p).map_err(|e| io_said(e, &p))
     }
 
-    fn put_kept(&self, owner: &str, shelf: Shelf, name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), Said> {
+    fn put(&self, owner: &str, shelf: Shelf, name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), Said> {
         let dir = record_dir(&self.data, owner, shelf, name)?;
         if let Some((bad, _)) = parts.iter().find(|(n, _)| !safe(n) || n == FIELDS) {
             return Err(no(post::E_STORE, format!("{bad:?} is not a part name")));
@@ -342,7 +284,7 @@ impl Home {
         galeed_store::local::write(&p, &bytes).map_err(|e| io_said(e, &p))
     }
 
-    fn names_kept(&self, owner: &str, shelf: Shelf) -> Result<Vec<String>, Said> {
+    fn names(&self, owner: &str, shelf: Shelf) -> Result<Vec<String>, Said> {
         let dir = shelf_dir(&self.data, owner, shelf)?;
         let listed = match galeed_store::local::list(&dir) {
             Ok(l) => l,
@@ -352,7 +294,7 @@ impl Home {
         Ok(listed.into_iter().filter(|c| c.dir && !c.raw && safe(&c.name) && galeed_store::local::exists(&dir.join(&c.name).join(FIELDS))).map(|c| c.name).collect())
     }
 
-    fn delete_kept(&self, owner: &str, shelf: Shelf, name: &str) -> Result<(), Said> {
+    fn delete(&self, owner: &str, shelf: Shelf, name: &str) -> Result<(), Said> {
         let dir = record_dir(&self.data, owner, shelf, name)?;
         match galeed_store::local::remove_dir_all(&dir) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(io_said(e, &dir)),
@@ -567,6 +509,29 @@ pub fn set_live(on: bool) {
     LIVE.store(on, Ordering::SeqCst);
 }
 
+static PUSHED: AtomicU64 = AtomicU64::new(0);
+
+static WAKE: std::sync::Mutex<Option<crate::work::Handle>> = std::sync::Mutex::new(None);
+
+pub fn pushed() -> u64 {
+    PUSHED.load(Ordering::SeqCst)
+}
+
+pub fn wake_with(h: Option<crate::work::Handle>) {
+    if let Some(h) = h {
+        *WAKE.lock().unwrap_or_else(|e| e.into_inner()) = Some(h);
+    }
+}
+
+pub(crate) fn note_pushed() {
+    GEN.fetch_add(1, Ordering::SeqCst);
+    PUSHED.fetch_add(1, Ordering::SeqCst);
+    let wake = WAKE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(w) = wake {
+        w.wake();
+    }
+}
+
 pub fn generation() -> u64 {
     GEN.load(Ordering::SeqCst)
 }
@@ -615,6 +580,7 @@ pub fn round(data: &Path, now: u64) -> Result<post::Pulled, Said> {
         return Ok(post::Pulled { kept: 0, reached: 0, down: Vec::new(), closing: true });
     }
     ROUND.store(true, Ordering::SeqCst);
+    cards_kept_out(&laid(data, now));
     let got = galeed_casepost::listen::round(&laid(data, now), None);
     galeed_casepost::listen::facts_changed(&laid(data, now), None, &Threads);
     live_start(data);
@@ -1064,9 +1030,23 @@ pub fn fetch(data: &Path, now: u64, me: &str, c: &CaseRef, id: &str, dir: &Path)
 }
 
 pub(crate) fn card_first(h: &Home, me: &str) {
-    if let Some(set) = kept(&h.data).and_then(|p| p.set()) {
+    if let Some(set) = kept(&h.data).and_then(|p| p.set()).filter(|set| !(listening(&h.data) && post::told_anywhere(h, me, set))) {
         let _ = post::publish(h, me, &set, false);
     }
+}
+
+fn cards_kept_out(h: &Home) {
+    let Some(set) = kept(&h.data).and_then(|p| p.set()).filter(|s| s.on) else { return };
+    for (owner, _) in h.locals() {
+        if galeed_casepost::halt::on() {
+            return;
+        }
+        let _ = post::publish(h, &owner, &set, false);
+    }
+}
+
+fn listening(data: &Path) -> bool {
+    STATIONS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(d, _)| d == data)
 }
 
 pub type Judged = Result<Value, (Said, Value)>;
@@ -1250,7 +1230,7 @@ fn live_station(data: &Path, url: &str) {
                     }
                     if !wraps.is_empty() && post::take_pushed(&laid(data, crate::deskcore::now()), wraps).is_ok_and(|n| n > 0) {
                         PULLED_AT.store(crate::deskcore::now(), Ordering::SeqCst);
-                        GEN.fetch_add(1, Ordering::SeqCst);
+                        note_pushed();
                     }
                 }
                 Err(_) => break,
@@ -1444,21 +1424,47 @@ mod tests {
         assert_eq!((crate::account::root_of(&d, new), crate::account::root_of(&d, third)), (old.to_string(), old.to_string()), "one home: the keys taken on share the old key's place");
         let h = Home { data: d.clone(), now: 1_700_000_000 };
         let relay = "ws://127.0.0.1:9";
-        let m = post::Mine { since: 1_699_000_000, marks: vec![(relay.into(), 1_699_500_000)], published: vec![(relay.into(), 1_699_999_000)], seen: vec!["ab".repeat(32)], ..post::Mine::default() };
+        let m = post::Mine { since: 1_699_000_000, marks: vec![(relay.into(), 1_699_500_000)], seen: vec!["ab".repeat(32)], ..post::Mine::default() };
+        let mut m = m;
+        m.told(old, relay, 1_699_999_000);
         post::save_mine(&h, old, &m).expect("the old key publishes");
         for k in [new, third] {
             let read = post::mine_of(&h, k);
-            assert!(galeed_casepost::book::due(read.published.iter().find(|(r, _)| r == relay).map(|(_, t)| *t), h.now), "{k}: victim: a judge whose new key's card is held back as just published, its letters dropped by members who cannot tell the sender, theirs never reaching it");
+            assert!(galeed_casepost::book::due(read.told_at(k, relay), h.now), "{k}: victim: a judge whose new key's card is held back as just published, its letters dropped by members who cannot tell the sender, theirs never reaching it");
             assert_eq!((read.since, read.marks.clone(), read.seen.clone()), (m.since, m.marks.clone(), m.seen.clone()), "{k}: the home's set-up time, read marks and seen letters stay with the home");
         }
-        assert!(!galeed_casepost::book::due(post::mine_of(&h, old).published.iter().find(|(r, _)| r == relay).map(|(_, t)| *t), h.now), "the old key's own card stays not due");
+        assert!(!galeed_casepost::book::due(post::mine_of(&h, old).told_at(old, relay), h.now), "the old key's own card stays not due");
         let mut n = post::mine_of(&h, new);
-        n.published = vec![(relay.into(), 1_699_999_500)];
+        n.told(new, relay, 1_699_999_500);
         post::save_mine(&h, new, &n).expect("the new key publishes");
-        assert_eq!(post::mine_of(&h, old).published, m.published, "one key's publishing writes over no other key's");
-        assert_eq!(post::mine_of(&h, new).published, n.published);
-        assert!(post::mine_of(&h, third).published.is_empty(), "a third key in the home: still its own, not due");
+        assert_eq!(post::mine_of(&h, old).told_at(old, relay), Some(1_699_999_000), "one key's publishing writes over no other key's");
+        assert_eq!(post::mine_of(&h, new).told_at(new, relay), Some(1_699_999_500));
+        assert!(post::mine_of(&h, third).told_at(third, relay).is_none(), "a third key in the home: still its own, not due");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_window_that_listens_sends_a_letter_without_waiting_to_put_its_card_out_again() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x7a; 16], "judge");
+        let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a station that answers nothing");
+        l.set_nonblocking(true).expect("asked without waiting");
+        let silent = format!("ws://{}", l.local_addr().expect("addr"));
+        let stand = "ws://127.0.0.1:9".to_string();
+        galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: vec![stand.clone()], inbox: vec![silent.clone()], files: vec!["http://127.0.0.1:9".into()] }));
+        write_settings(&d, |p| {
+            (p.set_up, p.on, p.inbox) = (true, true, vec![silent.clone()]);
+            Ok(())
+        })
+        .expect("receiving on");
+        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let mut m = post::mine_of(&h, &me);
+        m.told(&me, &stand, h.now - 10);
+        post::save_mine(&h, &me, &m).expect("told where one station stands");
+        STATIONS.lock().unwrap().push((d.clone(), stand.clone()));
+        card_first(&h, &me);
+        assert!(l.accept().is_err(), "victim: a judge whose every letter waits on the one station that never took the card");
+        STATIONS.lock().unwrap().retain(|(x, _)| *x != d);
+        assert!(!(listening(&d) && post::told_anywhere(&h, &me, &h.set().expect("on"))), "a command, which listens to nothing, still puts it out first");
     }
 
     #[test]
@@ -1468,16 +1474,15 @@ mod tests {
         let me = "0x00000000000000000000000000000000000000d2";
         let h = Home { data: d.clone(), now: 1_700_000_000 };
         let relay = "ws://127.0.0.1:9";
-        let before = vec![("since".to_string(), "1699000000".to_string()), (format!("mark:{relay}"), "1699500000".to_string()), (format!("pub:{relay}"), "1699999000".to_string())];
-        h.put_kept(me, Shelf::Post, post::SELF_ID, &before, &[("seen".to_string(), galeed::json::canonical(&Value::Arr(vec![Value::Str("ab".repeat(32))])).expect("bytes"))]).expect("a record as written before");
+        let before = vec![("since".to_string(), "1699000000".to_string()), (format!("mark:{relay}"), "1699500000".to_string()), (format!("pub@{me}:{relay}"), "1699999000".to_string())];
+        h.put(me, Shelf::Post, post::SELF_ID, &before, &[("seen".to_string(), galeed::json::canonical(&Value::Arr(vec![Value::Str("ab".repeat(32))])).expect("bytes"))]).expect("a record as written before");
         let read = post::mine_of(&h, me);
         assert_eq!((read.since, read.marks.clone(), read.seen.clone()), (1_699_000_000, vec![(relay.to_string(), 1_699_500_000)], vec!["ab".repeat(32)]), "victim: a judge whose old letters come in again and whose unread counts jump when the record changes form");
-        assert!(read.published.is_empty(), "a time no key owns is not taken for this key's: one more publishing, then its own");
+        assert!(read.told_at(me, relay).is_none(), "a time written the way before is not read: one more publishing, then its own");
         let mut m = read;
-        m.published = vec![(relay.into(), 1_700_000_000)];
+        m.told(me, relay, 1_700_000_000);
         post::save_mine(&h, me, &m).expect("published");
-        let kept = h.fields_kept(me, Shelf::Post, post::SELF_ID).expect("reads").expect("kept");
-        assert!(kept.iter().all(|(k, _)| !k.starts_with("pub:")) && kept.iter().any(|(k, _)| *k == format!("pub@{me}:{relay}")), "written back under this key: {kept:?}");
+        assert_eq!(post::mine_of(&h, me).told_at(me, relay), Some(1_700_000_000), "written back under this key");
         let _ = std::fs::remove_dir_all(&d);
     }
 

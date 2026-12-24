@@ -78,12 +78,12 @@ fn n4_changed_in_both_is_refused_and_kept_apart() {
 #[test]
 fn a_hand_left_empty_takes_the_disk_whatever_copy_was_kept() {
     let (mut hand, mut kept) = (None::<u8>, Some(1));
-    assert!(!super::follow_disk(&mut hand, &mut kept, Some(1)));
+    assert!(!super::follow_disk(&mut hand, &mut kept, Some(1), |a, b| a == b));
     assert_eq!((hand, kept), (Some(1), Some(1)));
     let (mut hand, mut kept) = (Some(2), Some(1));
-    assert!(!super::follow_disk(&mut hand, &mut kept, Some(1)), "changes in hand, the disk unmoved: kept");
+    assert!(!super::follow_disk(&mut hand, &mut kept, Some(1), |a, b| a == b), "changes in hand, the disk unmoved: kept");
     assert_eq!(hand, Some(2));
-    assert!(super::follow_disk(&mut hand, &mut kept, Some(3)), "changes in hand, the disk moved: said");
+    assert!(super::follow_disk(&mut hand, &mut kept, Some(3), |a, b| a == b), "changes in hand, the disk moved: said");
     assert_eq!(hand, Some(2));
     let (_turn, mut s, _me) = guild();
     s.roster.draft = None;
@@ -150,7 +150,7 @@ fn a_guild_amount_typed_before_its_decimals_were_known_is_settled_on_save_as_the
     let row = galeed_store::global::TokenRow { chain: 424_242, address: read.to_string(), label: "T".into(), decimals: Some(6), decimals_source: galeed_store::global::DECIMALS_CHAIN.to_string(), single_source: true };
     crate::tokens::register(&s.data, &[row]).expect("a token whose decimals the chain answered");
     crate::tokens::add_manual(&s.data, 424_242, typed, "U", "6").expect("a token with its decimals typed");
-    s.global = galeed_store::global::read(&s.data).ok();
+    s.reread_tokens();
     let quote = |tok: &str| {
         let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(424_242, &format!("0x{}", "9f".repeat(32)), Some(tok)), "(address token,uint256 amountCap)");
         q.set(&[galeed_venue::quote::field::TOKEN], tok);
@@ -175,7 +175,7 @@ fn a_draft_whose_tokens_decimals_were_never_read_asks_the_chain_behind_the_windo
     let (_turn, mut s, me) = guild();
     let typed = "0x00000000000000000000000000000000000000e7";
     crate::tokens::add_manual(&s.data, 424_242, typed, "U", "6").expect("a token with its decimals typed");
-    s.global = galeed_store::global::read(&s.data).ok();
+    s.reread_tokens();
     let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(424_242, &format!("0x{}", "9f".repeat(32)), Some(typed)), "(address token,uint256 amountCap)");
     q.set(&[galeed_venue::quote::field::TOKEN], typed);
     q.set_amount(&galeed_venue::quote::field::AMOUNT_CAP, "1.5", None).expect("typed while the decimals were not known");

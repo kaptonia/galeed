@@ -19,7 +19,8 @@ pub enum Read {
     CommittedAll,
     Successions,
     OwnRecord,
-    SweepBalances,
+    SweepFigures,
+    SignFigures,
     MovedOn,
     Admission,
     SubsChain,
@@ -90,7 +91,7 @@ pub enum Read {
 }
 
 impl Read {
-    pub const ALL: [Read; 84] = [
+    pub const ALL: [Read; 85] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
@@ -107,7 +108,8 @@ impl Read {
         Read::CommittedAll,
         Read::Successions,
         Read::OwnRecord,
-        Read::SweepBalances,
+        Read::SweepFigures,
+        Read::SignFigures,
         Read::MovedOn,
         Read::Admission,
         Read::SubsChain,
@@ -199,7 +201,8 @@ impl Read {
             Read::CommittedAll => false,
             Read::Successions => false,
             Read::OwnRecord => false,
-            Read::SweepBalances => false,
+            Read::SweepFigures => false,
+            Read::SignFigures => false,
             Read::MovedOn => false,
             Read::Admission => false,
             Read::SubsChain => false,
@@ -287,7 +290,8 @@ impl Read {
             Read::CommittedAll => "committed-all",
             Read::Successions => "successions",
             Read::OwnRecord => "own-record",
-            Read::SweepBalances => "sweep-balances",
+            Read::SweepFigures => "sweep-figures",
+            Read::SignFigures => "sign-figures",
             Read::MovedOn => "moved-on",
             Read::Admission => "admission",
             Read::SubsChain => "subs.read-chain",
@@ -377,7 +381,8 @@ impl Read {
             Read::CommittedAll => Key::VerdictByOthersLoad,
             Read::Successions => Key::GuildRead,
             Read::OwnRecord => Key::IdSeatGrantee,
-            Read::SweepBalances => Key::RailWallet,
+            Read::SweepFigures => Key::RailWallet,
+            Read::SignFigures => Key::StampGas,
             Read::MovedOn => Key::NavAlertsView,
             Read::Admission => Key::ReviewQuickCheck,
             Read::SubsChain => Key::SubsRefresh,
@@ -569,21 +574,50 @@ pub fn start_named<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Sen
     Ok(Joined { hand, got })
 }
 
+type Counts = std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Arc<AtomicU64>>>;
+
+fn count_of(all: &Counts, home: &std::path::Path) -> Arc<AtomicU64> {
+    all.lock().unwrap_or_else(|p| p.into_inner()).entry(home.to_path_buf()).or_default().clone()
+}
+
 fn epoch_of(home: &std::path::Path) -> Arc<AtomicU64> {
-    static E: OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Arc<AtomicU64>>>> = OnceLock::new();
-    let mut all = E.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
-    all.entry(home.to_path_buf()).or_default().clone()
+    static E: OnceLock<Counts> = OnceLock::new();
+    count_of(E.get_or_init(Default::default), home)
+}
+
+fn locks_of(home: &std::path::Path) -> Arc<AtomicU64> {
+    static L: OnceLock<Counts> = OnceLock::new();
+    count_of(L.get_or_init(Default::default), home)
 }
 
 #[derive(Clone, Debug)]
 pub struct Ticket {
     at: u64,
     now: Arc<AtomicU64>,
+    locks_at: u64,
+    locks: Arc<AtomicU64>,
 }
 
 pub fn ticket(home: &std::path::Path) -> Ticket {
     let now = epoch_of(home);
-    Ticket { at: now.load(Ordering::SeqCst), now }
+    let locks = locks_of(home);
+    Ticket { at: now.load(Ordering::SeqCst), now, locks_at: locks.load(Ordering::SeqCst), locks }
+}
+
+impl Ticket {
+    pub fn moved(&self) -> bool {
+        self.now.load(Ordering::SeqCst) != self.at || self.locks.load(Ordering::SeqCst) != self.locks_at
+    }
+}
+
+pub fn locked(home: &std::path::Path) {
+    locks_of(home).fetch_add(1, Ordering::SeqCst);
+}
+
+pub fn cut_when_moved(t: Option<Ticket>) {
+    if let Some(t) = t {
+        galeed_chain::action::unwanted_when(Arc::new(move || t.moved()));
+    }
 }
 
 pub fn new_epoch(home: &std::path::Path) {
@@ -655,6 +689,39 @@ mod tests {
         assert_eq!(signing, vec![Kind::Signed, Kind::Desk], "签名道 = 经常驻主钥取钥的作业");
         assert!(Kind::Signed.waited_at_quit() && Kind::Desk.waited_at_quit() && Kind::Read(Read::ArchiveExport).waited_at_quit());
         assert!(!Kind::Read(Read::Wallet).waited_at_quit() && !Kind::Path.waited_at_quit());
+    }
+
+    #[test]
+    fn a_reading_is_dropped_by_a_seat_change_and_by_a_lock_and_a_signing_job_by_neither() {
+        let home = std::env::temp_dir().join(format!("galeed-cut-{}", std::process::id()));
+        for (what, move_on) in [("seat", new_epoch as fn(&std::path::Path)), ("lock", locked)] {
+            for kind in Kind::all() {
+                let held = kind.follows_source().then(|| ticket(&home));
+                let (go, wait) = std::sync::mpsc::channel::<()>();
+                let (began, begun) = std::sync::mpsc::channel::<bool>();
+                let hand = start_named("test", move || {
+                    cut_when_moved(held);
+                    let _ = began.send(galeed_chain::action::unwanted());
+                    let _ = wait.recv();
+                    galeed_chain::action::unwanted()
+                }).unwrap();
+                assert!(!begun.recv().unwrap(), "{what} {}: wanted while nothing moved", kind.as_str());
+                move_on(&home);
+                go.send(()).unwrap();
+                let dropped = hand.join().unwrap();
+                assert_eq!(dropped, kind.follows_source(), "{what} {}", kind.as_str());
+                if kind.lane() == Lane::Signing || matches!(kind, Kind::Read(r) if r.writes()) {
+                    assert!(!dropped, "{what} {}; victim: one whose send stops half way because the window locked itself", kind.as_str());
+                }
+            }
+        }
+        let held = ticket(&home);
+        locked(&home);
+        assert!(held.moved());
+        hold_ticket(Some(held));
+        let void = galeed_store::ticket::is_void();
+        hold_ticket(None);
+        assert!(!void, "a lock drops the asking only: what a pressed long reading keeps on the disk is still kept");
     }
 
     #[test]

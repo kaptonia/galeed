@@ -49,6 +49,10 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
             }
         }
         Box::new(move |s: &mut Shell| {
+            let named = |all: &[verdict::Committed]| all.iter().map(|c| (c.case_id.clone(), c.manifest.clone(), c.by.clone())).collect::<Vec<_>>();
+            if named(&s.submissions) != named(&submissions) {
+                s.post.local += 1;
+            }
             s.submissions = submissions;
             s.committed = committed;
             s.moments.merge(known);

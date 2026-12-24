@@ -393,6 +393,10 @@ pub fn mine_of(st: &dyn Store, owner: &str) -> Mine {
     }
 }
 
+fn told_key(owner: &str, url: &str) -> String {
+    format!("{} {url}", owner.to_ascii_lowercase())
+}
+
 impl Mine {
     pub fn mark_of(&self, url: &str) -> u64 {
         self.marks.iter().find(|(u, _)| u == url).map_or(self.since, |(_, t)| *t)
@@ -405,6 +409,17 @@ impl Mine {
                 None => self.marks.push((u.clone(), now)),
             }
         }
+    }
+
+    pub fn told_at(&self, owner: &str, url: &str) -> Option<u64> {
+        let k = told_key(owner, url);
+        self.published.iter().find(|(r, _)| *r == k).map(|(_, t)| *t)
+    }
+
+    pub fn told(&mut self, owner: &str, url: &str, now: u64) {
+        let k = told_key(owner, url);
+        self.published.retain(|(r, _)| *r != k && r != url);
+        self.published.push((k, now));
     }
 
     pub fn card(&self, address: &str, stamp: u64) -> Option<&Card> {
@@ -894,16 +909,21 @@ pub fn resume(h: &dyn Host, owner: &str, fan: &dyn Fan) -> usize {
     n
 }
 
+pub fn told_anywhere(h: &dyn Host, owner: &str, set: &Set) -> bool {
+    let mine = mine_of(h, owner);
+    book::targets(&directory(), &set.inbox).iter().any(|t| mine.told_at(owner, t).is_some())
+}
+
 pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, bool)> {
     let now = h.now();
-    let Ok(m) = Me::of(h, owner) else { return Vec::new() };
-    let Ok(evs) = book::statements(h, owner, &m, set.on, &set.inbox, &set.files, now) else { return Vec::new() };
     let targets = book::targets(&directory(), &set.inbox);
     let self_rec = mine_of(h, owner);
-    let due: Vec<String> = targets.iter().filter(|t| force || book::due(self_rec.published.iter().find(|(r, _)| r == *t).map(|(_, x)| *x), now)).cloned().collect();
+    let due: Vec<String> = targets.iter().filter(|t| force || book::due(self_rec.told_at(owner, t), now)).cloned().collect();
     if due.is_empty() {
         return Vec::new();
     }
+    let Ok(m) = Me::of(h, owner) else { return Vec::new() };
+    let Ok(evs) = book::statements(h, owner, &m, set.on, &set.inbox, &set.files, now) else { return Vec::new() };
     let mut sess = Session::directory(&due, now);
     let mut out: Vec<(String, bool)> = due.iter().map(|u| (u.clone(), true)).collect();
     for e in &evs {
@@ -922,8 +942,7 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
         }
         for (u, ok) in &out {
             if *ok {
-                self_rec.published.retain(|(r, _)| r != u);
-                self_rec.published.push((u.clone(), now));
+                self_rec.told(owner, u, now);
             }
         }
     });
@@ -1198,6 +1217,9 @@ fn change(h: &dyn Host, owner: &str, c: &CaseRef, f: impl FnOnce(&mut Book) -> R
 }
 
 pub fn mark_read(h: &dyn Host, owner: &str, c: &CaseRef, line: &Line, through: Option<u64>) -> Result<Book, Said> {
+    if let Some(b) = load(h, owner, &case_record(&c.case))?.filter(|b| read_already(b, line, through)) {
+        return Ok(b);
+    }
     change(h, owner, c, |b| {
         let top = b.entries.iter().filter(|e| e.line == *line).map(|e| e.seq).max().unwrap_or(0);
         let to = through.unwrap_or(top);
@@ -1207,6 +1229,12 @@ pub fn mark_read(h: &dyn Host, owner: &str, c: &CaseRef, line: &Line, through: O
         b.set_read(line, to);
         Ok(())
     })
+}
+
+fn read_already(b: &Book, line: &Line, through: Option<u64>) -> bool {
+    let top = b.entries.iter().filter(|e| e.line == *line).map(|e| e.seq).max().unwrap_or(0);
+    let to = through.unwrap_or(top);
+    to <= top && b.read_of(line) >= to
 }
 
 pub fn mute(h: &dyn Host, owner: &str, c: &CaseRef, on: bool) -> Result<Book, Said> {
@@ -1403,6 +1431,16 @@ mod tests {
         assert_eq!((m.mark_of("wss://a"), m.mark_of("wss://b")), (500, 100), "victim: a member whose letters to a silent relay fall out of the window");
         m.answered(&["wss://b".into()], 900);
         assert_eq!((m.mark_of("wss://a"), m.mark_of("wss://b")), (500, 900));
+    }
+
+    #[test]
+    fn a_relay_told_of_one_key_is_still_owed_another_and_one_written_before_is_told_once_more() {
+        let mut m = Mine { published: vec![("wss://a".into(), 100)], ..Default::default() };
+        assert_eq!(m.told_at("0xK1", "wss://a"), None, "a line naming no key is told once more");
+        m.told("0xK1", "wss://a", 500);
+        assert_eq!((m.told_at("0xk1", "wss://a"), m.told_at("0xK2", "wss://a"), m.told_at("0xK1", "wss://b")), (Some(500), None, None), "victim: a key in office after a rotation whose binding no relay is ever given");
+        m.told("0xK2", "wss://a", 900);
+        assert_eq!((m.told_at("0xK1", "wss://a"), m.told_at("0xK2", "wss://a"), m.published.len()), (Some(500), Some(900), 2));
     }
 
     #[test]

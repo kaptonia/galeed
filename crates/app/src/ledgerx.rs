@@ -1,5 +1,6 @@
 use crate::fault::{Fault, Known};
 use crate::home::Home;
+use std::collections::BTreeMap;
 use galeed::json::Value;
 use galeed::tokens::EntryType;
 
@@ -97,29 +98,16 @@ pub struct Facts {
 }
 
 pub fn facts(kind: EntryType, body: &Value) -> Facts {
-    let note = |k: &str| text(body, k).map(|s| one_line(s, 48)).filter(|s| !s.is_empty());
     let mut f = Facts::default();
     match kind {
-        EntryType::Genesis | EntryType::Resignation => f.note = note("statement_md"),
-        EntryType::Amanah => {
-            f.note = note("text_md");
-            f.mark = int(body, "version").map(|v| v.to_string());
-        }
-        EntryType::Judgment => {
-            f.note = note("verdict_md");
-            f.subject = text(body, "amanah").map(|s| s.to_string());
-        }
+        EntryType::Amanah => f.mark = int(body, "version").map(|v| v.to_string()),
+        EntryType::Judgment => f.subject = text(body, "amanah").map(|s| s.to_string()),
+        EntryType::Resignation => f.mark = text(body, "category").map(|s| s.to_string()),
         EntryType::Succession => f.to = text(body, "to").map(|s| s.to_string()),
-        EntryType::Migration => {
-            f.note = note("statement_md");
-            f.mark = text(body, "spec").map(|s| s.to_string());
-        }
-        EntryType::Annotation => {
-            f.note = note(crate::entryx::NOTE_MD);
-            f.subject = text(body, "subject").map(|s| s.to_string());
-        }
+        EntryType::Migration => f.mark = text(body, "spec").map(|s| s.to_string()),
+        EntryType::Annotation => f.subject = text(body, "subject").map(|s| s.to_string()),
         EntryType::Keybinding => f.mark = text(body, "recipient").map(|s| s.to_string()),
-        EntryType::Other => {}
+        EntryType::Genesis | EntryType::Other => {}
     }
     f
 }
@@ -163,53 +151,6 @@ pub fn work_of(kind: EntryType, body: &Value) -> Option<String> {
     None
 }
 
-pub fn summarize(kind: EntryType, body: &Value) -> String {
-    let missing = "—".to_string();
-    match kind {
-        EntryType::Genesis => text(body, "statement_md").map(|s| one_line(s, 60)).unwrap_or(missing),
-        EntryType::Amanah => {
-            let v = int(body, "version").map(|v| v.to_string()).unwrap_or_else(|| "—".into());
-            let l = text(body, "text_md").map(|s| one_line(s, 48)).unwrap_or_else(|| "—".into());
-            format!("{v} · {l}")
-        }
-        EntryType::Judgment => {
-            let a = text(body, "amanah").map(short).unwrap_or_else(|| "—".into());
-            let l = text(body, "verdict_md").map(|s| one_line(s, 48)).unwrap_or_else(|| "—".into());
-            format!("{a} · {l}")
-        }
-        EntryType::Resignation => {
-            let c = text(body, "category").unwrap_or("—");
-            let a = text(body, "amanah").map(short).unwrap_or_else(|| "—".into());
-            format!("{c} · {a}")
-        }
-        EntryType::Succession => {
-            let k = text(body, "kind").unwrap_or("—");
-            let to = text(body, "to").map(short).unwrap_or_else(|| "—".into());
-            format!("{k} · {to}")
-        }
-        EntryType::Migration => {
-            let spec = text(body, "spec").unwrap_or("—");
-            let l = text(body, "statement_md").map(|s| one_line(s, 48)).unwrap_or_else(|| "—".into());
-            format!("{spec} · {l}")
-        }
-        EntryType::Annotation => match text(body, "subject") {
-            Some(s) => short(s),
-            None => text(body, crate::entryx::NOTE_MD).map(|s| one_line(s, 48)).unwrap_or(missing),
-        },
-        EntryType::Keybinding => text(body, "recipient").map(short).unwrap_or(missing),
-        EntryType::Other => missing,
-    }
-}
-
-fn one_line(s: &str, cap: usize) -> String {
-    let one: String = s.lines().next().unwrap_or("").trim().to_string();
-    if one.chars().count() <= cap {
-        return one;
-    }
-    let cut: String = one.chars().take(cap).collect();
-    format!("{cut}…")
-}
-
 pub fn anchored_of(report: &Value) -> Vec<(String, (u64, String))> {
     let mut out = Vec::new();
     let Some(Value::Arr(rows)) = member(report, galeed::tokens::Key::Anchored.as_str()) else {
@@ -231,11 +172,11 @@ pub fn anchored_of(report: &Value) -> Vec<(String, (u64, String))> {
 pub fn stamp(rows: &mut [Row], items: &[Vec<u8>], fragment: &Value) {
     let Some(input) = crate::auditx::input_of(items, fragment).ok().and_then(|v| galeed::audit::read_input(&v)) else { return };
     let report = galeed::audit::audit(&input);
-    let at: Vec<(String, u64)> = match report.get("anchored") {
+    let at: BTreeMap<String, u64> = match report.get("anchored") {
         Some(Value::Arr(a)) => a
             .iter()
             .filter_map(|row| {
-                let id = row.get("entry_id").and_then(Value::as_str)?.to_string();
+                let id = row.get("entry_id").and_then(Value::as_str)?.to_ascii_lowercase();
                 let t = match row.get("anchors") {
                     Some(Value::Arr(xs)) => xs.iter().filter_map(|x| x.get("blockTimestamp").and_then(Value::as_int)).min(),
                     _ => None,
@@ -246,8 +187,16 @@ pub fn stamp(rows: &mut [Row], items: &[Vec<u8>], fragment: &Value) {
         _ => return,
     };
     for r in rows.iter_mut() {
-        r.anchored_at = at.iter().find(|(h, _)| h.eq_ignore_ascii_case(&r.id)).map(|(_, t)| *t);
+        r.anchored_at = at.get(&r.id.to_ascii_lowercase()).copied();
     }
+}
+
+fn first_of<K: Ord, V>(pairs: impl Iterator<Item = (K, V)>) -> BTreeMap<K, V> {
+    let mut out = BTreeMap::new();
+    for (k, v) in pairs {
+        out.entry(k).or_insert(v);
+    }
+    out
 }
 
 pub struct Table {
@@ -267,27 +216,26 @@ pub fn table(home: &Home, report: Option<&Value>, queued: &[String]) -> Result<T
 }
 
 pub fn table_with(home: &Home, report: Option<&Value>, queue: &crate::queue::Queue) -> Result<Table, Fault> {
-    table_remembering(home, report, queue, None, 0)
+    table_remembering(&home.ledger()?.survey()?, report, queue, None, 0)
 }
 
 pub fn table_remembering(
-    home: &Home,
+    survey: &galeed_store::Survey,
     report: Option<&Value>,
     queue: &crate::queue::Queue,
     remembered: Option<&crate::lastread::Anchored>,
     now: u64,
 ) -> Result<Table, Fault> {
     let stale = remembered.map(|r| crate::lastread::stale(r.at, now)).unwrap_or(false);
-    let ledger = home.ledger()?;
-    let survey = ledger
-        .survey()?;
     let anchored = report.map(anchored_of).unwrap_or_default();
+    let landed: BTreeMap<&str, &(u64, String)> = first_of(anchored.iter().map(|(h, t)| (h.as_str(), t)));
+    let known: BTreeMap<String, &(u64, String)> = first_of(remembered.iter().flat_map(|r| r.rows.iter().map(|(h, t)| (h.to_ascii_lowercase(), t))));
     let mut rows: Vec<Row> = Vec::new();
     for b in &survey.items {
         let Ok(e) = galeed::entry::check(b) else { continue };
         let id = galeed::hexform::encode(&e.id);
-        let tx = anchored.iter().find(|(h, _)| *h == id).map(|(_, t)| t.clone());
-        let recalled = if tx.is_none() { remembered.and_then(|r| r.rows.iter().find(|(h, _)| h.eq_ignore_ascii_case(&id)).map(|(_, t)| t.clone())) } else { None };
+        let tx = landed.get(id.as_str()).map(|t| (*t).clone());
+        let recalled = if tx.is_none() { known.get(&id.to_ascii_lowercase()).map(|t| (*t).clone()) } else { None };
         let lamp = match (tx.is_some(), recalled.is_some()) {
             (false, true) if stale => Lamp::RememberedStale,
             (false, true) => Lamp::Remembered,
@@ -302,7 +250,7 @@ pub fn table_remembering(
         rows.push(Row {
             seq: e.seq,
             kind: e.kind,
-            summary: summarize(e.kind, &e.body),
+            summary: crate::entry_words::of(&e.entry_type, &e.body).title,
             work: work_of(e.kind, &e.body),
             facts: facts_of(&e),
             id,

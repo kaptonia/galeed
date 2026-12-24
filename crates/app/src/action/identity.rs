@@ -219,7 +219,7 @@ pub fn seats_with_entries(row: &crate::identity::Row) -> (Vec<crate::roles::Role
 
 pub(super) fn same_twice(pin: &crate::secret::Secret, again: &crate::secret::Secret) -> Result<(), crate::fault::Fault> {
     if pin != again {
-        return Err(crate::fault::Fault::known(crate::fault::Known::PasswordsDiffer, String::new()));
+        return Err(crate::fault::Fault::known(crate::fault::Known::PasswordsDiffer, String::new()).worded(Some(crate::lang::Key::FaultWhatPinsDiffer), Some(crate::lang::Key::FaultNextPinsDiffer)));
     }
     Ok(())
 }
@@ -230,6 +230,8 @@ fn building(shell: &Shell) -> bool {
 
 pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crate::fault::Fault> {
     let building = building(shell);
+    let row = crate::deploy::named(name);
+    let stands = building && row.is_some_and(|d| shell.settings.chain_id() == Some(d.chain_id) && shell.settings.test_mode() == crate::deploy::is_test_row(d.name));
     crate::own::chosen_keeps_chain(shell, name)?;
     shell.machine = crate::machine::update(|m| m.network = Some(name.to_string()))?;
     if let Some((row, _)) = crate::register::now_row_listed()? {
@@ -238,12 +240,11 @@ pub(super) fn choose_network(shell: &mut Shell, name: &str) -> Result<bool, crat
     }
     let s = &shell.settings;
     let bare = s.bare();
-    let row = crate::deploy::named(name);
     let from_a_choice = bare || s.network.is_some() || (building && row.is_some());
     if shell.home.is_none() || !shell.settings_writable() || !from_a_choice {
         return Ok(false);
     }
-    if building && row.is_some_and(|d| s.chain_id() == Some(d.chain_id) && s.test_mode() == crate::deploy::is_test_row(d.name)) {
+    if stands {
         return Ok(true);
     }
     let held = if name == crate::deploy::CUSTOM { crate::register::now_row_listed()?.and_then(|(r, _)| r.network.and_then(|n| n.custom().cloned())) } else { None };

@@ -154,6 +154,14 @@ impl Draft {
         d
     }
 
+    pub fn same_stored(&self, other: &Draft) -> bool {
+        self == other || self.clone().by_acceptance().value() == other.clone().by_acceptance().value()
+    }
+
+    pub fn same_said(&self, other: &Draft, templates: &[Clause]) -> bool {
+        self == other || super::diff(&self.body_with(templates), &other.body_with(templates)).iter().all(|(k, _, _)| k == member::VERSION)
+    }
+
     pub fn write(&self, data: &Path, addr: &str) -> Result<(), String> {
         if let Some(label) = self.unkept_amount() {
             return Err(crate::lang::with_detail(crate::money::R_UNSAVED, label.name()));

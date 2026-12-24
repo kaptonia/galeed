@@ -832,15 +832,36 @@ pub fn engage_estimate(data: &Path, guild: &str, w: &crate::publish::Wire, form:
     roster::estimate_call(w, &sender, &to, &call).map_err(str::to_string)
 }
 
+pub fn engage_estimate_each(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64, chains: &[u64]) -> Result<(u64, u128, bool), String> {
+    let lines = chains.iter().map(|c| (*c, if *c == w.chain_id { Some(w.clone()) } else { crate::endpoints::chain_line(data, guild, *c) })).collect();
+    let (d, g, f) = (data.to_path_buf(), guild.to_string(), form.clone());
+    let got = crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| engage_estimate(&d, &g, &w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &f, now));
+    got.into_iter().try_fold((0u64, 0u128, false), |sum, (_, one)| match one {
+        crate::endpoints::Got::Read((n, wei, fell)) => Ok((sum.0.saturating_add(n), sum.1.saturating_add(wei), sum.2 || fell)),
+        other => Err(crate::endpoints::said_of(&other).unwrap_or_default()),
+    })
+}
+
+pub fn chain_states(face: &Value) -> Vec<(u64, Option<String>)> {
+    let Some(Value::Arr(rows)) = face.get(n::K_CHAINS) else { return Vec::new() };
+    let said = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let owed = |r: &Value| (said(r, "state") != "landed" && !(said(r, "state") == "absent" && said(r, n::K_WHY) == R_NO_TARGET)).then(|| said(r, n::K_WHY));
+    rows.iter().filter_map(|r| Some((r.get(n::K_CHAIN).and_then(Value::as_int)?, owed(r)))).collect()
+}
+
+pub fn not_engaged_on(face: &Value) -> Vec<u64> {
+    chain_states(face).into_iter().filter(|(_, why)| why.is_some()).map(|(c, _)| c).collect()
+}
+
 static FEE_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[allow(clippy::too_many_arguments)]
 fn gathered_call(data: &Path, guild: &str, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, book_file: PathBuf) -> Result<(String, [u8; 20], Vec<u8>), String> {
-    let (_, net, eps, a) = prepared(data, guild, None, line, chain, logs, judges, form, now, book_file).map_err(|f| galeed::answer::name_of(&f).unwrap_or_else(|| crate::publish::CHAIN_UNREAD.to_string()))?;
+    let (_, net, eps, a) = prepared(data, guild, None, line, chain, logs, judges, form, now, book_file).map_err(|f| crate::roster::reason_of(&f))?;
     let c = v4::Collect::new(None);
     let face = v4::engage_run(&v4::Signer::Company(&c), &mut v4::Conn::Held(&net, &eps), &a, &mut |_| Ok(())).map_err(|m| m.text())?;
     if face.get(n::K_OK) == Some(&Value::Bool(false)) || face.get(n::K_SENT).and_then(|x| x.get(n::K_OK)) == Some(&Value::Bool(false)) {
-        return Err(galeed::answer::name_of(&face).unwrap_or_else(|| crate::publish::CHAIN_UNREAD.to_string()));
+        return Err(crate::roster::reason_of(&face));
     }
     let (to, call) = c.take().into_iter().next().ok_or_else(|| crate::publish::CHAIN_UNREAD.to_string())?;
     Ok((a.guild.clone(), to, call))
@@ -928,9 +949,11 @@ pub fn forget_pool(desk: &mut Desk) {
     desk.seats.clear();
 }
 
+pub const R_NO_ROSTER: &str = "roster-not-published";
+
 pub fn pool_judged(data: &Path, guild: &str, line: &Line, chain: u64, registry: &str, logs: &ro::Logs) -> Result<v4::Seats, String> {
     let at = crate::roster::on_chain(data, guild, None)?;
-    let g = ro::guild_of(logs, chain, &at).map_err(|e| crate::lang::with_detail(galeed_cli::names::R_ROSTER_UNREAD, e.name()))?;
+    let g = ro::guild_of(logs, chain, &at).map_err(|e| if e == ro::Refusal::NoDocument { R_NO_ROSTER.to_string() } else { crate::lang::with_detail(galeed_cli::names::R_ROSTER_UNREAD, e.name()) })?;
     let sha = g.current_covenant().map(|c| c.sha256.clone()).ok_or_else(|| galeed_cli::names::R_NO_COVENANT.to_string())?;
     let (net, _) = line.open(chain)?;
     let got = v4::pool_seats(&net, logs, chain, &guild_chains(data, guild, chain), registry, &g, &sha);
@@ -1132,6 +1155,10 @@ fn target_addr(r: &Value) -> String {
     r.get(n::K_VENUE).or_else(|| r.get(n::K_BOOK)).and_then(Value::as_str).map(canon).unwrap_or_default()
 }
 
+pub fn in_force(rows: &[Value], target: &str, now: u64) -> bool {
+    dispatched_targets(rows).iter().any(|r| str_of(r, key::TARGET).eq_ignore_ascii_case(target) && r.get(key::EXPIRES).and_then(Value::as_int).is_none_or(|e| e > now))
+}
+
 pub fn latest_row<'a>(rows: &'a [Value], target: &str) -> Option<&'a Value> {
     engage_rows(rows).filter(|r| target_addr(r).eq_ignore_ascii_case(target)).last()
 }
@@ -1257,7 +1284,6 @@ pub struct Desk {
     pub on: Option<(Vec<u64>, Vec<(u64, String)>)>,
     pub router_rules: String,
     pub router_confirming: bool,
-    pub last: Option<Value>,
     pub logs: Option<ro::Logs>,
     pub says: Option<String>,
     pub landed_tx: String,
@@ -1275,7 +1301,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t126-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t148-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1285,7 +1311,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t142-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t164-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -2259,5 +2285,18 @@ mod draw_from_tests {
         assert_eq!(draw_scan_from(Some(0x6b6000), &[landed], CHAIN_START), 0x6b6001, "after a scan: the block after it");
         let kept = galeed::json::read_open(br#"{"block":"0x12","kind":"engage"}"#).expect("a row as homes hold it");
         assert_eq!(draw_scan_from(None, &[kept], CHAIN_START), 0x12, "a row already on disk");
+    }
+}
+
+#[cfg(test)]
+mod chains_tests {
+    use super::*;
+
+    #[test]
+    fn a_network_the_engagement_did_not_reach_is_named_and_one_without_the_venue_is_not() {
+        let row = |c: u64, state: &str, why: Option<&str>| chain_row(c, state, why);
+        let face = json_obj(vec![(n::K_CHAINS, Value::Arr(vec![row(1, "landed", None), row(10, "owed", Some("chain-read")), row(8453, "absent", Some(R_NO_TARGET)), row(42161, "absent", Some("chain-read"))]))]);
+        assert_eq!(not_engaged_on(&face), vec![10, 42161], "victim: a guild told it engaged everywhere");
+        assert!(not_engaged_on(&json_obj(vec![])).is_empty());
     }
 }

@@ -308,6 +308,10 @@ fn book_path(data: &Path, addr: &str) -> Option<PathBuf> {
     galeed_store::places::papers_dir(data, addr).map(|p| p.join(BOOK_FILE))
 }
 
+pub fn writes(data: &Path, addr: &str) -> u64 {
+    book_path(data, addr).map_or(0, |p| crate::kept::writes_of(&p))
+}
+
 pub fn registered(data: &Path, addr: &str) -> Vec<(String, String, u64)> {
     let Ok(Some(v)) = crate::kept::load(book_path(data, addr).as_deref()) else { return Vec::new() };
     let Some(Value::Arr(rows)) = v.get(ROWS_KEY) else { return Vec::new() };

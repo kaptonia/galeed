@@ -159,6 +159,13 @@ pub fn seat_of_record(data: &Path, key: &str) -> Option<(String, String, Role)> 
     reg.rows.iter().find_map(|r| Role::ALL.into_iter().find(|s| r.address(*s) == Some(at)).map(|s| (r.id.clone(), r.label.clone(), s)))
 }
 
+pub fn left_at(id: &str, seat: Role) -> Result<(), crate::fault::Fault> {
+    match crate::register::view()?.find(id) {
+        Some(r) if r.last_seat != Some(seat) => go_to_record(id, seat),
+        _ => Ok(()),
+    }
+}
+
 pub fn go_to_record(id: &str, seat: Role) -> Result<(), crate::fault::Fault> {
     crate::register::change_listed(|reg| {
         if let Some(r) = reg.rows.iter_mut().find(|r| r.id == id) {
@@ -529,7 +536,17 @@ pub enum Settled {
     Left { held: Option<u128> },
 }
 
-type Kept = ((u64, String, String), Settled);
+type KeptKey = (u64, String, String);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Kept {
+    of: KeptKey,
+    settled: Settled,
+    rest: u128,
+    landed: bool,
+}
+
+const K_REST: &str = "rest";
 
 fn settled_of(v: &Value) -> Option<Settled> {
     let int = |k: &str| v.get(k).and_then(Value::as_str).and_then(|s| s.parse::<u128>().ok());
@@ -547,23 +564,37 @@ pub const SETTLED_LEFT: &str = "left";
 fn read_swept(data: &Path, household: &str) -> Vec<Kept> {
     let Some(p) = swept_at(data, household) else { return Vec::new() };
     let Some(Value::Arr(rows)) = galeed_store::local::read(&p).ok().and_then(|b| galeed::json::read_open(&b)) else { return Vec::new() };
-    rows.iter().filter_map(|r| Some(((r.get(n::RD_CHAIN_ID)?.as_int()?, r.get(n::RD_FROM)?.as_str()?.to_string(), r.get(n::RD_TO)?.as_str()?.to_string()), settled_of(r)?))).collect()
+    rows.iter()
+        .filter_map(|r| {
+            let settled = settled_of(r)?;
+            let told = r.get(K_REST).and_then(Value::as_str).and_then(|x| x.parse().ok());
+            let rest = told.unwrap_or(if let Settled::Left { held: Some(h) } = &settled { *h } else { 0 });
+            Some(Kept { of: (r.get(n::RD_CHAIN_ID)?.as_int()?, r.get(n::RD_FROM)?.as_str()?.to_string(), r.get(n::RD_TO)?.as_str()?.to_string()), settled, rest, landed: r.get(n::K_LANDED) != Some(&Value::Bool(false)) })
+        })
+        .collect()
 }
 
-fn keep_settled(data: &Path, household: &str, chain: u64, from: &str, to: &str, s: &Settled) -> Result<(), String> {
+fn kept_key(chain: u64, from: &str, to: &str) -> KeptKey {
+    (chain, from.to_ascii_lowercase(), to.to_ascii_lowercase())
+}
+
+fn keep_settled(data: &Path, household: &str, new: Kept) -> Result<(), String> {
     let _turn = crate::kept::changing();
     let mut rows = read_swept(data, household);
-    let key = (chain, from.to_ascii_lowercase(), to.to_ascii_lowercase());
-    if rows.iter().any(|(k, _)| *k == key) {
-        return Ok(());
+    match rows.iter_mut().find(|r| r.of == new.of) {
+        Some(_) if matches!(new.settled, Settled::Short { .. }) => return Ok(()),
+        Some(r) => *r = new,
+        None => rows.push(new),
     }
-    rows.push((key, s.clone()));
     let st = |x: &str| Value::Str(x.to_string());
     let v = Value::Arr(
         rows.into_iter()
-            .map(|((c, f, t), s)| {
-                let Value::Obj(mut o) = settled_face(&s) else { unreachable!("a settlement's face is an object") };
-                o.extend([(n::RD_CHAIN_ID.to_string(), Value::Int(c)), (n::RD_FROM.to_string(), st(&f)), (n::RD_TO.to_string(), st(&t))]);
+            .map(|Kept { of: (c, f, t), settled, rest, landed }| {
+                let Value::Obj(mut o) = settled_face(&settled) else { unreachable!("a settlement's face is an object") };
+                o.extend([(n::RD_CHAIN_ID.to_string(), Value::Int(c)), (n::RD_FROM.to_string(), st(&f)), (n::RD_TO.to_string(), st(&t)), (K_REST.to_string(), st(&rest.to_string()))]);
+                if !landed {
+                    o.push((n::K_LANDED.to_string(), Value::Bool(false)));
+                }
                 o.sort_by(|a, b| a.0.cmp(&b.0));
                 Value::Obj(o)
             })
@@ -573,9 +604,9 @@ fn keep_settled(data: &Path, household: &str, chain: u64, from: &str, to: &str, 
     galeed_store::local::write(&p, &galeed::json::canon_bytes(&v)).map_err(|e| crate::lang::with_detail(R_SWEEP_UNKEPT, e.to_string()))
 }
 
-pub fn settled(data: &Path, household: &str, chain: u64, from: &str, to: &str) -> Option<Settled> {
-    let key = (chain, from.to_ascii_lowercase(), to.to_ascii_lowercase());
-    read_swept(data, household).into_iter().find(|(k, _)| *k == key).map(|(_, s)| s)
+fn kept(data: &Path, household: &str, chain: u64, from: &str, to: &str) -> Option<Kept> {
+    let key = kept_key(chain, from, to);
+    read_swept(data, household).into_iter().find(|r| r.of == key)
 }
 
 pub fn settled_face(s: &Settled) -> Value {
@@ -623,50 +654,77 @@ pub fn swept_said(r: Result<Settled, String>) -> Value {
 }
 pub const R_SWEEP_NOT_MOVED: &str = "sweep-not-moved";
 pub const R_SWEEP_UNSETTLED: &str = "sweep-unsettled";
+pub const R_SWEEP_IN_FLIGHT: &str = "sweep-in-flight";
 
 fn address20(a: &str) -> Option<[u8; 20]> {
     galeed::hexform::decode(&a.trim().to_ascii_lowercase()).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok())
 }
 
-pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, key: &galeed::cryptox::Privkey, to: &str, pay_to: &str) -> Result<Settled, String> {
-    let from = galeed::hexform::encode(&key.address());
-    if let Some(s) = settled(data, household, chain, &from, to) {
-        return Ok(s);
+pub fn sweep_on_move(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, key: &galeed::cryptox::Privkey, to: &str) -> Result<Settled, String> {
+    match kept(data, household, chain, &galeed::hexform::encode(&key.address()), to).filter(|k| k.landed) {
+        Some(k) => Ok(k.settled),
+        None => sweep(data, household, line, chain, key, to, to),
     }
+}
+
+pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, key: &galeed::cryptox::Privkey, to: &str, pay_to: &str) -> Result<Settled, String> {
+    use galeed_cli::succession::Sweep;
+    let from = galeed::hexform::encode(&key.address());
+    let before = kept(data, household, chain, &from, to);
     let pay = address20(pay_to).ok_or_else(|| n::R_REQUEST_FORM.to_string())?;
     let (net, eps) = line.open(chain)?;
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     let says = |f: Value| crate::publish::says_of(&f);
+    if let Some(Kept { settled: Settled::Sent { tx, .. }, landed: false, .. }) = &before {
+        still_out(&net, &eps, chain, tx)?;
+    }
     let cleared = galeed_cli::v1::clear_delegation_on(&net, &eps, chain, key);
     if cleared.get(n::K_OK) != Some(&Value::Bool(true)) {
         return Err(crate::lang::with_detail(&says(cleared), from.clone()));
     }
-    let settled = match galeed_cli::succession::sweep_reading(&net, &eps, chain, &key.address(), &pay, &mut weakest).map_err(says)? {
-        galeed_cli::succession::Sweep::Short { held, cost } => Settled::Short { held, cost },
-        galeed_cli::succession::Sweep::Unsettled { .. } => return Err(R_SWEEP_UNSETTLED.to_string()),
-        galeed_cli::succession::Sweep::Send { value, fees, .. } => {
-            let tx = galeed_cli::succession::sweep_send(&net, &eps, chain, key, &pay, value, fees, &mut weakest).map_err(says)?;
-            Settled::Sent { value, to: galeed::hexform::encode(&pay), tx }
+    let row = |settled: &Settled, rest: u128, landed: bool| Kept { of: kept_key(chain, &from, to), settled: settled.clone(), rest, landed };
+    let reading = galeed_cli::succession::sweep_reading(&net, &eps, chain, &key.address(), &pay, &mut weakest).map_err(says)?;
+    if let Some(k) = before.filter(|k| matches!(k.settled, Settled::Sent { .. })) {
+        if reading.held() <= k.rest || matches!(reading, Sweep::Short { .. }) {
+            if !k.landed {
+                keep_settled(data, household, row(&k.settled, k.rest, true))?;
+            }
+            return Ok(k.settled);
+        }
+    }
+    let (settled, rest) = match reading {
+        Sweep::Short { held, cost } => (Settled::Short { held, cost }, 0),
+        Sweep::Unsettled { .. } => return Err(R_SWEEP_UNSETTLED.to_string()),
+        Sweep::Send { held, value, fees } => {
+            let out = |tx: &str| Settled::Sent { value, to: galeed::hexform::encode(&pay), tx: tx.to_string() };
+            let rest = held - value;
+            let mut handed = |tx: &str| drop(keep_settled(data, household, row(&out(tx), rest, false)));
+            let tx = galeed_cli::succession::sweep_send_noted(&net, &eps, chain, key, &pay, value, fees, &mut weakest, &mut handed).map_err(says)?;
+            (out(&tx), rest)
         }
     };
-    keep_settled(data, household, chain, &from, to, &settled)?;
+    keep_settled(data, household, row(&settled, rest, true))?;
     Ok(settled)
 }
 
-pub fn sweep_leave(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, from: &str, to: &str) -> Result<Settled, String> {
-    if let Some(s) = settled(data, household, chain, from, to) {
-        return Ok(s);
+fn still_out(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx: &str) -> Result<(), String> {
+    use galeed_chain::{send::Confirm, settle::{confirm, tx_seen, Seen}};
+    if let (Confirm::Included { .. }, _) = confirm(&net.wire, eps, chain, &[tx.to_string()], std::time::Duration::ZERO, &[], None) {
+        return Ok(());
     }
-    let held = address20(from).and_then(|f| {
-        let (net, eps) = line.open(chain).ok()?;
-        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-        match galeed_cli::succession::sweep_reading(&net, &eps, chain, &f, &f, &mut weakest).ok()? {
-            galeed_cli::succession::Sweep::Send { held, .. } | galeed_cli::succession::Sweep::Short { held, .. } | galeed_cli::succession::Sweep::Unsettled { held } => Some(held),
-        }
-    });
-    let s = Settled::Left { held };
-    keep_settled(data, household, chain, from, to, &s)?;
-    Ok(s)
+    match tx_seen(&net.wire, eps, chain, tx) {
+        Seen::NotHeld => Ok(()),
+        Seen::Held => Err(crate::lang::with_detail(R_SWEEP_IN_FLIGHT, tx)),
+        Seen::Unread => Err(crate::publish::CHAIN_UNREAD.to_string()),
+    }
+}
+
+pub fn sweep_leave(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, from: &str, to: &str) -> Result<Settled, String> {
+    let (net, eps) = line.open(chain)?;
+    let held = galeed_chain::settle::balance_first(&net.wire, &eps, chain, from).map_err(|_| crate::publish::CHAIN_UNREAD.to_string())?;
+    let settled = Settled::Left { held: Some(held) };
+    keep_settled(data, household, Kept { of: kept_key(chain, from, to), settled: settled.clone(), rest: held, landed: true })?;
+    Ok(settled)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -741,16 +799,23 @@ pub fn left_undone(face: &Value) -> Vec<crate::actions::Refusal> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Due {
+pub struct Former {
     pub household: String,
     pub from: String,
     pub to: String,
     pub pay_to: String,
 }
 
-pub fn sweeps_due(data: &Path, chain: u64) -> Vec<Due> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Due {
+    pub of: Former,
+    pub chain: u64,
+    pub held: Result<u128, String>,
+}
+
+pub fn formers(data: &Path) -> Vec<Former> {
     let Some(reg) = crate::register::read().ok().flatten() else { return Vec::new() };
-    let mut out: Vec<Due> = Vec::new();
+    let mut out: Vec<Former> = Vec::new();
     for r in &reg.rows {
         for s in Role::ALL {
             let Some(o) = r.office(s) else { continue };
@@ -761,14 +826,86 @@ pub fn sweeps_due(data: &Path, chain: u64) -> Vec<Due> {
                     continue;
                 }
                 let Some(to) = successor(data, &from) else { continue };
-                let household = crate::account::root_of(data, &from);
-                if settled(data, &household, chain, &from, &to).is_none() {
-                    out.push(Due { pay_to: in_office(data, &from), household, from, to });
-                }
+                out.push(Former { pay_to: in_office(data, &from), household: crate::account::root_of(data, &from), from, to });
             }
         }
     }
     out
+}
+
+const TRANSFER_GAS: u64 = 21_000;
+
+fn transfer_cost(w: &crate::publish::Wire, to: &[u8; 20], held: u128) -> Result<u128, String> {
+    use galeed_chain::{send, settle};
+    let unread = || crate::publish::CHAIN_UNREAD.to_string();
+    let (net, eps) = crate::publish::net_with_wire(w).map_err(|_| unread())?;
+    let latest = Value::Arr(vec![Value::Str(settle::LATEST.into()), Value::Bool(false)]);
+    let block = settle::first_answer(&net.wire, &eps, w.chain_id, settle::BLOCK_METHOD, &latest).map_err(|_| unread())?;
+    let fees = send::Fees { gas_limit: TRANSFER_GAS, ..send::Fees::of(Some(send::base_fee_of(&block).ok_or_else(unread)?), None) };
+    let data = settle::data_fee_of(&net.wire, &eps, w.chain_id, &fees.draft(w.chain_id, *to, held, &[])).ok_or_else(unread)?;
+    Ok(fees.with_data(data).cap_wei())
+}
+
+pub fn due_on(data: &Path, w: &crate::publish::Wire, of: &Former) -> Option<Due> {
+    let row = |held| Some(Due { of: of.clone(), chain: w.chain_id, held });
+    let held = match crate::publish::gas_of(w, &of.from) {
+        Ok(x) => x,
+        Err(why) => return row(Err(why.to_string())),
+    };
+    if held <= kept(data, &of.household, w.chain_id, &of.from, &of.to).map_or(0, |k| k.rest) {
+        return None;
+    }
+    match transfer_cost(w, &address20(&of.pay_to)?, held) {
+        Ok(cost) if cost >= held => None,
+        Ok(_) => row(Ok(held)),
+        Err(why) => row(Err(why)),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SweepFigures {
+    Goes { value: u128, fee: u128 },
+    Short { held: u128, fee: u128 },
+}
+
+pub fn sweep_figures(w: &crate::publish::Wire, from: &str, pay_to: &str) -> Result<SweepFigures, String> {
+    use galeed_cli::succession::Sweep;
+    let (Some(f), Some(to)) = (address20(from), address20(pay_to)) else { return Err(n::R_REQUEST_FORM.to_string()) };
+    let (net, eps) = crate::publish::net_with_wire(w).map_err(|_| crate::publish::CHAIN_UNREAD.to_string())?;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    match galeed_cli::succession::sweep_reading(&net, &eps, w.chain_id, &f, &to, &mut weakest).map_err(|f| crate::publish::says_of(&f))? {
+        Sweep::Send { held, value, .. } => Ok(SweepFigures::Goes { value, fee: held - value }),
+        Sweep::Short { held, cost } => Ok(SweepFigures::Short { held, fee: cost }),
+        Sweep::Unsettled { .. } => Err(R_SWEEP_UNSETTLED.to_string()),
+    }
+}
+
+pub fn former_of(data: &Path, w: &crate::publish::Wire, key: &str) -> Result<Former, String> {
+    let key = key.to_ascii_lowercase();
+    let household = crate::account::root_of(data, &key);
+    if let Some(to) = successor(data, &key) {
+        return Ok(Former { pay_to: in_office(data, &key), household, from: key, to });
+    }
+    let on_chain = crate::publish::net_with_wire(w)
+        .map_err(|_| crate::publish::CHAIN_UNREAD.to_string())
+        .and_then(|(net, eps)| galeed_cli::v4::current_of(&net, &eps, w.chain_id, &key).map_err(|f| crate::publish::says_of(&f)));
+    if let Some(to) = on_chain.as_ref().ok().map(|to| to.to_ascii_lowercase()).filter(|to| *to != key) {
+        return Ok(Former { pay_to: to.clone(), household, from: key, to });
+    }
+    let mut mine: Vec<Former> = formers(data).into_iter().filter(|x| x.household.eq_ignore_ascii_case(&household)).collect();
+    if mine.len() > 1 {
+        if let Some(d) = mine.iter().rev().find(|x| matches!(due_on(data, w, x), Some(Due { held: Ok(_), .. }))) {
+            return Ok(d.clone());
+        }
+        if let Some(d) = mine.iter().rev().find(|x| kept(data, &household, w.chain_id, &x.from, &x.to).is_some_and(|k| matches!(k.settled, Settled::Sent { .. }))) {
+            return Ok(d.clone());
+        }
+    }
+    match (mine.pop(), on_chain) {
+        (Some(d), _) => Ok(d),
+        (None, Err(why)) => Err(why),
+        (None, Ok(_)) => Err(R_SWEEP_NOT_MOVED.to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -855,7 +992,7 @@ impl Carried {
     }
 }
 
-fn short_of(face: &Value) -> Option<String> {
+pub(crate) fn short_of(face: &Value) -> Option<String> {
     [(n::K_ACCEDE, n::RD_TO), (n::K_DECLARE, n::K_HOLDER)].into_iter().find_map(|(part, who)| {
         let said = face.get(part)?;
         let (need, have) = (said.get(n::K_NEED)?.as_str()?, said.get(n::K_HAVE)?.as_str()?);
@@ -1029,7 +1166,7 @@ pub struct Carry {
     pub owed: Vec<u64>,
 }
 
-fn carry_path(data: &Path, household: &str) -> Option<PathBuf> {
+pub(crate) fn carry_path(data: &Path, household: &str) -> Option<PathBuf> {
     crate::ledger::dirs(data, household).map(|(_, _, papers)| papers.join(CARRY_FILE))
 }
 
@@ -1040,7 +1177,7 @@ pub fn keep_carry(data: &Path, household: &str, from: &str, to: &str, carried: &
     keep_owed(data, household, before.as_ref().map_or(from, |c| c.from.as_str()), to, owed)
 }
 
-fn keep_reached(data: &Path, household: &str, chain: u64) -> Result<(), String> {
+pub(crate) fn keep_reached(data: &Path, household: &str, chain: u64) -> Result<(), String> {
     let _turn = crate::kept::changing();
     let Some(c) = carry_of(data, household).filter(|c| c.owed.contains(&chain)) else { return Ok(()) };
     keep_owed(data, household, &c.from, &c.to, c.owed.into_iter().filter(|x| *x != chain).collect())

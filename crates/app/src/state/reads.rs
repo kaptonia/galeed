@@ -19,6 +19,7 @@ thread_local! {
 impl Shell {
     pub fn reread(&mut self) {
         crate::kept::forget();
+        self.owed.take();
         let wire = (self.wire.chain_id, self.wire.registry.clone(), self.wire.endpoint.clone());
         let who = (self.seat, self.account(), self.key().map(str::to_string));
         self.refresh();
@@ -30,6 +31,9 @@ impl Shell {
         let same = (self.seat, self.account(), self.key().map(str::to_string)) == who;
         let kept = same.then(|| self.chain_reading());
         let audited = (same && self.audit.says.is_none() && self.audit.on.is_some() && self.audit.on == self.audit_ground()).then(|| (self.audit.report.clone(), self.audit.last));
+        if self.audit.running() && self.audit.line != self.audit_line() {
+            self.audit.drop_running();
+        }
         self.forget_duty();
         if let Some((report, last)) = audited {
             (self.audit.report, self.audit.last) = (report, last);
@@ -206,7 +210,7 @@ impl Shell {
         };
         let disk = crate::amanah::Draft::look(&self.data, &addr);
         self.draft_unread = disk.as_ref().err().copied();
-        self.draft_disk_moved = super::nav::follow_disk(&mut self.draft, &mut self.draft_kept, disk.ok());
+        self.draft_disk_moved = super::nav::follow_disk(&mut self.draft, &mut self.draft_kept, disk.ok(), crate::amanah::Draft::same_stored);
         if self.ledger.is_none() {
             self.read_ledger();
         }

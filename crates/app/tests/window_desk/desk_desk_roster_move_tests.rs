@@ -54,7 +54,7 @@ fn the_home_that_holds_the_key_in_office_is_given_the_key_that_publishes_and_a_t
     assert!(words.contains(&fill1(Key::DeskSubsMigrated, "2")) && words.iter().any(|w| w == t(Key::DeskSubsMigratedGo)), "{words:?}");
     let rows = owed_rows(&s);
     assert_eq!((rows.len(), rows[0].item.page()), (1, Page::Subs), "said on the home page and in the notices as the verifier's other to-dos are");
-    assert_eq!(crate::duty::notes(&rows, None, &[], &[])[0].title, t(Key::DutyItemServedOwed));
+    assert_eq!(crate::duty::notes(&rows, None, &[], &|_| Default::default())[0].title, t(Key::DutyItemServedOwed));
 }
 
 #[test]
@@ -148,7 +148,45 @@ fn a_guild_whose_key_moved_to_another_computer_is_told_where_to_publish_with_no_
         s.seat_key = Some(me);
         (s.key_moved, s.opened_seats, s.roster.logs) = (true, [true; 3], Some(logs));
         let words = painted(|ui| crate::window::desk::banners(ui, &mut s));
-        let told = crate::lang::with_detail(t(Key::TenureRepublish), fill1(Key::DeskSubsMigratedElsewhere, &crate::window::desk::rail::short(ELSEWHERE)));
+        let owed = [Key::GuildRoster, Key::GuildCardTitle, Key::GuildTabTerms].map(t).join(t(Key::ListJoin));
+        let told = crate::lang::with_detail(&fill1(Key::TenureRepublish, &owed), fill1(Key::DeskSubsMigratedElsewhere, &crate::window::desk::rail::short(ELSEWHERE)));
         assert_eq!((words.contains(&told), words.iter().any(|w| w == history)), (!here, here), "victim: a guild sent to a page whose keys answer only that its key retired: {words:?}");
     }
+}
+
+#[test]
+fn each_paper_the_old_address_put_out_is_asked_for_until_that_one_is_out_again() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x6e; 16], "guild");
+    crate::lang::set(crate::lang::Lang::Zh);
+    crate::moves::take_seat(&d, &[ELSEWHERE.to_string(), me.clone()]).unwrap();
+    let mut logs = crate::roster::tests::moved_record(1);
+    logs.declarations[0].to = me.clone();
+    logs.accessions[0].emitter = me.clone();
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[1];
+    s.seat_key = Some(me.clone());
+    (s.key_moved, s.opened_seats) = (true, [true; 3]);
+    let again = |block: u64, kind: galeed_roster::Kind, logs: &mut galeed_roster::Logs| {
+        let old = crate::roster::record_standing(logs, &me, kind).expect("one stands").clone();
+        let doc = galeed::json::canonical_text(&crate::roster::tests::said_by(&old, &me));
+        logs.publications.push(galeed_roster::Publication::of(&me, block, 0, doc.as_bytes()));
+    };
+    let asked = |s: &mut Shell, logs: &galeed_roster::Logs| {
+        s.roster.logs = Some(logs.clone());
+        let words = painted(|ui| crate::window::desk::banners(ui, s));
+        let head = t(Key::TenureRepublish).replace("{0}", "");
+        words.into_iter().find_map(|w| w.strip_prefix(&head).map(str::to_string))
+    };
+    let join = |k: &[Key]| Some(k.iter().map(|k| t(*k)).collect::<Vec<_>>().join(t(Key::ListJoin)));
+    assert_eq!(asked(&mut s, &logs), join(&[Key::GuildRoster, Key::GuildCardTitle, Key::GuildTabTerms]));
+    again(60, galeed_roster::Kind::Roster, &mut logs);
+    assert_eq!(asked(&mut s, &logs), join(&[Key::GuildCardTitle, Key::GuildTabTerms]), "victim: a guild told nothing is left once the roster is out, with its card and covenant still under the old address");
+    again(61, galeed_roster::Kind::Guildcard, &mut logs);
+    again(62, galeed_roster::Kind::Guildamanah, &mut logs);
+    assert_eq!(asked(&mut s, &logs), None);
+    let mut never = crate::roster::tests::moved_record(1);
+    never.publications.truncate(2);
+    never.declarations[0].to = me.clone();
+    never.accessions[0].emitter = me.clone();
+    assert_eq!(asked(&mut s, &never), join(&[Key::GuildRoster]), "a paper never published is not owed");
 }

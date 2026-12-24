@@ -161,8 +161,8 @@ impl Shell {
             self.wallet_reg.said.clear();
         }
         crate::desk_action::read(self, ctx, pressed, READ_WALLET, move || {
-            for seat in &seats {
-                crate::money::learn(&data, &addr, &seat.token);
+            for (seat, item) in seats.iter().zip(&items) {
+                crate::money::learn(&data, &addr, item.chain_id, &seat.token);
             }
             let may = crate::publish::referral::may_be_covered(&data, &addr);
             let mut says = None;
@@ -251,17 +251,53 @@ impl Shell {
         if self.wallet_gas.is_empty() {
             self.wallet_gas = set.iter().map(|c| (*c, crate::own::chain_word(&data, &addr, *c), Err(String::new()))).collect();
         }
+        let olds = self.old_keys();
         crate::desk_action::read(self, ctx, pressed, crate::desk_task::Read::WalletGas, move || {
-            let lines: Vec<(u64, crate::publish::Wire)> = set.iter().map(|c| (*c, crate::endpoints::read_line(&data, &addr, *c))).collect();
-            let gas: Vec<(u64, String, Result<u128, String>)> = crate::endpoints::together(lines, move |_, w: crate::publish::Wire| crate::publish::gas_of(&w, &me).map_err(str::to_string))
+            let own = set.iter().map(|c| (*c, (None, crate::endpoints::read_line(&data, &addr, *c))));
+            let old = olds.iter().map(|(of, w)| (w.chain_id, (Some(of.clone()), w.clone())));
+            let home = data.clone();
+            let mut got = crate::endpoints::together(own.chain(old).collect(), move |_, (of, w): (Option<crate::moves::Former>, crate::publish::Wire)| match of {
+                None => crate::publish::gas_of(&w, &me).map(|x| (x, None)).map_err(str::to_string),
+                Some(of) => Ok((0, crate::moves::due_on(&home, &w, &of))),
+            });
+            let late = got.split_off(set.len());
+            let gas: Vec<(u64, String, Result<u128, String>)> = got
                 .into_iter()
                 .map(|(c, g)| (c, crate::own::chain_word(&data, &addr, c), match g {
-                    crate::endpoints::Got::Read(x) => Ok(x),
+                    crate::endpoints::Got::Read((x, _)) => Ok(x),
                     other => Err(crate::endpoints::said_of(&other).unwrap_or_default()),
                 }))
                 .collect();
-            Box::new(move |s: &mut Shell| s.wallet_gas = gas)
+            let sweeps: Vec<crate::moves::Due> = late
+                .into_iter()
+                .zip(olds)
+                .filter_map(|((chain, g), (of, _))| match g {
+                    crate::endpoints::Got::Read((_, due)) => due,
+                    other => Some(crate::moves::Due { of, chain, held: Err(crate::endpoints::said_of(&other).unwrap_or_default()) }),
+                })
+                .collect();
+            Box::new(move |s: &mut Shell| {
+                s.wallet_gas = gas;
+                s.sweeps = sweeps;
+            })
         });
+    }
+
+    fn old_keys(&self) -> Vec<(crate::moves::Former, crate::publish::Wire)> {
+        if self.vault.is_none() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for of in crate::moves::formers(&self.data) {
+            let set = crate::endpoints::home_chains(&self.data, &of.household).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![self.first_chain()]);
+            out.extend(set.into_iter().map(|c| (of.clone(), self.old_line(&of, c))));
+        }
+        out
+    }
+
+    pub fn old_line(&self, of: &crate::moves::Former, chain: u64) -> crate::publish::Wire {
+        let own = self.account().is_some_and(|a| crate::account::root_of(&self.data, &a).eq_ignore_ascii_case(&of.household));
+        if own { self.line_on(chain) } else { crate::endpoints::read_line(&self.data, &of.household, chain) }
     }
 
     pub fn wallet_register_due(&mut self) {

@@ -295,7 +295,7 @@ fn deployment(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
 }
 
 fn row_amount(s: &Shell, r: &wallet::Row, raw: &crate::money::Raw) -> galeed_ui::layer::Amount {
-    crate::money::amount(&s.token_rows, &r.token, raw)
+    crate::money::amount(&s.tokens_on(r.chain_id), &r.token, raw)
 }
 
 
@@ -312,21 +312,14 @@ fn rows_card(ui: &mut egui::Ui, s: &mut Shell) {
         let (mark, words, why) = status_of(s, r);
         let lamp = if why.is_empty() { crate::window::desk::common::pill(mark, words) } else { Cell::Two(words, why) };
         let kind = if r.read_at == 0 { kind } else { format!("{kind} · {}", fill1(Key::WalletReadAt, &s.time_text(r.read_at))) };
-        let mut row = vec![Cell::Two(name, kind), crate::money::cell(&s.token_rows, &r.token, &r.claimable), lamp];
+        let mut row = vec![Cell::Two(name, kind), crate::money::cell(&s.tokens_on(r.chain_id), &r.token, &r.claimable), lamp];
         if early_col {
             row.push(if early_key(s, r) { Cell::Key(t(Key::WalletEarly).to_string()) } else { Cell::Empty });
         }
         row
     };
     let generation = crate::window::desk::common::gen_of(s, (rows.len(), early_col));
-    let mut per_token: Vec<(String, u128)> = Vec::new();
-    for (_, token, sum) in wallet::totals(&rows) {
-        match per_token.iter_mut().find(|(t, _)| t.eq_ignore_ascii_case(&token)) {
-            Some(x) => x.1 = x.1.saturating_add(sum),
-            None => per_token.push((token, sum)),
-        }
-    }
-    let mut totals: Vec<String> = per_token.iter().map(|(token, sum)| crate::money::show(&s.token_rows, token, &crate::money::Raw::units(*sum))).collect();
+    let mut totals: Vec<String> = wallet::sums(&rows).iter().map(|(chain, token, sum)| crate::money::show(&s.tokens_on(*chain), token, &crate::money::Raw::units(*sum))).collect();
     let unread = wallet::unread_cells(&rows);
     if unread > 0 {
         totals.push(fill1(Key::WalletUnreadCells, &unread.to_string()));

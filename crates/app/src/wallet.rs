@@ -114,6 +114,22 @@ pub fn totals(rows: &[Row]) -> Vec<(String, String, u128)> {
     out
 }
 
+pub fn sums(rows: &[Row]) -> Vec<(u64, String, u128)> {
+    let mut out: Vec<(u64, String, u128)> = Vec::new();
+    let mut chains: Vec<u64> = rows.iter().map(|r| r.chain_id).collect();
+    chains.dedup();
+    for chain in chains {
+        let here: Vec<Row> = rows.iter().filter(|r| r.chain_id == chain).cloned().collect();
+        for (_, token, sum) in totals(&here) {
+            match out.iter_mut().find(|(c, t, _)| *c == chain && t.eq_ignore_ascii_case(&token)) {
+                Some(x) => x.2 = x.2.saturating_add(sum),
+                None => out.push((chain, token, sum)),
+            }
+        }
+    }
+    out
+}
+
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Expected {
@@ -220,6 +236,7 @@ pub fn polled(rows: &[Row]) -> Vec<Row> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reminder {
+    pub chain_id: u64,
     pub token: String,
     pub contract: String,
     pub claimable: crate::money::Raw,
@@ -232,7 +249,7 @@ pub fn reminders(rows: &[Row], since: &[(String, u64)], now: u64, secs: u64) -> 
         .filter_map(|r| {
             let at = since.iter().find(|(k, _)| *k == key_of(r)).map(|(_, t)| *t)?;
             let waited = now.saturating_sub(at);
-            (waited >= secs).then(|| Reminder { token: r.token.clone(), contract: r.contract.clone(), claimable: r.claimable.clone(), days: waited / 86_400 })
+            (waited >= secs).then(|| Reminder { chain_id: r.chain_id, token: r.token.clone(), contract: r.contract.clone(), claimable: r.claimable.clone(), days: waited / 86_400 })
         })
         .collect()
 }

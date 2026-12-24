@@ -25,7 +25,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         return dialogs(ui.ctx(), s, &guild, &chain);
     }
     let members_changed = match (&s.roster.draft, &s.roster_kept) {
-        (Some(now), Some(kept)) => roster::Draft { terms_draft: kept.terms_draft.clone(), carried_quotes: kept.carried_quotes.clone(), covenant_carried: kept.covenant_carried.clone(), ..now.clone() } != *kept,
+        (Some(now), Some(kept)) => !roster::Draft { terms_draft: kept.terms_draft.clone(), carried_quotes: kept.carried_quotes.clone(), covenant_carried: kept.covenant_carried.clone(), ..now.clone() }.same_stored(kept),
         _ => false,
     };
     super::studio::unsaved_line(ui, s.roster_unsaved() && !members_changed);
@@ -52,9 +52,6 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         SECTION_ENGAGE => super::panel::engage_section(ui, s, &guild, &draft),
         SECTION_STATUS => status(ui, s, &guild, &mut draft),
         _ => publish(ui, s, &chain, &mut draft),
-    }
-    if s.roster.draft.as_ref() != Some(&draft) {
-        super::roster::draft_moved(s, &chain, &draft);
     }
     s.roster.draft = Some(draft.clone());
     dialogs(ui.ctx(), s, &guild, &chain);
@@ -89,7 +86,6 @@ fn dialogs(ctx: &egui::Context, s: &mut Shell, guild: &str, chain: &str) {
     super::panel::confirm_router(ctx, s);
 }
 
-pub use crate::deskcore::roster::draft_moved;
 
 pub fn receipt(ui: &mut egui::Ui, s: &Shell, kind: crate::work::SignedKind) -> bool {
     let Some(sent) = s.receipt_of(kind) else { return false };
@@ -393,7 +389,8 @@ fn confirm_card(ctx: &egui::Context, s: &mut Shell) {
         return;
     };
     let cell = |v: &str| if v.trim().is_empty() { "—".to_string() } else { v.to_string() };
-    let body = super::company::confirm_lines(s, false);
+    let mut body = super::panel::publishes_on(s);
+    body.extend(super::company::confirm_lines(s, false));
     let rows = vec![(t(Key::ReadNetName).to_string(), cell(&card.name)), (t(Key::StudioCardHome).to_string(), cell(&card.home))];
     let raw = vec![(t(Key::RosterPublishFrom).to_string(), s.guild_chain().unwrap_or_default())];
     let busy = s.worker.busy();
@@ -621,12 +618,16 @@ fn confirm_remove(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
-pub fn build_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Draft) {
-    if s.roster.built.is_none() {
+pub fn built_of_hand(s: &mut Shell, guild: &str, draft: &roster::Draft) {
+    if s.roster.built.as_ref().is_none_or(|b| !b.from.same_stored(draft)) {
         let built = roster::build(draft, guild, s.wire.chain_id, now());
         s.roster.built = Some(built.clone());
         estimate_now(s, guild, &built, false);
     }
+}
+
+pub fn build_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Draft) {
+    built_of_hand(s, guild, draft);
     let Some(b) = s.roster.built.clone() else { return };
     let fee = match s.roster.estimate {
         Some(Ok((_, total, _))) => crate::window::own::gas_said(Some(s.wire.chain_id), &crate::window::common::eth_cap(total)),
@@ -634,7 +635,7 @@ pub fn build_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
     };
     let mut raw = vec![(t(Key::RosterKeccak).to_string(), b.hash.clone())];
     if let Some(Ok((gas, _, fallback))) = s.roster.estimate {
-        raw.push((t(Key::RosterGasUnits).to_string(), gas.to_string()));
+        raw.push((t(Key::U3GasUsed).to_string(), gas.to_string()));
         if fallback {
             raw.push((t(Key::U3GasEstimate).to_string(), t(Key::RosterFeeFallback).to_string()));
         }
@@ -702,7 +703,8 @@ pub fn fee_not_figured(refused: Option<&str>, reading: bool) -> String {
 
 fn publish(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Draft) {
     let (mut look, mut confirming) = (false, false);
-    let open = roster::publish_open(s.roster.built.as_ref(), s.roster.shown.as_ref(), s.roster.draft.as_ref());
+    built_of_hand(s, guild, draft);
+    let open = roster::publish_open(s.roster.built.as_ref(), s.roster.shown.as_ref(), Some(draft));
     let same = match (&s.roster.built, &s.roster.logs) {
         (Some(b), Some(logs)) => roster::same_as_current(b, logs, guild),
         _ => false,
@@ -819,6 +821,7 @@ fn confirm_publish(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     if !roster::diff_seen(Some(&built), shown.as_ref()) {
         body.push(t(Key::RosterDiffNotSeen).to_string());
     }
+    body.extend(super::panel::publishes_on(s));
     body.extend(super::company::confirm_lines(s, false));
     let raw = vec![(t(Key::RosterPublishFrom).to_string(), guild.to_string()), (t(Key::RosterKeccak).to_string(), built.hash.clone())];
     let busy = s.worker.busy();
@@ -838,6 +841,8 @@ fn confirm_publish(ctx: &egui::Context, s: &mut Shell, guild: &str) {
         Some(true) => {
             s.roster.confirming = false;
             let (wire, at) = (s.line_first(), now());
+            let disk = s.account().and_then(|g| roster::Draft::read(&s.data, &g));
+            s.roster.roster_sent = Some(crate::kept::Sent { draft: Box::new(built.from.clone()), disk });
             let (doc, receipt) = (built.doc.clone(), shown.as_ref().map_or(galeed::json::Value::Null, |x| x.receipt.clone()));
             super::company::job(ctx, s, move |ask| crate::work::Signing::RosterPublish { wire: wire.clone(), doc: doc.clone(), receipt: receipt.clone(), now: at, ask });
             crate::desk_trace::mark(galeed::marks::Feature::G2);
@@ -907,9 +912,6 @@ fn face_cell(face: &galeed::json::Value, k: &str) -> String {
 }
 
 fn issued_of(s: &Shell, face: &galeed::json::Value) -> String {
-    if face.get(galeed_cli::names::K_TOKEN).is_some() {
-        return "—".to_string();
-    }
     face.get(galeed_roster::key::ISSUED).and_then(|x| issued_words(s, x)).unwrap_or_else(|| "—".to_string())
 }
 

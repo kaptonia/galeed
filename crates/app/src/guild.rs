@@ -174,6 +174,6 @@ mod tests {
         let rows = income(&facts);
         assert_eq!(rows.len(), 1, "**个人轨那一案不进行会那一行**");
         assert_eq!((rows[0].cases(), rows[0].settled(), rows[0].in_flight()), (2, 1, 1));
-        assert_eq!(rows[0].tally.money, vec![("0xtok".to_string(), 100, 900)], "钱只算已裁决那一席的两费,标的一分不算");
+        assert_eq!(rows[0].tally.money, vec![(0, "0xtok".to_string(), 100, 900)], "钱只算已裁决那一席的两费,标的一分不算");
     }
 }

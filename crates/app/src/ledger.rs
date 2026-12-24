@@ -24,37 +24,12 @@ pub struct Row {
     pub kind: String,
     pub seq: u64,
     pub prev: Option<String>,
-    pub summary: String,
     pub lamp: Lamp,
     pub bytes: Vec<u8>,
     pub anchor_tx: Option<String>,
     pub anchor_chain: Option<u64>,
     pub proven: bool,
     pub at: Option<u64>,
-}
-
-impl Row {
-    fn summarise(kind: &str, body: &Value) -> String {
-        if kind == galeed::body::MIGRATION {
-            if let Some(Value::Str(spec)) = body.get("spec") {
-                return spec.clone();
-            }
-        }
-        const PICK: [&str; 8] = ["version", "note_md", "verdict_md", "reason_md", "address", "to", "noteHash", "textSha256"];
-        for k in PICK {
-            if let Some(v) = body.get(k) {
-                let line = match v {
-                    Value::Str(s) => s.lines().next().unwrap_or_default().to_string(),
-                    Value::Int(n) => n.to_string(),
-                    _ => continue,
-                };
-                if !line.is_empty() {
-                    return line;
-                }
-            }
-        }
-        String::new()
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -132,7 +107,6 @@ pub fn read(data: &Path, addr: &str) -> Read {
                 kind: String::new(),
                 seq: u64::MAX,
                 prev: None,
-                summary: String::new(),
                 lamp: lamp_of(&entry_id, &counted, &pending, &sent),
                 bytes: bytes.clone(),
                 anchor_tx: None,
@@ -149,10 +123,9 @@ pub fn read(data: &Path, addr: &str) -> Read {
             _ => u64::MAX,
         };
         let prev = v.get(k_prev).and_then(Value::as_str).map(str::to_string);
-        let body = v.get(k_body).cloned().unwrap_or(Value::Null);
+        let _body = v.get(k_body).cloned().unwrap_or(Value::Null);
         rows.push(Row {
             entry_id: entry_id.clone(),
-            summary: Row::summarise(&kind, &body),
             kind,
             seq,
             prev,
@@ -323,7 +296,6 @@ mod tests {
             kind: galeed::body::AMANAH.to_string(),
             seq,
             prev: prev.map(str::to_string),
-            summary: String::new(),
             lamp: Lamp::Warn,
             bytes: Vec::new(),
             anchor_tx: None,
@@ -358,13 +330,6 @@ mod tests {
         assert_eq!(&all[..8], &galeed::body::KNOWN_TYPES);
         assert_eq!(all[8], galeed_papers::literals::DISPATCH);
     }
-
-    #[test]
-    fn a_summary_comes_from_a_field_that_is_really_there() {
-        let body = Value::Obj(vec![("note_md".to_string(), Value::Str("头一行\n第二行".into()))]);
-        assert_eq!(Row::summarise(galeed::body::ANNOTATION, &body), "头一行");
-        assert_eq!(Row::summarise("x", &Value::Obj(vec![("别的".to_string(), Value::Int(1))])), "");
-    }
 }
 
 #[cfg(test)]
@@ -392,7 +357,7 @@ mod on_chain_tests {
     use super::*;
 
     fn row(lamp: Lamp) -> Row {
-        Row { entry_id: "0x01".into(), kind: String::new(), seq: 0, prev: None, summary: String::new(), lamp, bytes: Vec::new(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
+        Row { entry_id: "0x01".into(), kind: String::new(), seq: 0, prev: None, lamp, bytes: Vec::new(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
     }
 
     #[test]

@@ -282,9 +282,9 @@ fn bindings_card(ui: &mut egui::Ui, s: &mut Shell, rows: &[crate::ledger::Row]) 
         export_audit_input(ui.ctx(), s);
     }
     if bind {
-        let what = crate::work::Signing::BindKey { wire: s.line_first(), now: super::now() };
-        crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Sign { what, key: None, batched: false });
+        super::studio::ask_to_sign(s, crate::state::SignAsked::Binding);
     }
+    super::studio::sign_confirm(ui.ctx(), s, crate::state::SignAsked::Binding);
 }
 
 pub fn export_audit_input(ctx: &egui::Context, s: &mut Shell) {
@@ -414,7 +414,8 @@ fn precedent_card(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) 
             let hits: Vec<&crate::precedent::Entry> = crate::precedent::query(i, &words, kind, where_at).into_iter().filter(|e| crate::sift::held(zone, || crate::sift::Hay::of(&[]), at(&e.entry_id).secs(), "", &days.0, &days.1)).collect();
             let cols = [Col::new(""), Col::new(""), Col::new(t(Key::ColCase)), Col::new(t(Key::PrecedentColText)), Col::new(t(Key::ColOnChain))];
             let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-            let case = |id: &str| s.seats.iter().find(|x| x.case_id == id).map_or_else(|| if id.is_empty() { "—".to_string() } else { crate::window::desk::rail::short(id) }, |x| crate::window::desk::cases::parties_line(&labels, x));
+            let names = crate::window::desk::cases::CaseNames::of(s, &labels);
+            let case = |id: &str| s.seats.iter().position(|x| x.case_id == id).map_or_else(|| if id.is_empty() { "—".to_string() } else { crate::window::desk::rail::short(id) }, |i| names.at(i));
             let table: Vec<Vec<Cell>> = hits.iter().take(20).map(|e| vec![Cell::Seq(e.seq), Cell::Tag(kind_line(&e.kind)), Cell::Text(case(&e.subject)), Cell::Note(e.text.lines().next().unwrap_or_default().to_string()), Cell::Mono(super::chain_at(zone, at(&e.entry_id))), Cell::Empty]).collect();
             crate::window::desk::common::section(ui, &fill1(Key::PrecedentHits, &(hits.len()).to_string()), "", |ui| {
                 if let Some(k) = galeed_ui::own::table::table(ui, "precedent.hits", &cols, &table, true, true, t(Key::PrecedentNothing)) {
@@ -444,18 +445,19 @@ fn precedent_card(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) 
 }
 
 pub(crate) fn summary_line(r: &crate::ledger::Row) -> String {
-    match (r.kind.as_str(), r.summary.parse::<usize>()) {
-        (galeed::body::AMANAH, Ok(v)) => fill1(Key::LedgerSummaryAmanah, &(v).to_string()),
-        (galeed::body::GENESIS, _) if r.summary.is_empty() => t(Key::LedgerSummaryGenesis).to_string(),
-        _ if r.summary.is_empty() => "—".to_string(),
-        _ if is_raw(&r.summary) => crate::window::desk::rail::short(&r.summary),
-        _ => r.summary.clone(),
-    }
+    crate::entry_words::title_of(r)
 }
 
-fn is_raw(v: &str) -> bool {
-    let h = v.trim().trim_start_matches("0x");
-    h.len() >= 40 && h.chars().all(|c| c.is_ascii_hexdigit())
+pub(crate) fn entry_text(ui: &mut egui::Ui, s: &Shell, id: &str, gone: bool) {
+    let rows = s.ledger.as_ref().and_then(|l| l.rows().ok()).unwrap_or_default();
+    let text = rows.iter().find(|r| !gone && r.entry_id.eq_ignore_ascii_case(id)).and_then(|r| crate::entry_words::of_bytes(&r.bytes)).and_then(|w| w.text);
+    let Some(text) = text else { return };
+    crate::window::desk::common::section(ui, t(Key::StudioTabText), "", |ui| {
+        galeed_ui::card::card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            galeed_ui::own::mdedit::md_view(ui, &text);
+        });
+    });
 }
 
 pub(crate) fn kind_line(kind: &str) -> String {

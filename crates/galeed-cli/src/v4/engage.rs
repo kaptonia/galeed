@@ -168,6 +168,7 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
         let row = cmd::obj(vec![
             (n::K_AMANAH_HASHES, Value::Arr(vec![cmd::s(&sha); members.len()])),
             (n::K_CHAIN, Value::Int(chain)),
+            (n::K_CODE_HASH, target_code.as_ref().map_or(Value::Null, |c| cmd::s(&c.to_ascii_lowercase()))),
             (n::K_BLOCK, landed_block(receipt.as_ref())),
             (n::R_EXPIRES, Value::Int(expires)),
             (n::K_GUILD, cmd::s(&g.guild)),

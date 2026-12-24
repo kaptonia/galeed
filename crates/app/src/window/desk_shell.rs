@@ -205,6 +205,8 @@ impl Settle<'_> {
                     if d.what == crate::work::DeskWhat::Commit {
                         self.s.duty_refresh(crate::window::desk::now(), Some(crate::work::Window::handle(ctx)), true);
                     }
+                } else if let Some((said, more)) = crate::window::desk::not_made_up(self.s, &d) {
+                    self.s.toast.say_bad(said, more, d.says.clone());
                 } else {
                     self.s.fail(crate::actions::Refusal::named(d.says.clone()));
                 }
@@ -219,10 +221,15 @@ pub fn chores(ctx: &egui::Context, s: &mut Shell) {
     s.reader.ctx = Some(crate::work::Window::handle(ctx));
     s.settle_reads();
     crate::window::desk::studio::batch_tick(s);
+    crate::window::desk::studio::publish_on(ctx, s);
     crate::window::desk::wallet::next(ctx, s);
     crate::window::desk::seats::stamp_next(ctx, s);
     publish_busy(ctx, s);
-    s.background_tick(crate::window::desk::now(), Some(crate::work::Window::handle(ctx)));
+    let now = crate::window::desk::now();
+    s.background_tick(now, Some(crate::work::Window::handle(ctx)));
+    if let Some(at) = s.next_chore_at(now) {
+        ctx.request_repaint_after(std::time::Duration::from_secs(at.saturating_sub(now).max(1)));
+    }
     if s.audit.running() {
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
     }
@@ -343,3 +350,7 @@ pub(crate) fn chord(ctx: &egui::Context, k: egui::Key) -> bool {
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_shell.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_wakes_tests.rs"]
+mod wakes_tests;

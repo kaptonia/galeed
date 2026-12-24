@@ -157,7 +157,7 @@ pub fn succeed(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &
         }
         face = crate::moves::carried_face(face, &carried);
         let retired = crate::moves::settle_landed(data, &household, &guild, &to).map_err(|e| galeed_cli::cmd::with(face.clone(), galeed::answer::REFUSED, Value::Str(e)))?;
-        let swept = matches!(ready, crate::moves::Ready::Key(_)).then(|| crate::moves::swept_said(crate::moves::sweep(data, &household, line, chain, key, &to, &to)));
+        let swept = matches!(ready, crate::moves::Ready::Key(_)).then(|| crate::moves::swept_said(crate::moves::sweep_on_move(data, &household, line, chain, key, &to)));
         let paused = !logs.active(&guild);
         let status = match (&ready, paused) {
             (crate::moves::Ready::Key(k), true) => {

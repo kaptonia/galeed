@@ -10,7 +10,7 @@ pub type Row = (&'static str, Verb, bool);
 use galeed_cli::names as n;
 use Verb::{ClientOnly, Cli, Itself};
 
-pub const CLIENT_ONLY: [&str; 55] = [
+pub const CLIENT_ONLY: [&str; 56] = [
     "Show",
     "Quit",
     "NewIdentity",
@@ -54,7 +54,8 @@ pub const CLIENT_ONLY: [&str; 55] = [
     "Read.RosterBook",
     "Read.PanelPaper",
     "Read.PackArrival",
-    "Read.SweepBalances",
+    "Read.SweepFigures",
+    "Read.SignFigures",
     "StartRun.Stamps",
     "StartRun.Wallet",
     "ChooseChain",
@@ -161,7 +162,7 @@ pub const FAMILY: [Row; 90] = [
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 199] = [
+pub const DESK: [Row; 200] = [
     ("Read.CasePost", Cli(n::A_MSG_LIST), false),
     ("Read.CasePostSend", Cli(n::A_MSG_SEND), false),
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
@@ -265,7 +266,8 @@ pub const DESK: [Row; 199] = [
     ("Read.Outcome", Cli(n::V_VENUE_OUTCOME), false),
     ("Read.PanelPaper", ClientOnly, false),
     ("Read.PackArrival", ClientOnly, false),
-    ("Read.SweepBalances", ClientOnly, false),
+    ("Read.SweepFigures", ClientOnly, false),
+    ("Read.SignFigures", ClientOnly, false),
     ("Read.NetCheck", Cli(n::A_NETWORK_CHECK), false),
     ("Read.TokenAdd", Cli(n::A_TOKEN_ADD), false),
     ("Read.TokenFill", Cli(n::A_TOKEN_FILL), false),

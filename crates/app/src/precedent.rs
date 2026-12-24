@@ -154,7 +154,6 @@ mod tests {
             kind: kind.to_string(),
             seq,
             prev: None,
-            summary: String::new(),
             lamp: crate::ledger::Lamp::Off,
             bytes,
             anchor_tx: None,

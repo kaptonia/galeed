@@ -182,7 +182,7 @@ fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
                 if rows.is_empty() {
                     let _ = fm.info(ui, t(Key::SettingsHomeTokens), galeed_ui::card::Show::Empty(t(Key::SettingsTokensNone)));
                 }
-                for r in &rows {
+                for r in rows.iter() {
                     fm.key(("settings.token", *chain, r.address.clone()));
                     let kind = t(if crate::tokens::builtin(r) { Key::SettingsTokensBuiltin } else { Key::U3Custom });
                     if fm.row(ui, &r.label, "", galeed_ui::card::Value::NavWith(kind)).clicked() {
@@ -309,7 +309,7 @@ fn token_closed(s: &mut Shell) {
 fn token_sheet(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(addr) = s.settings_token.clone() else { return };
     let chain = s.tokens_page_chain();
-    let Some(row) = s.tokens_on(chain).into_iter().find(|r| r.address.eq_ignore_ascii_case(&addr)) else {
+    let Some(row) = s.tokens_on(chain).iter().find(|r| r.address.eq_ignore_ascii_case(&addr)).cloned() else {
         token_closed(s);
         return;
     };

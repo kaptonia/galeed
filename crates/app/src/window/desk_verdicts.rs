@@ -24,10 +24,11 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let waiting: Vec<(usize, &crate::watch::Seat)> = s.seats.iter().enumerate().filter(|(i, seat)| to_rule(s, *i, seat)).collect();
     let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::VerdictSubmissions))];
+    let names = crate::window::desk::cases::CaseNames::of(s, &labels);
     let row_of = |k: usize| {
         let (i, seat) = waiting[k];
         let n = s.submissions.iter().filter(|c| c.case_id == seat.case_id && s.seat_items.get(i).is_some_and(|it| c.at.eq_ignore_ascii_case(seat.venue_at(it))) && c.produced).count();
-        vec![Cell::Text(crate::window::desk::cases::parties_line(&labels, seat)), Cell::Note(fill1(Key::VerdictSubmissionsCount, &(n).to_string())), Cell::Empty]
+        vec![Cell::Text(names.at(i)), Cell::Note(fill1(Key::VerdictSubmissionsCount, &(n).to_string())), Cell::Empty]
     };
     let waiting_ix: Vec<usize> = waiting.iter().map(|(i, _)| *i).collect();
     let generation = crate::window::desk::common::gen_of(s, ());
@@ -55,7 +56,7 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
         let row_of = |k: usize| {
             let i = shown[k];
             let c = &subs[i];
-            let case = s.seats.iter().find(|x| x.case_id == c.case_id).map_or_else(|| crate::window::desk::rail::short(&c.case_id), |x| crate::window::desk::cases::parties_line(&labels, x));
+            let case = seat_at(s, c).map_or_else(|| crate::window::desk::rail::short(&c.case_id), |i| names.at(i));
             let (mark, word) = if c.produced { (galeed_ui::mark::Mark::Ok, t(Key::VerdictCheckedYes)) } else { (galeed_ui::mark::Mark::Todo, t(Key::U3AuditChipNever)) };
             vec![Cell::Text(t(class_key(c)).to_string()), crate::window::desk::cases::party_cell(&labels, &c.by), Cell::Note(case), Cell::Mono(super::chain_at(zone, at[i])), crate::window::desk::common::pill(mark, word.to_string()), Cell::Empty]
         };
@@ -155,7 +156,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let who = crate::window::desk::cases::party_name(&labels, &c.by);
-    let case = s.seats.iter().find(|x| x.case_id == c.case_id).map_or_else(|| crate::window::desk::rail::short(&c.case_id), |x| crate::window::desk::cases::parties_line(&labels, x));
+    let case = seat_at(s, &c).map_or_else(|| crate::window::desk::rail::short(&c.case_id), |i| crate::window::desk::cases::case_name(s, &labels, i));
     let (pack_says, pack_rows) = s.pack.concluded().cloned().unzip();
     let pack_rows = pack_rows.unwrap_or_default();
     let mismatch = pack_says.is_some_and(|x| x != verdict::PACK_OK) && !c.produced;
@@ -205,6 +206,9 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
             let _ = fm.info(ui, t(Key::ColCase), galeed_ui::card::Show::Text(&case));
             if let Some(v) = &c.verifier {
                 crate::window::addrbook_own::party_line(ui, fm, s, t(Key::IdSeatVerifier), v);
+            }
+            if let Some(n) = s.account().and_then(|a| crate::exhibits::note_of(&s.data, &a, &c.case_id, &c.manifest)) {
+                fm.note(ui, &crate::lang::with_detail(t(Key::StudioCardNote), &n));
             }
         });
     });
@@ -378,7 +382,7 @@ fn verdict_page(ui: &mut egui::Ui, s: &mut Shell) {
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
         let sub = format!("{} · {}", t(Key::VerdictPaper), crate::lang::fill1(Key::CasesDetailSeatN, &(seat.seat as usize).to_string()));
         let pill = if got.ok() { (galeed_ui::palette::Tone::Ok, t(Key::VerdictReady)) } else { (galeed_ui::palette::Tone::Warn, t(Key::RailStatusNotReady)) };
-        galeed_ui::card::hero(ui, &crate::window::desk::cases::parties_line(&labels, &seat), &sub, false, &[galeed_ui::card::HeroPill { words: pill.1.to_string(), tone: pill.0, live: false }]);
+        galeed_ui::card::hero(ui, &crate::window::desk::cases::case_name(s, &labels, i), &sub, false, &[galeed_ui::card::HeroPill { words: pill.1.to_string(), tone: pill.0, live: false }]);
         hit = super::head_as(ui, s, &[(t(Key::StudioSave), galeed_ui::button::Role::Secondary), (t(Key::VerdictSignOutAsk), galeed_ui::button::Role::Guide)]);
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
@@ -444,14 +448,16 @@ fn evidence_tab(ui: &mut egui::Ui, s: &mut Shell) {
             for r in &mine_rows {
                 fm.key(("verdict-store", r.manifest.clone()));
                 let landed = r.state == crate::exhibits::ROW_LANDED;
-                let lead = if landed { galeed_ui::mark::Mark::Ok } else { galeed_ui::mark::Mark::Todo };
+                let (lead, said) = crate::window::desk::store::standing(r);
                 let title = crate::window::desk::store::title_of(r);
-                let when = r.at.map(|a| s.time_text(a)).or_else(|| r.block.map(|b| fill1(Key::VerdictAtBlock, &(b as usize).to_string()))).unwrap_or_default();
-                let (_, hit) = fm.line(ui, Some(galeed_ui::card::Lead::Mark(lead)), &title, &when, true, false, c(C::Ink), |ui| {
+                let sub = crate::window::desk::store::sub_of(s, &labels, r);
+                let (_, hit) = fm.line(ui, Some(galeed_ui::card::Lead::Mark(lead)), &title, &sub, true, false, c(C::Ink), |ui| {
                     if landed {
                         crate::window::desk::keys::key(ui, t(Key::VerdictInsertCite), galeed_ui::button::Role::Secondary, true).clicked()
                     } else {
-                        let _ = galeed_ui::mark::pill(ui, t(Key::GovNotReceived), galeed_ui::palette::Tone::Grey);
+                        if let Some(said) = said {
+                            crate::window::desk::store::pill(ui, said);
+                        }
                         false
                     }
                 });
@@ -703,7 +709,8 @@ fn split_card(ui: &mut egui::Ui, s: &mut Shell) {
     let r = rungs_of(s);
     let title = fill1(Key::VerdictSplitTitle, &(s.verdict_rung as usize).to_string());
     let read = r.has_ladder().then(|| crate::outcome::want(s, Some(ui.ctx()), seat.venue_at(&item), &seat.case_id, seat.seat, crate::outcome::Ask::Rungs { min: r.min, max: r.max }, false));
-    let money = |raw: &crate::money::Raw| crate::money::show(&s.token_rows, &seat.token, raw);
+    let coins = s.tokens_on(item.chain_id);
+    let money = |raw: &crate::money::Raw| crate::money::show(&coins, &seat.token, raw);
     let rows: Vec<(String, String)> = match read {
         None => vec![(title.clone(), t(Key::OutcomeUndetermined).to_string())],
         Some(None) => vec![(title.clone(), t(Key::OutcomeReading).to_string())],
@@ -732,7 +739,8 @@ fn chosen_split(ui: &egui::Ui, s: &mut Shell) -> Option<(String, bool)> {
     }
     let rung = s.verdict_rung;
     let got = crate::outcome::want(s, Some(ui.ctx()), seat.venue_at(&item), &seat.case_id, seat.seat, crate::outcome::Ask::Rung(rung), false);
-    let money = |raw: &crate::money::Raw| crate::money::show(&s.token_rows, &seat.token, raw);
+    let coins = s.tokens_on(item.chain_id);
+    let money = |raw: &crate::money::Raw| crate::money::show(&coins, &seat.token, raw);
     let settled = got.is_some();
     let said = match got {
         None => t(Key::OutcomeReading).to_string(),
@@ -771,7 +779,11 @@ fn checkout_tab(ui: &mut egui::Ui, s: &mut Shell) {
         if !got.warnings.is_empty() {
             body.push(crate::lang::with_detail(t(Key::VerdictWarnings), got.warnings.iter().map(|w| super::said(w)).collect::<Vec<_>>().join(" · ")));
         }
-        let c = crate::window::desk::sheets::Confirm { id: "verdict.sign-out", title: t(Key::VerdictTabCheckout), body: &body, note: None, cancel: t(Key::CfBack), go: t(Key::VerdictTabCheckout), enabled: got.ok() && settled && !s.worker.busy(), ..Default::default() };
+        let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+        let seat = picked(s).and_then(|i| Some((i, s.seats.get(i)?)));
+        let rows: Vec<(String, String)> = seat.map(|(i, _)| (t(Key::ColCase).to_string(), crate::window::desk::cases::case_name(s, &labels, i))).into_iter().collect();
+        let raw: Vec<(String, String)> = seat.map(|(_, x)| (t(Key::ColCase).to_string(), x.case_id.clone())).into_iter().collect();
+        let c = crate::window::desk::sheets::Confirm { id: "verdict.sign-out", title: t(Key::VerdictTabCheckout), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), note: None, cancel: t(Key::CfBack), go: t(Key::VerdictTabCheckout), enabled: got.ok() && settled && !s.worker.busy(), ..Default::default() };
         match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
             Some(true) => {
                 s.case_confirm = None;
@@ -817,6 +829,12 @@ fn checkout_now(s: &Shell) -> verdict::Checkout {
 
 fn rungs_of(s: &Shell) -> verdict::Rungs {
     picked(s).and_then(|i| s.seats.get(i)).map_or(verdict::Rungs::default(), |x| verdict::Rungs { rungs: x.rungs, min: x.rung_min, max: x.rung_max })
+}
+
+fn seat_at(s: &Shell, c: &verdict::Committed) -> Option<usize> {
+    let here = |x: &crate::watch::Seat| x.case_id == c.case_id;
+    let at = (0..s.seats.len()).find(|i| here(&s.seats[*i]) && s.seat_items.get(*i).is_some_and(|it| c.at.eq_ignore_ascii_case(s.seats[*i].venue_at(it))));
+    at.or_else(|| s.seats.iter().position(here))
 }
 
 fn sign_out(ctx: &egui::Context, s: &mut Shell) {

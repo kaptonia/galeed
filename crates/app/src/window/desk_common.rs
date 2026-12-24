@@ -149,6 +149,10 @@ pub fn row_at<R>(ui: &mut egui::Ui, h: f32, add: impl FnOnce(&mut egui::Ui) -> R
 }
 
 pub fn row_keys(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), list: &[(button::Role, &str)], hidden: &[usize]) -> Option<usize> {
+    row_keys_with(ui, left, list, hidden, &[])
+}
+
+pub fn row_keys_with(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), list: &[(button::Role, &str)], hidden: &[usize], grey: &[usize]) -> Option<usize> {
     let mut hit = None;
     ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tk::ROW_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.set_min_height(tk::ROW_H);
@@ -159,7 +163,7 @@ pub fn row_keys(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), list: &[(bu
                     continue;
                 }
                 let key = if *role == button::Role::Guide { super::keys::write_key } else { super::keys::key };
-                if key(ui, words, *role, true).clicked() {
+                if key(ui, words, *role, !grey.contains(&i)).clicked() {
                     hit = Some(i);
                 }
             }
@@ -330,7 +334,7 @@ pub fn set_path_gen(ctx: &egui::Context, at: u64) {
     ctx.data_mut(|d| d.insert_temp(path_gen_id(), at));
 }
 
-const MOMENT_PART_W: f32 = 44.0;
+const MOMENT_PART_W: f32 = 48.0;
 
 pub fn moment(ui: &mut egui::Ui, zone: crate::clock::Zone, id: &str, secs: &mut String) -> bool {
     use crate::clock::{self, Moment};

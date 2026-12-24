@@ -36,7 +36,8 @@ pub const E_NOT_COMMITTED: &str = "E_EV_NOT_COMMITTED";
 pub const E_PACK: &str = "E_EV_PACK";
 pub const E_CHAIN: &str = "E_EV_CHAIN";
 pub const E_ON_CHAIN: &str = "E_EV_ON_CHAIN";
-pub const NAMES: [&str; 9] = [E_NOT_IN_STORE, E_NOT_CHECKED, E_EXISTS, E_UNSAVED, E_NO_FILES, E_NOT_COMMITTED, E_PACK, E_CHAIN, E_ON_CHAIN];
+pub const E_SEALED: &str = "E_EV_SEALED";
+pub const NAMES: [&str; 10] = [E_SEALED, E_NOT_IN_STORE, E_NOT_CHECKED, E_EXISTS, E_UNSAVED, E_NO_FILES, E_NOT_COMMITTED, E_PACK, E_CHAIN, E_ON_CHAIN];
 
 fn no(name: &str, detail: impl std::fmt::Display) -> Said {
     (name.to_string(), detail.to_string())
@@ -74,16 +75,20 @@ pub fn evidence_face(data: &Path, owner: &str, b: &Book, e: &Stored, l: &Letter)
     let v = verdict_in(b, &id);
     let manifest = l.manifest.clone().unwrap_or_default();
     let root = crate::account::root_of(data, owner);
-    let kept = if v.state == CHECKED { landed_of(data, &root, &l.case.venue, &l.case.case_id).into_iter().find(|x| x.manifest.eq_ignore_ascii_case(&manifest)) } else { None };
-    let (files, messages) = kept.map_or((l.blobs.len().saturating_sub(1) as u64, None), |k| (k.files, k.messages));
+    let kept = landed_of(data, &root, &l.case.venue, &l.case.case_id).into_iter().find(|x| x.manifest.eq_ignore_ascii_case(&manifest));
+    let settled = v.settled();
+    let it = item_of(kept.as_ref(), Some(&InBook { manifest: manifest.clone(), verdict: v.clone(), files: blobs_of(l) }));
+    let v = if kept.is_some() && !settled { Verdict::of(CHECKED, None) } else { v };
     let receipt = receipt_of(b, &id).map_or(Value::Null, |r| {
         let rid = r.letter.id_hex();
         obj(vec![("id", s(&rid)), ("delivery", delivery_face(&b.deliveries(&rid)))])
     });
     obj(vec![
         ("manifest", s(&manifest)),
-        ("files", Value::Int(files)),
-        ("messages", messages.map_or(Value::Null, Value::Int)),
+        ("files", Value::Int(it.files.unwrap_or(0))),
+        ("messages", it.messages.map_or(Value::Null, Value::Int)),
+        ("note", it.note.map_or(Value::Null, Value::Str)),
+        ("opened", it.opened.map_or(Value::Null, Value::Bool)),
         ("state", s(&v.state)),
         ("why", v.why.map_or(Value::Null, Value::Str)),
         ("receipt", receipt),
@@ -476,7 +481,55 @@ pub struct Landed {
     pub by: Option<String>,
     pub files: u64,
     pub messages: Option<u64>,
+    pub note: Option<String>,
+    pub sealed: bool,
     pub refused: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InBook {
+    pub manifest: String,
+    pub verdict: Verdict,
+    pub files: u64,
+}
+
+fn blobs_of(l: &Letter) -> u64 {
+    l.blobs.len().saturating_sub(1) as u64
+}
+
+fn letters_in(b: &Book) -> Vec<InBook> {
+    let mut out: Vec<InBook> = Vec::new();
+    for e in b.entries.iter().filter(|e| !e.mine) {
+        let Some(l) = letter::read(&e.letter).filter(|l| l.kind == Type::Evidence) else { continue };
+        let Some(manifest) = l.manifest.as_ref().map(|m| m.to_ascii_lowercase()) else { continue };
+        out.retain(|x| x.manifest != manifest);
+        out.push(InBook { manifest, verdict: verdict_in(b, &e.letter.id_hex()), files: blobs_of(&l) });
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Item {
+    pub state: &'static str,
+    pub why: Option<String>,
+    pub at: Option<u64>,
+    pub files: Option<u64>,
+    pub messages: Option<u64>,
+    pub note: Option<String>,
+    pub opened: Option<bool>,
+}
+
+pub fn item_of(landed: Option<&Landed>, letter: Option<&InBook>) -> Item {
+    if let Some(l) = landed {
+        return Item { state: ROW_LANDED, why: None, at: Some(l.at), files: Some(l.files), messages: l.messages, note: l.note.clone(), opened: Some(!l.sealed) };
+    }
+    let Some(b) = letter else { return Item { state: ROW_MISSING, ..Item::default() } };
+    let state = match b.verdict.state.as_str() {
+        UNMATCHED if b.verdict.settled() => UNMATCHED,
+        UNREAD => UNREAD,
+        _ => CHECKING,
+    };
+    Item { state, why: b.verdict.why.clone().filter(|_| state != CHECKING), files: Some(b.files), ..Item::default() }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -486,6 +539,7 @@ pub struct Ins {
     pub parties: Vec<(String, String)>,
     pub selves: Vec<String>,
     pub added: Vec<String>,
+    pub letters: Vec<InBook>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -500,10 +554,17 @@ pub struct Row {
     pub state: &'static str,
     pub files: Option<u64>,
     pub messages: Option<u64>,
+    pub note: Option<String>,
+    pub opened: Option<bool>,
+    pub why: Option<String>,
     pub refused: Option<String>,
 }
 
 impl Row {
+    pub fn savable(&self) -> bool {
+        self.state == ROW_LANDED && self.opened != Some(false)
+    }
+
     pub fn face(&self) -> Value {
         obj(vec![
             ("class", s(self.class)),
@@ -516,6 +577,9 @@ impl Row {
             ("state", s(self.state)),
             ("files", self.files.map_or(Value::Null, Value::Int)),
             ("messages", self.messages.map_or(Value::Null, Value::Int)),
+            ("note", self.note.clone().map_or(Value::Null, Value::Str)),
+            ("opened", self.opened.map_or(Value::Null, Value::Bool)),
+            ("why", self.why.clone().map_or(Value::Null, Value::Str)),
             ("refused", self.refused.clone().map_or(Value::Null, Value::Str)),
         ])
     }
@@ -531,6 +595,9 @@ impl Row {
             ROW_WAITING => ROW_WAITING,
             ROW_LANDED => ROW_LANDED,
             ROW_MISSING => ROW_MISSING,
+            CHECKING => CHECKING,
+            UNMATCHED => UNMATCHED,
+            UNREAD => UNREAD,
             _ => return None,
         };
         Some(Row {
@@ -544,6 +611,12 @@ impl Row {
             state,
             files: v.get("files").and_then(Value::as_int),
             messages: v.get("messages").and_then(Value::as_int),
+            note: v.get("note").and_then(Value::as_str).map(str::to_string),
+            opened: match v.get("opened") {
+                Some(Value::Bool(b)) => Some(*b),
+                _ => None,
+            },
+            why: v.get("why").and_then(Value::as_str).map(str::to_string),
             refused: v.get("refused").and_then(Value::as_str).map(str::to_string),
         })
     }
@@ -598,7 +671,7 @@ pub fn rows(ins: &Ins) -> Vec<Row> {
             };
             k
         };
-        let l = landed(&c.manifest);
+        let it = item_of(landed(&c.manifest), ins.letters.iter().find(|b| b.manifest.eq_ignore_ascii_case(&c.manifest)));
         out.push(Row {
             class,
             role: role.to_string(),
@@ -606,10 +679,13 @@ pub fn rows(ins: &Ins) -> Vec<Row> {
             manifest: c.manifest.to_ascii_lowercase(),
             by: c.by.to_ascii_lowercase(),
             block: Some(c.block),
-            at: l.map(|l| l.at),
-            state: if l.is_some() { ROW_LANDED } else { ROW_MISSING },
-            files: l.map(|l| l.files),
-            messages: l.and_then(|l| l.messages),
+            at: it.at,
+            state: it.state,
+            files: it.files,
+            messages: it.messages,
+            note: it.note,
+            opened: it.opened,
+            why: it.why,
             refused: None,
         });
     }
@@ -617,7 +693,7 @@ pub fn rows(ins: &Ins) -> Vec<Row> {
     waiting.sort_by_key(|l| l.at);
     let base = out.iter().filter(|r| r.class == CLASS_SEAT).count() as u64;
     for (i, l) in waiting.into_iter().enumerate() {
-        out.push(Row { class: CLASS_SEAT, role: String::new(), n: base + i as u64 + 1, manifest: l.manifest.to_ascii_lowercase(), by: l.by.clone().unwrap_or_default(), block: None, at: Some(l.at), state: ROW_WAITING, files: Some(l.files), messages: l.messages, refused: l.refused.clone() });
+        out.push(Row { class: CLASS_SEAT, role: String::new(), n: base + i as u64 + 1, manifest: l.manifest.to_ascii_lowercase(), by: l.by.clone().unwrap_or_default(), block: None, at: Some(l.at), state: ROW_WAITING, files: Some(l.files), messages: l.messages, note: l.note.clone(), opened: Some(!l.sealed), why: None, refused: l.refused.clone() });
     }
     out
 }
@@ -654,18 +730,34 @@ pub fn landed_of(data: &Path, root: &str, venue: &str, case_id: &str) -> Vec<Lan
         if !crate::governing::venue_of(&m.subject_ref, case_id).is_some_and(|v| v.eq_ignore_ascii_case(venue)) {
             continue;
         }
-        let items = committed_items_of(&dir, &raw, &m, &r.manifest).unwrap_or_else(|| m.files.clone());
+        let of = committed_by(&dir, &raw, &m, &r.manifest).unwrap_or_else(|| m.clone());
+        let items = &of.files;
         let files: Vec<(galeed_evidence::FileItem, Vec<u8>)> = items.iter().filter_map(|f| Some((f.clone(), galeed_store::local::read(&dir.join(crate::dossier::dossier_name(f.name())?)).ok()?))).collect();
-        let (n, messages) = messages_in(&files);
-        out.push(Landed { manifest: r.manifest.to_ascii_lowercase(), at: r.at, by: r.by, files: n, messages, refused: r.refused });
+        let (read, messages) = messages_in(&files);
+        let n = read + (items.len() - files.len()) as u64;
+        let sealed = files.len() < items.len() && crate::verdict::sealed_place(&dir).is_some();
+        out.push(Landed { manifest: r.manifest.to_ascii_lowercase(), at: r.at, by: r.by, files: n, messages, note: note_in(&of), sealed, refused: r.refused });
     }
     out
 }
 
-fn committed_items_of(dir: &Path, raw: &[u8], m: &galeed_evidence::Manifest, manifest: &str) -> Option<Vec<galeed_evidence::FileItem>> {
+fn note_in(m: &galeed_evidence::Manifest) -> Option<String> {
+    m.note_md.as_ref().map(|n| n.trim().to_string()).filter(|n| !n.is_empty())
+}
+
+pub fn note_of(data: &Path, root: &str, case_id: &str, manifest: &str) -> Option<String> {
+    crate::kept::held("exhibits.note", &format!("{}/{root}/{case_id}/{manifest}", data.display()), || {
+        let dir = crate::dossier::unpacked_at(data, root, case_id, manifest)?;
+        let raw = galeed_store::local::read(&dir.join(crate::verdict::MANIFEST_FILE)).ok()?;
+        let m = galeed_evidence::check(&raw).ok()?;
+        note_in(&committed_by(&dir, &raw, &m, manifest).unwrap_or(m))
+    })
+}
+
+fn committed_by(dir: &Path, raw: &[u8], m: &galeed_evidence::Manifest, manifest: &str) -> Option<galeed_evidence::Manifest> {
     match crate::verdict::committed_in(dir, crate::dossier::Layout::Dossier, raw, m, manifest)? {
-        crate::verdict::Committing::Itself => Some(m.files.clone()),
-        crate::verdict::Committing::Evidence(ev) => Some(ev.files),
+        crate::verdict::Committing::Itself => Some(m.clone()),
+        crate::verdict::Committing::Evidence(ev) => Some(ev),
     }
 }
 
@@ -703,11 +795,15 @@ pub fn stands_for(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::End
 
 pub fn ins_for(data: &Path, owner: &str, venue: &str, case_id: &str, chain: Vec<Committed>, parties: Vec<(String, String)>, added: Vec<String>) -> Ins {
     let root = crate::account::root_of(data, owner);
-    Ins { chain, landed: landed_of(data, &root, venue, case_id), parties, selves: selves_of(data, owner), added }
+    Ins { chain, landed: landed_of(data, &root, venue, case_id), parties, selves: selves_of(data, owner), added, letters: Vec::new() }
 }
 
 pub fn added_in(data: &Path, owner: &str, chain: u64, venue: &str, case_id: &str) -> Vec<String> {
     crate::casepost::case_ref(chain, venue, case_id).ok().and_then(|c| post::book_of(&cp::laid(data, crate::deskcore::now()), owner, &c).ok()).map(|b| added_of(&b)).unwrap_or_default()
+}
+
+fn from_book(data: &Path, owner: &str, c: &CaseRef) -> (Vec<String>, Vec<InBook>) {
+    post::book_of(&cp::laid(data, crate::deskcore::now()), owner, c).map(|b| (added_of(&b), letters_in(&b))).unwrap_or_default()
 }
 
 fn parties_of(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, c: &CaseRef) -> Result<Vec<(String, String)>, Said> {
@@ -755,7 +851,8 @@ pub fn added_of(b: &Book) -> Vec<String> {
 
 pub fn ins_with(data: &Path, owner: &str, c: &CaseRef, w: &Wire, chain: Vec<Committed>) -> Result<Ins, Said> {
     let parties = parties_of(&w.0, &w.1, c)?;
-    Ok(ins_for(data, owner, &c.case.venue, &c.case.case_id, chain, parties, added_in(data, owner, c.case.chain, &c.case.venue, &c.case.case_id)))
+    let (added, letters) = from_book(data, owner, c);
+    Ok(Ins { letters, ..ins_for(data, owner, &c.case.venue, &c.case.case_id, chain, parties, added) })
 }
 
 pub fn ins_of(data: &Path, owner: &str, c: &CaseRef) -> Result<Ins, Said> {
@@ -819,21 +916,19 @@ fn folder_of(r: &Row) -> String {
 }
 
 
-pub fn save_one(data: &Path, owner: &str, c: &CaseRef, r: &Row, dir: &Path) -> Result<Value, Said> {
+fn plan_of(data: &Path, owner: &str, c: &CaseRef, r: &Row) -> Result<Vec<(String, Vec<u8>)>, Said> {
     if r.state != ROW_LANDED {
         return Err(no(E_NOT_CHECKED, code_of(r)));
+    }
+    if !r.savable() {
+        return Err(no(E_SEALED, code_of(r)));
     }
     let root = crate::account::root_of(data, owner);
     let at = crate::dossier::unpacked_at(data, &root, &c.case.case_id, &r.manifest).ok_or_else(|| no(E_NOT_IN_STORE, &r.manifest))?;
     let raw = galeed_store::local::read(&at.join(crate::verdict::MANIFEST_FILE)).map_err(|e| no(E_NOT_IN_STORE, e))?;
     let m = galeed_evidence::check(&raw).map_err(|_| no(E_NOT_IN_STORE, &r.manifest))?;
-    let items = committed_items_of(&at, &raw, &m, &r.manifest).ok_or_else(|| no(E_NOT_IN_STORE, &r.manifest))?;
+    let items = committed_by(&at, &raw, &m, &r.manifest).ok_or_else(|| no(E_NOT_IN_STORE, &r.manifest))?.files;
     let committed = committed_raw(&at, &r.manifest).ok_or_else(|| no(E_NOT_IN_STORE, &r.manifest))?;
-    if !galeed_store::local::is_dir(dir) {
-        return Err(no(E_UNSAVED, dir.display()));
-    }
-    let folder = folder_of(r);
-    let base = dir.join(&folder);
     let mut plan: Vec<(String, Vec<u8>)> = Vec::new();
     for f in &items {
         let rel = crate::dossier::disk_path(f.name()).ok_or_else(|| no(E_UNSAVED, f.name()))?;
@@ -845,10 +940,16 @@ pub fn save_one(data: &Path, owner: &str, c: &CaseRef, r: &Row, dir: &Path) -> R
         plan.push((rel, bytes));
     }
     plan.push((crate::verdict::MANIFEST_FILE.to_string(), committed));
+    Ok(plan)
+}
+
+fn write_out(r: &Row, plan: &[(String, Vec<u8>)], dir: &Path) -> Result<Value, Said> {
+    let folder = folder_of(r);
+    let base = dir.join(&folder);
     clear_first(&plan.iter().map(|(rel, _)| base.join(rel)).collect::<Vec<_>>())?;
     galeed_store::local::create_dir_all(&base).map_err(|e| no(E_UNSAVED, e))?;
     let mut written: Vec<PathBuf> = Vec::new();
-    for (rel, bytes) in &plan {
+    for (rel, bytes) in plan {
         match crate::governing::save_to(&base, rel, bytes) {
             Ok(p) => written.push(p),
             Err(why) => {
@@ -861,14 +962,20 @@ pub fn save_one(data: &Path, owner: &str, c: &CaseRef, r: &Row, dir: &Path) -> R
 }
 
 pub fn save(data: &Path, owner: &str, c: &CaseRef, manifest: Option<&str>, dir: &Path) -> Result<Value, Said> {
-    let all = rows(&ins_of(data, owner, c)?);
+    save_rows(data, owner, c, &rows(&ins_of(data, owner, c)?), manifest, dir)
+}
+
+pub fn save_rows(data: &Path, owner: &str, c: &CaseRef, all: &[Row], manifest: Option<&str>, dir: &Path) -> Result<Value, Said> {
+    let made = || galeed_store::local::create_dir_all(dir).map_err(|e| no(E_UNSAVED, e));
     match manifest {
         Some(m) => {
             let r = all.iter().find(|r| r.manifest.eq_ignore_ascii_case(m)).ok_or_else(|| no(E_NOT_IN_STORE, m))?;
-            save_one(data, owner, c, r, dir)
+            let plan = plan_of(data, owner, c, r)?;
+            made()?;
+            write_out(r, &plan, dir)
         }
         None => {
-            let each: Vec<Value> = all.iter().filter(|r| r.state == ROW_LANDED).map(|r| match save_one(data, owner, c, r, dir) {
+            let each: Vec<Value> = all.iter().filter(|r| r.state == ROW_LANDED).map(|r| match plan_of(data, owner, c, r).and_then(|plan| made().and_then(|()| write_out(r, &plan, dir))) {
                 Ok(v) => v,
                 Err((name, detail)) => obj(vec![("ok", Value::Bool(false)), ("manifest", s(&r.manifest)), ("code", s(&code_of(r))), ("token", s(&name)), ("detail", s(&detail))]),
             }).collect();
@@ -1075,9 +1182,10 @@ pub fn keep_save_dir(data: &Path, dir: &Path, parties: Option<&str>) {
 }
 
 pub fn save_into(data: &Path, owner: &str, c: &CaseRef, manifest: Option<&str>, dir: &Path, parties: Option<&str>) -> Result<Value, Said> {
-    galeed_store::local::create_dir_all(dir).map_err(|e| no(E_UNSAVED, e))?;
     let got = save(data, owner, c, manifest, dir)?;
-    keep_save_dir(data, dir, parties);
+    if galeed_store::local::is_dir(dir) {
+        keep_save_dir(data, dir, parties);
+    }
     Ok(got)
 }
 
@@ -1111,11 +1219,11 @@ mod tests {
     }
 
     fn landed(c: &Committed, at: u64) -> Landed {
-        Landed { manifest: c.manifest.clone(), at, by: Some(c.by.clone()), files: 2, messages: Some(4), refused: None }
+        Landed { manifest: c.manifest.clone(), at, by: Some(c.by.clone()), files: 2, messages: Some(4), ..Landed::default() }
     }
 
     fn ins(chain: Vec<Committed>, landed: Vec<Landed>, added: Vec<String>) -> Ins {
-        Ins { chain, landed, parties: vec![(B.into(), "buyer".into()), (S.into(), "seller".into())], selves: vec![J.into()], added }
+        Ins { chain, landed, parties: vec![(B.into(), "buyer".into()), (S.into(), "seller".into())], selves: vec![J.into()], added, letters: Vec::new() }
     }
 
     fn codes(rows: &[Row]) -> Vec<(String, u64, &'static str)> {
@@ -1142,7 +1250,7 @@ mod tests {
     #[test]
     fn the_seat_s_own_pack_waits_until_the_chain_shows_it_and_a_verifier_is_numbered_by_the_judges_added_letters() {
         let j1 = row(J, 7, 0, 0x44);
-        let waiting = Landed { manifest: j1.manifest.clone(), at: 10, by: Some(J.into()), files: 1, messages: None, refused: None };
+        let waiting = Landed { manifest: j1.manifest.clone(), at: 10, by: Some(J.into()), files: 1, ..Landed::default() };
         assert_eq!(codes(&rows(&ins(vec![], vec![waiting.clone()], vec![]))), vec![("judge/".into(), 1, ROW_WAITING)]);
         assert_eq!(codes(&rows(&ins(vec![j1.clone()], vec![waiting], vec![]))), vec![("judge/".into(), 1, ROW_LANDED)], "seen on chain, the same number, now landed");
         let (v1, v2) = (row(V, 3, 0, 0x55), row(V, 8, 0, 0x66));
@@ -1150,6 +1258,60 @@ mod tests {
         let n = |m: &str| got.iter().find(|r| r.manifest == m).map(|r| (r.class, r.n));
         assert_eq!((n(&v2.manifest), n(&v1.manifest)), (Some((CLASS_VERIFIER, 1)), Some((CLASS_VERIFIER, 2))), "a verifier pack the judge added first is verifier-1, whatever its block");
         assert!(rows(&ins(vec![row(V, 3, 0, 0x77)], vec![], vec![])).is_empty(), "a pack from an address the judge never added is not in the store");
+    }
+
+    #[test]
+    fn one_answer_says_where_each_item_stands_and_carries_its_note() {
+        let on = [row(B, 1, 0, 0x11), row(B, 2, 0, 0x22), row(B, 3, 0, 0x33), row(B, 4, 0, 0x44), row(B, 5, 0, 0x55), row(B, 6, 0, 0x66)];
+        let letter = |c: &Committed, v: Verdict| InBook { manifest: c.manifest.clone(), verdict: v, files: 3 };
+        let mut all = ins(on.to_vec(), vec![Landed { sealed: true, files: 5, ..landed(&on[2], 9) }, Landed { note: Some("第二份替换第一份".into()), ..landed(&on[3], 9) }], vec![]);
+        all.letters = vec![letter(&on[1], Verdict::of(CHECKING, None)), letter(&on[4], Verdict::of(UNMATCHED, Some(OF_FILES))), letter(&on[5], Verdict::of(UNREAD, Some(LOCKED)))];
+        let got = rows(&all);
+        let said: Vec<_> = got.iter().map(|r| (r.state, r.why.clone(), r.files, r.opened, r.savable())).collect();
+        assert_eq!(said, vec![
+            (ROW_MISSING, None, None, None, false),
+            (CHECKING, None, Some(3), None, false),
+            (ROW_LANDED, None, Some(5), Some(false), false),
+            (ROW_LANDED, None, Some(2), Some(true), true),
+            (UNMATCHED, Some(OF_FILES.into()), Some(3), None, false),
+            (UNREAD, Some(LOCKED.into()), Some(3), None, false),
+        ], "victim: a judge told nothing came while the letter is in the box, or shown 0 files for a pack still sealed");
+        assert_eq!(got[3].note.as_deref(), Some("第二份替换第一份"));
+        assert!(got.iter().all(|r| Row::of(&r.face()).as_ref() == Some(r)), "the page and the command line read the same row");
+    }
+
+    #[test]
+    fn a_sealed_item_is_refused_by_name_and_nothing_is_made_where_it_would_have_gone() {
+        let data = tmp("sealed");
+        let case = format!("0x{}", "01".repeat(32));
+        let id = galeed::cryptox::AgeIdentity::generate();
+        let o = opened_named(&[("a.txt", b"one"), ("b.txt", b"two")]);
+        let said = sha_hex(&o.raw);
+        land(&data, J, &case, &said, &o, B, 1).expect("landed");
+        let dir = crate::verdict::pack_dir(&data, J, &case, &said).expect("a pack folder");
+        for (item, bytes) in &o.files {
+            let name = crate::dossier::dossier_name(item.name()).expect("a name");
+            std::fs::remove_file(dir.join(&name)).unwrap();
+            std::fs::write(dir.join(format!("{name}{}", crate::reports::CIPHER_SUFFIX)), galeed::cryptox::age_encrypt(&id.recipient(), bytes).expect("sealed")).unwrap();
+        }
+        let venue = format!("0x{}", "aa".repeat(20));
+        let held = landed_of(&data, J, &venue, &case);
+        assert_eq!(held.iter().map(|l| (l.files, l.sealed)).collect::<Vec<_>>(), vec![(2, true)], "as many files as the manifest lists");
+        let c = cp::case_ref(1, &venue, &case).map_err(|e| e.0).expect("a case");
+        let on = Committed { manifest: said.clone(), ..row(B, 1, 0, 0x11) };
+        let got = rows(&ins(vec![on], held, vec![]));
+        let to = data.join("out");
+        assert_eq!(save_rows(&data, J, &c, &got, Some(&said), &to).map_err(|e| e.0), Err(E_SEALED.to_string()));
+        assert!(!to.exists(), "victim: a judge left with an empty folder named after the case");
+        let all = save_rows(&data, J, &c, &got, None, &to).map_err(|e| e.0).expect("answered row by row");
+        assert_eq!(all.get("rows").and_then(Value::as_arr).and_then(|a| a[0].get("token")).and_then(Value::as_str), Some(E_SEALED));
+        assert!(!to.exists());
+        for (item, bytes) in &o.files {
+            std::fs::write(dir.join(crate::dossier::dossier_name(item.name()).expect("a name")), bytes).unwrap();
+        }
+        let got = rows(&ins(vec![Committed { manifest: said.clone(), ..row(B, 1, 0, 0x11) }], landed_of(&data, J, &venue, &case), vec![]));
+        assert!(save_rows(&data, J, &c, &got, Some(&said), &to).is_ok() && to.is_dir(), "opened, it saves");
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

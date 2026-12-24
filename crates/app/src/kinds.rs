@@ -30,6 +30,10 @@ pub enum Kind {
 }
 
 impl Kind {
+    pub fn syncs(self) -> bool {
+        matches!(self, Kind::Chain | Kind::Audit)
+    }
+
     pub fn waited_at_quit(self) -> bool {
         match self {
             Kind::Keystore | Kind::Backup | Kind::Vault | Kind::Migrate | Kind::Seat | Kind::Keep => true,
@@ -111,6 +115,10 @@ impl Kind {
         Kind::ChainGas,
         Kind::Genesis,
     ];
+
+    pub fn cut_when_dropped(self) -> bool {
+        matches!(self, Kind::Chain | Kind::Audit | Kind::Reconcile | Kind::ChainCheck | Kind::ChainReads | Kind::ChainGas)
+    }
 
     pub fn follows_source(self) -> bool {
         match self {
@@ -232,10 +240,6 @@ impl Kind {
 
     pub fn keeper() -> Option<std::sync::Arc<dyn galeed_chain::settled::Keep>> {
         Some(crate::sendx::record::settled_keeper())
-    }
-
-    pub fn wakes_when_done(self) -> bool {
-        matches!(self, Kind::Look | Kind::Regain)
     }
 
     pub fn carries(self) -> bool {

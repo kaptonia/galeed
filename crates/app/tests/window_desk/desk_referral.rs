@@ -467,7 +467,7 @@ fn a_form_row_stands_alike_and_says_why_beside_the_box() {
         assert!(reason_by(&empty, r).is_none(), "空着按键:「{}」只红框不出字", t(k));
     }
     assert!(empty.rects.iter().any(|(_, st, r)| *st == c(C::Bad) && (r.size() - BLK).length() < 0.5), "空着按键:止日块画红");
-    assert!(empty.texts.iter().any(|(x, ..)| *x == fill1(Key::RefLeft, "5")), "键左只写还有几项未填写");
+    assert!(empty.texts.iter().any(|(x, ..)| x == t(Key::RefPaused)), "键左写暂停发布的缘由");
     assert!(s.unsaid.is_empty(), "按键判出的不合格不进吐司");
     s.desk.referral.form.broker = "0x12".into();
     s.desk.referral.form.pct = "abc".into();
@@ -485,7 +485,7 @@ fn a_form_row_stands_alike_and_says_why_beside_the_box() {
     }
     assert!(!framed_red(&wrong, box_of(&wrong, t(Key::RefPayout))), "填对的收款地址不画红");
     assert!(reason_by(&wrong, box_of(&wrong, t(Key::RefPayout))).is_none(), "收款地址的代码事实不在表单行上");
-    assert!(wrong.texts.iter().any(|(x, ..)| *x == fill1(Key::RefLeft, "1")), "键左只数空着的那一项");
+    assert!(wrong.texts.iter().any(|(x, ..)| x == t(Key::RefPaused)), "键左写暂停发布的缘由");
     assert_eq!(wrong.texts.iter().filter(|(x, ..)| x == t(Key::RefAddrShape)).count(), 1, "缘由只在格上说一次,键左不说");
     s.desk.referral.issuer = "0x12".into();
     verify_now(&mut s);
@@ -681,7 +681,8 @@ fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_it
     let fees = |s: &Shell, tok: &str| verify_rows(s, &answer(tok)).into_iter().find(|(k, _)| k == t(Key::RefColFees)).map(|(_, v)| v).unwrap_or_default();
     let unlisted = fees(&s, token);
     assert!(unlisted.contains(t(Key::MoneyRawUnit)), "{unlisted}");
-    s.token_rows.push(galeed_store::global::TokenRow { chain: 0, address: token.into(), label: "USDT".into(), decimals: Some(6), decimals_source: String::new(), single_source: false });
+    s.global = Some(galeed_store::global::Global { tokens: Some(vec![galeed_store::global::TokenRow { chain: s.first_chain(), address: token.into(), label: "USDT".into(), decimals: Some(6), decimals_source: "manual".into(), single_source: false }]), ..Default::default() });
+    s.forget_tokens();
     let listed = fees(&s, token);
     assert!(listed.contains("2.5") && listed.contains("USDT") && !listed.contains(t(Key::MoneyRawUnit)), "{listed}");
 }
@@ -692,4 +693,27 @@ fn the_coverage_table_goes_with_the_seats_and_declarations_it_was_read_over() {
     s.desk.referral.cases = Some(Ok(Vec::new()));
     crate::window::desk::cases::clear_chain(&mut s);
     assert!(s.desk.referral.cases.is_none(), "the seats read again: the coverage is read again with them");
+}
+
+#[test]
+fn the_old_payout_goes_out_from_no_page_while_its_keys_say_why() {
+    let (_t, mut s, me) = judge(52);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let words = painted(&mut s);
+    assert!(words.iter().any(|w| w == t(Key::RefPaused)) && words.iter().any(|w| w == t(Key::RefPublish)), "the key stays, greyed, with its reason: {words:?}");
+    let wire = s.line_first();
+    let asks = || [
+        crate::work::Signing::ReferralDeclare { wire: wire.clone(), ask: Box::default() },
+        crate::work::Signing::ReferralPublish { wire: wire.clone(), ask: Box::default() },
+        crate::work::Signing::ReferralClient { wire: wire.clone(), ask: Default::default() },
+        crate::work::Signing::ReferralClientPublish { wire: wire.clone(), ask: Default::default() },
+        crate::work::Signing::DuesPublish { wire: wire.clone(), ask: Box::default() },
+    ];
+    for what in asks() {
+        let name = what.name();
+        let got = crate::desk_action::apply(&mut s, None, crate::desk_action::Action::Sign { what, key: None, batched: false });
+        assert!(matches!(&got, crate::desk_action::Applied::Refused(r) if r.name() == rr::R_PAUSED), "victim: a broker whose share rests on a declaration the next version does not read and nobody can withdraw ({name})");
+    }
+    assert!(!s.worker.busy());
+    let _ = me;
 }

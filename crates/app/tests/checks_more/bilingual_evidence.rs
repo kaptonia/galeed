@@ -58,9 +58,74 @@ fn a_reading_over_a_replaced_node_table_lands_nothing() {
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(seen, vec![(1, false), (2, true)], "the new table's reading lands first, the old one after and dropped");
+    seen.sort_unstable();
+    assert_eq!(seen, vec![(0, true), (1, false)], "in either order: the old table's reading stops asking and is dropped, the new one's lands");
     assert!(matches!(shell.chain, Some(Done::Chain { sources: 1, .. })), "the reading held is the table's as it is: {:?}", shell.chain);
     assert!(!shell.tasks.in_flight(Kind::Chain), "nothing left in flight");
+    tidy();
+}
+
+fn landed_stale(shell: &mut app::shell::Shell, kind: Kind) -> bool {
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until {
+        if shell.drain().into_iter().any(|o| o.kind == kind && o.stale) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    false
+}
+
+#[test]
+fn a_reading_dropped_for_new_nodes_or_a_lock_is_told_as_no_fault_and_one_that_failed_still_is() {
+    if super::alone_in(module_path!(), "a_reading_dropped_for_new_nodes_or_a_lock_is_told_as_no_fault_and_one_that_failed_still_is") {
+        return;
+    }
+    let fast = node(|m, b| if m == "eth_chainId" { Reply::Result(format!("\"0x{:x}\"", this())) } else { chain(m, b, PLENTY) });
+    let laid = node(|m, b| chain(m, b, PLENTY));
+    let mut shell = bench("bilingual_evidence-dropped", &[&laid]);
+    shell.settings.put_write(this(), app::key::Address(galeed_cli::chain::registry_bytes()), 0, Vec::new());
+    let specs = |ns: &[&Node]| ns.iter().map(|n| format!("{}={}", this(), n.url)).collect::<Vec<_>>().join(" ");
+    let settle = |shell: &mut app::shell::Shell| {
+        let until = Instant::now() + Duration::from_secs(60);
+        while !shell.tasks.flying().is_empty() && Instant::now() < until {
+            shell.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle(&mut shell);
+    let told = shell.faults.len();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let _ = shell.tasks.spawn(Kind::Chain, move || {
+        let _ = wait.recv();
+        Err(app::fault::Fault::known(app::fault::Known::Unreachable, "gone".to_string()))
+    });
+    shell.tasks.new_epoch();
+    go.send(()).expect("waiting");
+    assert!(landed_stale(&mut shell, Kind::Chain));
+    assert_eq!(shell.faults.len(), told + 1, "one that failed of itself is told as before");
+    for lock in [false, true] {
+        let gate: Gate = Default::default();
+        let (a, b) = (held(&gate), held(&gate));
+        assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: specs(&[&a, &b]) }), Applied::Endpoints(2)));
+        let until = Instant::now() + Duration::from_secs(30);
+        while a.asked("eth_blockNumber").is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let told = shell.faults.len();
+        match lock {
+            false => assert!(matches!(apply(&mut shell, Action::SetEndpoints { specs: specs(&[&fast]) }), Applied::Endpoints(1))),
+            true => assert!(matches!(apply(&mut shell, Action::Lock), Applied::LockedUp)),
+        }
+        let asked = a.methods().len();
+        open(&gate);
+        assert!(landed_stale(&mut shell, Kind::Chain), "the old reading lands, dropped");
+        assert_eq!(shell.faults[told..], [], "lock {lock}: victim: one who changed the nodes themselves, told that a node did not answer");
+        assert!(a.methods().len() <= asked + 1, "lock {lock}: the old node is asked no further: {:?}", &a.methods()[asked..]);
+        if !lock {
+            settle(&mut shell);
+        }
+    }
     tidy();
 }
 

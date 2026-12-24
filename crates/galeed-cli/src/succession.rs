@@ -278,12 +278,18 @@ pub fn sweep_reading_of(net: &crate::net::Net, eps: &galeed_chain::endpoints::En
 
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_send(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees, weakest: &mut &'static str) -> Result<String, Value> {
+    sweep_send_noted(net, eps, chain, key, to, value, fees, weakest, &mut |_| ())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn sweep_send_noted(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees, weakest: &mut &'static str, handed: &mut dyn FnMut(&str)) -> Result<String, Value> {
     let from = key.address();
     let nonce = net.read_value(eps, chain, n::M_NONCE, galeed_chain::send::nonce_params(&from), weakest)?;
     let nonce = u64::try_from(quantity(&nonce)?).map_err(|_| cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, nonce.clone())]))?;
     let (raw, hash) = galeed_chain::send::sign_plain(key.bytes(), chain, *to, value, &[], fees, nonce).map_err(|t| cmd::refused(crate::codes::Reason::Send, vec![(n::K_ERROR, Value::Str(format!("{t:?}")))]))?;
     net.broadcast(eps, chain, &hexform::encode(&raw), nonce, to)?;
     let tx = hexform::encode(&hash);
+    handed(&tx);
     let receipt = net.receipt(eps, chain, &tx)?;
     match crate::net::landed(Some(&receipt)) {
         Ok(_) => Ok(tx),

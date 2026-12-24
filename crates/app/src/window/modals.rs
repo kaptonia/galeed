@@ -18,6 +18,7 @@ impl Win {
 
     pub(super) fn sheets_clear(&mut self) {
         self.ux.pass_open = false;
+        self.ux.pass_drop = None;
         self.ux.u3.confirm = None;
         self.ux.u3.send_after_estimate = None;
         self.ux.pick_which = None;
@@ -138,6 +139,7 @@ impl Win {
         }
         self.id_sheets(ctx, now);
         self.genesis_sheet(ctx, now);
+        self.pass_drop_sheet(ctx, now);
         self.pick_which_sheet(ctx);
     }
 
@@ -312,7 +314,7 @@ impl Win {
                     let gas_say = gas.map(|g| g.to_string()).unwrap_or_default();
                     card::form(ui, |ui, f| {
                         let _ = f.info(ui, t(Key::LedgerEntries), card::Show::Text(&first));
-                        let _ = f.info(ui, t(Key::U3GasEstimate), if gas.is_some() { card::Show::Mono(&gas_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
+                        let _ = f.info(ui, t(Key::U3GasUsed), if gas.is_some() { card::Show::Mono(&gas_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
                         let _ = f.info(ui, t(Key::U3FeeCap), if gas.is_some() { card::Show::Mono(&cap_say) } else { card::Show::Empty(t(Key::U3Estimating)) });
                     });
                     if let (Some(_), Some(k)) = (gas, crate::chainx::fee_source_line(fees_now.as_ref())) {
@@ -403,7 +405,7 @@ impl Win {
                     }
                     let _ = f.info(ui, t(Key::U3BumpPriceNow), card::Show::Mono(&at_gas(base_now)));
                     let _ = f.info(ui, t(Key::U3BumpNewCap), card::Show::Mono(&me.fee_words(Some(stuck.chain), fees.cap_wei())));
-                    details_row(ui, f, "bump-details", &[(t(Key::U3GasEstimate), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
+                    details_row(ui, f, "bump-details", &[(t(Key::U3GasUsed), Val::mono(stuck.sent.gas_limit.to_string())), (t(Key::SendTx), Val::mono(stuck.txs.join("\n")))]);
                 });
                 if !stuck.left.is_empty() {
                     galeed_ui::callout::callout(ui, &fill1(Key::U3FeeLeftNodes, &stuck.left.iter().map(crate::chainx::said_of).collect::<Vec<_>>().join(" · ")));

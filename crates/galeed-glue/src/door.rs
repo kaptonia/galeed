@@ -51,6 +51,8 @@ mod member {
     pub const TOKEN: &str = "token";
 }
 
+pub const OUTCOME_LOST: &str = "OUTCOME_LOST";
+
 pub use crate::doorrules::{desk_reason, Own, Rule, DESK};
 
 #[derive(Clone, Debug, PartialEq, Eq)]

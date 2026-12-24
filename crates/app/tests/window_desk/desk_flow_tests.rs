@@ -54,11 +54,11 @@ fn a_rows_reason_is_said_on_its_second_line() {
 fn a_draft_with_unsaved_changes_stays_in_hand() {
     use crate::state::nav::follow_disk;
     let (mut hand, mut kept) = (Some(1), Some(1));
-    assert!(!follow_disk(&mut hand, &mut kept, Some(1)), "都没变");
-    assert!(!follow_disk(&mut hand, &mut kept, Some(2)) && hand == Some(2) && kept == Some(2), "手里没改,盘变即收进");
+    assert!(!follow_disk(&mut hand, &mut kept, Some(1), |a, b| a == b), "都没变");
+    assert!(!follow_disk(&mut hand, &mut kept, Some(2), |a, b| a == b) && hand == Some(2) && kept == Some(2), "手里没改,盘变即收进");
     hand = Some(3);
-    assert!(!follow_disk(&mut hand, &mut kept, Some(2)) && hand == Some(3), "手里改了,盘没变,留着待存");
-    assert!(follow_disk(&mut hand, &mut kept, Some(4)) && hand == Some(3) && kept == Some(2), "两边都变:手里的留着,盘上那份不收进");
+    assert!(!follow_disk(&mut hand, &mut kept, Some(2), |a, b| a == b) && hand == Some(3), "手里改了,盘没变,留着待存");
+    assert!(follow_disk(&mut hand, &mut kept, Some(4), |a, b| a == b) && hand == Some(3) && kept == Some(2), "两边都变:手里的留着,盘上那份不收进");
 
     let (_t, mut s, _) = judge(32);
     let addr = s.account().expect("账户");
@@ -222,10 +222,10 @@ fn a_resignations_split_says_where_its_figures_come_from() {
     use crate::seat_desk::Split;
     let (_t, s, _) = judge(36);
     crate::lang::set(crate::lang::Lang::Zh);
-    let said = crate::window::desk::seats::split_words(&s.tokens(), "0x0000000000000000000000000000000000000000", Split::Lapse { buyer: 500, seller: 501 });
+    let said = crate::window::desk::seats::split_words(&s.tokens_on(0), "0x0000000000000000000000000000000000000000", Split::Lapse { buyer: 500, seller: 501 });
     assert!(said.contains("照 ERAVON 标准从冻结报价算出,实际以合约为准"), "{said}");
     assert!(said.contains("500") && said.contains("501"), "两边的钱数:{said}");
-    assert_eq!(crate::window::desk::seats::split_words(&s.tokens(), "0x00", Split::Venue), t(Key::ResignSplitVenue), "别的场所照它自己的规则,不写钱数");
+    assert_eq!(crate::window::desk::seats::split_words(&s.tokens_on(0), "0x00", Split::Venue), t(Key::ResignSplitVenue), "别的场所照它自己的规则,不写钱数");
 }
 
 #[test]

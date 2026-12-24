@@ -1188,6 +1188,42 @@ pub fn republish_doc(data: &Path, who: &crate::account::Signer, w: &Wire) -> Ste
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignFigures {
+    pub chains: Vec<u64>,
+    pub sends: usize,
+    pub wei: u128,
+    pub fell_back: bool,
+}
+
+pub fn doc_figures(data: &Path, who: &crate::account::Signer, w: &Wire) -> Result<SignFigures, String> {
+    let (account, sender) = (who.account(), who.key().to_ascii_lowercase());
+    let chains = crate::endpoints::home_chains(data, account).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![w.chain_id]);
+    let entry = match republish_entry(data, account)? {
+        Some(e) => e,
+        None => doc_entry_of(data, account, galeed_cli::v3::DocPick::Kept(None))?,
+    };
+    let doc = crate::align::doc_built(data, account, &sender, &chains, &entry, &amanah::Card::read(data, account))?;
+    let lines = chains.iter().map(|c| (*c, if *c == w.chain_id { Some(w.clone()) } else { crate::endpoints::chain_line(data, account, *c) })).collect();
+    let got = crate::endpoints::together(lines, move |_, w: Option<Wire>| crate::roster::estimate_bytes(&w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &sender, doc.clone()).map_err(str::to_string));
+    let mut out = SignFigures { sends: chains.len(), chains, wei: 0, fell_back: false };
+    for (_, one) in got {
+        match one {
+            crate::endpoints::Got::Read((_, wei, fell)) => (out.wei, out.fell_back) = (out.wei.saturating_add(wei), out.fell_back || fell),
+            other => return Err(crate::endpoints::said_of(&other).unwrap_or_default()),
+        }
+    }
+    Ok(out)
+}
+
+const BINDING_BYTES: usize = 700;
+
+pub fn bind_figures(data: &Path, who: &crate::account::Signer, w: &Wire) -> Result<SignFigures, String> {
+    let sender = word20(who.key()).ok_or_else(|| SHAPE.to_string())?;
+    let e = anchor_estimate(data, who.account(), &sender, w, vec![b' '; BINDING_BYTES])?;
+    Ok(SignFigures { chains: vec![w.chain_id], sends: e.sends, wei: e.wei, fell_back: e.fell_back })
+}
+
 fn republish_over(data: &Path, who: &crate::account::Signer, w: &Wire, set: &[u64], entry: Option<&str>) -> Step {
     let bad = |says: String| Step { ok: false, says, entry_id: String::new() };
     let entry = match entry {
@@ -2349,13 +2385,22 @@ pub fn sign_note(data: &Path, who: &crate::account::Signer, d: &crate::dispatchi
         Ok(k) => k,
         Err(why) => return bad(&why),
     };
-    let net = match w.line.open(w.chain) {
+    let there = d.chain_id != 0 && d.chain_id != w.chain;
+    let named = |why: &str| if there { crate::lang::with_detail(why, crate::own::chain_word(data, address, d.chain_id)) } else { why.to_string() };
+    let line = if there { crate::endpoints::chain_line(data, address, d.chain_id) } else { None };
+    let (opened, registry) = match &line {
+        Some(l) => (net_of(l), l.registry.as_str()),
+        None if there => return bad(&named(crate::endpoints::R_NO_NODES)),
+        None => (w.line.open(w.chain), w.registry),
+    };
+    let net = match opened {
         Ok((net, _)) => net,
         Err(e) => return bad(&e),
     };
-    match galeed_cli::papers::note_conflict(&net, &case, &d.verifier, &own, w.registry) {
+    match galeed_cli::papers::note_conflict(&net, &case, &d.verifier, &own, registry) {
         Ok(Ok(None)) => {}
         Ok(Ok(Some(c))) => return bad(&crate::lang::with_detail(R_NOTE_CONFLICT, c.name())),
+        Ok(Err(face)) if there => return bad(&named(&why_of(&face))),
         Ok(Err(face)) => return bad(&says_of(&face)),
         Err(m) => return bad(&m.text()),
     }
@@ -2540,7 +2585,7 @@ pub fn rotate_judge(data: &Path, who: &crate::account::Signer, new: &crate::move
             crate::moves::NewKey::Held(s) => Some(s),
             crate::moves::NewKey::Request(_) | crate::moves::NewKey::Declared(_) => None,
         };
-        let swept = held.is_some().then(|| crate::moves::swept_said(crate::moves::sweep(data, &root, &Line::Wire(w), w.chain_id, &key, &to, &to)));
+        let swept = held.is_some().then(|| crate::moves::swept_said(crate::moves::sweep_on_move(data, &root, &Line::Wire(w), w.chain_id, &key, &to)));
         step(4);
         face = galeed_cli::cmd::with(face, K_AFTER, after_judge_move(data, address, (&from, &to), held, (&root, &dir), w, now));
         if let Some(swept) = swept {
@@ -3007,7 +3052,7 @@ mod tests {
         };
         let bytes = galeed::hexform::decode(&first).unwrap();
         let from = galeed::entry::check(&bytes).unwrap().author;
-        let row = |seq: u64, proven: bool| crate::ledger::Row { entry_id: format!("0x{seq:064x}"), kind: String::new(), seq, prev: None, summary: String::new(), lamp: crate::ledger::Lamp::Warn, bytes: bytes.clone(), anchor_tx: None, anchor_chain: None, proven, at: None };
+        let row = |seq: u64, proven: bool| crate::ledger::Row { entry_id: format!("0x{seq:064x}"), kind: String::new(), seq, prev: None, lamp: crate::ledger::Lamp::Warn, bytes: bytes.clone(), anchor_tx: None, anchor_chain: None, proven, at: None };
         let id = galeed::hexform::encode(&galeed::cryptox::sha256(&bytes));
         let none = std::collections::BTreeSet::new();
         let proven: std::collections::BTreeSet<String> = std::iter::once(id.clone()).collect();
@@ -3179,7 +3224,7 @@ mod tests {
         let c = galeed_casepost::post::CaseRef { case: galeed_casepost::letter::Case { chain: 31337, venue: venue.into(), case_id: case.clone() }, title: String::new(), seat: String::new() };
         let chain = crate::exhibits::committed_on(&w, &c);
         assert_eq!(crate::exhibits::chain_verdict(chain.clone(), &m1, &[party.to_string()]), None, "当事人交过这一份即相符,别人先交了也一样");
-        let ins = crate::exhibits::Ins { chain: chain.expect("读到了"), landed: Vec::new(), parties: vec![(party.into(), "buyer".into())], selves: vec![judge.into()], added: Vec::new() };
+        let ins = crate::exhibits::Ins { chain: chain.expect("读到了"), landed: Vec::new(), parties: vec![(party.into(), "buyer".into())], selves: vec![judge.into()], added: Vec::new(), letters: Vec::new() };
         let rows = crate::exhibits::rows(&ins);
         assert_eq!(rows.iter().map(|r| (r.class, r.manifest.clone(), r.by.clone(), r.block)).collect::<Vec<_>>(), vec![(crate::exhibits::CLASS_PARTY, m1, party.to_string(), Some(5)), (crate::exhibits::CLASS_SEAT, m2, judge.to_string(), Some(6))], "认不得的地址不占这一份;归类按认得的提交人里最早那一笔");
         let _ = std::fs::remove_dir_all(&dir);

@@ -76,6 +76,10 @@ pub fn adopt(dir: &std::path::Path, into: &Home) -> Result<Adopted, Fault> {
     if let Some(root) = root {
         galeed_seal::pens::may_write(&crate::home::machine_dir()?, &root)?;
     }
+    let have = into.ledger()?.survey()?.items;
+    if survey.items.iter().any(|b| !have.contains(b)) {
+        crate::pen::before_taking_over(into)?;
+    }
     let book = into.ledger()?;
     let mut linked = 0;
     for b in &survey.items {

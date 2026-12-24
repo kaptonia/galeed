@@ -97,7 +97,8 @@ const fn read(r: Read) -> Landing {
         | Read::CommittedAll
         | Read::Successions
         | Read::OwnRecord
-        | Read::SweepBalances
+        | Read::SweepFigures
+        | Read::SignFigures
         | Read::MovedOn
         | Read::Admission
         | Read::SubsChain

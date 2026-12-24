@@ -381,7 +381,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 559] = [
+const REFUSAL: [(&str, Key); 563] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -738,6 +738,8 @@ const REFUSAL: [(&str, Key); 559] = [
     (crate::casepost::NOT_JUDGE, Key::RefusalMsgNotJudge),
     (crate::exhibits::E_NOT_IN_STORE, Key::RefusalEvNotInStore),
     (crate::exhibits::E_NOT_CHECKED, Key::RefusalEvNotChecked),
+    (crate::exhibits::E_SEALED, Key::RefusalEvSealed),
+    (crate::publish::referral::R_PAUSED, Key::RefPaused),
     (crate::exhibits::E_EXISTS, Key::RefusalEvExists),
     (crate::exhibits::E_UNSAVED, Key::RefusalEvUnsaved),
     (crate::exhibits::E_NO_FILES, Key::RefusalEvNoFiles),
@@ -764,6 +766,7 @@ const REFUSAL: [(&str, Key); 559] = [
     ("roster-same-as-current", Key::RosterSameAsCurrent),
     ("roster-unresolved", Key::RefusalRosterUnresolved),
     ("roster-unread", Key::RefusalRosterUnread),
+    (crate::panel::R_NO_ROSTER, Key::GuildNoRoster),
     ("run", Key::RefusalRun),
     ("send", Key::RefusalSend),
     ("service-readback", Key::RefusalServiceReadback),
@@ -848,6 +851,7 @@ const REFUSAL: [(&str, Key); 559] = [
     (crate::moves::R_SWEEP_UNKEPT, Key::RefusalSweepUnkept),
     (crate::moves::R_SWEEP_UNSETTLED, Key::RefusalSweepUnsettled),
     (crate::moves::R_SWEEP_NOT_MOVED, Key::RefusalSweepNotMoved),
+    (crate::moves::R_SWEEP_IN_FLIGHT, Key::RefusalSweepInFlight),
     (galeed_cli::succession::SWEEP_FEE_UNREAD, Key::RefusalSweepFeeUnread),
     (crate::archive::R_PAPER_NOT_OURS, Key::RefusalPaperNotOurs),
     (crate::archive::R_PAPER_OTHER, Key::RefusalPaperOther),

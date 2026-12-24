@@ -36,16 +36,17 @@ pub(crate) fn accede_part(ui: &mut egui::Ui, s: &mut Shell) -> (Taking, bool) {
 }
 
 pub(crate) fn sweep_rows(ui: &mut egui::Ui, s: &mut Shell) {
-    read_sweep_balances(ui, s);
-    for d in s.sweeps.clone() {
-        let at = match s.sweep_to.iter().position(|(k, _)| k.eq_ignore_ascii_case(&d.from)) {
+    let (due, unread): (Vec<crate::moves::Due>, Vec<crate::moves::Due>) = s.sweeps.clone().into_iter().partition(|d| d.held.is_ok());
+    for d in due {
+        let key = (d.chain, d.of.from.clone());
+        let at = match s.sweep_to.iter().position(|(k, _)| *k == key) {
             Some(i) => i,
             None => {
-                s.sweep_to.push((d.from.clone(), d.pay_to.clone()));
+                s.sweep_to.push((key, d.of.pay_to.clone()));
                 s.sweep_to.len() - 1
             }
         };
-        galeed_ui::paint::text(ui, &format!("{} · {}", crate::lang::fill1(Key::SweepOf, &crate::window::desk::rail::short(&d.from)), sweep_balance(s, &d.from)), galeed_ui::tokens::Type::Body, c(C::Ink));
+        galeed_ui::paint::text(ui, &format!("{} · {}", crate::lang::fill1(Key::SweepOf, &crate::window::desk::rail::short(&d.of.from)), sweep_balance(s, &d)), galeed_ui::tokens::Type::Body, c(C::Ink));
         field(ui, &mut s.sweep_to[at].1, t(Key::SweepTo));
         let to_ok = galeed::hexform::is_hex20(&crate::amanah::canon_addr(&s.sweep_to[at].1));
         let pay_to = crate::amanah::canon_addr(&s.sweep_to[at].1);
@@ -55,35 +56,41 @@ pub(crate) fn sweep_rows(ui: &mut egui::Ui, s: &mut Shell) {
                 s.sweep_asked = Some((d.clone(), pay_to.clone(), true));
             }
             if crate::window::desk::keys::key(ui, t(Key::SweepSend), galeed_ui::button::Role::Guide, idle && to_ok).clicked() {
+                s.sweep_figures = None;
                 s.sweep_asked = Some((d.clone(), pay_to.clone(), false));
             }
         });
     }
-}
-
-pub fn sweep_balance(s: &Shell, from: &str) -> String {
-    match s.sweep_balances.iter().find(|(k, _)| k.eq_ignore_ascii_case(from)).map(|(_, r)| r) {
-        Some(Ok(wei)) => crate::window::common::eth_held(*wei),
-        Some(Err(_)) => t(Key::SaidChainNone).to_string(),
-        None => t(Key::PeekReading).to_string(),
+    let mut said: Vec<&str> = Vec::new();
+    for d in &unread {
+        if said.contains(&d.of.from.as_str()) {
+            continue;
+        }
+        said.push(&d.of.from);
+        let chains: Vec<String> = unread.iter().filter(|x| x.of.from == d.of.from).map(|x| crate::own::chain_word(&s.data, &x.of.household, x.chain)).collect();
+        galeed_ui::paint::text(ui, &format!("{} · {} · {}", crate::lang::fill1(Key::SweepOf, &crate::window::desk::rail::short(&d.of.from)), chains.join(t(Key::ListJoin)), t(Key::SaidChainNone)), galeed_ui::tokens::Type::Body, c(C::Ink2));
     }
 }
 
-fn read_sweep_balances(ui: &egui::Ui, s: &mut Shell) {
-    let want: Vec<String> = s.sweeps.iter().map(|d| d.from.to_ascii_lowercase()).filter(|f| !s.sweep_balances.iter().any(|(k, _)| k == f)).collect();
-    if want.is_empty() || s.reading_now(crate::desk_task::Read::SweepBalances) {
+fn sweep_balance(s: &Shell, d: &crate::moves::Due) -> String {
+    let held = match &d.held {
+        Ok(wei) => crate::own::gas_said(Some(d.chain), &crate::window::common::eth_held(*wei)),
+        Err(_) => t(Key::SaidChainNone).to_string(),
+    };
+    format!("{} · {held}", crate::own::chain_word(&s.data, &d.of.household, d.chain))
+}
+
+fn want_figures(ctx: &egui::Context, s: &mut Shell, d: &crate::moves::Due, pay_to: &str) {
+    if s.sweep_figures.is_some() || s.reading_now(crate::desk_task::Read::SweepFigures) {
         return;
     }
-    let (w, opening) = (s.line_first(), s.sweep_opening);
-    crate::desk_action::read(s, Some(ui.ctx()), false, crate::desk_task::Read::SweepBalances, move || {
-        let got: Vec<(String, Result<u128, String>)> = want.iter().map(|a| (a.clone(), crate::publish::gas_of(&w, a).map_err(str::to_string))).collect();
+    let (w, from, to) = (s.old_line(&d.of, d.chain), d.of.from.clone(), pay_to.to_string());
+    let asked = s.sweep_asked.clone();
+    crate::desk_action::read(s, Some(ctx), false, crate::desk_task::Read::SweepFigures, move || {
+        let got = crate::moves::sweep_figures(&w, &from, &to);
         Box::new(move |s: &mut Shell| {
-            if s.sweep_opening != opening {
-                return;
-            }
-            for (a, r) in got {
-                s.sweep_balances.retain(|(k, _)| *k != a);
-                s.sweep_balances.push((a, r));
+            if s.sweep_asked == asked {
+                s.sweep_figures = Some(got);
             }
         })
     });
@@ -91,18 +98,32 @@ fn read_sweep_balances(ui: &egui::Ui, s: &mut Shell) {
 
 pub(crate) fn sweep_confirm(ctx: &egui::Context, s: &mut Shell) {
     let Some((d, pay_to, leave)) = s.sweep_asked.clone() else { return };
-    let mut rows = vec![(t(Key::SweepOldKey).to_string(), format!("{} · {}", crate::window::desk::rail::short(&d.from), sweep_balance(s, &d.from)))];
+    let mut rows = vec![(t(Key::SweepOldKey).to_string(), format!("{} · {}", crate::window::desk::rail::short(&d.of.from), sweep_balance(s, &d)))];
+    let mut goes = leave;
     if !leave {
         rows.push((t(Key::SweepTo).to_string(), crate::window::desk::rail::short(&pay_to)));
+        want_figures(ctx, s, &d, &pay_to);
+        let eth = |wei: u128| crate::own::gas_said(Some(d.chain), &crate::window::common::eth_held(wei));
+        let cap = |wei: u128| crate::own::gas_said(Some(d.chain), &crate::window::common::eth_cap(wei));
+        match &s.sweep_figures {
+            Some(Ok(crate::moves::SweepFigures::Goes { value, fee })) => {
+                goes = true;
+                rows.push((t(Key::BridgeAmount).to_string(), eth(*value)));
+                rows.push((t(Key::StampGas).to_string(), cap(*fee)));
+            }
+            Some(Ok(crate::moves::SweepFigures::Short { held, fee })) => rows.push((t(Key::StampGas).to_string(), crate::lang::fill2(Key::SweepShort, &eth(*held), &cap(*fee)))),
+            Some(Err(why)) => rows.push((t(Key::StampGas).to_string(), super::refusal_sentence(&crate::actions::Refusal::named(why.clone())))),
+            None => rows.push((t(Key::StampGas).to_string(), t(Key::U3Estimating).to_string())),
+        }
     }
-    let raw = vec![(t(Key::SweepOldKey).to_string(), d.from.clone()), (t(Key::SweepTo).to_string(), pay_to.clone())];
+    let raw = vec![(t(Key::SweepOldKey).to_string(), d.of.from.clone()), (t(Key::SweepTo).to_string(), pay_to.clone())];
     let body = vec![t(if leave { Key::SweepLeaveSays } else { Key::SweepSendSays }).to_string()];
     let go = t(if leave { Key::SweepLeave } else { Key::SweepSend });
-    let cf = crate::window::desk::sheets::Confirm { id: "sweep.confirm", title: t(Key::SweepTitle), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go, enabled: !s.worker.busy(), ..Default::default() };
+    let cf = crate::window::desk::sheets::Confirm { id: "sweep.confirm", title: t(Key::SweepTitle), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go, enabled: goes && !s.worker.busy(), ..Default::default() };
     match crate::window::desk::sheets::confirm(ctx, &cf) {
         Some(true) => {
             s.sweep_asked = None;
-            let what = crate::work::Signing::Sweep { wire: s.line_first(), from: d.from.clone(), to: d.to.clone(), pay_to, leave };
+            let what = crate::work::Signing::Sweep { wire: s.old_line(&d.of, d.chain), from: d.of.from.clone(), to: d.of.to.clone(), pay_to, leave };
             crate::desk_action::signing(ctx, s, what);
         }
         Some(false) => s.sweep_asked = None,
@@ -133,7 +154,7 @@ fn others(s: &Shell, me: &str) -> Vec<String> {
     keys.iter().filter(|k| !k.retired_of(&k.address)).map(|k| k.address.clone()).filter(|a| !a.eq_ignore_ascii_case(me) && crate::moves::own_key(&keys, s.seat, a)).collect()
 }
 
-fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
+pub(crate) fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
     let gone = || crate::moves::Ended::Stopped(crate::actions::Refusal::named(crate::work::WORKER_GONE.to_string()));
     let ended = s.rotate_steps.as_ref().and_then(|st| st.ended().or_else(|| (!s.worker.busy()).then(gone)).map(|how| (st.now(), how)));
     if ended.is_some() && ctx.current_pass_index() > 0 {
@@ -202,7 +223,10 @@ fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
                     finish = crate::window::desk::keys::key(ui, t(Key::RotateFinish), galeed_ui::button::Role::Secondary, !s.worker.busy()).clicked();
                 });
             });
-            ui.add_space(galeed_ui::tokens::S2);
+            if crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true)]).is_some() {
+                go = Some(false);
+            }
+            return;
         }
         let mut face = s.rotate_face.min(1);
         crate::window::desk::common::segmented(ui, "settings.rotate.face", &[t(Key::SettingsRotateFaceHand), t(Key::SettingsRotateFaceTake)], &[], &[], &mut face);
@@ -423,8 +447,6 @@ pub fn close(s: &mut Shell) {
     s.modal = None;
     s.rotate_failed = None;
     s.rotate_steps = None;
-    s.sweep_balances.clear();
-    s.sweep_opening += 1;
     s.pin.clear();
     s.pin_first = None;
     s.pin_current = None;

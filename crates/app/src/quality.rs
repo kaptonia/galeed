@@ -121,7 +121,30 @@ pub struct Profile {
     pub held: Option<Vec<String>>,
 }
 
+pub fn landed(was: &[Profile], read: Vec<Profile>) -> Vec<Profile> {
+    let same = |a: &(Item, Seat), b: &(Item, Seat)| a.0.chain_id == b.0.chain_id && a.1.case_id.eq_ignore_ascii_case(&b.1.case_id) && a.1.seat == b.1.seat && a.1.venue_at(&a.0).eq_ignore_ascii_case(b.1.venue_at(&b.0));
+    read.into_iter()
+        .map(|mut p| {
+            let Some(old) = was.iter().find(|o| !p.whole() && o.listed.eq_ignore_ascii_case(&p.listed)) else { return p };
+            if p.case.ledger.is_none() {
+                return Profile { says: p.says, unqueried: p.unqueried.max(1), now: p.now.or(old.now), ..old.clone() };
+            }
+            for (i, x) in old.seats.iter().enumerate() {
+                if !p.seats.iter().any(|y| same(x, y)) {
+                    p.seats.push(x.clone());
+                    p.starts.push(old.starts.get(i).copied().flatten());
+                }
+            }
+            p
+        })
+        .collect()
+}
+
 impl Profile {
+    pub fn whole(&self) -> bool {
+        self.unqueried == 0 && self.says.is_none()
+    }
+
     pub fn keys(&self) -> Vec<String> {
         let mut keys = self.case.lineage.as_ref().map(|l| admission::lineage_keys(l, &[])).unwrap_or_default();
         for a in [self.listed.clone(), self.final_addr()] {
@@ -755,6 +778,18 @@ pub fn identity_region(p: &Profile) -> Value {
     obj(vec![(key::REGISTRY, Value::Arr(registry)), (key::RESIGNATIONS, Value::Arr(resignations)), (key::SUCCESSIONS, Value::Arr(successions))])
 }
 
+pub fn amounts_on(p: &Profile) -> Vec<(u64, String, u128)> {
+    let mut sums: Vec<(u64, String, u128)> = Vec::new();
+    for (item, seat) in &p.seats {
+        let Some(a) = seat.amount.value() else { continue };
+        match sums.iter_mut().find(|(c, t, _)| *c == item.chain_id && t.eq_ignore_ascii_case(&seat.token)) {
+            Some(r) => r.2 = r.2.saturating_add(a),
+            None => sums.push((item.chain_id, seat.token.to_ascii_lowercase(), a)),
+        }
+    }
+    sums
+}
+
 pub fn numbers(p: &Profile) -> Value {
     let mut sums: Vec<(String, u128)> = Vec::new();
     let mut unread: u64 = 0;
@@ -1144,6 +1179,20 @@ mod tests {
         assert_eq!(two, twenty, "2 seats and 20 seats ask alike");
         assert_eq!(twenty, vec![1, 1], "one question a node");
         assert_eq!(count(&[member(1, 20), member(2, 20), member(3, 20)]), vec![1, 1], "three members of 20 seats: one group, one question a node");
+    }
+
+    #[test]
+    fn a_member_that_did_not_read_keeps_what_was_read_before_and_a_whole_reading_replaces_it() {
+        let seats = |ids: &[&str]| ids.iter().map(|id| (Item { chain_id: 1, contract: "0xee".into(), ..Item::default() }, Seat { case_id: id.to_string(), ..Seat::default() })).collect::<Vec<_>>();
+        let member = |who: &str, ids: &[&str], ledger: bool, unqueried: usize| Profile { listed: who.into(), seats: seats(ids), starts: vec![Some(7); ids.len()], unqueried, says: (unqueried > 0).then(|| "nodes".to_string()), case: Case { ledger: ledger.then(|| (Vec::new(), String::new())), ..Case::default() }, ..Profile::default() };
+        let ids = |p: &Profile| p.seats.iter().map(|(_, s)| s.case_id.clone()).collect::<Vec<_>>();
+        let was = vec![member("0xa1", &["0x1", "0x2"], true, 0), member("0xb2", &["0x3"], true, 0)];
+        let got = landed(&was, vec![member("0xA1", &[], false, 1), member("0xb2", &["0x4"], true, 0)]);
+        assert_eq!((ids(&got[0]), got[0].starts.len(), got[0].whole(), got[0].says.as_deref()), (vec!["0x1".to_string(), "0x2".into()], 2, false, Some("nodes")), "victim: a guild whose cases vanish because one member's node did not answer");
+        assert_eq!((ids(&got[1]), got[1].whole()), (vec!["0x4".to_string()], true));
+        let part = landed(&was, vec![member("0xa1", &["0x2", "0x9"], true, 1)]);
+        assert_eq!((ids(&part[0]), part[0].starts.len()), (vec!["0x2".to_string(), "0x9".into(), "0x1".into()], 3), "read in part: what was read before is added");
+        assert!(ids(&landed(&was, vec![member("0xa1", &[], true, 0)])[0]).is_empty(), "read whole and none: none");
     }
 
     #[test]

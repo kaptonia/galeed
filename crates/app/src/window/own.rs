@@ -189,7 +189,8 @@ pub(super) enum OwnBk {}
 
 impl Win {
     pub(super) fn own_id_rows(&self, ui: &mut egui::Ui, f: &mut card::Form, current: bool, unseated: bool, can_sign: bool) -> Option<OwnIdPress> {
-        let rotate = f.go(ui, t(Key::SettingsRotate), "", current && !unseated, "").clicked();
+        let left = crate::window::desk::owed_said(&self.shell.desk, |r| r.thing == crate::align::Thing::Moves.word()).join(" · ");
+        let rotate = f.go(ui, t(Key::SettingsRotate), &left, current && !unseated, "").clicked();
         let consent = f.go(ui, t(Key::SetConsentRow), "", current && !unseated && can_sign, "").clicked();
         if rotate {
             Some(OwnIdPress::Rotate)
@@ -560,6 +561,13 @@ impl Win {
         }
     }
 
+    pub(super) fn own_chain_record(&self, chain: u64) -> Option<Vec<String>> {
+        let c = self.shell.settings.chain(chain)?;
+        let mut cells = vec![c.name.clone().unwrap_or_default(), c.chain_id.to_string(), c.from_block.to_string(), c.nodes.join("\n"), c.rest.join(" "), c.log_indexes.join(" ")];
+        cells.extend(crate::own::Contract::ALL.iter().map(|k| k.at(c).map(|a| galeed::hexform::encode(&a)).unwrap_or_default()));
+        Some(cells)
+    }
+
     pub(super) fn own_chain_nodes(&self, chain: u64) -> Vec<String> {
         self.shell.settings.chain(chain).map(|c| c.nodes.clone()).unwrap_or_default()
     }
@@ -792,19 +800,19 @@ impl Win {
         None
     }
 
-    pub(super) fn own_chain_add(&self, cells: &[String]) -> Action {
+    pub(super) fn own_chain_add(&self, cells: &[String], index_cleared: bool) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
         if self.shell.desk.choosing_custom {
-            return Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) };
+            return Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), index_cleared, registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) };
         }
-        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
+        Action::AddChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), index_cleared, registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
     }
 
-    pub(super) fn own_chain_write(&self, cells: &[String]) -> Action {
+    pub(super) fn own_chain_write(&self, cells: &[String], index_cleared: bool) -> Action {
         let c = |i: usize| cells.get(i).cloned().unwrap_or_default();
         use crate::chainpages as cp;
-        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
+        Action::ChooseChain { name: c(cp::NAME), chain: c(cp::CHAIN), from_block: c(cp::FROM), nodes: c(cp::NODES), rest: String::new(), log_indexes: c(cp::INDEXES), index_cleared, registry: c(cp::CONTRACTS), revocations: String::new(), book: c(cp::CONTRACTS + 1) }
     }
 }
 
@@ -1038,7 +1046,6 @@ impl Win {
         let title = if cy.done() { fill1(Key::SaidRestAdded, &name) } else { crate::lang_own::fill_chain(Key::CarryTitle, &name) };
         let sub = if need_view { crate::lang_own::fill_chain(Key::NeedSub, &name) } else { String::new() };
         let settings = self.shell.settings.clone();
-        let from = self.shell.desk.tokens();
         let given = need.as_ref().map(|n| n.given()).unwrap_or_default();
         let (mut cancel, mut next, mut back, mut go, mut done, mut resume, mut need_next, mut need_back) = (false, false, false, false, false, false, false, false);
         let mut launch = false;
@@ -1107,7 +1114,7 @@ impl Win {
                         }
                         if !p.quotes_left.is_empty() {
                             card::form(ui, |ui, f| {
-                                let shown: Vec<String> = p.quotes_left.iter().map(|q| crate::tokens::label_in(&from, &q.token).unwrap_or_else(|| crate::ledgerx::short(&q.token))).collect();
+                                let shown: Vec<String> = p.quotes_left.iter().map(|q| crate::tokens::label_in(&me.shell.desk.tokens_on(q.chain), &q.token).unwrap_or_else(|| crate::ledgerx::short(&q.token))).collect();
                                 f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryQuotesLeft, &p.quotes_left.len().to_string()), &crate::lang_own::fill_named(Key::CarryQuotesLeftSays, &[&name, &shown.join(", ")], &[0]), card::Value::None, |_| ());
                             });
                         }
@@ -1205,6 +1212,7 @@ impl Win {
         let Some(seat) = self.own_seat_now() else { return };
         crate::desk_action::read(&mut self.shell.desk, Some(ctx), true, crate::desk_task::Read::ChainAlign, move || {
             let shown = crate::align::check(&seat);
+            crate::owed::checked(&seat.data, &seat.account, &shown);
             Box::new(move |s: &mut crate::state::Shell| s.aligned = Some(shown))
         });
     }
@@ -1227,11 +1235,15 @@ impl Win {
             crate::roles::Role::Guild => Key::AlignAllGuild,
             crate::roles::Role::Verifier => Key::AlignAllVerifier,
         };
-        let (mut again, mut fix, mut price) = (false, false, false);
+        let (mut again, mut fix, mut price, mut flip) = (false, false, false, false);
+        let on_home = crate::placing::rulings_on_home(&settings);
         card::section(ui, t(Key::AlignTitle), "", |ui| {
             card::form(ui, |ui, f| match &shown {
                 None => {
                     f.row_with(ui, Some(Mark::Busy), t(Key::AlignTitle), "", card::Value::None, |_| ());
+                    for said in crate::window::desk::owed_said(&self.shell.desk, |_| true) {
+                        f.row_with(ui, Some(Mark::Warn), &said, "", card::Value::None, |_| ());
+                    }
                 }
                 Some(s) if s.aligned() => {
                     f.row_with(ui, Some(Mark::Ok), t(Key::AlignAll), t(all_says), card::Value::None, |_| ());
@@ -1252,6 +1264,7 @@ impl Win {
                                 crate::align::Have::Lack(ids) => match r.thing {
                                     crate::align::Thing::Moves | crate::align::Thing::Amanah => (Mark::Warn, fill1(Key::AlignLackEntries, &ids.len().to_string())),
                                     crate::align::Thing::Doc => (Mark::Warn, t(Key::AlignLackDoc).to_string()),
+                                    crate::align::Thing::Rulings => (Mark::Todo, fill1(Key::AlignLackRulings, &ids.len().to_string())),
                                     crate::align::Thing::Members => (Mark::Warn, fill1(Key::AlignLackMembers, &ids.iter().map(|a| crate::ledgerx::short(a)).collect::<Vec<_>>().join(", "))),
                                     _ => (Mark::Warn, t(Key::AlignLackSame).to_string()),
                                 },
@@ -1281,7 +1294,21 @@ impl Win {
                 let words = if lacking > 0 { fill1(Key::AlignFixN, &lacking.to_string()) } else { t(Key::AlignFix).to_string() };
                 fix = key::show(ui, key::Key::new(&words, Role::Primary).enabled(lacking > 0 && !reading && !fixing).why(t(Key::AlignNothing))).clicked();
             });
+            if seat == crate::roles::Role::Judge {
+                ui.add_space(tk::S4);
+                card::form(ui, |ui, f| {
+                    f.key("rulings-home");
+                    flip = f.switch(ui, t(Key::AlignRulingsHome), "", on_home, true);
+                    f.note(ui, t(Key::AlignRulingsHomeSays));
+                });
+            }
         });
+        if flip {
+            if let Err(f) = self.shell.may_save_settings().and_then(|()| crate::own::turn_rulings(&mut self.shell, !on_home)) {
+                self.shell.trouble(f);
+            }
+            again = true;
+        }
         if again {
             self.shell.desk.aligned = None;
             self.align_read(ui.ctx());
@@ -1470,7 +1497,8 @@ pub fn probe_add_network(ctx: &egui::Context, shell: Shell, cells: Vec<String>, 
             let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), events, ..Default::default() };
             out = ctx.run_ui(input, |ui| win.draw(ui));
         }
-        texts_of(&out)
+        let in_sight: Vec<bool> = out.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(s) => Some(c.clip_rect.intersect(screen).contains(s.visual_bounding_rect().center())), _ => None }).collect();
+        texts_of(&out).into_iter().zip(in_sight).filter(|(d, seen)| *seen || d.text.is_empty()).map(|(d, _)| d).collect()
     };
     let words = |drawn: &[Drawn]| drawn.iter().map(|d| d.text.clone()).collect::<Vec<_>>();
     let mut said = vec![words(&run(&mut win, Vec::new()))];

@@ -51,6 +51,37 @@ const AVALANCHE_C: u64 = 43114;
 const X_LAYER: u64 = 196;
 const MONAD: u64 = 143;
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Coins {
+    chain: u64,
+    rows: std::sync::Arc<Vec<TokenRow>>,
+}
+
+impl Coins {
+    pub fn new(chain: u64, rows: Vec<TokenRow>) -> Coins {
+        Coins { chain, rows: std::sync::Arc::new(rows) }
+    }
+
+    pub fn chain(&self) -> u64 {
+        self.chain
+    }
+}
+
+impl std::ops::Deref for Coins {
+    type Target = [TokenRow];
+    fn deref(&self) -> &[TokenRow] {
+        &self.rows
+    }
+}
+
+impl IntoIterator for Coins {
+    type Item = TokenRow;
+    type IntoIter = std::vec::IntoIter<TokenRow>;
+    fn into_iter(self) -> Self::IntoIter {
+        std::sync::Arc::unwrap_or_clone(self.rows).into_iter()
+    }
+}
+
 pub fn same_on(data: &Path, from: u64, token: &str, to: u64) -> Option<String> {
     same_in(&list(data, from), token, &list(data, to))
 }
@@ -78,7 +109,7 @@ pub fn register(data: &Path, rows: &[TokenRow]) -> Result<(), String> {
     chains.dedup();
     let _turn = crate::kept::changing();
     for chain in chains {
-        let mut now = list(data, chain);
+        let mut now = list(data, chain).to_vec();
         let before = now.len();
         for r in rows.iter().filter(|r| r.chain == chain) {
             if !now.iter().any(|t| t.address.eq_ignore_ascii_case(&r.address)) {
@@ -115,14 +146,17 @@ fn factory(chain: u64) -> Vec<TokenRow> {
         .collect()
 }
 
-pub fn list(data: &Path, chain: u64) -> Vec<TokenRow> {
-    rows_in(global::read(data).ok().and_then(|g| g.tokens).unwrap_or_default(), chain)
+pub fn list(data: &Path, chain: u64) -> Coins {
+    coins_in(global::read(data).ok().as_ref(), chain)
 }
 
-pub fn rows_in(table: Vec<TokenRow>, chain: u64) -> Vec<TokenRow> {
-    let mut rows: Vec<TokenRow> = table.into_iter().filter(|r| r.chain == chain).collect();
-    if rows.is_empty() {
-        rows = factory(chain);
+pub fn coins_in(g: Option<&global::Global>, chain: u64) -> Coins {
+    let mut rows: Vec<TokenRow> = g.and_then(|g| g.tokens.as_ref()).into_iter().flatten().filter(|r| r.chain == chain).cloned().collect();
+    let gone = g.map(removed).unwrap_or_default();
+    for f in factory(chain) {
+        if !rows.iter().any(|r| r.address.eq_ignore_ascii_case(&f.address)) && !gone.contains(&(chain, f.address.clone())) {
+            rows.push(f);
+        }
     }
     for r in &mut rows {
         if r.decimals_source.is_empty() || (r.decimals.is_none() && r.decimals_source != global::DECIMALS_PENDING) {
@@ -133,7 +167,26 @@ pub fn rows_in(table: Vec<TokenRow>, chain: u64) -> Vec<TokenRow> {
             }
         }
     }
-    rows
+    Coins::new(chain, rows)
+}
+
+const REMOVED: &str = "tokensRemoved";
+
+fn removed(g: &global::Global) -> Vec<(u64, String)> {
+    use galeed::json::Value;
+    let Some((_, Value::Arr(rows))) = g.extra.iter().find(|(k, _)| k == REMOVED) else { return Vec::new() };
+    rows.iter().filter_map(|r| Some((r.get("chain")?.as_int()?, r.get("address")?.as_str()?.to_ascii_lowercase()))).collect()
+}
+
+fn note_removed(g: &mut global::Global, chain: u64, rows: &[TokenRow]) {
+    use galeed::json::Value;
+    let mut gone: Vec<(u64, String)> = removed(g).into_iter().filter(|(c, _)| *c != chain).collect();
+    gone.extend(factory(chain).into_iter().filter(|f| !rows.iter().any(|r| r.address.eq_ignore_ascii_case(&f.address))).map(|f| (chain, f.address)));
+    g.extra.retain(|(k, _)| k != REMOVED);
+    if !gone.is_empty() {
+        let row = |(c, a): (u64, String)| Value::Obj(vec![("address".to_string(), Value::Str(a)), ("chain".to_string(), Value::Int(c))]);
+        g.extra.push((REMOVED.to_string(), Value::Arr(gone.into_iter().map(row).collect())));
+    }
 }
 
 pub fn builtin(t: &TokenRow) -> bool {
@@ -196,7 +249,7 @@ fn checked(data: &Path, chain: u64, address: &str, label: &str) -> Result<String
 
 fn put(data: &Path, row: TokenRow) -> Result<(), String> {
     let _turn = crate::kept::changing();
-    let mut now = list(data, row.chain);
+    let mut now = list(data, row.chain).to_vec();
     if now.iter().any(|t| t.address.eq_ignore_ascii_case(&row.address)) {
         return Err(R_REPEATED.to_string());
     }
@@ -272,7 +325,7 @@ pub fn add_manual(data: &Path, chain: u64, address: &str, label: &str, decimals:
 pub fn set_manual(data: &Path, chain: u64, address: &str, decimals: &str) -> Result<(), String> {
     let d = decimals_typed(decimals)?;
     let _turn = crate::kept::changing();
-    let mut now = list(data, chain);
+    let mut now = list(data, chain).to_vec();
     let row = now.iter_mut().find(|t| t.address.eq_ignore_ascii_case(address)).ok_or_else(|| R_UNKNOWN.to_string())?;
     if row.decimals_source != global::DECIMALS_MANUAL && row.decimals_source != global::DECIMALS_PENDING {
         return if row.decimals == Some(d) { Ok(()) } else { Err(R_DECIMALS_MISMATCH.to_string()) };
@@ -296,7 +349,7 @@ pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Readi
         }
     }
     let _turn = crate::kept::changing();
-    let mut now = list(data, chain);
+    let mut now = list(data, chain).to_vec();
     let mut settled = 0;
     for r in now.iter_mut().filter(|r| pending(r)) {
         if let Some((_, d, single)) = said.iter().find(|(a, ..)| a.eq_ignore_ascii_case(&r.address)) {
@@ -312,7 +365,7 @@ pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Readi
 
 pub fn remove(data: &Path, chain: u64, address: &str) -> Result<(), String> {
     let _turn = crate::kept::changing();
-    let now = list(data, chain);
+    let now = list(data, chain).to_vec();
     if !now.iter().any(|t| t.address.eq_ignore_ascii_case(address)) {
         return Err(R_UNKNOWN.to_string());
     }
@@ -326,6 +379,7 @@ fn write(data: &Path, chain: u64, rows: Vec<TokenRow>) -> Result<(), String> {
     global::update(data, |g| {
         let kept = g.tokens.iter().flatten().filter(|r| r.chain != chain).cloned();
         g.tokens = Some(rows.iter().cloned().chain(kept).collect());
+        note_removed(g, chain, &rows);
         Ok(())
     })
     .map_err(|e| e.kind().to_string())
@@ -604,7 +658,7 @@ mod tests {
         let bytes = format!(r#"{{"active.guild":null,"active.judge":null,"active.verifier":null,"formatVersion":1,"language":null,"lastExport":null,"lastSeat":null,"order":[],"ready":{{"guild":false,"judge":false,"verifier":false}},"tokens":[{{"address":"{}","chainId":{CHAIN},"label":"{label}"}},{{"address":"0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c","chainId":{CHAIN},"label":"Mine"}}],"ui":null}}"#, address.to_ascii_lowercase());
         std::fs::write(d.join(galeed_store::places::GLOBAL_SETTINGS), bytes).unwrap();
         let rows = list(&d, CHAIN);
-        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows.iter().filter(|r| r.label == "Mine" || r.address.eq_ignore_ascii_case(address)).count(), 2, "{rows:?}");
         assert_eq!((rows[0].decimals, rows[0].decimals_source.as_str()), settled, "出厂币照表补,别的待读链");
         assert_eq!((rows[1].decimals, rows[1].decimals_source.as_str()), (None, global::DECIMALS_PENDING), "自添的按待读链走");
         let _ = std::fs::remove_dir_all(&d);
@@ -628,7 +682,8 @@ mod tests {
         let (label, address) = factory_here(CHAIN).next().map_or(("Mine", "0x1111111111111111111111111111111111111111"), |(l, a, _)| (l, a));
         let bytes = format!(r#"{{"active.guild":null,"active.judge":null,"active.verifier":null,"formatVersion":1,"language":null,"lastExport":null,"lastSeat":null,"order":[],"ready":{{"guild":false,"judge":false,"verifier":false}},"tokens":[{{"address":"{}","chainId":{CHAIN},"label":"{label}"}},{{"address":"0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c","chainId":31337,"label":"Anvil"}}],"ui":null}}"#, address.to_ascii_lowercase());
         std::fs::write(d.join(galeed_store::places::GLOBAL_SETTINGS), bytes).unwrap();
-        assert_eq!(list(&d, CHAIN).iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), vec![label], "别的链那一行不列");
+        assert_eq!(list(&d, CHAIN).iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), factory_here(CHAIN).map(|(l, _, _)| l).collect::<Vec<_>>(), "别的链那一行不列");
+        assert_eq!(list(&d, CHAIN)[0].label, label);
         assert_eq!(label_in(&list(&d, CHAIN), "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c"), None);
         add(&d, CHAIN, "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c", "主网同址", &|_| Reading::Decimals(18, false)).unwrap();
         let on_disk = global::read(&d).unwrap().tokens.unwrap();
@@ -636,6 +691,26 @@ mod tests {
         assert!(list(&d, CHAIN).iter().all(|r| r.chain == CHAIN));
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    #[test]
+    fn a_built_in_token_is_listed_beside_the_rows_kept_and_a_removed_one_stays_removed() {
+        let d = tmp("builtin");
+        let mine = "0x5a0b54d5dc17e0aadc383d2db43b0a0d3e029c4c";
+        let usdc = "0x0b2c639c533813f4aa9d7837caf62653d097ff85";
+        let old = format!(r#"{{"formatVersion":1,"lastExport":null,"tokens":[{{"address":"{mine}","chainId":{OP_MAINNET},"decimals":6,"decimalsSource":"manual","label":"Mine"}}]}}"#);
+        std::fs::write(d.join(galeed_store::places::GLOBAL_SETTINGS), old).unwrap();
+        let has = |a: &str| list(&d, OP_MAINNET).iter().any(|r| r.address == a);
+        assert!(has(mine) && has(usdc), "victim: one whose saved table was written before the built-in tokens of that chain: {:?}", list(&d, OP_MAINNET));
+        remove(&d, OP_MAINNET, usdc).unwrap();
+        assert!(!has(usdc) && has(mine), "removed: it does not come back");
+        add(&d, OP_MAINNET, "0x1111111111111111111111111111111111111111", "Later", &|_| Reading::Decimals(6, false)).unwrap();
+        assert!(!has(usdc), "nor with the next token added");
+        add(&d, OP_MAINNET, usdc, "USDC", &|_| Reading::Decimals(6, false)).unwrap();
+        assert!(has(usdc), "added again: listed");
+        assert!(list(&d, CHAIN).iter().any(|r| r.label == "USDC"), "one chain's removal is not another's");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn op_mainnets_factory_rows_are_the_addresses_read_on_that_chain() {
         let op: Vec<(&str, String, u8)> = factory_here(OP_MAINNET).map(|(l, a, d)| (l, a.to_ascii_lowercase(), d)).collect();
@@ -666,7 +741,7 @@ mod tests {
         let arb: Vec<String> = list(&d, ARBITRUM_ONE).iter().map(|r| r.label.clone()).collect();
         assert_eq!(arb, vec!["USDC", "USDT", "WETH"], "链表外的链(家里添了即读这一张)列出它的预置行");
         assert!(list(&d, ARBITRUM_ONE).iter().all(|r| r.chain == ARBITRUM_ONE && r.decimals_source == global::DECIMALS_FACTORY));
-        assert_eq!(rows_in(Vec::new(), ARBITRUM_ONE).len(), 3, "币种页与 token-list --chain 同读");
+        assert_eq!(coins_in(Some(&global::Global { tokens: Some(Vec::new()), ..Default::default() }), ARBITRUM_ONE).len(), 3, "币种页与 token-list --chain 同读");
         let usdc_1 = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
         assert_eq!(same_on(&d, MAINNET, usdc_1, ARBITRUM_ONE).as_deref(), Some("0xaf88d065e77c8cc2239327c5edb3a432268e5831"), "主网 USDC 照搬到 Arbitrum One 的 USDC");
         assert_eq!(same_on(&d, MAINNET, "0xdAC17F958D2ee523a2206206994597C13D831ec7", BASE), None, "Base 表里没有 USDT:照搬具名不带");

@@ -22,6 +22,19 @@ fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
+const SENDER_AND_READER: [(&str, &str); 10] = [
+    ("galeed-send", "lib.rs"),
+    ("galeed-send", "node.rs"),
+    ("galeed-send", "agree.rs"),
+    ("galeed-send", "gate.rs"),
+    ("galeed-send", "keep.rs"),
+    ("galeed-send", "batch.rs"),
+    ("galeed-send", "sent.rs"),
+    ("galeed-send", "scanx.rs"),
+    ("galeed-chain", "node.rs"),
+    ("galeed-chain", "trouble.rs"),
+];
+
 fn read_crate_file(krate: &str, name: &str) -> std::io::Result<String> {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(krate).join("src").join(name))
 }
@@ -1032,6 +1045,9 @@ fn the_shipped_binary_moves_where_the_anchor_key_lives_only_by_its_one_data_vari
 
 #[test]
 fn the_two_languages_carry_the_same_key_set() {
+    if alone("the_two_languages_carry_the_same_key_set") {
+        return;
+    }
     let bad = app::lang::trouble();
     assert!(bad.is_empty(), "键表不齐:{bad:?}");
     assert_eq!(app::lang::TABLE.len(), app::lang::Key::ALL.len());
@@ -1164,10 +1180,10 @@ fn the_pen_is_granted_only_by_the_cores_own_label() {
 
 #[test]
 fn the_single_source_column_comes_from_the_endpoint_law() {
-    let text = read_crate_file("galeed-send", "node.rs").expect("读不出发送器 node.rs");
+    let text = read_crate_file("galeed-chain", "node.rs").expect("读不出读链的 node.rs");
     let code = code_only(&text);
     assert!(code.contains("single_source: r.single_source"), "单源那一栏要照抄端点法给的");
-    for (name, text) in [("node.rs", text.clone()), ("chainx.rs", read_src_file("chainx.rs").expect("读不出 chainx.rs"))] {
+    for (name, text) in [("node.rs", text.clone()), ("galeed-send/node.rs", read_crate_file("galeed-send", "node.rs").expect("读不出发送器 node.rs")), ("chainx.rs", read_src_file("chainx.rs").expect("读不出 chainx.rs"))] {
         assert!(!code_only(&text).contains("sources == 1"), "{name}:别在这一层自己判单源");
     }
 }
@@ -1645,15 +1661,16 @@ fn a_node_address_that_does_not_read_is_its_shape_naming_the_port() {
     use app::chainx::{address_said, head_block, Endpoint};
     let said_k = |k: app::lang::Key, x: &str| -> Vec<String> { app::lang::TABLE.iter().filter(|(y, _, _)| *y == k).flat_map(|(_, zh, en)| [zh.replace("{0}", x), en.replace("{0}", x)]).collect() };
     let named = |u: &str| galeed_net::sayable(u);
-    assert!(said_k(app::lang::Key::TailNodePort, &named("https://h:65536")).contains(&address_said("https://h:65536")));
-    assert!(said_k(app::lang::Key::TailNodePort, &named("https://h:")).contains(&address_said("https://h:")));
-    assert!(said_k(app::lang::Key::Tail093, &named("wss://h")).contains(&address_said("wss://h")));
-    assert!(said_k(app::lang::Key::TailNodeAddress, &named("https://u@h")).contains(&address_said("https://u@h")));
+    for (k, u) in [(app::lang::Key::TailNodePort, "https://h:65536"), (app::lang::Key::TailNodePort, "https://h:"), (app::lang::Key::Tail093, "wss://h"), (app::lang::Key::TailNodeAddress, "https://u@h")] {
+        let said = address_said(u);
+        assert!(galeed_net::withheld(&named(u)) && !said.contains("bytes") && !said.starts_with(':') && !said.is_empty(), "{said}");
+        assert!(said_k(k, "").iter().any(|w| w.trim_start_matches(':').trim_start().eq_ignore_ascii_case(&said)), "{u}: what is wrong, with no count of bytes at its head: {said}");
+    }
     assert!(!address_said("https://u:S3CRET@h").contains("S3CRET"));
     assert_eq!(address_said("https://h:65535"), "");
     let ep = |u: &str| Endpoint { chain: 1, url: u.into() };
     match head_block(&[ep("https://h:65536"), ep("https://h:")], 1) {
-        Err(f) => assert!(f.said().starts_with("SETTINGS_SHAPE") && f.tail().contains(&galeed_net::sayable("https://h:65536")) && f.tail().contains(&galeed_net::sayable("https://h:")), "{} {}", f.said(), f.tail()),
+        Err(f) => assert!(f.said().starts_with("SETTINGS_SHAPE") && said_k(app::lang::Key::TailNodePort, "").iter().any(|w| f.tail().to_lowercase().contains(w.trim_start_matches(':').trim_start())), "{} {}", f.said(), f.tail()),
         Ok(_) => panic!("read"),
     }
     let dead = { let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind"); format!("http://{}", l.local_addr().expect("addr")) };
@@ -2244,8 +2261,8 @@ fn only_the_receipt_path_records_that_an_entry_was_anchored() {
     let body = &keep[at..keep[at..].find("\n}\n").map(|e| at + e).unwrap_or(keep.len())];
     assert!(body.contains("q.anchored_out(ids)"), "收据说成了那一路走记事实的那一口");
     assert_eq!(keep.matches(".anchored_out(").count(), 1, "发送器里记「锚成过」只此一处");
-    for f in ["lib.rs", "node.rs", "agree.rs", "gate.rs", "batch.rs", "sent.rs"] {
-        assert!(!code_only(&read_crate_file("galeed-send", f).expect("发送器源")).contains(".anchored_out("), "{f} 不是收据那一路,不许记「锚成过」");
+    for (c, f) in SENDER_AND_READER.into_iter().filter(|(_, f)| *f != "keep.rs") {
+        assert!(!code_only(&read_crate_file(c, f).expect("发送器与读链源")).contains(".anchored_out("), "{c}/{f} 不是收据那一路,不许记「锚成过」");
     }
     for (name, text) in shipped() {
         let code = code_only(&text);
@@ -2394,9 +2411,9 @@ fn what_the_node_said_is_dispatched_in_one_place() {
     let batch = code_only(&read_crate_file("galeed-send", "batch.rs").expect("读不出发送器 batch.rs"));
     assert!(!batch.contains("SendFailed"), "发锚那一路不许再把节点的话压成 SEND_FAILED");
     assert!(batch.contains("node::said_trouble(url.for_transport(), &e)"), "发锚那一路按节点说的话分派");
-    let sender: Vec<(&str, String)> = ["lib.rs", "node.rs", "agree.rs", "gate.rs", "keep.rs", "batch.rs", "sent.rs"]
+    let sources: Vec<(String, String)> = SENDER_AND_READER
         .into_iter()
-        .map(|f| (f, code_only(&read_crate_file("galeed-send", f).expect("读不出发送器源"))))
+        .map(|(c, f)| (format!("{c}/{f}"), code_only(&read_crate_file(c, f).expect("读不出发送器与读链源"))))
         .collect();
     for k in [
         "NonceUsed", "AlreadyPending", "Underpriced", "GasTooLow", "ContractRefused", "RateLimited", "MethodMissing",
@@ -2409,13 +2426,14 @@ fn what_the_node_said_is_dispatched_in_one_place() {
             .map(|(n, _)| n)
             .collect();
         assert!(uses.is_empty(), "Known::{k} 只许由发送器那一处分派给出,应用里出现在 {uses:?}");
-        let given: Vec<&str> = sender.iter().filter(|(n, _)| *n != "lib.rs").filter(|(_, t)| t.contains(&format!("Code::{k}"))).map(|(n, _)| *n).collect();
-        assert_eq!(given, vec!["node.rs"], "Code::{k} 只许由 node::said_trouble 那一处分派给出");
+        let given: Vec<&str> = sources.iter().filter(|(n, _)| n != "galeed-chain/trouble.rs").filter(|(_, t)| t.contains(&format!("Code::{k}"))).map(|(n, _)| n.as_str()).collect();
+        assert_eq!(given, vec!["galeed-chain/node.rs"], "Code::{k} 只许由 node::said_trouble 那一处分派给出");
     }
-    let node = code_only(&read_crate_file("galeed-send", "node.rs").expect("读不出发送器 node.rs"));
+    let node = code_only(&read_crate_file("galeed-chain", "node.rs").expect("读不出读链的 node.rs"));
+    let settings = code_only(&read_crate_file("galeed-send", "node.rs").expect("读不出发送器 node.rs"));
     let chainx = code_only(&read_src_file("chainx.rs").expect("读不出 chainx.rs"));
     assert!(node.contains("rpc::ask_node("), "那一扇 https 端点经共用那一处问与读");
-    for (name, code) in [("node.rs", &node), ("chainx.rs", &chainx)] {
+    for (name, code) in [("node.rs", &node), ("galeed-send/node.rs", &settings), ("chainx.rs", &chainx)] {
         assert!(!code.contains("got.body") && !code.contains("member(\"result\")"), "{name}:不另读一份应答");
         assert!(!code.contains("const MARKS"), "{name}:拒因表只一份,在共用层");
     }
@@ -2787,8 +2805,8 @@ fn every_exit_effect_takes_the_gates_pass() {
     for (name, text) in shipped() {
         assert!(!code_only(&text).contains("Pass { reading"), "{name} 自造了令牌");
     }
-    for f in ["lib.rs", "node.rs", "agree.rs", "keep.rs", "batch.rs", "sent.rs"] {
-        assert!(!code_only(&read_crate_file("galeed-send", f).expect("发送器源")).contains("Pass { reading"), "{f} 自造了令牌");
+    for (c, f) in SENDER_AND_READER.into_iter().filter(|(_, f)| *f != "gate.rs") {
+        assert!(!code_only(&read_crate_file(c, f).expect("发送器与读链源")).contains("Pass { reading"), "{c}/{f} 自造了令牌");
     }
     let ready = &batch[batch.find("fn ready<").expect("就绪那一口")..];
     let ready = &ready[..ready.find("\n}\n").expect("就绪那一口的尾")];
@@ -2832,9 +2850,11 @@ fn the_desktop_says_the_connection_layers_before_it_reaches_the_sender() {
     let at = action.find("pub(super) fn estimate_on(").expect("the estimate");
     let estimate = &action[at..at + action[at..].find("\n}\n").expect("its end")];
     assert!(estimate.contains("crate::chainx::speak();"), "the estimate says the layers first");
-    let node = code_only(&read_crate_file("galeed-send", "node.rs").expect("node.rs"));
+    let node = code_only(&read_crate_file("galeed-chain", "node.rs").expect("node.rs"));
     assert_eq!(node.matches("LAYER_WORDS.set(").count(), 1, "the words are set in one place");
-    assert!(!node.contains("lang::"), "the sender holds no sentence");
+    for (c, f) in [("galeed-chain", "node.rs"), ("galeed-send", "node.rs")] {
+        assert!(!code_only(&read_crate_file(c, f).expect("a source file")).contains("lang::"), "{c}/{f}: the reader and the sender hold no sentence");
+    }
 }
 
 #[test]

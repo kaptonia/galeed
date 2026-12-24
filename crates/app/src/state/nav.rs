@@ -31,11 +31,11 @@ impl Shell {
     }
 
     pub fn covenant_unsaved(&self) -> bool {
-        self.draft.is_some() && self.draft_kept.is_some() && self.draft != self.draft_kept
+        matches!((&self.draft, &self.draft_kept), (Some(hand), Some(kept)) if !hand.same_stored(kept))
     }
 
     pub fn roster_unsaved(&self) -> bool {
-        self.roster.draft.is_some() && self.roster_kept.is_some() && self.roster.draft != self.roster_kept
+        matches!((&self.roster.draft, &self.roster_kept), (Some(hand), Some(kept)) if !hand.same_stored(kept))
     }
 
     pub fn answer_leave(&mut self, answer: super::LeaveAnswer) {
@@ -82,13 +82,13 @@ impl Shell {
         }
         let Some(addr) = self.account() else { return };
         let disk = crate::roster::Draft::read(&self.data, &addr);
-        self.roster.disk_moved = follow_disk(&mut self.roster.draft, &mut self.roster_kept, disk);
+        self.roster.disk_moved = follow_disk(&mut self.roster.draft, &mut self.roster_kept, disk, crate::roster::Draft::same_stored);
     }
 
     pub fn follow_draft_disk(&mut self) {
         let Some(addr) = self.account() else { return };
         let disk = crate::amanah::Draft::look(&self.data, &addr).ok();
-        self.draft_disk_moved = follow_disk(&mut self.draft, &mut self.draft_kept, disk);
+        self.draft_disk_moved = follow_disk(&mut self.draft, &mut self.draft_kept, disk, crate::amanah::Draft::same_stored);
     }
 
     pub fn reread_judge_draft(&mut self) {
@@ -213,6 +213,7 @@ impl Shell {
 
     pub(super) fn enter_reads(&mut self, page: Page) {
         crate::kept::forget();
+        self.owed.take();
         if page == Page::Studio {
             self.venue_new = Default::default();
         }
@@ -342,11 +343,16 @@ impl Shell {
 #[path = "../../tests/window_desk/nav_saves_tests.rs"]
 mod nav_saves_tests;
 
-pub fn follow_disk<T: PartialEq + Clone>(hand: &mut Option<T>, kept: &mut Option<T>, disk: Option<T>) -> bool {
-    if hand.is_none() || *hand == *kept {
+pub fn follow_disk<T: Clone>(hand: &mut Option<T>, kept: &mut Option<T>, disk: Option<T>, same: impl Fn(&T, &T) -> bool) -> bool {
+    let alike = |a: &Option<T>, b: &Option<T>| match (a, b) {
+        (Some(a), Some(b)) => same(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if hand.is_none() || alike(hand, kept) {
         *hand = disk.clone();
         *kept = disk;
         return false;
     }
-    disk != *kept
+    !alike(&disk, kept)
 }

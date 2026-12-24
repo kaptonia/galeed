@@ -152,7 +152,7 @@ pub struct Row {
     pub count: u64,
     pub source: &'static str,
     pub detail: String,
-    pub amount: Option<(String, crate::money::Raw)>,
+    pub amount: Option<(u64, String, crate::money::Raw)>,
     pub key: String,
     pub case: Option<(String, Option<u64>)>,
     pub chain: Option<u64>,
@@ -178,8 +178,8 @@ impl Row {
         self
     }
 
-    fn with_amount(mut self, token: &str, amount: crate::money::Raw) -> Row {
-        self.amount = Some((token.to_string(), amount));
+    fn with_amount(mut self, chain: u64, token: &str, amount: crate::money::Raw) -> Row {
+        self.amount = Some((chain, token.to_string(), amount));
         self
     }
 
@@ -278,7 +278,7 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
         }
         let cap = s.amount_cap.get(i).cloned().flatten();
         if crate::watch::over_cap(&x.amount, cap.as_deref()) {
-            out.push(Row::new(Item::OverCap, &who, None, 0, source::SEAT_OF, String::new()).with_amount(&x.token, x.amount.clone()).on_case(&x.case_id, Some(x.seat)));
+            out.push(Row::new(Item::OverCap, &who, None, 0, source::SEAT_OF, String::new()).with_amount(chain, &x.token, x.amount.clone()).on_case(&x.case_id, Some(x.seat)));
         }
     }
     for r in s.watch_rows.iter().filter(|r| r.group == crate::watch::Group::Disagreements) {
@@ -298,11 +298,11 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
     }
     for r in s.wallet_rows.iter().filter(|r| r.can_withdraw()) {
         let (contract, token) = (r.contract.to_ascii_lowercase(), r.token.to_ascii_lowercase());
-        out.push(Row::new(Item::Claimable, join(&[&r.case_id, &r.seat.to_string(), &token]), None, 0, source::WALLET, String::new()).with_amount(&r.token, r.claimable.clone()).keyed(join(&[Item::Claimable.name(), &contract, &token, r.claimable.key_part()])));
+        out.push(Row::new(Item::Claimable, join(&[&r.case_id, &r.seat.to_string(), &token]), None, 0, source::WALLET, String::new()).with_amount(r.chain_id, &r.token, r.claimable.clone()).keyed(join(&[Item::Claimable.name(), &contract, &token, r.claimable.key_part()])));
     }
     for r in crate::wallet::reminders_now(&s.wallet_prefs, &s.wallet_rows, wall) {
         let key = crate::background::WITHDRAW_PREFIX.to_string() + &join(&[&r.contract.to_ascii_lowercase(), &r.token.to_ascii_lowercase(), r.claimable.key_part()]);
-        out.push(Row::new(Item::WithdrawStale, join(&[&r.contract, &r.token]), None, r.days, source::WALLET, String::new()).with_amount(&r.token, r.claimable.clone()).keyed(key));
+        out.push(Row::new(Item::WithdrawStale, join(&[&r.contract, &r.token]), None, r.days, source::WALLET, String::new()).with_amount(r.chain_id, &r.token, r.claimable.clone()).keyed(key));
     }
     if let Some(why) = s.cross_said().filter(|w| !crate::desk_fault::is_state(w)) {
         let v = s.my_versions().ok().and_then(|v| v.last().map(|x| x.entry_id.clone())).unwrap_or_default();
@@ -457,7 +457,7 @@ fn subscriptions(s: &Shell, me: &str) -> Vec<Row> {
         .collect()
 }
 
-pub fn notes(rows: &[Row], chain: Option<u64>, times: &[(u64, u64)], tokens: &[galeed_store::global::TokenRow]) -> Vec<Note> {
+pub fn notes(rows: &[Row], chain: Option<u64>, times: &[(u64, u64)], coins: &dyn Fn(u64) -> crate::tokens::Coins) -> Vec<Note> {
     rows.iter()
         .filter(|r| match r.due {
             Some(d) => r.chain.and_then(|c| times.iter().find(|(x, _)| *x == c).map(|(_, t)| *t)).or(chain).is_some_and(|now| now >= d),
@@ -468,7 +468,7 @@ pub fn notes(rows: &[Row], chain: Option<u64>, times: &[(u64, u64)], tokens: &[g
             title: crate::lang::t(r.item.title()).to_string(),
             body: {
                 let said = match &r.amount {
-                    Some((token, raw)) => crate::money::show(tokens, token, raw),
+                    Some((chain, token, raw)) => crate::money::show(&coins(*chain), token, raw),
                     None => r.detail.clone(),
                 };
                 if said.is_empty() { r.subject.clone() } else { format!("{} · {}", r.subject, said) }
@@ -560,21 +560,21 @@ mod tests {
 
     #[test]
     fn a_deadline_is_said_only_when_chain_time_has_reached_it() {
-        assert!(notes(&[row(Some(100))], Some(99), &[], &[]).is_empty(), "未到");
-        assert_eq!(notes(&[row(Some(100))], Some(100), &[], &[]).len(), 1, "到了那一秒即说");
-        assert!(notes(&[row(Some(100))], None, &[], &[]).is_empty(), "没有链时即不判到期");
-        assert_eq!(notes(&[row(None)], None, &[], &[]).len(), 1, "没有期限的一件出现即说");
+        assert!(notes(&[row(Some(100))], Some(99), &[], &|_| Default::default()).is_empty(), "未到");
+        assert_eq!(notes(&[row(Some(100))], Some(100), &[], &|_| Default::default()).len(), 1, "到了那一秒即说");
+        assert!(notes(&[row(Some(100))], None, &[], &|_| Default::default()).is_empty(), "没有链时即不判到期");
+        assert_eq!(notes(&[row(None)], None, &[], &|_| Default::default()).len(), 1, "没有期限的一件出现即说");
     }
 
     #[test]
     fn a_case_rows_deadline_reads_the_time_of_its_own_chain() {
         let on = |c: u64| row(Some(100)).on_chain(c);
         let times = [(1, 99), (10, 100)];
-        assert!(notes(&[on(1)], Some(100), &times, &[]).is_empty(), "the case's own chain has not reached it");
-        assert_eq!(notes(&[on(10)], Some(99), &times, &[]).len(), 1, "the case's own chain has");
-        assert_eq!(notes(&[on(11)], Some(100), &times, &[]).len(), 1, "a chain with no time of its own falls to the first");
-        assert!(notes(&[on(11)], None, &times, &[]).is_empty());
-        assert_eq!(notes(&[row(Some(100))], Some(100), &times, &[]).len(), 1, "a row with no chain reads the first");
+        assert!(notes(&[on(1)], Some(100), &times, &|_| Default::default()).is_empty(), "the case's own chain has not reached it");
+        assert_eq!(notes(&[on(10)], Some(99), &times, &|_| Default::default()).len(), 1, "the case's own chain has");
+        assert_eq!(notes(&[on(11)], Some(100), &times, &|_| Default::default()).len(), 1, "a chain with no time of its own falls to the first");
+        assert!(notes(&[on(11)], None, &times, &|_| Default::default()).is_empty());
+        assert_eq!(notes(&[row(Some(100))], Some(100), &times, &|_| Default::default()).len(), 1, "a row with no chain reads the first");
     }
 
     #[test]

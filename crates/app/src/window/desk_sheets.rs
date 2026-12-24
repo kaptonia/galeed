@@ -502,7 +502,6 @@ pub fn leave_card(ctx: &egui::Context) -> Option<crate::state::LeaveAnswer> {
 }
 
 pub const SCROLL_SIZES: [galeed_ui::tokens::Type; 3] = [galeed_ui::tokens::Type::Small, galeed_ui::tokens::Type::Body, galeed_ui::tokens::Type::Sheet];
-const SCROLL_HEADS: [galeed_ui::tokens::Type; 3] = [galeed_ui::tokens::Type::Note, galeed_ui::tokens::Type::Card, galeed_ui::tokens::Type::Sheet];
 const SCROLL_WIDTH: f32 = WIDE;
 
 pub use crate::deskcore::sheets::ScrollState;
@@ -527,10 +526,6 @@ impl ScrollState {
     pub fn font_size(&self) -> f32 {
         SCROLL_SIZES[self.size.min(SCROLL_SIZES.len() - 1)].size()
     }
-
-    pub fn heading_size(&self) -> f32 {
-        SCROLL_HEADS[self.size.min(SCROLL_HEADS.len() - 1)].size()
-    }
 }
 
 pub struct ScrollWords<'a> {
@@ -539,8 +534,8 @@ pub struct ScrollWords<'a> {
     pub larger: &'a str,
 }
 
-pub fn scroll_preview(ctx: &egui::Context, id: &str, st: &mut ScrollState, title: &str, sections: &[(String, String)], words: &ScrollWords<'_>) {
-    let (size, head_size) = (st.font_size(), st.heading_size());
+pub fn scroll_preview(ctx: &egui::Context, id: &str, st: &mut ScrollState, title: &str, words: &ScrollWords<'_>, body: impl FnOnce(&mut egui::Ui, f32)) {
+    let size = st.font_size();
     sheet_area(ctx, id, SCROLL_WIDTH, |ui| {
         let (mut smaller, mut larger) = (false, false);
         galeed_ui::width::then(
@@ -563,14 +558,7 @@ pub fn scroll_preview(ctx: &egui::Context, id: &str, st: &mut ScrollState, title
         }
         ui.add_space(tk::S3);
         ui.set_min_width(ui.available_width());
-        for (head, body) in sections {
-            if !head.is_empty() {
-                ui.label(egui::RichText::new(head).font(galeed_ui::own::type_::sized(head_size, true)).color(c(C::Ink)));
-                ui.add_space(3.0);
-            }
-            ui.add(egui::Label::new(egui::RichText::new(body).font(galeed_ui::own::type_::sized(size, false)).color(c(C::Ink2))).wrap());
-            ui.add_space(10.0);
-        }
+        body(ui, size);
     });
     if sheet_esc(ctx, id) {
         st.open = false;

@@ -239,7 +239,7 @@ pub(super) fn stage_words(k: crate::task::Kind) -> &'static [Key] {
     use crate::task::Kind;
     match k {
         Kind::Anchor => &[Key::StageSign, Key::StageBroadcast],
-        Kind::Reconcile => &[Key::StageReconcile],
+        Kind::Reconcile => &[Key::StageCheckLedger],
         Kind::Archive => &[Key::DoMeasure],
         Kind::Backup => &[Key::BackupStageCollect, Key::BackupCipher, Key::SetPen, Key::BackupStageVerify],
         Kind::Chain => &[Key::StageReadChain],

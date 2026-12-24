@@ -47,6 +47,7 @@ impl Win {
                 } else if o.changed {
                     self.ux.wiz_trouble = None;
                     self.ux.wiz_empty.clear();
+                    self.ux.chain_seek = false;
                 }
             }
             OwnStep::Seat => {
@@ -146,12 +147,13 @@ impl Win {
                 let checking = self.own_chain_checking();
                 let failed = self.chain_marks(super::chainpages::CellsAt::Wizard).is_some_and(|m| m.iter().any(Option::is_some));
                 if self.long_key(ui, t(Key::WizardNext), Role::Primary, crate::chainpages::may_next(failed, checking), crate::task::Kind::ChainCheck) {
+                    self.ux.chain_seek = true;
                     let empty = self.own_chain_wanted(&self.typed.wiz_cells);
                     if !empty.is_empty() {
                         self.ux.wiz_empty = empty;
                         return (None, false);
                     }
-                    let a = self.own_chain_write(&self.typed.wiz_cells);
+                    let a = self.own_chain_write(&self.typed.wiz_cells, self.ux.wiz_index_cleared);
                     match self.act(a, self.ux.now) {
                         Applied::Started(_) => self.ux.wiz_asked = true,
                         Applied::Trouble(f) => self.ux.wiz_trouble = Some(f),

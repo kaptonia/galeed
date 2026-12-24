@@ -144,3 +144,13 @@ fn the_guild_page_saves_where_it_is_typed() {
     assert!(w.p.shell().desk.roster.built.is_some() && w.shows(t(Key::RosterBuild)), "发布前检查进页即有");
     w.land("guild-page-steps.txt", &w.log.join("\n"));
 }
+
+#[test]
+fn a_version_whose_transaction_is_not_known_still_says_when_it_was_issued() {
+    let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x37u8; 16], "guild");
+    let s = Shell::new(d);
+    let at = 1_790_000_000u64;
+    let face = |tx: Value| Value::Obj(vec![(ro::key::ISSUED.into(), Value::Int(at)), (galeed_cli::names::K_TOKEN.into(), Value::Null), (galeed_cli::names::K_TX_HASH.into(), tx)]);
+    assert_eq!(issued_of(&s, &face(Value::Null)), s.time_text(at), "victim: a guild whose roster in force reads issued —");
+    assert_eq!(issued_of(&s, &Value::Obj(Vec::new())), "—");
+}

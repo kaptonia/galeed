@@ -125,11 +125,19 @@ pub(super) fn adopt(shell: &mut Shell, dir: &str) -> Result<crate::firstrun::Ado
         None => return Err(crate::fault::Fault::known(crate::fault::Known::NoHome, crate::lang::both_of(|| crate::lang::t(crate::lang::Key::Tail005).to_string()))),
     }
     let got = crate::firstrun::adopt(std::path::Path::new(dir), home);
+    match crate::restorex::read(home) {
+        Ok(s) => shell.unfetched = s,
+        Err(f) => {
+            shell.unfetched = Some(crate::restorex::State::Unfetched);
+            shell.faults.push(f);
+        }
+    }
     shell.source_changed(crate::shell::Source::Ledger);
     remeasure(shell);
     let got = got?;
     shell.pen = crate::auditx::Pen::Held(crate::auditx::PenWhy::Unread);
     shell.reconciled = Some((got.label.clone(), got.complete, got.linked));
+    shell.reconciled_at = Some(crate::when::wall_secs());
     tail_if_due(shell);
     Ok(got)
 }
@@ -137,11 +145,35 @@ pub(super) fn adopt(shell: &mut Shell, dir: &str) -> Result<crate::firstrun::Ado
 pub(super) fn remeasure(shell: &mut Shell) -> Option<crate::task::Spawned> {
     let root = shell.home.as_ref().map(|h| h.root().to_path_buf())?;
     let mark = shell.book_mark;
+    if shell.counting && shell.tasks.in_flight(Kind::Archive) {
+        shell.measure_next = true;
+        shell.archive_mark = Some(mark);
+        return Some(crate::task::Spawned::Started);
+    }
     let spawned = shell.tasks.spawn(Kind::Archive, move || measure(&root, mark));
     if matches!(spawned, crate::task::Spawned::Started) {
         shell.archive_mark = Some(mark);
     }
     Some(spawned)
+}
+
+pub(super) fn count_unbacked(shell: &mut Shell) {
+    if matches!(shell.tasks.spawn(Kind::Archive, || Ok(Done::Unbacked(unbacked()))), crate::task::Spawned::Started) {
+        shell.counting = true;
+    }
+}
+
+pub fn count_turn(shell: &mut Shell) {
+    if shell.counting && !shell.tasks.in_flight(Kind::Archive) {
+        shell.counting = false;
+        if std::mem::take(&mut shell.measure_next) {
+            let _ = remeasure(shell);
+        }
+    }
+}
+
+fn unbacked() -> Result<u64, crate::fault::Fault> {
+    crate::machine::read().and_then(|m| crate::backup::measured(m.backup.as_ref()))
 }
 
 pub(super) fn measure(root: &std::path::Path, mark: u64) -> Result<Done, crate::fault::Fault> {
@@ -152,7 +184,7 @@ pub(super) fn measure(root: &std::path::Path, mark: u64) -> Result<Done, crate::
         Ok(s) => (s.items.len(), s.skipped.len()),
         Err(_) => (0, 0),
     };
-    let machine_items = crate::machine::read().and_then(|m| crate::backup::measured(m.backup.as_ref()));
+    let machine_items = unbacked();
     let backed = crate::backup::content_now().ok();
     Ok(Done::Archive { bytes, items, skipped, machine_items, backed, mark })
 }

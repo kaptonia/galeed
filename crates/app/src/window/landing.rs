@@ -57,7 +57,7 @@ impl Win {
                 _ => None,
             };
             let (said, tone) = match o.result {
-                Ok(Done::Check(r)) => (fill2(Key::SaidSelfCheck, &r.found().to_string(), &r.marks.to_string()), Tone::Note),
+                Ok(Done::Check(r)) => (if r.missing.is_empty() { t(Key::SaidSelfCheck).to_string() } else { r.outcome() }, if r.missing.is_empty() { Tone::Note } else { Tone::Bad }),
                 Ok(Done::Archive { bytes, items, .. }) => (fill2(Key::SaidMeasured, &size_say(bytes), &items.to_string()), Tone::Note),
                 Ok(Done::Chain { gas_wei, .. }) => match gas_wei {
                     Some(w) => (fill1(Key::SaidChain, &self.write_gas_words(&eth_held(w))), Tone::Note),
@@ -71,7 +71,7 @@ impl Win {
                 Ok(Done::Ledger { rows, strays, .. }) => (fill2(Key::SaidLedger, &rows.len().to_string(), &strays.to_string()), if strays == 0 { Tone::Note } else { Tone::Bad }),
                 Ok(Done::Keystore(crate::task::Keystore::BackedUp { path, .. })) => (fill1(Key::SaidKeyBackedUp, &folder_of(&path)), Tone::Note),
                 Ok(Done::BackupMade { path, .. }) => (fill1(Key::SaidBackupMade, &width::file_name(&path)), Tone::Note),
-                Ok(Done::BackupSeen { .. }) => continue,
+                Ok(Done::BackupSeen { .. }) | Ok(Done::Unbacked(_)) => continue,
                 Ok(Done::Vault(_)) => continue,
                 Ok(Done::Path(_)) => continue,
                 Ok(Done::CliPath(galeed_os::cli_path::State::On)) => (t(Key::SaidCliPathOn).to_string(), Tone::Note),

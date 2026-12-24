@@ -3,7 +3,11 @@ use crate::home::{Home, Slot};
 pub use galeed_seal::queue::{member, state, Block, Place, Pushed, Queue, Queued, Shape, Step, FILE, RESENDS_MAX};
 
 pub fn place_in(rows: Option<&[crate::ledgerx::Row]>) -> impl Fn(&str) -> Option<Place> + '_ {
-    move |id: &str| rows?.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(|r| Place { seq: r.seq, alone: matches!(r.kind, galeed::tokens::EntryType::Succession | galeed::tokens::EntryType::Migration), carried_on: None })
+    move |id: &str| rows?.iter().find(|r| r.id.eq_ignore_ascii_case(id)).map(place_of)
+}
+
+pub fn place_of(r: &crate::ledgerx::Row) -> Place {
+    Place { seq: r.seq, alone: matches!(r.kind, galeed::tokens::EntryType::Succession | galeed::tokens::EntryType::Migration), carried_on: None }
 }
 
 pub trait Kept: Sized {

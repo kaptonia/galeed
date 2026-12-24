@@ -18,6 +18,7 @@ impl Desk {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Fact {
+    pub chain: u64,
     pub member: String,
     pub case_id: String,
     pub venue: String,
@@ -68,16 +69,16 @@ pub struct Tally {
     pub disputed: usize,
     pub ruled: usize,
     pub ended: usize,
-    pub money: Vec<(String, u128, u128)>,
+    pub money: Vec<(u64, String, u128, u128)>,
     pub fees_unread: usize,
 }
 
 impl Tally {
-    pub fn standby(&self) -> Vec<(String, Raw)> {
-        self.money.iter().map(|(t, s, _)| (t.clone(), Raw::units(*s))).collect()
+    pub fn standby(&self) -> Vec<(u64, String, Raw)> {
+        self.money.iter().map(|(c, t, s, _)| (*c, t.clone(), Raw::units(*s))).collect()
     }
-    pub fn litigation(&self) -> Vec<(String, Raw)> {
-        self.money.iter().map(|(t, _, l)| (t.clone(), Raw::units(*l))).collect()
+    pub fn litigation(&self) -> Vec<(u64, String, Raw)> {
+        self.money.iter().map(|(c, t, _, l)| (*c, t.clone(), Raw::units(*l))).collect()
     }
 }
 
@@ -119,16 +120,16 @@ pub fn tally<'a>(facts: impl IntoIterator<Item = &'a Fact>) -> Tally {
         if fees.unread || fees.standby.is_none() || fees.litigation.is_none() {
             t.fees_unread += 1;
         }
-        let row = match t.money.iter_mut().position(|(tok, _, _)| tok.eq_ignore_ascii_case(&f.token)) {
+        let row = match t.money.iter_mut().position(|(c, tok, _, _)| *c == f.chain && tok.eq_ignore_ascii_case(&f.token)) {
             Some(i) => i,
             None => {
-                t.money.push((f.token.to_ascii_lowercase(), 0, 0));
+                t.money.push((f.chain, f.token.to_ascii_lowercase(), 0, 0));
                 t.money.len() - 1
             }
         };
         let cell = &mut t.money[row];
-        cell.1 = cell.1.saturating_add(fees.standby.unwrap_or(0));
-        cell.2 = cell.2.saturating_add(fees.litigation.unwrap_or(0));
+        cell.2 = cell.2.saturating_add(fees.standby.unwrap_or(0));
+        cell.3 = cell.3.saturating_add(fees.litigation.unwrap_or(0));
     }
     t
 }
@@ -163,6 +164,7 @@ pub fn facts_on(chains: &[u64], pool: &galeed_cli::v7::Pool, member: &str, entri
             let fees = Some(credited(seat));
             Fact {
                 member: member.to_ascii_lowercase(),
+                chain: item.chain_id,
                 case_id: seat.case_id.clone(),
                 venue,
                 seat: seat.seat,
@@ -228,9 +230,12 @@ pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::W
                 continue;
             }
             finals.push(fin);
+            if !p.whole() {
+                unread.push(p.listed.clone());
+            }
             match &p.case.ledger {
                 Some((entries, _)) => facts.extend(facts_on(&chains, &pool, &p.listed, entries, &p.seats)),
-                None => unread.push(p.listed.clone()),
+                None => {}
             }
         }
         (facts, unread)
@@ -243,7 +248,7 @@ pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::W
 pub fn land_guild(s: &mut crate::state::Shell, acct: String, r: GuildReading) {
     s.moments.merge(r.known);
     if r.got.is_ok() {
-        s.quality.profiles = r.profiles;
+        s.quality.profiles = crate::quality::landed(&s.quality.profiles, r.profiles);
     }
     match r.got {
         Ok((facts, unread)) => {
@@ -333,8 +338,14 @@ pub fn tally_members(t: &Tally) -> Vec<(&'static str, galeed::json::Value)> {
     use galeed::json::Value;
     use galeed_cli::names as n;
     let count = |x: usize| Value::Int(x as u64);
-    let money = t
-        .money
+    let mut by_token: Vec<(String, u128, u128)> = Vec::new();
+    for (_, token, standby, litigation) in &t.money {
+        match by_token.iter_mut().find(|(x, _, _)| x == token) {
+            Some(x) => (x.1, x.2) = (x.1.saturating_add(*standby), x.2.saturating_add(*litigation)),
+            None => by_token.push((token.clone(), *standby, *litigation)),
+        }
+    }
+    let money = by_token
         .iter()
         .map(|(token, standby, litigation)| Value::Obj(vec![(n::K_LITIGATION.to_string(), Value::Str(litigation.to_string())), (n::K_STANDBY.to_string(), Value::Str(standby.to_string())), (n::K_TOKEN.to_string(), Value::Str(token.clone()))]))
         .collect();
@@ -461,7 +472,7 @@ mod tests {
         ];
         let t = tally(&facts);
         assert_eq!((t.seated, t.in_flight, t.disputed, t.ruled, t.ended), (8, 1, 1, 3, 3));
-        assert_eq!(t.money, vec![("0xa".to_string(), 17, 3), ("0xb".to_string(), 7, 0)], "未裁结案的待命费也计");
+        assert_eq!(t.money, vec![(0, "0xa".to_string(), 17, 3), (0, "0xb".to_string(), 7, 0)], "未裁结案的待命费也计");
         assert_eq!(t.fees_unread, 3, "读不全的三席另说");
         let mut seat = Seat::default();
         seat.standby_credited = Raw::of("0x9");

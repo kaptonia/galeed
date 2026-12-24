@@ -170,7 +170,8 @@ pub fn want(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Window>, 
 pub fn ruled_rows(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Window>, contract: &str, case_id: &str, seat: u64, rung: u64, token: &str) -> Vec<(String, String)> {
     use crate::lang::{t, Key};
     let got = want(s, ctx, contract, case_id, seat, Ask::Rung(rung), false);
-    let money = |raw: &crate::money::Raw| crate::money::show(&s.token_rows, token, raw);
+    let coins = s.tokens_on(s.case_chain(case_id, contract));
+    let money = |raw: &crate::money::Raw| crate::money::show(&coins, token, raw);
     match got {
         None => vec![(t(Key::RailVerdicts).to_string(), t(Key::OutcomeReading).to_string())],
         Some(Ok(read)) => match read.at(Some(rung)) {

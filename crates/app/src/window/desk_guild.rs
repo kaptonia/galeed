@@ -81,6 +81,24 @@ fn behind(s: &Shell, m: &Membership) -> bool {
     matches!(standing(s, m), guild::FollowState::Behind | guild::FollowState::Minted)
 }
 
+fn standing_said(s: &Shell, m: &Membership) -> (Mark, String, Tone) {
+    let st = standing(s, m);
+    if st == guild::FollowState::Current {
+        if let Some(owed) = super::owed_on(s, &crate::owed::of_guild(&super::owed_now(s), &m.entry_id)) {
+            return (Mark::Warn, owed, Tone::Warn);
+        }
+    }
+    let tone = match st {
+        guild::FollowState::Current => Tone::Ok,
+        guild::FollowState::Behind => Tone::Warn,
+        guild::FollowState::Minted => Tone::Blue,
+        guild::FollowState::NotListed | guild::FollowState::Unread(Some(_)) => Tone::Bad,
+        guild::FollowState::Unread(None) => Tone::Grey,
+    };
+    let (mark, words) = standing_words(&st);
+    (mark, words, tone)
+}
+
 fn standing_words(st: &guild::FollowState) -> (Mark, String) {
     match st {
         guild::FollowState::Current => (Mark::Ok, t(Key::GuildCurrent).to_string()),
@@ -163,7 +181,7 @@ fn list(ui: &mut egui::Ui, s: &mut Shell, rows: &[Membership]) {
                 .iter()
                 .map(|m| {
                     let name = guild_name(&m.pointer);
-                    let (mark, word) = standing_words(&standing(s, m));
+                    let (mark, word, _) = standing_said(s, m);
                     let lamp = Cell::Lamp(mark, word);
                     vec![Cell::Text(name), Cell::Note(fill1(Key::GuildVersion, &(m.my_version as usize).to_string())), lamp, Cell::Empty]
                 })
@@ -359,15 +377,8 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, rows: &[Membership], versions: &[cra
     let name = guild_name(pointer);
     let (sub, pill) = match mine.as_ref() {
         Some(m) => {
-            let st = standing(s, m);
-            let tone = match st {
-                guild::FollowState::Current => Tone::Ok,
-                guild::FollowState::Behind => Tone::Warn,
-                guild::FollowState::Minted => Tone::Blue,
-                guild::FollowState::NotListed | guild::FollowState::Unread(Some(_)) => Tone::Bad,
-                guild::FollowState::Unread(None) => Tone::Grey,
-            };
-            (fill1(Key::GuildMyVersion, &(m.my_version as usize).to_string()), Some((tone, standing_words(&st).1)))
+            let (_, words, tone) = standing_said(s, m);
+            (fill1(Key::GuildMyVersion, &(m.my_version as usize).to_string()), Some((tone, words)))
         }
         None => (String::new(), Some((Tone::Grey, t(Key::GuildMineNone).to_string()))),
     };
@@ -450,7 +461,7 @@ fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointe
         galeed_ui::card::card(ui, |ui| match mine {
             Some(m) => {
                 galeed_ui::kv::kv(ui, &[(t(Key::GuildColTrack), galeed_ui::kv::Val::text(&fill1(Key::GuildVersion, &(m.my_version as usize).to_string())))]);
-                let state = standing_words(&standing(s, m)).1;
+                let state = standing_said(s, m).1;
                 galeed_ui::kv::kv(ui, &[(t(Key::GuildFollow), galeed_ui::kv::Val::text(&state))]);
             }
             None => galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::GuildMineNone)),
@@ -517,13 +528,13 @@ fn income_tab(ui: &mut egui::Ui, s: &mut Shell, pointer: &str) {
     let table: Vec<Vec<Cell>> = facts
         .iter()
         .map(|f| {
-            let fee = |x: Option<u128>| x.map_or_else(|| Cell::Note("—".to_string()), |v| crate::money::cell(&s.token_rows, &f.token, &crate::money::Raw::units(v)));
+            let fee = |x: Option<u128>| x.map_or_else(|| Cell::Note("—".to_string()), |v| crate::money::cell(&s.tokens_on(f.chain), &f.token, &crate::money::Raw::units(v)));
             let (standby, litigation) = match f.fees {
                 Some(fees) if !fees.unread => (fee(fees.standby), fee(fees.litigation)),
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.token_rows, &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
+            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
         })
         .collect();
     let empty = t(if s.figures.of(&acct).is_none() { Key::U4ChainUnread } else { Key::GuildIncomeNone });

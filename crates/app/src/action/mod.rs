@@ -128,8 +128,8 @@ pub enum Action {
     RemoveRest { chain: String, base: String },
     AddLogIndex { chain: String, url: String },
     RemoveLogIndex { chain: String, url: String },
-    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
-    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
+    AddChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, index_cleared: bool, registry: String, revocations: String, book: String },
+    ChooseChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, index_cleared: bool, registry: String, revocations: String, book: String },
     CheckChain { name: String, chain: String, from_block: String, nodes: String, rest: String, log_indexes: String, registry: String, revocations: String, book: String },
     RemoveChain { chain: String },
     ReadChains,
@@ -557,7 +557,7 @@ pub enum Applied {
     PinChanged,
     AutoLockSet { on: bool, secs: u64 },
     PrimarySet { id: String },
-    BackupRestored(crate::backup::Summary),
+    BackupRestored(crate::backup::Restored),
     Resumed(Result<(), crate::fault::Fault>),
     SeatKept(crate::roles::Role),
     CaughtUp { audit: bool, resume: bool },
@@ -652,6 +652,9 @@ pub fn apply(shell: &mut Shell, a: Action) -> Applied {
     if let Some(k) = held_back(shell, &a) {
         return shell.trouble(crate::fault::Fault::known(k, String::new()));
     }
+    if a.takes_turn() {
+        self::home::pen_again(shell);
+    }
     if matches!(&a, Action::FaceConsent { pin, .. } if pin.is_empty()) && shell.machine.cli_anchor != galeed_seal::machine::CliAnchor::Send {
         return shell.trouble(crate::fault::Fault::known(crate::fault::Known::CliQueueOnly, String::new()));
     }
@@ -736,11 +739,12 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
             shell.after_unlock();
             Applied::PrimarySet { id }
         }
-        Ok(Vault::Restored { summary }) => {
+        Ok(Vault::Restored(done)) => {
             shell.rekeying = false;
             shell.unload();
             shell.after_unlock();
-            Applied::BackupRestored(summary)
+            shell.set_aside.extend(done.aside.iter().cloned());
+            Applied::BackupRestored(done)
         }
         Ok(Vault::Identity { row, restored, made, was, lands, unwritten }) => identity_landed(shell, row, restored, made, was, lands, unwritten),
         Err(f) => {
@@ -1047,10 +1051,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 {
                     let (n, at) = crate::local::set_aside_sealed()?;
                     if n > 0 {
-                        crate::local::note_trouble(crate::fault::Fault::known(
-                            crate::fault::Known::LocalSetAside,
-                            format!("{n} · {}", at.map(|p| p.display().to_string()).unwrap_or_default()),
-                        ));
+                        crate::local::note_trouble(crate::local::set_aside_said(n, at.as_deref()));
                     }
                 }
                 crate::keybox::set_pin(pin.expose()).map(|_| crate::task::Vault::Opened)
@@ -1190,7 +1191,7 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                         .and_then(|_| crate::backup::restore(at, password.expose(), crate::backup::From::Settings(pin.expose()))),
                     RestoreHow::Locked { pin, .. } => crate::backup::restore(at, password.expose(), crate::backup::From::Locked(pin.expose())),
                 };
-                Ok(crate::task::Vault::Restored { summary: done?.summary })
+                Ok(crate::task::Vault::Restored(done?))
             });
             shell.rekeying = started == Applied::Started(Kind::Vault);
             started
@@ -1277,17 +1278,17 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             Ok(left) => Applied::LogIndexRemoved { left },
             Err(f) => shell.trouble(f),
         },
-        Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+        Action::AddChain { name, chain, from_block, nodes, rest, log_indexes, index_cleared, registry, revocations, book } => {
             let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
-            match chain::add_chain(shell, &cells) {
+            match chain::add_chain(shell, &cells, index_cleared) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
             }
         }
-        Action::ChooseChain { name, chain, from_block, nodes, rest, log_indexes, registry, revocations, book } => {
+        Action::ChooseChain { name, chain, from_block, nodes, rest, log_indexes, index_cleared, registry, revocations, book } => {
             let cells = chain::Cells { name: &name, chain: &chain, from_block: &from_block, nodes: &nodes, rest: &rest, log_indexes: &log_indexes, registry: &registry, revocations: &revocations, book: &book };
-            match chain::choose_chain(shell, &cells) {
+            match chain::choose_chain(shell, &cells, index_cleared) {
                 Ok(Spawned::Started) => Applied::Started(Kind::ChainCheck),
                 Ok(Spawned::InFlight) => Applied::Refused(Kind::ChainCheck),
                 Err(f) => shell.trouble(f),
@@ -1339,12 +1340,13 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
             let mine = shell.anchor;
             let r#gen = shell.rows_gen;
             let fragment = shell.audit.as_ref().map(|a| a.fragment.clone());
+            let rows_of = (queue.clone(), mine);
             match shell.tasks.spawn(Kind::Ledger, move || {
                 let home = crate::home::Home::open(&root)?;
-                let mut t = crate::ledgerx::table_remembering(&home, report.as_ref(), &queue, remembered.as_ref(), wall)?;
-                let pile = home
-                    .ledger()?
-                    .pile()?;
+                let ledger = home.ledger()?;
+                let survey = ledger.survey()?;
+                let mut t = crate::ledgerx::table_remembering(&survey, report.as_ref(), &queue, remembered.as_ref(), wall)?;
+                let pile = ledger.pile_of(survey)?;
                 let handed = crate::succeedx::handed_over(&pile.items, mine);
                 if let Some(f) = &fragment {
                     crate::ledgerx::stamp(&mut t.rows, &pile.items, f);
@@ -1352,7 +1354,10 @@ fn body(shell: &mut Shell, a: Action) -> Applied {
                 let places = galeed_seal::queue::places_of(&pile.items);
                 Ok(Done::Ledger { rows: t.rows, strays: t.strays, handed, places, r#gen })
             }) {
-                Spawned::Started => Applied::Started(Kind::Ledger),
+                Spawned::Started => {
+                    shell.rows_of = Some(rows_of);
+                    Applied::Started(Kind::Ledger)
+                }
                 Spawned::InFlight => Applied::Refused(Kind::Ledger),
             }
         }
@@ -1589,6 +1594,7 @@ pub use self::rest::{add_refused, key_read_in};
 pub use self::archive::log_index_refused;
 use self::audit::*;
 use self::genesis::*;
+pub use self::genesis::count_turn;
 pub use self::home::*;
 pub use self::identity::*;
 use self::keys::*;

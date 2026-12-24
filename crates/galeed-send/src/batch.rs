@@ -2,10 +2,13 @@ use crate::gate;
 use crate::keep;
 use crate::node::{self, Endpoint, Next, NodeAddr};
 use crate::{Code, End, Note, Trouble, Why};
+use std::collections::BTreeMap;
 use galeed::json::Value;
 use galeed_chain::rpc;
 use galeed_chain::send::{Confirm, Fees};
 use galeed_seal::queue::{Queue, Queued, Step, RESENDS_MAX};
+
+pub(crate) use galeed_chain::trouble::with_left;
 
 pub trait Signer {
     fn from(&self) -> Option<[u8; 20]>;
@@ -153,18 +156,6 @@ pub(crate) fn serving_eps(eps: &[Endpoint], chain: u64) -> Result<(Vec<Endpoint>
     Ok((kept.into_iter().map(|u| Endpoint::at(chain, u)).collect(), left))
 }
 
-pub(crate) fn with_left(t: Trouble, left: &[Why]) -> Trouble {
-    if left.is_empty() {
-        return t;
-    }
-    let mut all = match t.why.clone() {
-        Why::Each(xs) => xs,
-        other => vec![other],
-    };
-    all.extend(left.iter().cloned());
-    t.retold(Why::Each(all))
-}
-
 pub fn held_by_the_answered(answered: &[(String, Vec<[u8; 32]>)], hash: &[u8; 32]) -> bool {
     let says: Vec<Vec<u8>> = answered.iter().map(|(_, found)| vec![u8::from(found.contains(hash))]).collect();
     let places: Vec<Vec<String>> = answered.iter().map(|(p, _)| vec![p.clone()]).collect();
@@ -272,35 +263,37 @@ fn over_asks(not: &galeed_chain::send::NotSaid) -> Option<galeed_chain::scan::Re
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OnChain {
-    read: Vec<(Option<u64>, String)>,
-    own: Vec<(u64, String, Option<u64>)>,
+    read: BTreeMap<String, Vec<Option<u64>>>,
+    own: BTreeMap<String, BTreeMap<u64, Option<u64>>>,
 }
 
 impl OnChain {
     pub fn of(read: impl IntoIterator<Item = (Option<u64>, String)>, queue: &Queue) -> OnChain {
-        let mut own: Vec<(u64, String, Option<u64>)> = queue.blocks.iter().map(|b| (if b.chain == 0 { queue.chain } else { b.chain }, b.id.to_ascii_lowercase(), Some(b.block))).collect();
-        for (id, c) in &queue.anchored {
-            let c = if *c == 0 { queue.chain } else { *c };
-            let id = id.to_ascii_lowercase();
-            if !own.iter().any(|(x, y, _)| *x == c && *y == id) {
-                own.push((c, id, None));
-            }
+        let mut on = OnChain::default();
+        for (c, id) in read {
+            on.read.entry(id.to_ascii_lowercase()).or_default().push(c);
         }
-        OnChain { read: read.into_iter().map(|(c, id)| (c, id.to_ascii_lowercase())).collect(), own }
+        let blocks = queue.blocks.iter().map(|b| (b.chain, &b.id, Some(b.block)));
+        for (c, id, block) in blocks.chain(queue.anchored.iter().map(|(id, c)| (*c, id, None))) {
+            let c = if c == 0 { queue.chain } else { c };
+            let at = on.own.entry(id.to_ascii_lowercase()).or_default().entry(c).or_default();
+            *at = (*at).max(block);
+        }
+        on
     }
 
     pub fn on(&self, chain: u64, id: &str) -> bool {
         let id = id.to_ascii_lowercase();
-        self.read.iter().any(|(c, x)| *x == id && c.is_none_or(|c| c == chain)) || self.own.iter().any(|(c, x, _)| *c == chain && *x == id)
+        self.read.get(&id).is_some_and(|cs| cs.iter().any(|c| c.is_none_or(|c| c == chain))) || self.own.get(&id).is_some_and(|cs| cs.contains_key(&chain))
     }
 
     pub fn anywhere(&self, id: &str) -> bool {
         let id = id.to_ascii_lowercase();
-        self.read.iter().any(|(_, x)| *x == id) || self.own.iter().any(|(_, x, _)| *x == id)
+        self.read.contains_key(&id) || self.own.contains_key(&id)
     }
 
     pub fn own_latest(&self, chain: u64, ids: &[String]) -> Option<u64> {
-        self.own.iter().filter(|(c, x, _)| *c == chain && ids.iter().any(|i| i.eq_ignore_ascii_case(x))).filter_map(|(_, _, b)| *b).max()
+        ids.iter().filter_map(|i| self.own.get(&i.to_ascii_lowercase())?.get(&chain).copied().flatten()).max()
     }
 }
 
@@ -458,6 +451,7 @@ pub fn out_first(q: &Queue) -> Option<(Vec<String>, u64, Vec<String>)> {
 
 pub fn again_at(l: &Landed, switch: galeed_seal::machine::CliAnchor) -> Option<(Stuck, Fees)> {
     match (&l.stuck, switch) {
+        (Some(stuck @ Stuck { replay: Some(_), .. }), galeed_seal::machine::CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), stuck.sent)),
         (Some(stuck @ Stuck { offer: Offer::Unheld { fees, .. }, .. }), galeed_seal::machine::CliAnchor::Send) if l.receipt == Receipt::Unused && !l.voided => Some((stuck.clone(), *fees)),
         _ => None,
     }
@@ -493,6 +487,7 @@ pub fn anchor<E: End>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, 
         Some(out) => Some(out),
         None => {
             q.mark_on(&b.ids, b.chain, Step::Submitted { tx: tx.clone(), chain: b.chain, nonce: Some(nonce) });
+            q.keep_raw(&tx, &raw);
             None
         }
     })?;
@@ -508,7 +503,7 @@ pub fn anchor<E: End>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, 
                 let _ = keep::amend(end, |q| q.moved_by(&b.ids, std::slice::from_ref(&tx), b.chain, Step::Refused { said }));
                 return Err(f);
             }
-            Err(t.into())
+            Err(not_taken::<E>(t, &tx))
         }
     }
 }
@@ -531,6 +526,13 @@ fn ready<E: End>(end: &E, b: &mut Batch, from: &[u8; 20], signer: &dyn Signer, f
     }
     funds_gate(b, signer, fees, &|n| end.note(n))?;
     gate::pass(ask, end, &gate::Touches::None)
+}
+
+fn not_taken<E: End>(t: Trouble, tx: &str) -> E::Fail {
+    match node::next_after(&t) {
+        Next::Stop => t.into(),
+        Next::Retry | Next::NextEndpoint => E::put_out(t.into(), tx),
+    }
 }
 
 fn ahead_of_send(b: &Batch, from: &[u8; 20], start: u64, lineage: &[[u8; 20]]) {
@@ -669,6 +671,23 @@ pub struct Stuck {
     pub offer: Offer,
     pub left: Vec<Why>,
     pub unpriced: Option<Unpriced>,
+    pub need: Option<u64>,
+    pub replay: Option<Vec<u8>>,
+}
+
+impl Stuck {
+    fn priced_by(self, raw: Option<&[u8]>) -> Stuck {
+        let Some((raw, old)) = raw.and_then(|r| Some((r, Fees::of_raw(r)?))) else { return self };
+        let same = Some(raw.to_vec());
+        match self.offer {
+            Offer::Unheld { fees, base_now } => match galeed_chain::send::again(old, Some(base_now), self.need, fees) {
+                galeed_chain::send::Again::Same(sent) => Stuck { sent, replay: same, offer: Offer::Unheld { fees: Fees { gas_limit: old.gas_limit.max(fees.gas_limit), ..Fees::replacing(old, fees) }, base_now }, ..self },
+                galeed_chain::send::Again::Anew(fees) => Stuck { sent: old, offer: Offer::Unheld { fees, base_now }, ..self },
+            },
+            Offer::PriceUnread | Offer::Spent => Stuck { sent: old, replay: same, ..self },
+            Offer::Resend { .. } | Offer::NotAbove { .. } => self,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -698,14 +717,32 @@ pub enum Offer {
     Unheld { fees: Fees, base_now: u64 },
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn resend<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+pub fn again<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+    let Some(raw) = stuck.replay.clone() else { return resend(end, b, stuck, fees, signer, ask) };
     let mut b = b;
+    let start = ask.from_block_of(b.chain).ok_or_else(|| Trouble::text(Code::NoRegistry, b.chain.to_string()))?;
+    let pass = ready(end, &mut b, &stuck.from, signer, fees, &ask, start, None)?;
     if signer.from() != Some(stuck.from) {
         return Err(Trouble::text(Code::AddressMismatch, galeed::hexform::encode(&stuck.from)).into());
     }
+    let hash = galeed::cryptox::keccak256(&raw);
+    let tx = galeed::hexform::encode(&hash);
+    end.note(Note::Stage(0));
+    let url = match (cast(&pass, &b.urls, b.chain, &raw, hash, &b.backoff, None, &|n| end.note(n)), b.urls.first()) {
+        (Ok(c), _) => c.taken,
+        (Err(t), Some(first)) if node::already_held(&t) => first.clone(),
+        (Err(t), _) => return Err(not_taken::<E>(t, &tx)),
+    };
+    Ok(Sent { tx, chain: b.chain, url, ids: b.ids, gas: None, queue: keep::read(end)?, earlier: false })
+}
+
+pub fn resend<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+    let mut b = b;
     let start = ask.from_block_of(b.chain).ok_or_else(|| Trouble::text(Code::NoRegistry, b.chain.to_string()))?;
     let pass = ready(end, &mut b, &stuck.from, signer, fees, &ask, start, None)?;
+    if signer.from() != Some(stuck.from) {
+        return Err(Trouble::text(Code::AddressMismatch, galeed::hexform::encode(&stuck.from)).into());
+    }
     end.note(Note::Stage(0));
     let first = b.urls.first().map(|u| u.for_transport().to_string()).unwrap_or_default();
     let (raw, hash) = signer.sign(stuck.chain, Some(stuck.to), &[], Some(stuck.input.clone()), fees, stuck.nonce).map_err(|t| node::said_trouble(&first, &t))?;
@@ -723,14 +760,17 @@ pub fn resend<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn 
         [one] => Step::Submitted { tx: one.clone(), chain: b.chain, nonce: Some(stuck.nonce) },
         _ => Step::Resent { txs: txs.clone(), chain: b.chain, nonce: Some(stuck.nonce) },
     };
-    let (_, queue) = keep::amend(end, |q| q.moved_by(&b.ids, &stuck.txs, b.chain, after))?;
+    let (_, queue) = keep::amend(end, |q| {
+        q.moved_by(&b.ids, &stuck.txs, b.chain, after);
+        q.keep_raw(&tx, &raw);
+    })?;
     let c = match cast(&pass, &b.urls, b.chain, &raw, hash, &b.backoff, None, &|n| end.note(n)) {
         Ok(c) => c,
         Err(t) => {
             if node::next_after(&t) == Next::Stop {
                 let _ = keep::amend(end, |q| q.moved_by(&b.ids, &txs, b.chain, before));
             }
-            return Err(t.into());
+            return Err(not_taken::<E>(t, &tx));
         }
     };
     Ok(Sent { tx, chain: b.chain, url: c.taken, ids: b.ids, gas: None, queue, earlier: false })
@@ -936,6 +976,10 @@ pub fn settle<E: End>(end: &E, h: Heard) -> Result<Landed, E::Fail> {
         }
         _ => (0, keep::read(end)?),
     };
+    let stuck = stuck.map(|s| {
+        let raw = s.txs.last().and_then(|t| queue.raw_of(t));
+        s.priced_by(raw)
+    });
     Ok(Landed { tx, chain, confirmed, receipt, sent: ids.len(), dropped, queue: queue.items, gas, calldata, stuck, voided, waited })
 }
 
@@ -953,7 +997,7 @@ fn unheld(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce: 
         Err(code) if code == Code::NoEndpoint || code.another_chain() => {
             let why = Unpriced::of(urls, Err(code));
             return match Queue::hashes(ids) {
-                Ok(h) if galeed_chain::send::hashes_of(&who.entries) == h => Unheld::Unserved(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce: nonce.unwrap_or_default(), to: who.registry, input: galeed_chain::send::registry_calldata(&who.entries), sent: Fees::fallback(), offer: Offer::PriceUnread, left: Vec::new(), unpriced: Some(why) }),
+                Ok(h) if galeed_chain::send::hashes_of(&who.entries) == h => Unheld::Unserved(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce: nonce.unwrap_or_default(), to: who.registry, input: galeed_chain::send::registry_calldata(&who.entries), sent: Fees::fallback(), offer: Offer::PriceUnread, left: Vec::new(), unpriced: Some(why), need: None, replay: None }),
                 _ => Unheld::Wait,
             };
         }
@@ -1075,7 +1119,7 @@ fn again_of(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce
         _ => now.fees,
     };
     let unpriced = (offer == Offer::PriceUnread).then(|| Unpriced::of(urls, serving));
-    Some(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce, to: who.registry, input, sent, offer, left: now.left, unpriced })
+    Some(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce, to: who.registry, input, sent, offer, left: now.left, unpriced, need: gas, replay: None })
 }
 
 fn text_member(v: &Value, k: &str) -> Option<String> {
@@ -1110,11 +1154,11 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
         (offer, now.left)
     };
     let unpriced = (offer == Offer::PriceUnread).then(|| if !urls.is_empty() && left.len() == urls.len() { Unpriced::OtherChain } else { Unpriced::of(urls, Ok(())) });
-    Some(Stuck { txs: txs.to_vec(), chain, from, nonce, to, input, sent, offer, left, unpriced })
+    Some(Stuck { txs: txs.to_vec(), chain, from, nonce, to, input, sent, offer, left, unpriced, need: None, replay: None })
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn local(answer: fn(&str) -> &'static str) -> NodeAddr {
@@ -1260,40 +1304,52 @@ mod tests {
 
     struct Mem(std::cell::RefCell<Queue>);
 
-    impl From<galeed_seal::Trouble> for Trouble {
-        fn from(t: galeed_seal::Trouble) -> Trouble {
-            Trouble::text(Code::SettingsShape, format!("{:?} {}", t.code, t.tail))
+    #[derive(Debug)]
+    pub(crate) struct Told(pub(crate) Trouble);
+
+    impl From<Trouble> for Told {
+        fn from(t: Trouble) -> Told {
+            Told(t)
+        }
+    }
+
+    impl From<galeed_seal::Trouble> for Told {
+        fn from(t: galeed_seal::Trouble) -> Told {
+            Told(Trouble::text(Code::SettingsShape, format!("{:?} {}", t.code, t.tail)))
         }
     }
 
     impl End for Mem {
-        type Fail = Trouble;
-        fn code_of(f: &Trouble) -> Option<String> {
-            Some(f.code.as_str().to_string())
+        type Fail = Told;
+        fn code_of(f: &Told) -> Option<String> {
+            Some(f.0.code.as_str().to_string())
         }
-        fn read_queue(&self) -> Result<Queue, Trouble> {
+        fn put_out(f: Told, _tx: &str) -> Told {
+            f
+        }
+        fn read_queue(&self) -> Result<Queue, Told> {
             Ok(self.0.borrow().clone())
         }
-        fn write_queue(&self, q: &Queue) -> Result<(), Trouble> {
+        fn write_queue(&self, q: &Queue) -> Result<(), Told> {
             *self.0.borrow_mut() = q.clone();
             Ok(())
         }
-        fn pile(&self) -> Result<Vec<Vec<u8>>, Trouble> {
+        fn pile(&self) -> Result<Vec<Vec<u8>>, Told> {
             Ok(Vec::new())
         }
-        fn behind(&self, lacks: &[String]) -> Trouble {
-            Trouble::text(Code::NewerElsewhere, lacks.len().to_string())
+        fn behind(&self, lacks: &[String]) -> Told {
+            Told(Trouble::text(Code::NewerElsewhere, lacks.len().to_string()))
         }
-        fn unread(&self, f: Trouble) -> Trouble {
+        fn unread(&self, f: Told) -> Told {
             f
         }
-        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Trouble> {
+        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Told> {
             Ok(None)
         }
-        fn lift(&self) -> Result<(), Trouble> {
+        fn lift(&self) -> Result<(), Told> {
             Ok(())
         }
-        fn machine(&self) -> Result<std::path::PathBuf, Trouble> {
+        fn machine(&self) -> Result<std::path::PathBuf, Told> {
             Ok(std::path::PathBuf::new())
         }
     }

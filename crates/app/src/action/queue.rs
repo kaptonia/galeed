@@ -293,13 +293,8 @@ pub(super) fn anchor_batch(
     ask: crate::exitgate::Ask,
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    let (ids, chain) = (b.ids.clone(), b.chain);
-    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| crate::placing::named_on(Some(&root), chain, f)).map_err(|f| {
-        match galeed_send::keep::read(&desk).ok().and_then(|q| galeed_send::batch::out_on(&q, &ids, chain)).and_then(|(txs, _, _)| txs.last().cloned()) {
-            Some(tx) => f.sent_out(tx),
-            None => f,
-        }
-    })
+    let chain = b.chain;
+    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| crate::placing::named_on(Some(&root), chain, f))
 }
 
 fn submitted(s: galeed_send::batch::Sent) -> Done {
@@ -482,7 +477,8 @@ pub fn await_out(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
         let l = settled_wait(hand, &root, urls, chain, txs, ids.clone(), None, wait, &backoff, sender, nonce)?;
         match (galeed_send::batch::again_at(&l, switch), again) {
             (Some((stuck, fees)), Some((b, secret, ask))) if galeed_send::batch::out_on(&galeed_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids, chain).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => {
-                resend_batch(b, stuck, fees, secret, root, ask)
+                let desk = crate::sendx::Desk::open(&root)?;
+                galeed_send::batch::again(&desk, b, stuck, fees, &secret, ask).map(submitted)
             }
             _ => Ok(anchored(l)),
         }
@@ -510,7 +506,7 @@ mod tests {
 
     fn stuck(offer: Offer) -> Stuck {
         let sent = Fees { max_fee: 2_000_000_000, priority: 100_000_000, gas_limit: 60_000, from_chain: true, data: 0 };
-        Stuck { txs: vec![format!("0x{}", "01".repeat(32))], chain: 31337, from: [0x11; 20], nonce: 5, to: [0x22; 20], input: Vec::new(), sent, offer, left: Vec::new(), unpriced: None }
+        Stuck { txs: vec![format!("0x{}", "01".repeat(32))], chain: 31337, from: [0x11; 20], nonce: 5, to: [0x22; 20], input: Vec::new(), sent, offer, left: Vec::new(), unpriced: None, need: None, replay: None }
     }
 
     #[test]

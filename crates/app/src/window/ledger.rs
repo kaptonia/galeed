@@ -5,10 +5,13 @@ pub(super) use crate::shell::SendNow;
 
 impl Win {
     pub(super) fn ensure_rows(&mut self, now: f64) {
-        if self.shell.rows_current() || self.shell.home.is_none() || self.shell.tasks.attempted(crate::task::Kind::Ledger) {
-            return;
+        if self.rows_askable() {
+            self.auto(Action::ReadLedger, now);
         }
-        self.auto(Action::ReadLedger, now);
+    }
+
+    pub(super) fn rows_askable(&self) -> bool {
+        !self.shell.rows_current() && self.shell.home.is_some() && !self.shell.tasks.attempted(crate::task::Kind::Ledger)
     }
 
     pub(super) fn ledger_acts(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -319,6 +322,7 @@ impl Win {
                 });
             });
         });
+        stagger(ui, 2, |ui| crate::window::desk::ledger::entry_text(ui, &self.shell.desk, &row.id, row.lamp.local()));
         let offer = !matches!(
             row.lamp,
             crate::ledgerx::Lamp::Anchored

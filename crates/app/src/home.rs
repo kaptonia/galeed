@@ -531,9 +531,12 @@ pub fn named_by_env(root: &Path) -> bool {
 pub use galeed_os::plain_path;
 
 pub fn same_place(a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(x), Ok(y)) => x == y,
-        _ => a == b,
+        _ => plain_path(a.to_path_buf()) == plain_path(b.to_path_buf()),
     }
 }
 
@@ -771,5 +774,13 @@ mod tests {
         assert_eq!(plain(r"\\host\share\kit"), r"\\host\share\kit");
         assert_eq!(plain("/private/tmp/kit"), "/private/tmp/kit");
         assert_eq!(plain(r"\\?\Volume{0b1c}\kit"), r"\\?\Volume{0b1c}\kit");
+    }
+
+    #[test]
+    fn one_place_written_with_and_without_the_long_path_prefix_is_one_place() {
+        let same = |a: &str, b: &str| super::same_place(std::path::Path::new(a), std::path::Path::new(b));
+        assert!(same(r"\\?\Q:\gl-not-there\h", r"Q:\gl-not-there\h"), "victim: one on Windows whose data folder is written one way where it is opened and the other where it is recorded");
+        assert!(same(r"\\?\UNC\gl-host\share\h", r"\\gl-host\share\h"));
+        assert!(!same(r"\\?\Q:\gl-not-there\h", r"Q:\gl-not-there\other"));
     }
 }

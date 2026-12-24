@@ -406,7 +406,7 @@ mod tests {
         let c = Chain { nodes: vec!["https://a.example".into()], log_indexes: vec!["https://logs.example/sepolia".into()], log_indexes_seeded: vec!["https://logs.example/sepolia".into(), "https://gone.example/x".into()], nodes_seeded: vec!["https://a.example".into()], ..Chain::new(11_155_111, Standing::Write, [0x11; 20], 3) };
         let v = Value::Obj(vec![(CHAINS.to_string(), chains_value(std::slice::from_ref(&c)))]);
         let back = chains_of(&parse(&galeed::json::canon_bytes(&v)));
-        assert_eq!(back, vec![c.clone()], "both columns read back as written");
+        assert_eq!(back, vec![c.clone()], "every column read back as written");
         let g = Ground { list: back, ..Ground::default() };
         assert_eq!(g.endpoints(), vec!["11155111=https://a.example".to_string()], "the public nodes alone are the chain's endpoints; victim: one whose log index node is asked receipts and counted as a second source");
         assert_eq!(g.log_indexes_of(11_155_111), ["https://logs.example/sepolia".to_string()]);

@@ -202,8 +202,8 @@ fn each_action_that_starts_work_names_itself_at_the_bottom_left() {
         (Action::BumpFee { tx: s(), cap: 0 }, Kind::Anchor, app::lang::Key::ActBumpFee),
         (Action::SetCliPath { on: true }, Kind::CliPath, app::lang::Key::SetCliPath),
         (Action::SetCliPath { on: false }, Kind::CliPath, app::lang::Key::ActCliPathOff),
-        (Action::AddChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), log_indexes: s(), registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ChainAddNetwork),
-        (Action::ChooseChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), log_indexes: s(), registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ActChooseChain),
+        (Action::AddChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), log_indexes: s(), index_cleared: false, registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ChainAddNetwork),
+        (Action::ChooseChain { name: s(), chain: s(), from_block: s(), nodes: s(), rest: s(), log_indexes: s(), index_cleared: false, registry: s(), revocations: s(), book: s() }, Kind::ChainCheck, app::lang::Key::ActChooseChain),
         (Action::CheckTail { every: false }, Kind::Fetch, app::lang::Key::TaskCheckTail),
         (Action::ReadChains, Kind::ChainReads, app::lang::Key::TaskChainReads),
     ];

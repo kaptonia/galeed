@@ -157,3 +157,96 @@ fn the_lamps_follow_an_audit_that_lands_after_the_ledger_was_read() {
     }
     assert_eq!(lamp(&sh.desk), Some(crate::ledger::Lamp::Ok), "victim: a judge without evidence kits, told on the home page that every record waits while the self-audit found them all on chain");
 }
+
+type Asked = std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>>;
+
+fn slow_node(each: std::time::Duration) -> (String, Asked) {
+    use std::io::{Read, Write};
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}/", l.local_addr().expect("addr"));
+    let asked = Asked::default();
+    let kept = asked.clone();
+    std::thread::spawn(move || {
+        for s in l.incoming().flatten() {
+            let kept = kept.clone();
+            std::thread::spawn(move || {
+                let (mut s, mut raw, mut buf) = (s, Vec::new(), [0u8; 4096]);
+                let body = loop {
+                    match s.read(&mut buf) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => raw.extend_from_slice(&buf[..n]),
+                    }
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else { continue };
+                    let len: usize = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|n| n.trim().parse().ok())).unwrap_or(0);
+                    if body.len() >= len {
+                        break body.to_string();
+                    }
+                };
+                let one = |q: &Value| {
+                    let id = q.get("id").map(galeed::json::canonical_text).unwrap_or_else(|| "1".into());
+                    let method = q.get("method").and_then(Value::as_str).unwrap_or_default().to_string();
+                    let result = match method.as_str() {
+                        "eth_chainId" => "\"0x1\"".to_string(),
+                        "eth_blockNumber" => "\"0x2000000\"".to_string(),
+                        "eth_getBlockByNumber" => format!(r#"{{"hash":"0x{0}","number":"0x2000000","timestamp":"0x6a000000","transactions":[]}}"#, "0a".repeat(32)),
+                        "eth_getLogs" => "[]".to_string(),
+                        _ => "\"0x\"".to_string(),
+                    };
+                    kept.lock().unwrap().push((std::time::Instant::now(), method));
+                    format!(r#"{{"id":{id},"jsonrpc":"2.0","result":{result}}}"#)
+                };
+                let answer = match galeed::json::read_open(body.as_bytes()).unwrap_or(Value::Null) {
+                    Value::Arr(a) => format!("[{}]", a.iter().map(one).collect::<Vec<_>>().join(",")),
+                    q => one(&q),
+                };
+                std::thread::sleep(each);
+                let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes());
+            });
+        }
+    });
+    (url, asked)
+}
+
+#[test]
+fn a_node_change_a_seat_change_and_a_lock_stop_the_self_audit_under_way_and_nothing_of_it_is_kept() {
+    use std::time::{Duration, Instant};
+    let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+    for (tag, what) in [(0x54u8, "whole"), (0x55, "nodes"), (0x56, "seat"), (0x57, "lock")] {
+        let (_turn, d, me, mut sh, _) = seated_with_one_entry(tag);
+        let ((a, on_a), (b, on_b)) = (slow_node(Duration::from_millis(800)), slow_node(Duration::from_millis(800)));
+        sh.commit_settings(|s| s.put_write(1, registry, 0, vec![a.clone(), b.replace("127.0.0.1", "localhost")])).expect("two slow nodes");
+        super::follow(&mut sh);
+        (sh.desk.audit.last, sh.desk.home_rooted) = (0, true);
+        let _ = crate::audit::forget(&d, &me);
+        sh.desk.audit_tick(1_800_000_000, None);
+        assert!(sh.desk.audit.running(), "{what}: under way");
+        let asked = || on_a.lock().unwrap().len() + on_b.lock().unwrap().len();
+        let until = Instant::now() + Duration::from_secs(20);
+        while asked() < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        match what {
+            "whole" => {}
+            "nodes" => {
+                sh.commit_settings(|s| s.put_write(1, registry, 0, vec!["http://127.0.0.1:9/".to_string(), "http://localhost:9/".to_string()])).expect("other nodes");
+                super::follow(&mut sh);
+            }
+            "seat" => sh.desk.work_as("0x1111111111111111111111111111111111111111"),
+            _ => sh.desk.lock(),
+        }
+        std::thread::sleep(Duration::from_millis(400));
+        let then = asked();
+        std::thread::sleep(Duration::from_millis(3_000));
+        let more = asked() - then;
+        println!("{what}: {then} asked, then {more} more");
+        if what == "whole" {
+            assert!(more >= 2, "left alone it goes on asking: {more}");
+            continue;
+        }
+        assert_eq!(more, 0, "{what}; victim: one whose window goes on asking nodes for an answer it will throw away: {:?}", on_a.lock().unwrap().iter().map(|(_, m)| m.clone()).collect::<Vec<_>>());
+        assert!(!sh.desk.audit.running() && sh.desk.audit.says.is_none(), "{what}: stopped is no failure");
+        assert!(crate::audit::last(&d, &me).is_none(), "{what}: nothing half read is kept");
+        assert_eq!(sh.desk.audit.last, 0, "{what}: and it is due again as soon as it may run");
+    }
+}

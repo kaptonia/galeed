@@ -2,6 +2,112 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.4.2
+
+A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.4.1.
+
+This version is mainly about working on two or more networks: one that cannot be reached no longer holds up the others, what did not reach a network is named until it is made up, and a key change can be finished later. There are also fixes to key changes, evidence, the self-audit and the command line; an idle window uses almost no processor time; and Linux can use Nix. Publishing referral and dues declarations is paused from this version on.
+
+### Upgrading from 0.1.4.1
+
+- Install over the old version; local data is used as it is, and nothing has to be done by hand. With "Receive preview releases" on, checking for updates in 0.1.4.1 offers this version. If you come from 0.1.4, read the upgrade notes of 0.1.4.1 below as well.
+- Judges, verifiers and guilds need not upgrade together: the formats of entries, covenants, rosters, judge documents, case messages and verifiers' papers are unchanged.
+- **Publishing referral and dues declarations is paused; this is not a fault.** A new payout form is on its way, and until it arrives in a later version, publishing a declaration, adding a client, replacing a declaration, and publishing or stopping a dues declaration are greyed out, and the command line answers `payout-paused`. What is already published is read, verified, registered and withdrawn by as before; a dues declaration in force cannot be stopped in the meantime.
+- Judges who chose "Automatic (Desk)": cases are now accepted whenever the desk is open and unlocked, no longer only while the case page is shown. Each acceptance pays its network fee as before.
+- A ruling made on an added network is from now on also anchored once on the ledger root chain, for a second network fee. To do without it, turn off "Also anchor rulings on the ledger root chain" in Settings > Network. Rulings made before upgrading are not sent by themselves: they are listed in the "Cross-chain alignment check" and go out only when you press the key there.
+- Sepolia and OP Mainnet each come with one more node. A home whose node list was never changed has it added the first time it is opened after upgrading; to do without it, remove it in Settings > Network, and it is not added again.
+- A built-in token you had removed appears once more after upgrading; remove it once again.
+- Going back to 0.1.4.1: the data still opens. 0.1.4.1 does not know "Also anchor rulings on the ledger root chain" and acts as if it were on; the setting is kept as it is. The record of what a network still lacks is not shown and is kept. Money an old key received after it was settled is not listed. Once 0.1.4.1 has saved the home's settings, returning to this version adds the new preset node once more if you had removed it. Do not let both versions write the same data at the same time.
+
+### Several networks
+
+- When something did not reach a network, Home and Settings > Network keep naming the network and what it lacks, and the guild page says "Not on … yet", until it is made up; when sending it again fails, the network, the item and the reason are named.
+- A key change that could not reach a network can be finished later with "Finish now" under "Rotate signing key", or by running the same command again. The "Cross-chain alignment check" also reads which key each network goes by.
+- The pending page says which network each entry is waiting for and why it was not sent; a balance that is too low names the network. A node that cannot be reached is no longer reported as missing from the settings.
+- Judges can turn off "Also anchor rulings on the ledger root chain", and a ruling is then anchored only on the network of its case. Those who read only the ledger root chain, including a guild that has not added that network, will see gaps in the ledger.
+- The sheet with which a guild engages a venue gives the expiry, one transaction on each network by name, and the total fee; if one fails, it says which. A custom venue can be engaged again.
+- Before the judge document or the receiving binding is published, the networks, the number of transactions and the fee are shown.
+- Exporting an archive checks every network the ledger is recorded on, and writes nothing if one cannot be read.
+
+### Changing a key, and old keys
+
+- Money an old key receives after a key change is listed for each network under "Old keys' balances" in Wallet and can be sent on; the amount and the most the fee can be are shown first.
+- If a later step was not completed (the judge document, the receiving binding, the case intake, the service list, a guild's roster and card), the app says which one and where to finish it.
+- When the fee of a key change is not covered, the address, the network and the amount to fund it to are given, with a margin.
+- Switching to a key that has taken over another identity's ledger goes to that identity, and such a key cannot create a second ledger.
+- After a guild changes its address, whichever of the roster, card and covenant has not been published from the new address is named, and the covenant's version number goes on from the last one.
+
+### Cases and evidence
+
+- The evidence list tells apart what was not received, what is being checked, what is not open yet and why a check failed, and shows the words the submitter put with it; an item not open yet is opened first, then saved.
+- A ZIKARON kit inside sealed evidence can be located, and the reason is given when there is none. The ZIKARON folder a judge or guild saved is shown.
+- Two cases between the same parties can be told apart, and the case is named before a ruling is issued.
+- Clicking another signed dispatch note on the dispatch page shows that note's contents; a draft not finished is kept when you go to another case and is there when you come back.
+- Judges on several networks can sign dispatch notes for cases on an added network.
+- With "Automatic (venue)", a case the venue did not accept can be accepted by hand in the window.
+- One message relay that cannot be reached no longer holds up every message.
+
+### Guilds and covenants
+
+- When a guild publishes its covenant, the version number follows the one on chain.
+- "Preview full text" shows the covenant as it will look once published; a clause template can be saved under a new category.
+- On the guild's case page, a member who could not be read is named instead of being shown as having no cases.
+- A saved draft is no longer called unsaved, and writing the verifiers into a list keeps changes not saved yet.
+
+### Ledger and reading the chain
+
+- A ledger entry's details show its full text.
+- With many records, an idle window uses almost no processor time and opens much faster; while another window is in front, background reading and reminders still run on time.
+- Reading from the network stops at once after changing nodes, switching seats or locking.
+- A node that accepts the connection but never answers no longer holds a command for half a minute.
+- With two windows on one data folder, the one opened second can write as soon as you return to it after the first is closed.
+
+### Packages
+
+- Linux can use Nix (x86_64 and aarch64, built from source); see the README. Thanks to @SakuraRainn for the contribution.
+
+### Interface
+
+- When adding a network is refused, the field at fault is scrolled into view; a network without nodes says so instead of calling its nodes local or private.
+- Restoring from a whole-machine backup no longer shows a red error; where old files that do not open were moved is kept on the Notifications page.
+- A text field that is not full no longer scrolls, and its text is not covered by the toolbar; small text in the left bar is readable in dark mode.
+- Deleting a program key asks for confirmation first; the result of "Self-check" is shown below its row.
+
+### Command line and AI apps
+
+- A command through the desktop (`--home`) that is cut off part-way because the desktop locked, quit or left that data folder answers `E_OUTCOME_LOST` (exit 4, `detail` the verb) and names the command to check with first; `E_DESKTOP` `CLOSED` is only for commands not begun and those that only read.
+- New flag: `chain-align --home-rulings on|off`, the switch "Also anchor rulings on the ledger root chain". `chain-align` lists `moves` for guilds and verifiers too, and `rulings` for judges.
+- Each row of `judge-evidence-list` has `note`, `opened` and `why`, and `state` has three more values, `checking`, `unmatched` and `unread`; the `evidence` of `judge-message-list` has `note` and `opened`. Saving an item not open yet is refused `E_EV_SEALED`.
+- `referral-declare`, `referral-publish`, `referral-client-add` and `dues-declare` are refused `payout-paused`. A guild's `payout-cases` adds `unreadJudges`.
+- `succession-sweep` can be run again: money the old key received since is sent on, and while the last transfer is not in a block it is refused `sweep-in-flight`.
+- A balance that is too low adds `fundTo`, the amount to fund the account to. When a proof kit cannot be taken because no node serves a method, the detail says `needs=<method>`.
+- With the desktop open, `judgment-export --entry` also takes an entry ID. `rest-add` needs an API key only for Etherscan; Blockscout and the like can go without.
+- MCP's `serverInfo.version` answers `0.1.4.2`.
+
+### Fixes
+
+- With two networks, one that could not be reached or had too little balance kept entries waiting for the other from being anchored; fixed.
+- A judge taking cases on two networks, whose judge document listed both, could not anchor on the first network from the desktop; fixed.
+- While a network could not be reached, entries already anchored on it could show up again as pending; fixed.
+- A batch sent on an added network and dropped by it was never sent again; fixed.
+- Adding a network, the alignment check and background checks bypassed the log index and read the whole history from public nodes; fixed.
+- After the nodes of an added network were replaced, an open window went on using the old ones; removing the last node of a second network cleared the nodes of the first; both fixed.
+- A signing key change that had succeeded was shown with a red cross on its last step and no reason; fixed.
+- When nodes gave no receipt, a judge document already on chain was taken as not sent, and the receiving binding after it failed too; fixed.
+- After rejoining a guild or publishing a new covenant, a judge document that did not follow was still reported as in step on every network; fixed: it is listed and put right.
+- With the desktop open, a change made by one command could be written over by the next, such as a renamed contact; fixed.
+- Choosing another draw key dropped the draw records of a guild's other networks, which were then scanned from the start; fixed.
+- The self-audit gave no report when a node kept no receipts of old transactions; fixed: it reports and names that node.
+- After a ruling on an OP-stack network, the proof kit could be saved only if a node served original transactions; fixed. Reading the ledger right after anchoring also no longer reports a disagreement because a node gave a receipt that was not final yet.
+- Amounts on an added network were shown with the first network's tokens; fixed: each uses its own network's.
+- After the self-audit found every record on chain, Home and Notifications still said records were waiting; fixed.
+
+### Known limitations
+
+- On Windows this version has not been tested by hand on a real machine; it has only passed the installer's own checks in the packaging workflow.
+- The Nix package has not been tried on a real machine; the public repository's tests only try to build it for x86_64.
+- When a network is added to a home that already has referral or dues declarations, those declarations are still carried over to it.
+
 ## 0.1.4.1
 
 A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.4.

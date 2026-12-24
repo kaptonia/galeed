@@ -69,6 +69,11 @@ pub fn deployed_floor(chain_id: u64, addresses: &[[u8; 20]]) -> Option<u64> {
     deployed.and_then(|d| d.into_iter().min())
 }
 
+pub fn preset_index(chain_id: u64, registry: &[u8; 20], url: &str) -> Option<&'static str> {
+    let place = |u: &str| galeed_net::place_key(u).trim_end_matches('/').to_string();
+    crate::known_index::indexes_of(chain_id, registry).iter().copied().find(|u| place(u) == place(url))
+}
+
 pub fn logs_from(chain_id: u64, addresses: &[[u8; 20]], from: u64) -> u64 {
     deployed_floor(chain_id, addresses).map_or(from, |d| from.max(d))
 }

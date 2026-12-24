@@ -895,22 +895,30 @@ pub fn doc_kept_moved(seen: &mut u64) -> bool {
     moved
 }
 
-pub fn cross_copies(rows: &[crate::ledger::Row]) -> Vec<String> {
-    following(&versions(rows), rows).iter().filter(|v| v.track != galeed_cli::names::TRACK_PERSONAL).map(|v| v.entry_id.to_ascii_lowercase()).collect()
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Copies {
+    pub kept: Vec<String>,
+    pub followed: bool,
+}
+
+pub fn cross_copies(rows: &[crate::ledger::Row]) -> Copies {
+    let all = versions(rows);
+    let guild = |v: &&Version| v.track != galeed_cli::names::TRACK_PERSONAL;
+    Copies { kept: all.iter().filter(guild).map(|v| v.entry_id.to_ascii_lowercase()).collect(), followed: following(&all, rows).iter().any(|v| guild(&v)) }
 }
 
 pub fn offers_latest(doc_entry_id: &str, latest_entry_id: &str) -> bool {
     doc_entry_id.eq_ignore_ascii_case(latest_entry_id)
 }
 
-pub fn cross_check(doc: Option<&galeed_roster::JudgeDoc>, current: Option<&Version>, copies: &[String]) -> Cross {
+pub fn cross_check(doc: Option<&galeed_roster::JudgeDoc>, current: Option<&Version>, copies: &Copies) -> Cross {
     let (Some(d), Some(cur)) = (doc, current) else {
         let says = match doc {
             None => CROSS_NO_DOC,
-            Some(d) if copies.contains(&d.entry_id.to_ascii_lowercase()) => CROSS_GUILD_TRACK,
+            Some(d) if copies.kept.contains(&d.entry_id.to_ascii_lowercase()) => CROSS_GUILD_TRACK,
             Some(_) => CROSS_NO_VERSION,
         };
-        return Cross { have_doc: doc.is_some(), owed: doc.is_none() && current.is_none() && !copies.is_empty(), says: Some(says), ..Cross::default() };
+        return Cross { have_doc: doc.is_some(), owed: doc.is_none() && current.is_none() && copies.followed, says: Some(says), ..Cross::default() };
     };
     let entry_matches = offers_latest(&d.entry_id, &cur.entry_id);
     Cross { have_doc: true, owed: false, entry_matches, says: (!entry_matches).then_some(CROSS_ENTRY), why: None }
@@ -1246,12 +1254,15 @@ mod tests {
     fn the_cross_check_compares_the_entry_the_document_offers() {
         let cur = Version { entry_id: "0xe".into(), seq: 1, version: 1, text_sha256: "0xt".into(), track: "personal".into(), body: Value::Null };
         let make = |entry: &str| galeed_roster::JudgeDoc { judge: "0x1".into(), issued: 1, entry_id: entry.into(), root: "0x1".into(), basis: Value::Null, name: None, home: None, note_md: None, unknown_fields: Vec::new(), raw: Value::Null };
-        assert_eq!(cross_check(Some(&make("0xe")), Some(&cur), &[]).says, None);
-        assert_eq!(cross_check(Some(&make("0xE")), Some(&cur), &[]).says, None, "case of the hex is no difference");
-        assert_eq!(cross_check(Some(&make("0xother")), Some(&cur), &[]).says, Some(CROSS_ENTRY));
-        assert_eq!(cross_check(None, Some(&cur), &[]).says, Some(CROSS_NO_DOC));
-        assert_eq!(cross_check(Some(&make("0xe")), None, &[]).says, Some(CROSS_NO_VERSION));
-        assert_eq!(cross_check(Some(&make("0xe")), None, &["0xe".to_string()]).says, Some(CROSS_GUILD_TRACK), "a member's document names its guild copy");
+        assert_eq!(cross_check(Some(&make("0xe")), Some(&cur), &Copies::default()).says, None);
+        assert_eq!(cross_check(Some(&make("0xE")), Some(&cur), &Copies::default()).says, None, "case of the hex is no difference");
+        assert_eq!(cross_check(Some(&make("0xother")), Some(&cur), &Copies::default()).says, Some(CROSS_ENTRY));
+        assert_eq!(cross_check(None, Some(&cur), &Copies::default()).says, Some(CROSS_NO_DOC));
+        assert_eq!(cross_check(Some(&make("0xe")), None, &Copies::default()).says, Some(CROSS_NO_VERSION));
+        assert_eq!(cross_check(Some(&make("0xe")), None, &Copies { kept: vec!["0xe".to_string()], followed: true }).says, Some(CROSS_GUILD_TRACK), "a member's document names its guild copy");
+        let left = cross_check(Some(&make("0xe")), None, &Copies { kept: vec!["0xe".to_string()], followed: false });
+        assert_eq!((left.says, left.owed), (Some(CROSS_GUILD_TRACK), false), "victim: a judge who left a guild and is told the ledger lacks a version it holds");
+        assert!(!cross_check(None, None, &Copies { kept: vec!["0xe".to_string()], followed: false }).owed, "a guild left owes no document");
     }
 
     #[test]
@@ -1447,7 +1458,6 @@ mod tests {
             kind: galeed::body::ANNOTATION.into(),
             seq: 3,
             prev: None,
-            summary: String::new(),
             lamp: crate::ledger::Lamp::Ok,
             bytes: format!("{{\"body\":{{\"{}\":\"{g}\"}}}}", galeed_cli::v7::B_LEFT_GUILD).into_bytes(),
             anchor_tx: None,

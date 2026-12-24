@@ -51,7 +51,7 @@ pub fn ask(a: &Args) -> Answer {
 
 pub fn machine_of(home: &std::path::Path) -> Result<std::path::PathBuf, galeed_os::machine::Unread> {
     let at = std::fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
-    match at.ancestors().skip(1).find(|a| a.join(galeed_seal::writer::MACHINE_FILE).is_file()) {
+    match at.ancestors().find(|a| a.join(galeed_seal::writer::MACHINE_FILE).is_file()) {
         Some(m) => Ok(m.to_path_buf()),
         None => galeed_os::machine::here().map(|(m, _)| m),
     }
@@ -194,4 +194,25 @@ fn facts(members: Vec<(&str, galeed::json::Value)>) -> Answer {
     let mut m = members;
     m.push((crate::names::K_OK, galeed::json::Value::Bool(true)));
     crate::cmd::answer(Ok(crate::cmd::obj(m)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_carries_the_machines_mark_is_its_own_machine_folder() {
+        let at = std::env::temp_dir().join(format!("gl-cli-machine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&at);
+        let own = at.join("own");
+        std::fs::create_dir_all(own.join("ledger")).expect("folders");
+        let mark = |d: &std::path::Path| galeed_glue::landing::land_bytes(&d.join(galeed_seal::writer::MACHINE_FILE), "0".repeat(32).as_bytes()).expect("a mark");
+        mark(&at);
+        let of = |p: &std::path::Path| machine_of(p).expect("a machine folder");
+        let real = |p: &std::path::Path| std::fs::canonicalize(p).expect("there");
+        assert_eq!(of(&own), real(&at), "the one above, as before");
+        mark(&own);
+        assert_eq!((of(&own), of(&own.join("ledger"))), (real(&own), real(&own)), "victim: one who opened the window on a folder of their own and whose command line looked elsewhere for the credential");
+        let _ = std::fs::remove_dir_all(&at);
+    }
 }

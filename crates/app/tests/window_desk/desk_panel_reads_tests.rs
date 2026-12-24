@@ -46,3 +46,27 @@ fn the_draw_rows_go_with_the_guilds_other_readings() {
     s.clear_guild_readings();
     assert!(s.panel.draw_rows.is_empty(), "换行会即清");
 }
+
+#[test]
+fn a_draw_that_read_no_node_says_why_in_words_and_keeps_the_nodes_own_words_under_details() {
+    let (_turn, _) = crate::desk_port::bench::empty();
+    crate::lang::set(crate::lang::Lang::Zh);
+    let (mut s, guild) = (Shell::new(std::env::temp_dir().join(format!("gd-draw-said-{}", std::process::id()))), format!("0x{}", "ab".repeat(20)));
+    let raw = "http://127.0.0.1:1: net.connect refused · http://localhost:1: net.connect refused";
+    let why = crate::lang::with_detail("chain-unreadable", raw);
+    s.draws = Some(crate::panel::Draws { said: Some(why.clone()), ..Default::default() });
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let mut out = None;
+    for i in 0..3 {
+        let raw = egui::RawInput { time: Some(f64::from(i) * 0.1), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1080.0, 720.0))), ..Default::default() };
+        out = Some(ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show_inside(ui, |ui| draws_card(ui, &mut s, &guild));
+        }));
+    }
+    let (_, texts) = crate::window::desk_frames::rules::read(&out.expect("painted"));
+    let words: Vec<&str> = texts.iter().map(|(w, _)| w.as_str()).collect();
+    let human = super::super::refusal_parts(&crate::actions::Refusal::named(why)).0;
+    assert!(words.iter().any(|w| w.contains(&human)) && words.iter().any(|w| *w == t(Key::ToastDetail)), "said in words, the rest a click away: {words:?}");
+    assert!(!words.iter().any(|w| w.contains("net.connect")), "victim: a guild whose card is filled by two nodes' own error lines: {words:?}");
+}

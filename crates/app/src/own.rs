@@ -6,6 +6,8 @@ pub fn home_follows(from: &Path, to: &Path) -> Result<(), crate::fault::Fault> {
     Ok(())
 }
 
+pub use crate::door_cut::door_cut;
+
 pub fn on_chain(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(String, u64)> {
     let _ = rows;
     let Some(a) = shell.audit.as_ref() else { return Vec::new() };
@@ -28,8 +30,16 @@ pub fn owed(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(S
 
 
 
+pub fn turn_rulings(shell: &mut crate::shell::Shell, on: bool) -> Result<(), crate::fault::Fault> {
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
+    let (s, q) = crate::placing::turn_rulings_on_home(&crate::home::Home::bare(root), on)?;
+    shell.settings = s;
+    shell.queue = q;
+    Ok(())
+}
+
 pub fn receipts_behind(shell: &crate::shell::Shell) -> Vec<String> {
-    let Some(a) = shell.audit.as_ref() else { return Vec::new() };
+    let Some(a) = shell.audit.as_ref().filter(|_| !shell.queue.blocks.is_empty()) else { return Vec::new() };
     let mut ids: Vec<String> = shell
         .queue
         .blocks
@@ -422,14 +432,23 @@ pub fn index_prefilled(cells: &[String]) -> String {
     log_index_for(cell(cp::CHAIN), cell(cp::CONTRACTS), cell(cp::NODES))
 }
 
-pub fn index_edited(cells: &[String]) -> bool {
-    cells.get(crate::chainpages::INDEXES).is_some_and(|x| x.trim() != index_prefilled(cells))
+pub fn index_preset_in(cells: &[String]) -> bool {
+    use crate::chainpages as cp;
+    let cell = |i: usize| cells.get(i).map(String::as_str).unwrap_or("");
+    let (Ok(chain), Some(registry)) = (cell(cp::CHAIN).trim().parse::<u64>(), crate::key::Address::parse(cell(cp::CONTRACTS))) else { return false };
+    cell(cp::INDEXES).split_whitespace().any(|x| galeed_chain::deploy::preset_index(chain, &registry.0, x).is_some())
 }
 
-pub fn index_offered(c: &mut galeed_seal::ground::Chain) {
-    let kept = c.log_indexes.clone();
-    seed_log_indexes(c);
-    c.log_indexes = kept;
+pub fn index_spelled(chain: u64, registry: &[u8; 20], url: String) -> String {
+    galeed_chain::deploy::preset_index(chain, registry, &url).map_or(url, str::to_string)
+}
+
+fn holds_index(c: &galeed_seal::ground::Chain, preset: &str) -> bool {
+    c.log_indexes.iter().any(|x| galeed_chain::deploy::preset_index(c.chain_id, &c.registry, x) == Some(preset))
+}
+
+pub fn index_edited(cells: &[String]) -> bool {
+    cells.get(crate::chainpages::INDEXES).is_some_and(|x| x.trim() != index_prefilled(cells))
 }
 
 pub fn seed_log_indexes(c: &mut galeed_seal::ground::Chain) -> bool {
@@ -441,7 +460,7 @@ pub fn seed_log_indexes(c: &mut galeed_seal::ground::Chain) -> bool {
         if c.log_indexes_seeded.iter().any(|x| x == u) {
             continue;
         }
-        if !c.log_indexes.iter().any(|x| x == u) {
+        if !holds_index(c, u) {
             c.log_indexes.push(u.to_string());
         }
         c.log_indexes_seeded.push(u.to_string());
@@ -517,6 +536,27 @@ pub fn finds_start(from_cell: &str) -> bool {
 pub fn registry_start(record: &galeed_seal::ground::Chain) -> Result<u64, galeed_venue::deployment::NoFirst> {
     let w = crate::endpoints::record_line(record).ok_or(galeed_venue::deployment::NoFirst::Head)?;
     crate::publish::first_code_at(&w, &galeed::hexform::encode(&record.registry), None)
+}
+
+fn mark_indexes(c: &mut galeed_seal::ground::Chain, all: bool) {
+    for u in galeed_chain::known_index::indexes_of(c.chain_id, &c.registry) {
+        if (all || holds_index(c, u)) && !c.log_indexes_seeded.iter().any(|x| x == u) {
+            c.log_indexes_seeded.push(u.to_string());
+        }
+    }
+}
+
+pub fn index_listed(c: &mut galeed_seal::ground::Chain) {
+    mark_indexes(c, false);
+}
+
+pub fn index_offered(c: &mut galeed_seal::ground::Chain, cleared: bool) {
+    let shown = cleared || galeed_chain::deploy::keeps_its_nodes(c.chain_id, &c.registry, &c.nodes);
+    mark_indexes(c, shown);
+}
+
+pub fn index_cleared(c: &galeed_seal::ground::Chain) -> bool {
+    galeed_chain::known_index::indexes_of(c.chain_id, &c.registry).iter().any(|u| c.log_indexes_seeded.iter().any(|x| x == u) && !holds_index(c, u))
 }
 
 pub fn online(v: &Verdicts) -> bool {

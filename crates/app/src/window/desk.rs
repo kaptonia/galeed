@@ -125,8 +125,60 @@ pub fn banners(ui: &mut egui::Ui, s: &mut Shell) {
         let _ = crate::window::desk::common::banner(ui, false, &words, None);
     }
     ledger_banner(ui, s);
+    owed_banner(ui, s);
     exit_banner(ui, s);
     stuck_card(ui, s);
+}
+
+pub fn owed_now(s: &Shell) -> Vec<crate::owed::Row> {
+    let Some(a) = s.account() else { return Vec::new() };
+    crate::owed::Held::now(&mut s.owed.borrow_mut(), &s.data, &a, now())
+}
+
+pub fn owed_said(s: &Shell, of: impl Fn(&crate::owed::Row) -> bool) -> Vec<String> {
+    let rows: Vec<crate::owed::Row> = owed_now(s).into_iter().filter(|r| of(r)).collect();
+    crate::owed::said(&rows, |c| cases::chain_named(s, c))
+}
+
+pub fn owed_on(s: &Shell, chains: &[u64]) -> Option<String> {
+    let names: Vec<String> = chains.iter().map(|c| cases::chain_named(s, *c)).collect();
+    (!names.is_empty()).then(|| crate::lang::fill1(Key::OwedNotOn, &names.join(t(Key::ListJoin))))
+}
+
+pub fn not_made_up(s: &Shell, d: &crate::work::DeskDone) -> Option<(String, String)> {
+    let shown = d.gate.as_ref().filter(|_| d.what == crate::work::DeskWhat::Align).and_then(crate::align::Shown::of_face)?;
+    let place = |c: u64, thing: crate::align::Thing| format!("{} \u{b7} {}", cases::chain_named(s, c), t(thing.label()));
+    match shown.sent.iter().find(|(_, _, x)| !x.ok) {
+        Some((c, thing, x)) => {
+            let alone = [galeed_cli::names::R_SINGLE_SOURCE, "one-witness"].iter().any(|w| x.says.starts_with(w));
+            let why = refusal_sentence(&Refusal::named(x.says.clone()));
+            Some((crate::lang::with_detail(&place(*c, *thing), why), if alone { t(Key::OwedMoreNode).to_string() } else { String::new() }))
+        }
+        None => {
+            let left: Vec<String> = shown.rows.iter().filter(|r| r.have != crate::align::Have::In).map(|r| place(r.chain, r.thing)).collect();
+            (!left.is_empty()).then(|| (crate::lang::with_detail(t(Key::RefusalAlignLeft), left.join(t(Key::ListJoin))), String::new()))
+        }
+    }
+}
+
+fn owed_banner(ui: &mut egui::Ui, s: &mut Shell) {
+    if s.page != crate::state::Page::Home || s.key().is_none() {
+        return;
+    }
+    for engaged in [false, true] {
+        let said = owed_said(s, |r| (r.thing == crate::owed::ENGAGE) == engaged);
+        let key = if engaged { Key::RosterSectionEngage } else { Key::ExitGoNetwork };
+        if said.is_empty() || !crate::window::desk::common::banner(ui, false, &said.join("\n"), Some(t(key))) {
+            continue;
+        }
+        if engaged {
+            s.refusal = None;
+            s.roster.section = roster::SECTION_ENGAGE;
+            s.go_wanted = Some(crate::state::Go::Page(crate::state::Page::Guild));
+        } else {
+            open_section(s, "network");
+        }
+    }
 }
 
 fn ledger_banner(ui: &mut egui::Ui, s: &mut Shell) {
@@ -155,21 +207,43 @@ fn ledger_banner(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+const REPUBLISHED: [(galeed_roster::Kind, Key); 3] = [(galeed_roster::Kind::Roster, Key::GuildRoster), (galeed_roster::Kind::Guildcard, Key::GuildCardTitle), (galeed_roster::Kind::Guildamanah, Key::GuildTabTerms)];
+
+pub(crate) fn owed_from_here(s: &Shell) -> Vec<galeed_roster::Kind> {
+    let (Some(at), Some(logs)) = (s.guild_chain(), &s.roster.logs) else { return Vec::new() };
+    let owed = |k: galeed_roster::Kind| crate::roster::record_standing(logs, &at, k).is_some_and(|p| !p.emitter.eq_ignore_ascii_case(&at));
+    REPUBLISHED.into_iter().map(|(k, _)| k).filter(|k| owed(*k)).collect()
+}
+
 fn republish_banner(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(at) = s.guild_chain() else { return };
-    match &s.roster.logs {
-        Some(logs) => {
-            let owed = crate::roster::record_standing(logs, &at, galeed_roster::Kind::Roster).is_some_and(|p| !p.emitter.eq_ignore_ascii_case(&at));
-            let here = s.company_mode().is_some() || s.key().is_some_and(|k| k.eq_ignore_ascii_case(&at));
-            if owed && !here {
-                let _ = crate::window::desk::common::banner(ui, false, &crate::lang::with_detail(t(Key::TenureRepublish), crate::lang::fill1(Key::DeskSubsMigratedElsewhere, &rail::short(&at))), None);
-            } else if owed && crate::window::desk::common::banner(ui, false, t(Key::TenureRepublish), Some(t(Key::RosterSectionHistory))) {
-                s.roster.section = crate::window::desk::roster::SECTION_HISTORY;
-                s.go(crate::state::Page::Guild);
-            }
+    if s.roster.logs.is_none() {
+        if s.roster.read_says.is_none() && !s.reading_now(crate::state::READ_ROSTER) {
+            s.read_roster_history(false);
         }
-        None if s.roster.read_says.is_none() && !s.reading_now(crate::state::READ_ROSTER) => s.read_roster_history(false),
-        None => {}
+        return;
+    }
+    let owed = owed_from_here(s);
+    let Some(first) = owed.first().copied() else { return };
+    let named: Vec<&str> = REPUBLISHED.iter().filter(|(k, _)| owed.contains(k)).map(|(_, w)| t(*w)).collect();
+    let said = crate::lang::fill1(Key::TenureRepublish, &named.join(t(Key::ListJoin)));
+    let here = s.company_mode().is_some() || s.key().is_some_and(|k| k.eq_ignore_ascii_case(&at));
+    if !here {
+        let _ = crate::window::desk::common::banner(ui, false, &crate::lang::with_detail(&said, crate::lang::fill1(Key::DeskSubsMigratedElsewhere, &rail::short(&at))), None);
+        return;
+    }
+    let (key, page) = match first {
+        galeed_roster::Kind::Roster => (Key::RosterSectionHistory, crate::state::Page::Guild),
+        galeed_roster::Kind::Guildcard => (Key::GuildCardTitle, crate::state::Page::Guild),
+        _ => (Key::GuildTabTerms, crate::state::Page::Studio),
+    };
+    if crate::window::desk::common::banner(ui, false, &said, Some(t(key))) {
+        s.go(page);
+        match first {
+            galeed_roster::Kind::Roster => s.roster.section = crate::window::desk::roster::SECTION_HISTORY,
+            galeed_roster::Kind::Guildcard => s.push(crate::desk_nav::Frame::CardEdit),
+            _ => s.roster.tab = crate::window::desk::gstudio::TABS.len() - 1,
+        }
     }
 }
 
@@ -898,6 +972,10 @@ mod onchain_tests;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_head_keys_tests.rs"]
 mod head_keys_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_unread_and_drafts_tests.rs"]
+mod desk_unread_and_drafts_tests;
 
 #[cfg(test)]
 mod refusal_word_tests {

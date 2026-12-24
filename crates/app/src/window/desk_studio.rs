@@ -22,9 +22,13 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         if crate::amanah::cross_notice(why) {
             crate::window::desk::common::notice(ui, &super::said(why));
         } else {
-            let _ = crate::window::desk::common::banner(ui, true, &super::said(why), None);
+            let owed = (s.cross.owed && !s.worker.busy()).then(|| t(Key::StudioDocRepublish));
+            if crate::window::desk::common::banner(ui, true, &super::said(why), owed) {
+                ask_to_sign(s, crate::state::SignAsked::Document);
+            }
         }
     }
+    sign_confirm(ui.ctx(), s, crate::state::SignAsked::Document);
     let Some(mut draft) = s.draft.clone() else {
         match s.draft_unread {
             Some(crate::amanah::Unread::NoHome) => {
@@ -94,9 +98,18 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             text: t(Key::StudioTabText),
             digest: t(Key::StudioScrollDigest),
         };
-        let sections = draft.scroll(&judge, &heads);
-        let words = crate::window::desk::sheets::ScrollWords { close: t(Key::ToastClose), smaller: t(Key::StudioScrollSmaller), larger: t(Key::StudioScrollLarger) };
-        crate::window::desk::sheets::scroll_preview(ui.ctx(), "studio-scroll", &mut s.scroll, t(Key::StudioScrollTitle), &sections, &words);
+        let (text, raw): (Vec<_>, Vec<_>) = draft.scroll(&judge, &heads).into_iter().partition(|(h, _)| h == heads.text);
+        let body = draft.body();
+        let verifiers = if draft.bench.trim().is_empty() { draft.verifiers.clone() } else { vec![draft.bench.trim().to_string()] };
+        let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+        let shown = super::covpages::Preview {
+            text: text.into_iter().map(|(_, b)| b).collect(),
+            venues: super::covpages::venue_lines(&labels, &body, galeed_cli::names::TRACK_PERSONAL, None),
+            quotes: draft.quotes.iter().map(|q| (q.key.clone(), Some(q.clone()))).collect(),
+            verifiers: verifiers.iter().map(|v| (crate::window::desk::cases::party_name(&labels, v), String::new())).collect(),
+            raw,
+        };
+        super::covpages::preview(ui.ctx(), s, "studio-scroll", t(Key::StudioScrollTitle), &shown);
     }
     need_sheet(ui.ctx(), s);
 }
@@ -188,6 +201,9 @@ fn acceptance_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
                     crate::window::desk::common::segmented(ui, &format!("studio.mode.{i}"), &labels, &[], &[], &mut at);
                 });
                 draft.items[i].acceptance.mode = amanah::modes()[at].to_string();
+                if draft.items[i].acceptance.mode == galeed_cli::names::MODE_DESK {
+                    fm.note(ui, t(Key::StudioModeDeskNote));
+                }
                 let mut unlimited = draft.items[i].acceptance.max_open.is_none();
                 let mut n = draft.items[i].acceptance.max_open.map(|n| n.to_string()).unwrap_or_default();
                 let mut flipped = false;
@@ -224,36 +240,41 @@ fn templates_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
     let mut save = false;
     let mut cat = s.template_cat.clone();
     let mut title = s.template_title.clone();
+    let mut into = s.template_into.clone().unwrap_or_else(|| cat.clone());
     crate::window::desk::common::section(ui, t(Key::StudioTemplates), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
             let names: Vec<String> = std::iter::once(t(Key::U3FilterAll).to_string()).chain(cats.iter().cloned()).collect();
             let labels: Vec<&str> = names.iter().map(String::as_str).collect();
             let mut at = cats.iter().position(|c| *c == cat).map_or(0, |i| i + 1);
             crate::window::desk::common::segmented(ui, "studio.templates.cat", &labels, &[], &[], &mut at);
-            cat = at.checked_sub(1).and_then(|i| cats.get(i).cloned()).unwrap_or_default();
+            let on = at.checked_sub(1).and_then(|i| cats.get(i).cloned()).unwrap_or_default();
+            if on != cat {
+                (into, cat) = (on.clone(), on);
+            }
         });
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         let shown = amanah::of_category(&rows, Some(cat.as_str()).filter(|x| !x.is_empty()));
         let generation = crate::window::desk::common::gen_of(s, (&cat, shown.len()));
-        if let Some(k) = crate::window::desk::common::rows(ui, "studio.templates", &[Col::new(t(Key::StudioTemplatesTitle)), Col::new(t(Key::U3RawType))], false, true, t(Key::StudioTemplatesNone), generation, shown.len(), |i| vec![Cell::Text(shown[i].title.clone()), Cell::Tag(shown[i].category.clone())]).row {
+        if let Some(k) = crate::window::desk::common::rows(ui, "studio.templates", &[Col::new(t(Key::StudioTemplatesTitle)), Col::new(t(Key::StudioTemplatesCategory))], false, true, t(Key::StudioTemplatesNone), generation, shown.len(), |i| vec![Cell::Text(shown[i].title.clone()), Cell::Tag(shown[i].category.clone())]).row {
             pick = shown.get(k).and_then(|tpl| rows.iter().position(|x| x.sha256() == tpl.sha256()));
         }
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         galeed_ui::card::card(ui, |ui| {
-            let can = !title.trim().is_empty() && !cat.trim().is_empty() && !draft.text_md.trim().is_empty();
+            let can = !title.trim().is_empty() && !into.trim().is_empty() && !draft.text_md.trim().is_empty();
             ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), galeed_ui::tokens::INPUT_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
                 save = crate::window::desk::keys::key(ui, t(Key::StudioTemplatesSave), galeed_ui::button::Role::Secondary, can).clicked();
                 ui.add_space(galeed_ui::tokens::S2);
-                let w = ui.available_width();
+                let w = (ui.available_width() - galeed_ui::tokens::S2) / 2.0;
+                galeed_ui::input::line_w(ui, &mut into, t(Key::StudioTemplatesCategory), w);
+                ui.add_space(galeed_ui::tokens::S2);
                 galeed_ui::input::line_w(ui, &mut title, t(Key::StudioTemplatesTitle), w);
             });
-            if cat.is_empty() {
-                galeed_ui::paint::text(ui, &t(Key::StudioTemplatesPickCat), galeed_ui::tokens::Type::Small, c(C::Ink3));
-            }
         });
     });
     s.template_cat = cat.clone();
     s.template_title = title.clone();
+    s.template_into = (into != cat).then(|| into.clone());
     if let Some(i) = pick {
         if let Some(c) = rows.get(i) {
             draft.text_md.push_str(&format!("\n\n{}\n", c.text.trim()));
@@ -263,12 +284,13 @@ fn templates_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
     }
     if save {
         let mut next = rows;
-        next.push(amanah::Clause { category: cat.trim().to_string(), title: title.trim().to_string(), text: draft.text_md.trim().to_string() });
+        next.push(amanah::Clause { category: into.trim().to_string(), title: title.trim().to_string(), text: draft.text_md.trim().to_string() });
         if let Some(addr) = s.account() {
             match crate::desk_action::save_templates(s, addr, next.clone()) {
                 Ok(()) => {
                     s.templates = next;
                     s.template_title.clear();
+                    (s.template_cat, s.template_into) = (into.trim().to_string(), None);
                     s.toast.say(t(Key::StudioTemplatesSaved));
                     crate::desk_trace::mark(galeed::marks::Feature::J2);
                 }
@@ -1482,7 +1504,7 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
                 };
                 fm.row_with(ui, Some(mark), &super::said_in(Key::of_studio_step(key), key), "", galeed_ui::card::Value::None, |_| {});
             }
-            if matches!(subject, amanah::Subject::InFlight(_)) && s.pipeline.minted.as_deref().is_some_and(|m| m != draft) {
+            if matches!(subject, amanah::Subject::InFlight(_)) && s.pipeline.minted.as_deref().is_some_and(|m| !m.same_said(draft, &s.templates)) {
                 fm.note(ui, t(Key::StudioPublishingMinted));
             }
             fm.keys(ui, |ui| {
@@ -1583,6 +1605,15 @@ fn versions_section(ui: &mut egui::Ui, s: &mut Shell, versions: &[amanah::Versio
     });
 }
 
+pub fn publish_on(ctx: &egui::Context, s: &mut Shell) {
+    if s.locked() || !publish_continues(s) {
+        return;
+    }
+    let (Some(i), Some(draft)) = (s.pipeline.next(), s.pipeline.minted.clone()) else { return };
+    let started = next_step(ctx, s, &draft, i);
+    publish_started(s, started);
+}
+
 pub fn publish_continues(s: &mut Shell) -> bool {
     let failed = s.pipeline.state.iter().any(|x| *x == amanah::StepState::Failed);
     if failed || s.pipeline.next().is_none() {
@@ -1638,6 +1669,10 @@ mod accept_tests;
 mod unsaved_tests;
 
 #[cfg(test)]
+#[path = "../../tests/window_desk/desk_studio_sign_tests.rs"]
+mod sign_tests;
+
+#[cfg(test)]
 #[path = "../../tests/window_desk/desk_studio_spacing_tests.rs"]
 mod spacing_tests;
 
@@ -1656,6 +1691,49 @@ fn cell_words(q: &Quote, cell: usize, why: &str) -> String {
         super::said(why).to_string()
     } else {
         format!("{field} · {}", super::said(why))
+    }
+}
+
+pub(crate) fn ask_to_sign(s: &mut Shell, what: crate::state::SignAsked) {
+    (s.sign_asked, s.sign_figures) = (Some(what), None);
+}
+
+pub(crate) fn sign_confirm(ctx: &egui::Context, s: &mut Shell, what: crate::state::SignAsked) {
+    use crate::state::SignAsked;
+    if s.sign_asked != Some(what) {
+        return;
+    }
+    if s.sign_figures.is_none() && !s.reading_now(crate::desk_task::Read::SignFigures) {
+        let (data, w) = (s.data.clone(), s.line_first());
+        let Some(who) = s.signer() else { return s.sign_asked = None };
+        crate::desk_action::read(s, Some(ctx), false, crate::desk_task::Read::SignFigures, move || {
+            let got = if what == SignAsked::Document { crate::publish::doc_figures(&data, &who, &w) } else { crate::publish::bind_figures(&data, &who, &w) };
+            Box::new(move |s: &mut Shell| {
+                if s.sign_asked == Some(what) {
+                    s.sign_figures = Some(got);
+                }
+            })
+        });
+    }
+    let title = t(if what == SignAsked::Document { Key::StudioDocRepublish } else { Key::BindGo });
+    let chain = s.wire.chain_id;
+    let rows: Vec<(String, String)> = match &s.sign_figures {
+        Some(Ok(f)) => vec![
+            (t(Key::SetChain).to_string(), f.chains.iter().map(|c| crate::window::desk::cases::chain_named(s, *c)).collect::<Vec<_>>().join(t(Key::ListJoin))),
+            (t(Key::CarryColCount).to_string(), f.sends.to_string()),
+            (t(Key::StampGas).to_string(), crate::own::gas_said(Some(chain), &crate::window::common::eth_cap(f.wei))),
+        ],
+        got => vec![(t(Key::StampGas).to_string(), super::roster::fee_not_figured(got.as_ref().and_then(|r| r.as_ref().err()).map(String::as_str), got.is_none()))],
+    };
+    let fell = matches!(&s.sign_figures, Some(Ok(f)) if f.fell_back);
+    let body: Vec<String> = fell.then(|| t(Key::RosterFeeFallback).to_string()).into_iter().collect();
+    let c = crate::window::desk::sheets::Confirm { id: "sign.again", title, body: &body, rows: &rows, cancel: t(Key::CfBack), go: title, enabled: s.sign_figures.is_some() && !s.worker.busy(), ..Default::default() };
+    if let Some(yes) = crate::window::desk::sheets::confirm(ctx, &c) {
+        s.sign_asked = None;
+        if yes {
+            let what = if what == SignAsked::Document { crate::work::Signing::DocRepublish { wire: s.line_first() } } else { crate::work::Signing::BindKey { wire: s.line_first(), now: super::now() } };
+            crate::desk_action::apply(s, Some(ctx), crate::desk_action::Action::Sign { what, key: None, batched: false });
+        }
     }
 }
 
@@ -1696,8 +1774,7 @@ pub(crate) fn card_section(ui: &mut egui::Ui, s: &mut Shell) {
         },
     );
     if again {
-        let what = crate::work::Signing::DocRepublish { wire: s.line_first() };
-        crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Sign { what, key: None, batched: false });
+        ask_to_sign(s, crate::state::SignAsked::Document);
     }
     if let Some(me) = s.account() {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -1903,7 +1980,7 @@ fn seed_rows(src: &Src, to: u64, left: &[String]) -> Vec<NeedVenue> {
 }
 
 fn wanted_tokens(data: &std::path::Path, left: &[amanah::LeftQuote]) -> Vec<NeedToken> {
-    let mut tables: Vec<(u64, Vec<galeed_store::global::TokenRow>)> = Vec::new();
+    let mut tables: Vec<(u64, crate::tokens::Coins)> = Vec::new();
     let mut out: Vec<NeedToken> = Vec::new();
     for q in left {
         let Some(chain) = q.key.split(amanah::KEY_SEP).next().and_then(|c| c.parse::<u64>().ok()) else { continue };

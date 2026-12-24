@@ -233,14 +233,10 @@ fn root_named(e: &Entry) -> Option<String> {
 }
 
 pub fn root_of(items: &[Vec<u8>]) -> Result<String, NoRoot> {
-    let mut found: BTreeSet<String> = BTreeSet::new();
-    for b in items {
-        if let Ok(e) = check(b) {
-            if let Some(r) = root_named(&e) {
-                found.insert(r);
-            }
-        }
-    }
+    root_among(items.iter().filter_map(|b| check(b).ok()).filter_map(|e| root_named(&e)).collect())
+}
+
+fn root_among(found: BTreeSet<String>) -> Result<String, NoRoot> {
     match found.len() {
         0 => Err(NoRoot::Empty),
         1 => Ok(found.into_iter().next().unwrap_or_default()),
@@ -268,32 +264,69 @@ pub fn ledger_of(items: &[Vec<u8>], want: &str, author: &str) -> Option<Vec<Vec<
     if items.iter().any(|b| hexfmt::encode(&entry_id(b)).eq_ignore_ascii_case(want) && crate::notices::carries(b)) {
         return Some(items.to_vec());
     }
-    let entries: Vec<Entry> = items.iter().filter_map(|b| check(b).ok()).collect();
-    let by_id: BTreeMap<String, &Entry> = entries.iter().map(|e| (e.id_hex(), e)).collect();
-    let up = |e: &Entry| -> Option<String> { e.prev.clone().or_else(|| e.continues().map(|(_, id)| id)) };
-    let head_of = |e: &Entry| -> String {
-        let mut at = e;
-        for _ in 0..=entries.len() {
-            match up(at).as_ref().and_then(|p| by_id.get(p)) {
-                Some(next) => at = next,
-                None => break,
+    Shelved::of(items).find(want, author).map(<[Vec<u8>]>::to_vec)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Shelved {
+    whole: Vec<Vec<u8>>,
+    at: BTreeMap<String, usize>,
+    books: Vec<ShelvedBook>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ShelvedBook {
+    items: Vec<Vec<u8>>,
+    ids: BTreeSet<String>,
+    senders: BTreeSet<String>,
+}
+
+impl Shelved {
+    pub fn of(items: &[Vec<u8>]) -> Shelved {
+        let entries: Vec<Entry> = items.iter().filter_map(|b| check(b).ok()).collect();
+        let by_id: BTreeMap<String, &Entry> = entries.iter().map(|e| (e.id_hex(), e)).collect();
+        let mut heads: BTreeMap<String, String> = BTreeMap::new();
+        let mut books: Vec<(String, ShelvedBook)> = Vec::new();
+        for e in &entries {
+            let mut walked = vec![e.id_hex()];
+            let head = loop {
+                let at = walked.last().cloned().unwrap_or_default();
+                if let Some(h) = heads.get(&at) {
+                    break h.clone();
+                }
+                let up = by_id.get(&at).and_then(|e| e.prev.clone().or_else(|| e.continues().map(|(_, id)| id))).filter(|p| by_id.contains_key(p));
+                match up {
+                    Some(p) if walked.len() <= entries.len() => walked.push(p),
+                    _ => break at,
+                }
+            };
+            for w in walked {
+                heads.insert(w, head.clone());
             }
+            let n = books.iter().position(|(k, _)| *k == head).unwrap_or_else(|| {
+                books.push((head.clone(), ShelvedBook::default()));
+                books.len() - 1
+            });
+            let b = &mut books[n].1;
+            b.items.push(e.bytes.clone());
+            b.ids.insert(e.id_hex().to_ascii_lowercase());
+            b.senders.insert(e.author.to_ascii_lowercase());
+            b.senders.extend(e.to().map(str::to_ascii_lowercase));
         }
-        at.id_hex()
-    };
-    let mut books: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
-    for e in &entries {
-        let h = head_of(e);
-        match books.iter_mut().find(|(k, _)| *k == h) {
-            Some((_, v)) => v.push(e.bytes.clone()),
-            None => books.push((h, vec![e.bytes.clone()])),
+        let mut at = BTreeMap::new();
+        for (n, b) in items.iter().enumerate() {
+            at.entry(hexfmt::encode(&entry_id(b)).to_ascii_lowercase()).or_insert(n);
         }
+        Shelved { whole: items.to_vec(), at, books: books.into_iter().map(|(_, b)| b).collect() }
     }
-    let holds = |v: &Vec<Vec<u8>>| v.iter().any(|b| hexfmt::encode(&entry_id(b)).eq_ignore_ascii_case(want));
-    if let Some((_, v)) = books.iter().find(|(_, v)| holds(v)) {
-        return Some(v.clone());
+
+    pub fn find(&self, want: &str, author: &str) -> Option<&[Vec<u8>]> {
+        let (want, author) = (want.to_ascii_lowercase(), author.to_ascii_lowercase());
+        if self.at.get(&want).is_some_and(|n| crate::notices::carries(&self.whole[*n])) {
+            return Some(&self.whole);
+        }
+        self.books.iter().find(|b| b.ids.contains(&want)).or_else(|| self.books.iter().find(|b| b.senders.contains(&author))).map(|b| b.items.as_slice())
     }
-    books.into_iter().find(|(_, v)| senders_of(v).iter().any(|a| a.eq_ignore_ascii_case(author))).map(|(_, v)| v)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -419,6 +452,22 @@ impl Ledger {
     pub fn closing_by(&self, author: &str) -> Option<&Entry> {
         self.entries[..self.old_len].iter().find(|e| e.closes() && e.author.eq_ignore_ascii_case(author))
     }
+}
+
+pub fn earliest_anchors(anchored: &[Value]) -> Vec<(String, (u64, String))> {
+    let int = |v: &Value, k: &str| match v.member(k) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
+    };
+    let text = |v: &Value, k: &str| v.member(k).and_then(Value::as_str).map(str::to_string);
+    anchored
+        .iter()
+        .filter_map(|r| {
+            let id = text(r, "entry_id")?;
+            let first = r.member("anchors").and_then(Value::as_arr)?.iter().min_by_key(|a| (int(a, "blockTimestamp").unwrap_or(u64::MAX), int(a, "blockNumber").unwrap_or(u64::MAX)))?;
+            Some((id, (int(first, "chainId").unwrap_or(0), text(first, "tx").unwrap_or_default())))
+        })
+        .collect()
 }
 
 pub fn anchored_on(report: &Value, chain: u64) -> BTreeSet<String> {
@@ -575,16 +624,43 @@ fn hash_of(r: &Value) -> Option<String> {
 }
 
 pub fn read(items: &[Vec<u8>], fragment: &Value) -> Result<Ledger, Unread> {
-    let root = root_of(items).map_err(Unread::Root)?;
-    read_under(&root, items, fragment)
+    let checked = Checked::of(items);
+    let root = root_among(checked.all.iter().filter_map(root_named).collect()).map_err(Unread::Root)?;
+    read_checked(&root, items, checked, fragment)
+}
+
+struct Checked {
+    all: Vec<Entry>,
+    two: Vec<zikaron_core::v2::entry::Entry>,
+}
+
+impl Checked {
+    fn of(items: &[Vec<u8>]) -> Checked {
+        let mut out = Checked { all: Vec::with_capacity(items.len()), two: Vec::with_capacity(items.len()) };
+        for b in items {
+            match law_of(b) {
+                Law::One => out.all.extend(zikaron_core::entry::check(b).ok().map(Entry::of_v1)),
+                Law::Two => {
+                    if let Ok(e) = zikaron_core::v2::entry::check(b) {
+                        out.all.push(Entry::of_v2(e.clone()));
+                        out.two.push(e);
+                    }
+                }
+            }
+        }
+        out
+    }
 }
 
 pub fn read_under(root: &str, items: &[Vec<u8>], fragment: &Value) -> Result<Ledger, Unread> {
+    read_checked(root, items, Checked::of(items), fragment)
+}
+
+fn read_checked(root: &str, items: &[Vec<u8>], checked: Checked, fragment: &Value) -> Result<Ledger, Unread> {
     let input = input_of(root, items, fragment)?;
     let basis = fragment.member("basis").cloned().unwrap_or(Value::Null);
     let anchors: Vec<Value> = fragment.member("anchors").and_then(Value::as_arr).cloned().unwrap_or_default();
-    let parsed: Vec<Entry> = items.iter().filter_map(|b| check(b).ok()).collect();
-    let v2_all: Vec<zikaron_core::v2::entry::Entry> = items.iter().filter_map(|b| zikaron_core::v2::entry::check(b).ok()).collect();
+    let Checked { all: parsed, two: v2_all } = checked;
     let continuing = parsed.iter().any(|e| e.continues().is_some_and(|(r, _)| r.eq_ignore_ascii_case(root)));
     let has_v1 = parsed.iter().any(|e| e.law == Law::One);
     let has_v2_genesis = parsed.iter().any(|e| e.law == Law::Two && e.seq == 0 && e.kind == Kind::Genesis && e.author.eq_ignore_ascii_case(root));
@@ -1143,6 +1219,13 @@ pub fn genesis_body(statement_md: &str, continues: Option<(&str, &str)>) -> Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_entry_is_named_with_its_earliest_anchor() {
+        let rows = zikaron_core::json::parse(br#"[{"anchors":[{"blockNumber":9,"blockTimestamp":200,"chainId":10,"tx":"0xbb"},{"blockNumber":7,"blockTimestamp":100,"chainId":1,"tx":"0xaa"}],"entry_id":"0x01"},{"anchors":[],"entry_id":"0x02"},{"anchors":[{"blockNumber":8,"blockTimestamp":100,"chainId":1,"tx":"0xdd"},{"blockNumber":7,"blockTimestamp":100,"chainId":1,"tx":"0xcc"}],"entry_id":"0x03"}]"#).expect("json");
+        let got = super::earliest_anchors(rows.as_arr().expect("rows"));
+        assert_eq!(got, vec![("0x01".to_string(), (1, "0xaa".to_string())), ("0x03".to_string(), (1, "0xcc".to_string()))], "the first in time, then in block; an entry with none is not named");
+    }
 
     #[test]
     fn the_office_moves_once_per_position_and_a_migration_closes_it() {

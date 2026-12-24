@@ -28,6 +28,27 @@ const LIVE: u64 = 1 << 55;
 
 pub fn stage_at(k: Kind, at: u8) {
     STAGES[k as usize].store(Stage { at, done: 0, total: 0 }.pack() | LIVE, std::sync::atomic::Ordering::Relaxed);
+    ring();
+}
+
+static RANG: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+pub const RING_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+fn ring() {
+    let Some(wake) = PART.with(|p| p.borrow().as_ref().and_then(|p| p.wake.clone())) else { return };
+    {
+        let mut rang = RANG.lock().unwrap_or_else(|e| e.into_inner());
+        if rang.is_some_and(|at| at.elapsed() < RING_EVERY) {
+            return;
+        }
+        *rang = Some(std::time::Instant::now());
+    }
+    wake();
+}
+
+pub fn rang_lately() -> bool {
+    RANG.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < RING_EVERY)
 }
 
 pub fn count(k: Kind, done: u64, total: u64) {
@@ -35,6 +56,7 @@ pub fn count(k: Kind, done: u64, total: u64) {
     let cur = Stage::unpack(slot.load(std::sync::atomic::Ordering::Relaxed));
     let s = Stage { at: cur.at, done: done.min(0x0FFF_FFFF) as u32, total: total.min(0x0FFF_FFFF) as u32 };
     slot.store(s.pack() | LIVE, std::sync::atomic::Ordering::Relaxed);
+    ring();
 }
 
 pub fn stage(k: Kind) -> Option<Stage> {
@@ -64,7 +86,7 @@ pub fn land_part(d: Done) -> bool {
     PART.with(|p| {
         let p = p.borrow();
         let Some(p) = p.as_ref() else { return false };
-        let sent = p.tx.send(Outcome { kind: p.kind, serial: 0, result: Ok(d), epoch: p.epoch, stale: false, earlier: false, nodes: p.nodes, renoded: false, seen: None, part: true }).is_ok();
+        let sent = p.tx.send(Outcome { kind: p.kind, serial: 0, result: Ok(d), epoch: p.epoch, stale: false, earlier: false, nodes: p.nodes, renoded: false, cut_short: false, seen: None, part: true }).is_ok();
         if let Some(w) = &p.wake {
             w();
         }
@@ -119,6 +141,7 @@ pub enum Done {
     Peeked(Box<(crate::peekx::Ask, crate::peekx::Got)>),
     BackupSeen { path: String, summary: crate::backup::Summary },
     Check(crate::probe::Report),
+    Unbacked(Result<u64, Fault>),
     Archive {
         bytes: u64,
         items: usize,
@@ -201,7 +224,7 @@ pub enum Vault {
     Gate(Box<crate::action::Action>),
     Identity { row: crate::identity::Row, restored: bool, made: Made, was: Option<(String, crate::roles::Role)>, lands: Option<crate::roles::Role>, unwritten: Option<String> },
     PrimarySet { id: String },
-    Restored { summary: crate::backup::Summary },
+    Restored(crate::backup::Restored),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,6 +248,7 @@ pub struct Outcome {
     pub earlier: bool,
     pub nodes: u64,
     pub renoded: bool,
+    pub cut_short: bool,
     pub seen: Option<Seen>,
     pub part: bool,
 }
@@ -286,6 +310,7 @@ pub struct Tasks {
     flying: std::collections::BTreeMap<Kind, u64>,
     epoch: u64,
     epoch_now: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    nodes_now: std::sync::Arc<std::sync::atomic::AtomicU64>,
     nodes: u64,
     flying_nodes: std::collections::BTreeMap<Kind, u64>,
     landed: std::collections::BTreeMap<Kind, f64>,
@@ -319,6 +344,7 @@ impl Tasks {
             flying: std::collections::BTreeMap::new(),
             epoch: 0,
             epoch_now: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            nodes_now: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             nodes: 0,
             flying_nodes: std::collections::BTreeMap::new(),
             landed: std::collections::BTreeMap::new(),
@@ -345,7 +371,7 @@ impl Tasks {
     }
 
     pub fn polled(&self) -> bool {
-        self.flying.keys().any(|k| !k.wakes_when_done())
+        self.waker.is_none() && self.flying.keys().any(|k| !matches!(k, Kind::Look | Kind::Regain))
     }
 
     pub fn count_under(&mut self, root: Option<std::path::PathBuf>) {
@@ -386,6 +412,7 @@ impl Tasks {
 
     pub fn nodes_moved(&mut self) {
         self.nodes += 1;
+        self.nodes_now.store(self.nodes, std::sync::atomic::Ordering::SeqCst);
         self.landed.retain(|k, _| !k.reads_nodes());
     }
 
@@ -463,32 +490,41 @@ impl Tasks {
         let tx = self.tx.clone();
         let failed_tx = self.tx.clone();
         let ticket = kind.follows_source().then(|| (epoch, self.epoch_now.clone()));
+        let dropped = kind.cut_when_dropped().then(|| {
+            let (epoch_now, nodes_now) = (self.epoch_now.clone(), self.nodes_now.clone());
+            let moved = move || (kind.follows_source() && epoch_now.load(std::sync::atomic::Ordering::SeqCst) != epoch) || (kind.reads_nodes() && nodes_now.load(std::sync::atomic::Ordering::SeqCst) != nodes);
+            std::sync::Arc::new(moved) as galeed_chain::action::Unwanted
+        });
         let keeper = kind.keeps_reads().then(Kind::keeper).flatten();
         let indexes = if kind.reads_logs_by_index() { self.log_indexes.clone() } else { galeed_send::node::IndexTable::default() };
         let carried = self.carried.clone().filter(|_| kind.carries());
         let count_at = self.count_root.clone().filter(|_| kind.writes_local() && !self.turnless.contains(&kind));
-        let wake = self.waker.clone().filter(|_| kind.wakes_when_done());
+        let wake = self.waker.clone();
         let part = Part { kind, epoch, nodes, tx: self.tx.clone(), wake: self.waker.clone() };
         let started = start_thread(kind, move || {
             galeed_store::ticket::hold(ticket);
             PART.with(|p| *p.borrow_mut() = Some(part));
-            let result = {
+            let (result, cut_short) = {
                 let _action = match carried {
                     Some(a) => galeed_chain::action::enter(a),
                     None => galeed_chain::action::open(keeper),
                 };
+                if let Some(told) = dropped {
+                    galeed_chain::action::unwanted_when(told);
+                }
                 galeed_send::node::read_index_table(indexes);
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
-                    Ok(r) => r,
-                    Err(p) => Err(Fault::known(
+                    Ok(r) => (r, galeed_chain::action::cut_short()),
+                    Err(p) => (Err(Fault::known(
                         crate::fault::Known::WorkerPanicked,
                         crate::lang::both_of(|| format!("{} · {}", crate::lang::filln(crate::lang::Key::Tail219, &[&(kind.as_str()).to_string()]), panic_said(p.as_ref()))),
-                    )),
+                    )), false),
                 }
             };
             stage_clear(kind);
             let seen = count_at.as_deref().map(Seen::of);
-            let _ = tx.send(Outcome { kind, serial, result, epoch, stale: false, earlier: false, nodes, renoded: false, seen, part: false });
+            let wake = wake.filter(|_| !matches!(&result, Ok(Done::Looked(l)) if l.still()));
+            let _ = tx.send(Outcome { kind, serial, result, epoch, stale: false, earlier: false, nodes, renoded: false, cut_short, seen, part: false });
             if let Some(w) = wake {
                 w();
             }
@@ -498,7 +534,7 @@ impl Tasks {
             Err(e) => {
                 stage_clear(kind);
                 let f = Fault::unknown(crate::lang::filln(crate::lang::Key::Tail236, &[&crate::lang::filln(crate::lang::Key::Tail219, &[&kind.as_str().to_string()]), &e.to_string()]));
-                let _ = failed_tx.send(Outcome { kind, serial, result: Err(f), epoch, stale: false, earlier: false, nodes, renoded: false, seen: None, part: false });
+                let _ = failed_tx.send(Outcome { kind, serial, result: Err(f), epoch, stale: false, earlier: false, nodes, renoded: false, cut_short: false, seen: None, part: false });
             }
         }
         Spawned::Started

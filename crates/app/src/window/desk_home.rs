@@ -64,7 +64,8 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-    let in_flight: Vec<(usize, String, String)> = s.seats.iter().enumerate().filter(|(_, x)| x.state_name == galeed_venue::seat::STATES[0] || x.disputed()).map(|(i, x)| (i, crate::window::desk::cases::parties_line(&labels, x), x.state_name.clone())).collect();
+    let names = crate::window::desk::cases::CaseNames::of(s, &labels);
+    let in_flight: Vec<(usize, String, String)> = s.seats.iter().enumerate().filter(|(_, x)| x.state_name == galeed_venue::seat::STATES[0] || x.disputed()).map(|(i, x)| (i, names.at(i), x.state_name.clone())).collect();
     let dash = || "—".to_string();
     let withdrawable = s.wallet_rows.iter().filter(|r| r.can_withdraw()).count();
     let quotes = s.quotes_in_force().map_or_else(dash, |n| n.to_string());
@@ -95,7 +96,7 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     let table_rows: Vec<Vec<Cell>> = in_flight.iter().map(|(i, who, _)| {
         let x = &s.seats[*i];
         let deadline = if x.window_end == 0 { "—".to_string() } else { s.time_text(x.window_end) };
-        let amount = { let a = crate::window::desk::cases::amount_line(s, x); Cell::Money(a.shown, a.whole) };
+        let amount = { let a = crate::window::desk::cases::amount_line(s, s.seat_items.get(*i).map_or(0, |it| it.chain_id), x); Cell::Money(a.shown, a.whole) };
         let mark = if x.disputed() { galeed_ui::mark::Mark::Warn } else { galeed_ui::mark::Mark::Ok };
         vec![Cell::Text(who.clone()), Cell::Mono(deadline), amount, crate::window::desk::common::pill(mark, crate::window::desk::cases::state_word(x, s.now_on(s.seat_items.get(*i).map_or(0, |it| it.chain_id)))), Cell::Empty]
     }).collect();

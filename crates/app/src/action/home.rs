@@ -85,6 +85,7 @@ pub(super) fn take_writer(shell: &mut Shell) -> Result<(String, crate::lock::Mod
     if let Err(f) = label {
         shell.faults.push(f);
     }
+    tail_if_due(shell);
     Ok((root, crate::lock::Mode::Writer))
 }
 
@@ -98,13 +99,31 @@ pub fn reopen_here(shell: &mut Shell, root: &std::path::Path) -> Result<crate::l
     open_home_at(shell, &root.display().to_string(), false)
 }
 
+pub fn pen_again(shell: &mut Shell) -> bool {
+    let reads = shell.lock.as_ref().is_some_and(|l| l.mode() == crate::lock::Mode::Reader);
+    if !reads || shell.rekeying || shell.swapping {
+        return false;
+    }
+    let Some(root) = shell.home.as_ref().filter(|h| crate::lock::turn_free(h, shell.machine.cli_alone.is_some())).map(|h| h.root().to_path_buf()) else { return false };
+    match reopen_here(shell, &root) {
+        Ok(mode) => mode.writable(),
+        Err(f) => {
+            shell.faults.push(f);
+            false
+        }
+    }
+}
+
 pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mode, crate::fault::Fault> {
     let at = crate::home::landing(root)?;
     crate::home::may_open_at(&at)?;
     let Some((id, seat, left)) = seat_home_left(&at)? else { return open_home(shell, root) };
     let was = follow(&id, seat, &left, &at, &at.display().to_string())?;
     match open_home_at(shell, &at.display().to_string(), true) {
-        Ok(mode) => Ok(mode),
+        Ok(mode) => {
+            reseated(shell);
+            Ok(mode)
+        }
         Err(f) => {
             if let Some(was) = was {
                 if let Err(back) = follow(&id, seat, &at, &left, &was) {
@@ -113,6 +132,13 @@ pub(super) fn change_home(shell: &mut Shell, root: &str) -> Result<crate::lock::
             }
             Err(f)
         }
+    }
+}
+
+fn reseated(shell: &mut Shell) {
+    match crate::register::view() {
+        Ok(v) => shell.seat_identities(Some(v)),
+        Err(f) => shell.faults.push(f),
     }
 }
 
@@ -135,7 +161,7 @@ pub(super) fn open_home(shell: &mut Shell, root: &str) -> Result<crate::lock::Mo
         .ok()
         .flatten()
         .and_then(|(row, seat)| row.home(seat))
-        .map(|h| h == std::path::Path::new(root.trim()))
+        .map(|h| crate::home::same_place(&h, std::path::Path::new(root.trim())))
         .unwrap_or(false);
     open_home_at(shell, root, !identity_home)
 }
@@ -242,22 +268,10 @@ pub(super) fn opened(shell: &mut Shell, o: Opening) -> crate::lock::Mode {
         }
         super::chain::fill_log_indexes(shell);
     }
-    let _ = remeasure(shell);
+    count_unbacked(shell);
     backfill_root(shell);
     let _ = resume(shell);
     mode
-}
-
-fn take_added_nodes(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
-    let mut next = read.settings.clone();
-    if !next.chains.iter_mut().fold(false, |any, c| crate::own::seed_nodes(c) | any) {
-        return Ok(());
-    }
-    next.write(home)?;
-    crate::chainx::forget_serving();
-    read.endpoints = crate::chainx::nodes_of(&next);
-    read.settings = next;
-    Ok(())
 }
 
 fn settle_old_form(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
@@ -283,6 +297,18 @@ fn take_identity_network(home: &crate::home::Home, read: &mut crate::shell::Hydr
     next.write(home)?;
     crate::chainx::forget_serving();
     *read = crate::shell::Hydrated::read(home)?;
+    Ok(())
+}
+
+fn take_added_nodes(home: &crate::home::Home, read: &mut crate::shell::Hydrated) -> Result<(), crate::fault::Fault> {
+    let mut next = read.settings.clone();
+    if !next.chains.iter_mut().fold(false, |any, c| crate::own::seed_nodes(c) | any) {
+        return Ok(());
+    }
+    next.write(home)?;
+    crate::chainx::forget_serving();
+    read.endpoints = crate::chainx::nodes_of(&next);
+    read.settings = next;
     Ok(())
 }
 
@@ -338,6 +364,7 @@ pub(super) fn migrate_landed(shell: &mut Shell, old: &std::path::Path, root: &st
     let root = moved.root().display().to_string();
     let lock = crate::lock::take_as(&moved, shell.machine.cli_alone.is_some())?;
     crate::register::change_listed(|reg| Ok(crate::identity::rehome(reg, &old, moved.root())))?;
+    reseated(shell);
     shell.home = Some(moved);
     shell.lock = Some(lock);
     Ok(root)

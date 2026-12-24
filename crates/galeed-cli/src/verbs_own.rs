@@ -418,7 +418,7 @@ pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 195] = [
+pub(crate) const ALL_FLAGS: [&str; 196] = [
     n::O_QUERY,
     n::O_AMOUNT,
     n::O_TO_CHAIN,
@@ -427,6 +427,7 @@ pub(crate) const ALL_FLAGS: [&str; 195] = [
     n::O_ENDPOINT,
     n::O_BOOK_ADDRESS,
     n::O_FIX,
+    n::O_HOME_RULINGS,
     n::O_STATE,
     n::O_LINE,
     n::O_MESSAGE,

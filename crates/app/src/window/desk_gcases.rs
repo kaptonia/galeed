@@ -64,6 +64,15 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(why) = s.figures.says.clone() {
         super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
     }
+    let unread: Vec<(String, Option<String>)> = s.quality.profiles.iter().filter(|p| !p.whole()).map(|p| (p.listed.clone(), p.says.clone())).collect();
+    for (who, why) in &unread {
+        let said = fill1(Key::GcasesUnread, &super::gstats::member_name(s, who));
+        let said = why.as_ref().map_or_else(|| said.clone(), |w| crate::lang::with_detail(&said, super::refusal_sentence(&crate::actions::Refusal::named(w.clone()))));
+        galeed_ui::paint::text(ui, &said, galeed_ui::tokens::Type::Small, galeed_ui::palette::c(galeed_ui::palette::C::Warn));
+    }
+    if !unread.is_empty() {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
     let mut rows = gcases::rows(&s.quality.profiles);
     if let Some(m) = s.gcases.member.clone() {
         rows.retain(|r| r.member.eq_ignore_ascii_case(&m));
@@ -95,10 +104,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let r = &mine[i];
         let complaints = gcases::complaints_on(&book, &r.seat.case_id).len();
         let tag = if complaints > 0 { Cell::Tag(fill1(Key::GcasesComplaints, &complaints.to_string())) } else { Cell::Empty };
-        let a = crate::window::desk::cases::amount_line(s, &r.seat);
+        let a = crate::window::desk::cases::amount_line(s, r.item.chain_id, &r.seat);
         vec![Cell::Text(parties_words(s, &r.seat.parties, &r.seat.case_id)), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), Cell::Pill(state_tone(&r.seat.state_name), crate::window::desk::cases::state_word(&r.seat, s.chain_now)), tag]
     };
-    let empty = t(if s.quality.profiles.is_empty() { Key::U4ChainUnread } else { Key::CasesTableNone });
+    let empty = t(if s.quality.profiles.is_empty() || !unread.is_empty() { Key::U4ChainUnread } else { Key::CasesTableNone });
     let generation = crate::window::desk::common::gen_of(s, (at, mine.len(), book.len()));
     let picked = crate::window::desk::common::rows(ui, "gcases.table", &cols, true, true, empty, generation, mine.len(), row_of).row;
     if let Some(k) = picked {
@@ -117,7 +126,7 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let venue = r.venue();
     let title = parties_words(s, &r.seat.parties, &r.seat.case_id);
     galeed_ui::card::hero(ui, &title, &super::gstats::member_name(s, &r.member), false, &[galeed_ui::card::HeroPill { words: crate::window::desk::cases::state_word(&r.seat, s.chain_now).to_string(), tone: state_tone(&r.seat.state_name), live: false }]);
-    let amount = crate::window::desk::cases::amount_line(s, &r.seat).whole;
+    let amount = crate::window::desk::cases::amount_line(s, r.item.chain_id, &r.seat).whole;
     let seated = super::chain_at(s.zone(), super::block_at(s, r.item.chain_id, r.seat.block));
     let deadline = if r.seat.window_end == 0 { "—".to_string() } else { s.time_text(r.seat.window_end) };
     let judge = super::gstats::member_name(s, &r.member);

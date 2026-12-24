@@ -52,37 +52,87 @@ fn version_of(s: &Shell, entry: &str) -> Option<amanah::Version> {
 }
 
 fn text_section(ui: &mut egui::Ui, body: &Value) {
-    let text = body.get(amanah::member::TEXT_MD).and_then(Value::as_str).unwrap_or_default().to_string();
+    text_card(ui, body.get(amanah::member::TEXT_MD).and_then(Value::as_str).unwrap_or_default(), galeed_ui::tokens::Type::Body.size());
+}
+
+pub fn text_card(ui: &mut egui::Ui, text: &str, size: f32) {
     galeed_ui::card::card(ui, |ui| {
         ui.set_width(ui.available_width());
         for line in text.lines() {
-            ui.add(egui::Label::new(egui::RichText::new(line).font(galeed_ui::tokens::Type::Body.font()).color(c(C::Ink))).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(line).font(galeed_ui::own::type_::sized(size, false)).color(c(C::Ink))).wrap());
         }
     });
     ui.add_space(galeed_ui::tokens::S1);
-    galeed_ui::paint::text(ui, &fill1(Key::StudioTextChars, &amanah::char_count(&text).to_string()), galeed_ui::tokens::Type::Small, c(C::Ink3));
+    galeed_ui::paint::text(ui, &fill1(Key::StudioTextChars, &amanah::char_count(text).to_string()), galeed_ui::tokens::Type::Small, c(C::Ink3));
     ui.add_space(galeed_ui::tokens::CARD_GAP);
 }
 
-fn venues_section(ui: &mut egui::Ui, labels: &[(String, String)], body: &Value, track: &str, only: Option<&crate::watch::Item>) {
-    let items: Vec<crate::watch::Item> = crate::watch::declared(body, track).into_iter().filter(|it| only.is_none_or(|o| o.standard == it.standard && o.contract.eq_ignore_ascii_case(&it.contract) && o.code_hash.eq_ignore_ascii_case(&it.code_hash))).collect();
-    crate::window::desk::common::section(ui, t(Key::StudioScrollVenues), "", |ui| {
+pub fn lines_section(ui: &mut egui::Ui, title: Key, none: Key, lines: &[(String, String)]) {
+    crate::window::desk::common::section(ui, t(title), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            if items.is_empty() {
-                fm.row(ui, t(Key::GuildFeesNone), "", galeed_ui::card::Value::None);
+            if lines.is_empty() {
+                fm.row(ui, t(none), "", galeed_ui::card::Value::None);
             }
-            for it in &items {
-                let who = if it.standard { &it.code_hash } else { &it.contract };
-                let mode = crate::resolve::mode_of(body, &it.contract, &it.code_hash, it.standard);
-                let mode_word = crate::window::desk::said_in(Key::of_studio_mode(&mode), &mode);
-                let cap = crate::resolve::cap_of(body, &it.contract, &it.code_hash, it.standard).map_or_else(|| t(Key::StudioAcceptanceUnlimited).to_string(), |n| n.to_string());
-                let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
-                let line = format!("{kind} · {mode_word} · {} {cap}", t(Key::StudioAcceptanceMaxOpen));
-                fm.row(ui, &crate::venues::name_of(labels, it.chain_id, who), "", galeed_ui::card::Value::Text(&line));
+            for (name, line) in lines {
+                fm.row(ui, name, "", galeed_ui::card::Value::Text(line));
             }
         });
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
+}
+
+fn venues_section(ui: &mut egui::Ui, labels: &[(String, String)], body: &Value, track: &str, only: Option<&crate::watch::Item>) {
+    lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &venue_lines(labels, body, track, only));
+}
+
+pub fn venue_lines(labels: &[(String, String)], body: &Value, track: &str, only: Option<&crate::watch::Item>) -> Vec<(String, String)> {
+    let items: Vec<crate::watch::Item> = crate::watch::declared(body, track).into_iter().filter(|it| only.is_none_or(|o| o.standard == it.standard && o.contract.eq_ignore_ascii_case(&it.contract) && o.code_hash.eq_ignore_ascii_case(&it.code_hash))).collect();
+    let line = |it: &crate::watch::Item| {
+        let who = if it.standard { &it.code_hash } else { &it.contract };
+        let mode = crate::resolve::mode_of(body, &it.contract, &it.code_hash, it.standard);
+        let mode_word = crate::window::desk::said_in(Key::of_studio_mode(&mode), &mode);
+        let cap = crate::resolve::cap_of(body, &it.contract, &it.code_hash, it.standard).map_or_else(|| t(Key::StudioAcceptanceUnlimited).to_string(), |n| n.to_string());
+        let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
+        (crate::venues::name_of(labels, it.chain_id, who), format!("{kind} · {mode_word} · {} {cap}", t(Key::StudioAcceptanceMaxOpen)))
+    };
+    items.iter().map(line).collect()
+}
+
+pub fn guild_venue_line(labels: &[(String, String)], chain: u64, contract: &str, code_hash: &str) -> (String, String) {
+    let standard = contract.is_empty() || amanah::is_zero_address(contract);
+    (crate::venues::name_of(labels, chain, if standard { code_hash } else { contract }), t(if standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string())
+}
+
+pub struct Preview {
+    pub text: String,
+    pub venues: Vec<(String, String)>,
+    pub quotes: Vec<(String, Option<Quote>)>,
+    pub verifiers: Vec<(String, String)>,
+    pub raw: Vec<(String, String)>,
+}
+
+pub fn preview(ctx: &egui::Context, s: &mut Shell, id: &str, title: &str, p: &Preview) {
+    let words = crate::window::desk::sheets::ScrollWords { close: t(Key::ToastClose), smaller: t(Key::StudioScrollSmaller), larger: t(Key::StudioScrollLarger) };
+    let mut st = s.scroll;
+    crate::window::desk::sheets::scroll_preview(ctx, id, &mut st, title, &words, |ui, size| {
+        text_card(ui, &p.text, size);
+        lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &p.venues);
+        if p.quotes.is_empty() {
+            lines_section(ui, Key::StudioVenuesQuotes, Key::StudioQuoteNone, &[]);
+        }
+        for (key, q) in &p.quotes {
+            match q.as_ref().filter(|q| !q.fields().is_empty()) {
+                Some(q) => cells_section(ui, s, &format!("{} · {}", t(Key::CovQuoteDetail), key_words(s, key)), q),
+                None => lines_section(ui, Key::StudioVenuesQuotes, Key::StudioQuoteNone, &[(key_words(s, key), t(Key::StudioQuoteNoType).to_string())]),
+            }
+        }
+        if !p.verifiers.is_empty() {
+            lines_section(ui, Key::IdSeatVerifier, Key::RosterVerifiersNone, &p.verifiers);
+        }
+        let raw: Vec<(&str, galeed_ui::kv::Val)> = p.raw.iter().filter(|(_, v)| !v.trim().is_empty()).map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
+        crate::window::common::details_card(ui, id, &raw);
+    });
+    s.scroll = st;
 }
 
 const COV_TABS: [Key; 5] = [Key::StudioTabText, Key::StudioScrollVenues, Key::StudioVenuesQuotes, Key::IdSeatVerifier, Key::StudioScrollDigest];
@@ -168,7 +218,7 @@ fn key_words(s: &Shell, key: &str) -> String {
     let venue = crate::window::desk::cases::venue_of_quote_key(s, key);
     let mut parts = key.split(amanah::KEY_SEP).skip(2);
     match parts.next() {
-        Some(tok) => format!("{venue} · {}", crate::tokens::label_in(&s.token_rows, tok).unwrap_or_else(|| crate::window::desk::rail::short(tok))),
+        Some(tok) => format!("{venue} · {}", crate::tokens::label_in(&s.tokens_on(key.split(amanah::KEY_SEP).next().and_then(|c| c.parse().ok()).unwrap_or(0)), tok).unwrap_or_else(|| crate::window::desk::rail::short(tok))),
         None => venue,
     }
 }
@@ -240,7 +290,7 @@ pub fn quote(ui: &mut egui::Ui, s: &mut Shell, which: &str) {
     };
     galeed_ui::card::hero(ui, &key_words(s, &key), t(Key::CovQuoteDetail), false, &[]);
     match &q {
-        Some(q) => cells_section(ui, s, q),
+        Some(q) => cells_section(ui, s, "", q),
         None => {
             galeed_ui::states::hint(ui, t(Key::StudioQuoteNoType));
             ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -277,11 +327,12 @@ const ORDER: [&[&str]; 15] = [
     &[amanah::field::LAPSE_DEFAULT],
 ];
 
-fn cells_section(ui: &mut egui::Ui, s: &Shell, q: &Quote) {
+fn cells_section(ui: &mut egui::Ui, s: &Shell, title: &str, q: &Quote) {
     let fields = q.fields();
     let amount_token = q.amount_token().unwrap_or_default().to_string();
-    let address = |v: &str| if amanah::is_zero_address(v) { "—".to_string() } else { crate::tokens::label_in(&s.token_rows, v).unwrap_or_else(|| crate::window::desk::rail::short(v)) };
-    crate::window::desk::common::section(ui, "", "", |ui| {
+    let coins = s.tokens_on(q.chain());
+    let address = |v: &str| if amanah::is_zero_address(v) { "—".to_string() } else { crate::tokens::label_in(&coins, v).unwrap_or_else(|| crate::window::desk::rail::short(v)) };
+    crate::window::desk::common::section(ui, title, "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             let mut shown = Vec::new();
             for family in ORDER {
@@ -290,10 +341,12 @@ fn cells_section(ui: &mut egui::Ui, s: &Shell, q: &Quote) {
                 let name = fields[i].1.as_str();
                 let cell = q.cells.get(i).map(String::as_str).unwrap_or_default();
                 let Some(label) = amanah::field_words(name) else { continue };
-                let said = if name == amanah::field::TOKEN || amanah::field::is(name, &amanah::field::FEE_UNIT) || amanah::field::is(name, &amanah::field::FEED_TOKEN) || amanah::field::is(name, &amanah::field::FEED_UNIT) {
+                let said = if cell.trim().is_empty() {
+                    "—".to_string()
+                } else if name == amanah::field::TOKEN || amanah::field::is(name, &amanah::field::FEE_UNIT) || amanah::field::is(name, &amanah::field::FEED_TOKEN) || amanah::field::is(name, &amanah::field::FEED_UNIT) {
                     address(cell)
                 } else if amanah::field::ABSOLUTE.iter().any(|f| amanah::field::is(name, f)) {
-                    crate::money::show(&s.token_rows, &amount_token, &crate::money::Raw::of(cell))
+                    crate::money::show(&coins, &amount_token, &crate::money::Raw::of(cell))
                 } else if name == amanah::field::RULING_WINDOW || name == amanah::field::OFFER_WINDOW {
                     match cell.trim().parse::<u64>() {
                         Ok(n) => s.duration_text(n),

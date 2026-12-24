@@ -25,6 +25,7 @@ impl Shell {
             crate::desk_trace::mark(galeed::marks::Feature::H2);
             return Vec::new();
         }
+        crate::casepost::wake_with(wake.clone());
         crate::guildaudit::land(self, wake.clone());
         let mut ran = Vec::new();
         for c in crate::background::Chore::ALL {
@@ -32,7 +33,51 @@ impl Shell {
                 ran.push(c);
             }
         }
+        self.tell_pushed(&wake);
+        crate::deskcore::accept::accept_waiting(self, crate::work::of(&wake));
         ran
+    }
+
+    pub fn next_chore_at(&self, now: u64) -> Option<u64> {
+        if self.locked() || self.account().is_none() {
+            return None;
+        }
+        crate::background::Chore::ALL.into_iter().filter_map(|c| self.chore_at(c, now)).min()
+    }
+
+    fn chore_at(&self, c: crate::background::Chore, now: u64) -> Option<u64> {
+        use crate::background::Chore;
+        let after = |last: u64, every: u64| if last == 0 { now } else { last.saturating_add(every) };
+        match c {
+            Chore::Audit => (!self.audit.running() && !self.not_set_up()).then(|| after(self.audit.last, crate::audit::EVERY)),
+            Chore::Remind => Some(after(self.bg.last_remind, crate::background::REMIND_EVERY)),
+            Chore::Duty => Some(after(self.duty_extra.last, crate::duty::REFRESH_EVERY)),
+            Chore::Post => Some(after(self.bg.last_post, crate::background::POST_EVERY)),
+            Chore::Draw => {
+                let (_, chains) = self.bg.draw_chains.as_ref().filter(|_| self.seat == SEATS[1])?;
+                let first = self.first_chain();
+                chains.iter().map(|c| after(self.bg.last_draws.iter().find(|(x, _)| x == c).map_or(0, |(_, at)| *at), crate::background::draw_every(*c, self.interval_on(*c), first))).min()
+            }
+        }
+    }
+
+    fn tell_pushed(&mut self, wake: &Option<crate::work::Handle>) {
+        let pushed = crate::casepost::pushed();
+        if pushed == self.bg.pushed || self.reading_now(crate::casepost::READ) {
+            return;
+        }
+        self.bg.pushed = pushed;
+        if !self.face().interrupts() {
+            return;
+        }
+        let (data, program) = (self.data.clone(), self.notify_program.clone());
+        crate::desk_action::read(self, crate::work::of(wake), false, crate::casepost::READ, move || {
+            let delivered = crate::casepost::notify_all(&data, crate::deskcore::now(), &program);
+            Box::new(move |s: &mut Shell| {
+                s.bg.sent += delivered;
+                s.post_gen = crate::casepost::generation();
+            })
+        });
     }
 
     pub(super) fn chore(&mut self, c: crate::background::Chore, now: u64, wake: Option<crate::work::Handle>, forced: bool) -> bool {
@@ -218,7 +263,7 @@ impl Shell {
                     Box::new(move |s: &mut Shell| {
                         if s.key() == Some(guild.as_str()) {
                             match profiles {
-                                Ok(p) => s.quality.profiles = p,
+                                Ok(p) => s.quality.profiles = crate::quality::landed(&s.quality.profiles, p),
                                 Err(why) => s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_PROFILES.as_str(), &why])),
                             }
                             s.duty_landed();
@@ -398,7 +443,7 @@ impl Shell {
         let chain = self.chain_now.known().then(|| self.chain_now.secs());
         let rows = crate::duty::rows(self, chain, now);
         let times: Vec<(u64, u64)> = self.chain_times.iter().filter(|(_, t, _)| t.known()).map(|(c, t, _)| (*c, t.secs())).collect();
-        let notes = crate::duty::notes(&rows, chain, &times, &self.token_rows);
+        let notes = crate::duty::notes(&rows, chain, &times, &|c| self.tokens_on(c));
         self.duty = rows;
         let mut status: Vec<String> = self.duty_extra.says.clone();
         if self.seat == SEATS[0] {
@@ -439,13 +484,20 @@ impl Shell {
         self.notify_status = status.join(crate::deskcore::alerts::STATUS_JOIN);
     }
 
+    pub(crate) fn audit_line(&self) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let addr = self.account()?;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        addr.hash(&mut h);
+        crate::audit::wire_of(&self.data, &addr)?.with_home_nodes(&self.data, &addr).asked_on(&mut h);
+        Some(h.finish())
+    }
+
     pub(crate) fn audit_ground(&self) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         let addr = self.account()?;
-        let wire = crate::audit::wire_of(&self.data, &addr)?.with_home_nodes(&self.data, &addr);
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        addr.hash(&mut h);
-        wire.asked_on(&mut h);
+        self.audit_line()?.hash(&mut h);
         for r in self.ledger.as_ref()?.rows().ok()? {
             r.entry_id.hash(&mut h);
         }
@@ -481,7 +533,7 @@ impl Shell {
             self.audit.says = Some(crate::endpoints::NO_SECTION.to_string());
             return;
         };
-        self.audit.on = self.audit_ground();
+        (self.audit.on, self.audit.line) = (self.audit_ground(), self.audit_line());
         self.audit.start(now, self.data.clone(), addr, wire, wake);
         crate::desk_trace::mark(galeed::marks::Feature::J13);
     }

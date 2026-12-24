@@ -16,6 +16,9 @@
         inherit system;
         overlays = [ rust-overlay.overlays.default ];
       }));
+      three = (builtins.fromTOML (builtins.readFile ./crates/app/Cargo.toml)).package.version;
+      small = nixpkgs.lib.fileContents ./crates/galeed-os/small-version;
+      version = three + (if small == "0" then "" else ".${small}");
     in {
       packages = forAll (pkgs:
         let
@@ -25,16 +28,24 @@
         in rec {
           galeed = rustPlatform.buildRustPackage {
             pname = "galeed";
-            version = "0.1.4";
+            inherit version;
             src = self;
             cargoLock.lockFile = ./Cargo.lock;
-            # As packaging/linux/build.sh builds it: `app` gives both shipped binaries, and notifications go
-            # through the system's own program (notify-send).
-            cargoBuildFlags = [ "-p" "app" "--features" "app/system-notifier" ];
+            SOURCE_DATE_EPOCH = toString self.lastModified;
+            # As packaging/linux/build.sh builds it: `app` gives both shipped binaries, notifications go through
+            # the system's own program (notify-send), and `galeed-pack` makes the notices.
+            cargoBuildFlags = [ "-p" "app" "-p" "galeed-pack" "--features" "app/system-notifier" ];
             doCheck = false;
             nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper ];
             buildInputs = runtimeLibs;
             postInstall = ''
+              # The licences and the notices for everything installed, made as the Linux packages make theirs.
+              install -d $out/share/doc/galeed-desk
+              $out/bin/galeed-pack notices --target "$(rustc -vV | sed -n 's/^host: //p')" --root app --root galeed-cli \
+                --with crates/galeed-ui/fonts/OFL-Inter.txt --with crates/galeed-ui/fonts/OFL-JetBrainsMono.txt \
+                --with crates/galeed-ui/fonts/OFL-NotoSansSC.txt --out $out/share/doc/galeed-desk/THIRD-PARTY-LICENSES.txt
+              $out/bin/galeed-pack own-licences --page $out/share/doc/galeed-desk/copyright --into $out/share/doc/galeed-desk
+
               # Keep only the two shipped binaries, named as the Linux packages name them.
               for b in $out/bin/*; do
                 case "$(basename "$b")" in app|galeed) ;; *) rm "$b" ;; esac

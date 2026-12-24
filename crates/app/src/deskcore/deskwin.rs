@@ -83,8 +83,10 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
     crate::kept::hold();
     read_key_code(shell);
     use crate::action::Applied;
-    if let Some(id) = shell.desk.identity_asked.take() {
-        if !matches!(crate::action::apply(shell, crate::action::Action::SwitchIdentity { id: id.clone() }), Applied::Started(crate::task::Kind::Seat) | Applied::IdentitySwitched { .. } | Applied::IdentityKept { .. }) {
+    if let Some((id, seat)) = shell.desk.identity_asked.take() {
+        if let Err(f) = crate::moves::left_at(&id, seat) {
+            shell.desk.fail(crate::actions::Refusal::of(&f));
+        } else if !matches!(crate::action::apply(shell, crate::action::Action::SwitchIdentity { id: id.clone() }), Applied::Started(crate::task::Kind::Seat) | Applied::IdentitySwitched { .. } | Applied::IdentityKept { .. }) {
             shell.desk.fail(crate::actions::Refusal::named(crate::lang::with_detail(ENTER_REFUSED, &id)));
         }
     }
@@ -205,7 +207,7 @@ pub(crate) fn register_landed(shell: &mut crate::shell::Shell, stamps: Vec<(crat
     if held != fresh {
         match (held, fresh) {
             (Some((was, _)), Some((to, seat))) if was == to => shell.desk.enter_asked = Some(seat),
-            (Some(_), Some((to, _))) => shell.desk.identity_asked = Some(to),
+            (Some(_), Some(to)) => shell.desk.identity_asked = Some(to),
             _ => {}
         }
         return;

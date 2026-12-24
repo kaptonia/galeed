@@ -71,6 +71,18 @@ impl Job {
 }
 
 impl Signing {
+    pub fn paused(&self) -> Option<&'static str> {
+        use galeed_cli::names as n;
+        let verb = match self {
+            Signing::ReferralDeclare { .. } => n::V_REFERRAL_DECLARE,
+            Signing::ReferralPublish { .. } => n::V_REFERRAL_PUBLISH,
+            Signing::ReferralClient { .. } | Signing::ReferralClientPublish { .. } => n::V_REFERRAL_CLIENT_ADD,
+            Signing::DuesPublish { .. } => n::V_DUES_DECLARE,
+            _ => return None,
+        };
+        crate::publish::referral::paused(verb)
+    }
+
     pub fn word(&self) -> crate::lang::Key {
         use crate::lang::Key;
         match self {
@@ -492,9 +504,10 @@ impl Reader {
         let ctx = ctx.map(|c| c.handle()).or_else(|| self.ctx.clone());
         let ticket = crate::desk_task::Kind::Read(key).follows_source().then(|| crate::desk_task::ticket(&self.home));
         let spawned = crate::desk_task::start_named(&crate::desk_task::Kind::Read(key).as_str(), move || {
-            crate::desk_task::hold_ticket(ticket);
+            crate::desk_task::hold_ticket(ticket.clone());
             let _lane = Lane::take();
             let _round = galeed_chain::phase::open();
+            crate::desk_task::cut_when_moved(ticket);
             galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
             let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).unwrap_or_else(|p| {
                 let said = crate::desk_task::panic_said(p.as_ref());
@@ -921,6 +934,7 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
             } else {
                 Vec::new()
             };
+            crate::owed::followed(data, address, crate::align::Thing::Service, "", &followed);
             let says = if ok { v.get(galeed_cli::names::K_TX_HASH).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string() } else { named(&v) };
             DeskDone { what: DeskWhat::Service, ok, says, gate: Some(crate::moves::carried_face(v, &followed)), files: Vec::new(), note: None, reread: None }
         }
@@ -936,6 +950,7 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
         DeskJob::AlignFix { role, only, at } => {
             let seat = crate::align::Seat::of(data, signer.key(), role);
             let shown = crate::align::fix(&seat, signer, only, &[], at);
+            crate::owed::checked(data, &seat.account, &shown);
             let left = shown.rows.iter().filter(|r| r.have != crate::align::Have::In).count();
             let failed = shown.sent.iter().find(|(_, _, s)| !s.ok).map(|(_, _, s)| s.says.clone()).or_else(|| (left > 0).then(|| crate::lang::with_detail(crate::align::R_LEFT, left.to_string())));
             DeskDone { what: DeskWhat::Align, ok: failed.is_none(), says: failed.unwrap_or_default(), gate: Some(shown.face()), files: Vec::new(), note: None, reread: None }
@@ -984,11 +999,7 @@ pub fn rotate_step(minted: &crate::publish::Step, sent: Option<&galeed::json::Va
         }
         Some(face) => {
             let said = galeed_cli::codes::said_by(face).unwrap_or_else(|| "send".to_string());
-            let short = [Some(face), face.get(n::K_ACCEDE)].into_iter().flatten().find(|f| galeed_cli::codes::said_by(f).as_deref() == Some(n::R_FUNDS)).and_then(|f| f.get(n::RD_TO)).and_then(galeed::json::Value::as_str);
-            let says = match short {
-                Some(to) if said == n::R_FUNDS => crate::lang::with_detail(&said, to),
-                _ => said,
-            };
+            let says = crate::moves::short_of(face).unwrap_or(said);
             crate::publish::Step { ok: false, says, entry_id: minted.entry_id.clone() }
         }
     }
@@ -1021,6 +1032,7 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
     }
     let key = crate::publish::key_for(data, signer, what.effect())?;
     let follows = follows_of(data, address, &what);
+    let (thing, target) = (crate::align::Thing::pressed_by(what.name()).map(|(t, _)| t), if let Signing::Engage { form, .. } = &what { crate::panel::target_addr_of(form) } else { String::new() });
     let none: Vec<galeed::json::Value> = Vec::new();
     let mut out = match what {
         Signing::Annotate { note_md, subject } => {
@@ -1268,7 +1280,27 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             *followed = f.run(data, signer, &key);
         }
     }
+    keep_owed(data, address, thing, &target, &out);
     Ok(out)
+}
+
+fn keep_owed(data: &std::path::Path, address: &str, thing: Option<crate::align::Thing>, target: &str, out: &Outcome) {
+    use crate::align::Thing;
+    let Outcome::Signed { what, step, doc, hash, followed, .. } = out else { return };
+    if let Some(thing) = thing.filter(|_| !followed.is_empty()) {
+        let of = if thing == Thing::Amanah { step.entry_id.as_str() } else { "" };
+        crate::owed::followed(data, address, thing, of, followed);
+    }
+    if *what == SignedKind::JoinGuild && !doc.is_empty() {
+        let set = crate::endpoints::home_chains(data, address).unwrap_or_default();
+        let (owed, why) = crate::publish::join_doc_owed(doc).unwrap_or_default();
+        let got: Vec<(u64, Option<String>)> = set.iter().map(|c| (*c, owed.contains(c).then(|| why.clone()))).collect();
+        let _ = crate::owed::settle(data, address, Thing::Doc.word(), "", &got);
+    }
+    if *what == SignedKind::Engage && step.ok {
+        let rows = crate::roster::sent_of_line(hash).map(|s| crate::panel::chain_states(&s.face)).unwrap_or_default();
+        let _ = crate::owed::settle(data, address, crate::owed::ENGAGE, target, &rows);
+    }
 }
 
 enum Follow {
@@ -1368,6 +1400,24 @@ fn roster_outcome(what: SignedKind, got: Result<crate::roster::Sent, galeed::jso
 mod tests {
 
     #[test]
+    fn a_key_change_stopped_for_a_fee_names_the_key_the_amount_and_the_network_at_every_seat() {
+        use galeed::json::Value;
+        use galeed_cli::names as n;
+        let new = "0x00000000000000000000000000000000000000b2";
+        let text = |x: &str| Value::Str(x.to_string());
+        let short = galeed_cli::cmd::refused(galeed_cli::codes::Reason::Funds, vec![(n::K_HAVE, text("5")), (n::K_NEED, text("2000000000000000")), (n::K_FUND_TO, text("2400000000000000")), (n::K_CHAIN, Value::Int(1))]);
+        let face = galeed_cli::cmd::obj(vec![(n::K_ACCEDE, short), (n::K_DECLARE, galeed_cli::cmd::obj(vec![(n::K_OK, Value::Bool(true))])), (n::K_HOLDER, text("0xa1")), (n::K_LANDED, Value::Bool(false)), (n::K_OK, Value::Bool(false)), (n::RD_TO, text(new))]);
+        crate::lang::set(crate::lang::Lang::Zh);
+        let judge = super::rotate_step(&crate::publish::Step::default(), Some(&face)).says;
+        for says in [judge, crate::roster::reason_of(&face)] {
+            let (sentence, words) = crate::deskcore::refusal_parts(&crate::actions::Refusal::named(says.clone()));
+            let words = words.unwrap_or_default();
+            assert!(words.contains(new) && words.contains("0.002") && words.contains("0.0024 ETH"), "victim: one who is not told which key to fund: {says} -> {sentence} {words}");
+            assert!(!sentence.contains("没签没发"), "the declaration before it was sent: {sentence}");
+        }
+    }
+
+    #[test]
     fn the_status_word_is_the_key_that_started_that_form_of_the_job() {
         use crate::lang::Key;
         let wire = || crate::endpoints::line(std::path::Path::new("/nonexistent-galeed"), "0x0000000000000000000000000000000000000001", 1, "0x0000000000000000000000000000000000000002");
@@ -1442,7 +1492,7 @@ mod tests {
                         assert!(super::follows_of(&data, &me, &pressed(name, galeed_cli::names::OP_MAINNET)).is_none(), "Signing::{name} on an added chain stays there");
                     }
                 }
-                Along::Carry | Along::Service => {}
+                Along::Carry | Along::Service | Along::ByHand => {}
                 Along::Unsent => assert!(!t.sends()),
             }
         }

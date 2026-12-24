@@ -242,12 +242,12 @@ fn term(s: &Shell, a: u64, b: u64) -> String {
     format!("{} {} {}", day_of(s, a), t(Key::RefTo), day_of(s, b))
 }
 
-fn money(s: &Shell, token: &str, units: u128) -> String {
-    crate::money::show(&s.token_rows, token, &crate::money::Raw::units(units))
+fn money(s: &Shell, chain: u64, token: &str, units: u128) -> String {
+    crate::money::show(&s.tokens_on(chain), token, &crate::money::Raw::units(units))
 }
 
-fn money_or_unread(s: &Shell, token: &str, units: Option<u128>) -> String {
-    units.map_or_else(|| t(Key::SetNotRead).to_string(), |u| money(s, token, u))
+fn money_or_unread(s: &Shell, chain: u64, token: &str, units: Option<u128>) -> String {
+    units.map_or_else(|| t(Key::SetNotRead).to_string(), |u| money(s, chain, token, u))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -424,6 +424,12 @@ fn key_words(touched: bool, rows: &[(&Option<(String, bool)>, bool)]) -> String 
     }
 }
 
+pub fn paused_keys(ui: &mut egui::Ui, say: &str, list: &[(Role, &str)], hidden: &[usize], publishes: usize) -> Option<usize> {
+    let paused = rr::paused(galeed_cli::names::V_REFERRAL_DECLARE).is_some() && !hidden.contains(&publishes);
+    let grey: &[usize] = if paused { &[publishes] } else { &[] };
+    crate::window::desk::common::row_keys_with(ui, |ui| key_line(ui, if paused { t(Key::RefPaused) } else { say }), list, hidden, grey)
+}
+
 fn key_line(ui: &mut egui::Ui, words: &str) {
     if words.is_empty() {
         return;
@@ -555,7 +561,7 @@ fn declaration_form(ui: &mut egui::Ui, s: &mut Shell, judge: bool) -> bool {
         keys.push((Role::Secondary, t(Key::RefReplaceCancel)));
     }
     keys.push((Role::Guide, t(if replacing.is_some() { Key::RefReplace } else { Key::RefPublish })));
-    let hit = crate::window::desk::common::row_keys(ui, |ui| key_line(ui, &say), &keys, &[]);
+    let hit = paused_keys(ui, &say, &keys, &[], keys.len() - 1);
     match hit {
         Some(0) if replacing.is_some() => {
             p.replacing = None;
@@ -616,7 +622,7 @@ pub fn dues_form(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     let f = &p.dues;
     let boxes = [(&says.payout, !f.payout.trim().is_empty()), (&says.pct, !f.pct.trim().is_empty()), (&says.until, !f.until.is_empty())];
     let say = key_words(touched, &boxes);
-    let hit = crate::window::desk::common::row_keys(ui, |ui| key_line(ui, &say), &[(Role::Guide, t(Key::RefPublish))], &[]);
+    let hit = paused_keys(ui, &say, &[(Role::Guide, t(Key::RefPublish))], &[], 0);
     if hit.is_none() {
         return false;
     }
@@ -801,7 +807,7 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: bool) {
         ui.add_space(galeed_ui::tokens::S2);
         galeed_ui::own::formrow::kv_card(ui, &rows);
         let can_replace = mine && d.block != 0 && d.replaced_by.is_none() && d.status != "sent" && company_line(s).is_none();
-        can_replace && crate::window::desk::common::row_keys(ui, |_| {}, &[(Role::Secondary, t(Key::RefReplace))], &[]).is_some()
+        can_replace && paused_keys(ui, "", &[(Role::Secondary, t(Key::RefReplace))], &[], 0).is_some()
     });
     if replace {
         let zone = s.zone();
@@ -879,7 +885,7 @@ pub fn cases_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[CaseRow], wit
                 row.push(crate::window::desk::cases::party_cell(&labels, &c.client));
             }
             let verdict = if c.verdict == "undetermined" { Cell::Two(word.to_string(), why_words(&c.why)) } else { Cell::Pill(tone, word.to_string()) };
-            row.extend([Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Text(money_or_unread(s, &c.token, c.credited)), Cell::Text(money_or_unread(s, &c.token, c.due)), verdict]);
+            row.extend([Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Text(money_or_unread(s, s.case_chain(&c.case, &c.contract), &c.token, c.credited)), Cell::Text(money_or_unread(s, s.case_chain(&c.case, &c.contract), &c.token, c.due)), verdict]);
             row
         })
         .collect();
@@ -942,7 +948,7 @@ fn client_group(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: b
             });
         });
         let say = key_words(p.client_touched, &[(&says, !p.client.trim().is_empty())]);
-        if crate::window::desk::common::row_keys(ui, |ui| key_line(ui, &say), &[(Role::Guide, t(Key::RefAddClient))], &[]).is_some() {
+        if paused_keys(ui, &say, &[(Role::Guide, t(Key::RefAddClient))], &[], 0).is_some() {
             p.client_touched = true;
             go = says.is_none() && address_says(&p.client).is_ok();
         }
@@ -1055,8 +1061,8 @@ pub fn verify_rows(s: &Shell, r: &Result<Value, String>) -> Vec<(String, String)
     }
     let big = |k: &str| seat.get(k).and_then(Value::as_str).and_then(|x| x.parse::<u128>().ok());
     let token = text_of(&seat, n::K_TOKEN);
-    let fees = money_or_unread(s, &token, big(n::K_CREDITED));
-    out.push((t(Key::RefColFees).to_string(), if dues { fill2(Key::RefFeesDues, &fees, &money_or_unread(s, &token, big(n::K_DUES_DUE))) } else { fill2(Key::RefFeesDue, &fees, &money_or_unread(s, &token, big(n::K_BROKER_DUE))) }));
+    let fees = money_or_unread(s, 0, &token, big(n::K_CREDITED));
+    out.push((t(Key::RefColFees).to_string(), if dues { fill2(Key::RefFeesDues, &fees, &money_or_unread(s, 0, &token, big(n::K_DUES_DUE))) } else { fill2(Key::RefFeesDue, &fees, &money_or_unread(s, 0, &token, big(n::K_BROKER_DUE))) }));
     let last = match verdict.as_str() {
         "registered-as-declared" => t(Key::RefOnlyAddr),
         "broken" | "not-as-declared" => t(Key::RefFinal),

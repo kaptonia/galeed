@@ -264,6 +264,7 @@ names! {
     SweepUnkept = crate::moves::R_SWEEP_UNKEPT => Disk,
     SweepUnsettled = crate::moves::R_SWEEP_UNSETTLED => Network,
     SweepNotMoved = crate::moves::R_SWEEP_NOT_MOVED => Input,
+    SweepInFlight = crate::moves::R_SWEEP_IN_FLIGHT => Wait,
     SweepFeeUnread = galeed_cli::succession::SWEEP_FEE_UNREAD => Network,
     PaperNotOurs = crate::archive::R_PAPER_NOT_OURS => Input,
     PaperOther = crate::archive::R_PAPER_OTHER => Other,
@@ -516,6 +517,8 @@ names! {
     MsgNotJudge = crate::casepost::NOT_JUDGE => Seat,
     EvNotInStore = crate::exhibits::E_NOT_IN_STORE => Input,
     EvNotChecked = crate::exhibits::E_NOT_CHECKED => Input,
+    EvSealed = crate::exhibits::E_SEALED => Input,
+    PayoutPaused = crate::publish::referral::R_PAUSED => Input,
     EvExists = crate::exhibits::E_EXISTS => Input,
     EvUnsaved = crate::exhibits::E_UNSAVED => Disk,
     EvNoFiles = crate::exhibits::E_NO_FILES => Input,
@@ -540,6 +543,7 @@ names! {
     StudioNoDraft = crate::cli_app::R_NO_STUDIO_DRAFT => Input,
     RosterUnresolved = galeed_cli::names::R_ROSTER_UNRESOLVED => Input,
     RosterUnread = galeed_cli::names::R_ROSTER_UNREAD => Reread,
+    NoRoster = crate::panel::R_NO_ROSTER => Other,
     SeatFinal = galeed_cli::names::R_FINAL => Input,
     SeatNotDisputed = galeed_cli::names::R_NOT_DISPUTED => Reread,
     SeatPastWindow = galeed_cli::names::D_PAST_WINDOW => Reread,
@@ -812,7 +816,8 @@ impl Fault {
     }
 }
 
-pub const STATES: [&str; 5] = [
+pub const STATES: [&str; 6] = [
+    crate::panel::R_NO_ROSTER,
     crate::served::R_INVITER_UNPUBLISHED,
     crate::deskcore::cases::NOT_PUBLISHED,
     crate::deskcore::cases::NO_VENUES,

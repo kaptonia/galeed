@@ -1,7 +1,6 @@
 use crate::lang::{t, fill1, Key};
 use crate::seat_desk::{self, Resignation, Stampable};
 use crate::state::Shell;
-use crate::watch;
 use galeed_ui::mark::Mark;
 
 pub const CATEGORY_KEYS: [Key; 2] = [Key::ResignCategoryUnlawfulSubject, Key::ResignCategoryOther];
@@ -30,15 +29,16 @@ fn set_asking(ctx: &egui::Context, key: &str, on: bool) {
     ctx.data_mut(|d| d.insert_temp(ask_id(key), (on, pass)));
 }
 
-fn seat_words(labels: &[(String, String)], x: &watch::Seat) -> (String, String) {
-    (crate::window::desk::cases::parties_line(labels, x), fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string()))
+fn seat_words(s: &Shell, labels: &[(String, String)], i: usize) -> (String, String) {
+    let x = &s.seats[i];
+    (crate::window::desk::cases::case_name(s, labels, i), fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string()))
 }
 
 fn case_name(s: &Shell, labels: &[(String, String)], case_id: &str, seat: u64) -> String {
     s.seats
         .iter()
-        .find(|x| x.case_id == case_id && x.seat == seat)
-        .map_or_else(|| crate::window::desk::rail::short(case_id), |x| crate::window::desk::cases::parties_line(labels, x))
+        .position(|x| x.case_id == case_id && x.seat == seat)
+        .map_or_else(|| crate::window::desk::rail::short(case_id), |i| crate::window::desk::cases::case_name(s, labels, i))
 }
 
 pub(crate) use crate::seat_desk::venue_form_of;
@@ -248,10 +248,10 @@ pub fn split_line(ctx: &egui::Context, s: &mut Shell) -> String {
     } else {
         None
     };
-    split_words(&s.token_rows, &token, crate::seat_desk::split_of(standard, lapse.as_deref(), amount, &form, phase))
+    split_words(&s.tokens_on(s.seat_items.get(i).map_or(0, |it| it.chain_id)), &token, crate::seat_desk::split_of(standard, lapse.as_deref(), amount, &form, phase))
 }
 
-pub fn split_words(rows: &[galeed_store::global::TokenRow], token: &str, split: crate::seat_desk::Split) -> String {
+pub fn split_words(rows: &crate::tokens::Coins, token: &str, split: crate::seat_desk::Split) -> String {
     use crate::seat_desk::Split;
     let money = |n: u128| crate::money::show(rows, token, &crate::money::Raw::units(n));
     let said = match split {
@@ -296,7 +296,8 @@ pub(crate) fn open_batch(ctx: &egui::Context, s: &mut Shell) {
 fn advance_line(ctx: &egui::Context, s: &mut Shell, st: &Stampable, x: &crate::watch::Seat) -> String {
     let clock = t(if x.accepted == 0 { Key::StudioFieldOfferWindow } else { Key::CasesDetailWindow });
     let got = crate::outcome::want(s, Some(ctx), &st.contract, &x.case_id, x.seat, crate::outcome::Ask::Advance, false);
-    let money = |raw: &crate::money::Raw| crate::money::show(&s.token_rows, &x.token, raw);
+    let coins = s.tokens_on(s.case_chain(&x.case_id, &st.contract));
+    let money = |raw: &crate::money::Raw| crate::money::show(&coins, &x.token, raw);
     let (after, said) = match got.as_ref().map(|g| g.as_ref().map(|r| (r.roles.clone(), r.at(None).cloned()))) {
         None => (t(Key::OutcomeReading).to_string(), String::new()),
         Some(Ok((roles, Some(Ok(o))))) => (crate::window::desk::cases::state_word_of(o.state_name().unwrap_or_default()), crate::outcome::one_line(&roles, &o, &money)),
@@ -317,7 +318,7 @@ pub(crate) fn batch_confirm(ctx: &egui::Context, s: &mut Shell) {
     for st in &batch {
         let Some(i) = s.seats.iter().position(|y| y.case_id == st.case_id && y.seat == st.seat) else { continue };
         let x = s.seats[i].clone();
-        rows.push((crate::window::desk::cases::parties_line(&labels, &x), advance_line(ctx, s, st, &x)));
+        rows.push((crate::window::desk::cases::case_name(s, &labels, i), advance_line(ctx, s, st, &x)));
     }
     rows.push((t(Key::StampGas).to_string(), format!("{} · {}", t(Key::DelegationGas), s.key().map(crate::window::desk::rail::short).unwrap_or_default())));
     let c = crate::window::desk::sheets::Confirm { id: BATCH, title: t(Key::StampBatch), rows: &rows, cancel: t(Key::CfBack), go: t(Key::StampBatchGo), enabled: !s.worker.busy() && !batch.is_empty(), stacked: true, ..Default::default() };
@@ -349,8 +350,9 @@ pub(crate) fn lapse_sheet(ctx: &egui::Context, s: &mut Shell) {
         return;
     };
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-    let seat = s.seats.iter().find(|y| y.case_id == x.case_id && y.seat == x.seat).cloned();
-    let (name, sub) = seat.as_ref().map_or_else(|| (crate::window::desk::rail::short(&x.case_id), String::new()), |y| seat_words(&labels, y));
+    let at = s.seats.iter().position(|y| y.case_id == x.case_id && y.seat == x.seat);
+    let seat = at.map(|i| s.seats[i].clone());
+    let (name, sub) = at.map_or_else(|| (crate::window::desk::rail::short(&x.case_id), String::new()), |i| seat_words(s, &labels, i));
     let busy = s.worker.busy();
     let body = vec![t(Key::StampSelfSays).to_string()];
     let mut rows = vec![(t(Key::ColCase).to_string(), name), (t(Key::WizardStepSeat).to_string(), sub)];

@@ -456,18 +456,62 @@ fn without_password(c: galeed_net::Choice) -> galeed_net::Choice {
 }
 
 pub fn proxy_now() -> galeed_net::Choice {
-    match read_face() {
-        Ok(m) if m.held => proxy_choice(&m),
-        Ok(_) => LAST_ROUTE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(galeed_net::Choice::System),
+    match face_now() {
+        Ok(Face::Held(choice, _)) => choice,
+        Ok(Face::Shut) => LAST_ROUTE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or(galeed_net::Choice::System),
         Err(_) => galeed_net::Choice::System,
     }
 }
 
 pub fn rest_keys_now() -> Vec<(String, String)> {
-    match read_face() {
-        Ok(m) if m.held => m.rest_keys.0,
+    match face_now() {
+        Ok(Face::Held(_, keys)) => keys,
         _ => Vec::new(),
     }
+}
+
+#[derive(Clone)]
+enum Face {
+    Held(galeed_net::Choice, Vec<(String, String)>),
+    Shut,
+}
+
+#[derive(PartialEq)]
+struct FaceOf {
+    files: [(std::path::PathBuf, Option<(u64, std::time::SystemTime)>); 2],
+    wrote: u64,
+    open: bool,
+}
+
+impl FaceOf {
+    fn now() -> Result<FaceOf, Fault> {
+        let stamp = |p: std::path::PathBuf| {
+            let at = std::fs::metadata(&p).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+            (p, at)
+        };
+        Ok(FaceOf { files: [stamp(sealed_path()?), stamp(path()?)], wrote: crate::reads::last_write(crate::reads::Copies::Machine), open: crate::keybox::local_key().is_ok() })
+    }
+}
+
+static FACE: std::sync::Mutex<Option<(FaceOf, Face)>> = std::sync::Mutex::new(None);
+
+fn face_now() -> Result<Face, Fault> {
+    let of = FaceOf::now()?;
+    let mut held = FACE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((was, face)) = held.as_ref() {
+        if *was == of {
+            return Ok(face.clone());
+        }
+    }
+    *held = None;
+    let m = read_face()?;
+    let face = if m.held { Face::Held(proxy_choice(&m), m.rest_keys.0) } else { Face::Shut };
+    *held = Some((of, face.clone()));
+    Ok(face)
+}
+
+pub fn forget_face() {
+    *FACE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 pub fn proxy_said(r: &galeed_net::Reading) -> String {
@@ -505,7 +549,11 @@ pub fn idle_due(last: f64, now: f64, secs: u64) -> bool {
 }
 
 pub fn idle_locks(m: &Machine, last: f64, now: f64) -> bool {
-    m.auto_lock && idle_due(last, now, m.auto_lock_secs)
+    locks_at(m, last).is_some() && idle_due(last, now, m.auto_lock_secs)
+}
+
+pub fn locks_at(m: &Machine, last: f64) -> Option<f64> {
+    m.auto_lock.then(|| last + m.auto_lock_secs as f64)
 }
 
 #[cfg(test)]

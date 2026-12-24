@@ -158,7 +158,7 @@ fn invite_sheet(ctx: &egui::Context, s: &mut Shell, me: &str, asking: egui::Id) 
     }
 }
 
-fn write_listed(s: &mut Shell, me: &str, rows: &[panel::Sub], roster: Option<&mut crate::roster::Draft>) {
+pub(crate) fn write_listed(s: &mut Shell, me: &str, rows: &[panel::Sub], roster: Option<&mut crate::roster::Draft>) {
     let invited = rows.iter().filter(|r| panel::sub_state(r) == panel::SUB_INVITED).count();
     let said = |n: (usize, usize), next: Key| {
         let mut parts = vec![fill1(Key::PanelSubsBenched, &(n.0).to_string()), fill1(Key::PanelSubsUnbenched, &(n.1).to_string())];
@@ -176,8 +176,10 @@ fn write_listed(s: &mut Shell, me: &str, rows: &[panel::Sub], roster: Option<&mu
         None => {
             match crate::desk_action::write_bench(s, me.to_string(), rows.to_vec(), false) {
                 Ok(n) => {
-                    if let (Some(d), Some(disk)) = (s.draft.as_mut(), crate::amanah::Draft::read(&s.data, me)) {
-                        d.verifiers = disk.verifiers;
+                    if let Some(disk) = crate::amanah::Draft::read(&s.data, me) {
+                        for d in [s.draft.as_mut(), s.draft_kept.as_mut()].into_iter().flatten() {
+                            d.verifiers = disk.verifiers.clone();
+                        }
                     }
                     s.toast.say(said(n, Key::SubsBenchNextJudge));
                 }

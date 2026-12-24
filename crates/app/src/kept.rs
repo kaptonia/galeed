@@ -97,6 +97,24 @@ fn clear() {
 
 fn wrote(path: &Path) {
     tell(Change::File(path.to_path_buf()));
+    for (p, n) in WATCHED.lock().unwrap_or_else(PoisonError::into_inner).iter_mut() {
+        if p.starts_with(path) || path.starts_with(&*p) {
+            *n += 1;
+        }
+    }
+}
+
+static WATCHED: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+
+pub fn writes_of(path: &Path) -> u64 {
+    let mut all = WATCHED.lock().unwrap_or_else(PoisonError::into_inner);
+    match all.iter().find(|(p, _)| p == path) {
+        Some((_, n)) => *n,
+        None => {
+            all.push((path.to_path_buf(), 0));
+            0
+        }
+    }
 }
 
 fn read_here(path: &Path) {
@@ -309,6 +327,22 @@ mod tests {
             tell(Change::Kind(if n == 0 { "kept.test.word" } else { "kept.test.other" }));
         }
         assert_eq!((word(), asks.get()), (Some(Value::Int(2)), before + 2), "further behind than the list goes back: everything asked again");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_watched_file_counts_the_writes_made_to_it_on_any_thread_and_no_others() {
+        let d = std::env::temp_dir().join(format!("kept-writes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (p, q) = (d.join("book.json"), d.join("beside.json"));
+        let _held = holding();
+        assert_eq!(writes_of(&p), 0);
+        elsewhere(|| galeed_store::local::write(&p, b"1").unwrap());
+        let one = writes_of(&p);
+        assert!(one > 0, "victim: a judge whose list still says not received after the pack was taken in from a folder");
+        galeed_store::local::write(&q, b"1").unwrap();
+        forget();
+        assert_eq!(writes_of(&p), one, "another file, or letting go of what is held, asks nothing again");
         let _ = std::fs::remove_dir_all(&d);
     }
 

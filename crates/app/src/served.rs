@@ -663,7 +663,7 @@ fn migrate(data: &Path, household: &str, key: &galeed::cryptox::Privkey, new: &c
             Err(e) => return galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(e)),
         }
         if matches!(new, crate::moves::NewKey::Held(_)) {
-            face = galeed_cli::cmd::with(face, crate::moves::K_SWEPT, crate::moves::swept_said(crate::moves::sweep(data, household, line, chain, key, &to, &to)));
+            face = galeed_cli::cmd::with(face, crate::moves::K_SWEPT, crate::moves::swept_said(crate::moves::sweep_on_move(data, household, line, chain, key, &to)));
         }
     }
     galeed::marks::mark(galeed::marks::Feature::R5);
@@ -684,7 +684,7 @@ pub fn rotate(data: &Path, household: &str, old_key: &galeed::cryptox::Privkey, 
     let mut list = Vec::new();
     let face = migrate(data, household, old_key, new, line, chain, registry, step, &mut list);
     if !crate::moves::stands(&face) {
-        return (false, named_of(&face), face);
+        return (false, crate::moves::short_of(&face).unwrap_or_else(|| named_of(&face)), face);
     }
     let to = face.get(galeed_cli::names::RD_TO).and_then(Value::as_str).unwrap_or_default().to_string();
     if let Some(says) = not_landed(&face) {
@@ -870,7 +870,7 @@ mod tests {
 
     #[test]
     fn inviting_the_same_verifier_again_lands_beside_the_last_invitation() {
-        let dir = std::env::temp_dir().join(format!("gl-t126-invite-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t148-invite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let v = "0x2222222222222222222222222222222222222222";

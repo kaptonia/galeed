@@ -1,11 +1,11 @@
 # Build and test the workspace on every push to main or stable and on every pull request. macOS and Linux must pass before a change
 # joins main (set both checks as required on the main branch); the Windows cell builds and tests the Windows
 # implementation of the platform pieces, and is not required until it has passed here and on a Windows machine.
-# Started by hand (`workflow_dispatch`), only
-# the `one` job runs: on the named cell's image, `cargo test --locked --release` with the arguments given, to
+# The `nix` job builds the flake (`nix build`) and is not required. Started by hand (`workflow_dispatch`), only
+# one job runs: `nix` for that cell, else `one`: on the named cell's image, `cargo test --locked --release` with the arguments given, to
 # test again one test that failed on a commit without testing the whole cell again.
 # Steps call cargo only, except the Linux cell's one line installing the build dependencies README lists for
-# building from source (configuration). The Linux cell names its image, so a
+# building from source (configuration) and the `nix` job's install of Nix. The Linux cell names its image, so a
 # change of `ubuntu-latest` does not change the package names under it. Builds and tests are release builds,
 # the profile the shipped binaries use (integer overflow checked), so what is tested is what is shipped.
 name: test
@@ -20,10 +20,10 @@ on:
         description: The cell to run on
         required: true
         type: choice
-        options: [macos, linux, windows]
+        options: [macos, linux, windows, nix]
       only:
-        description: Arguments for cargo test, split at spaces, for example "-p galeed-net --test dial_again"
-        required: true
+        description: Arguments for cargo test, split at spaces, for example "-p galeed-net --test dial_again" (the nix cell takes none)
+        required: false
         type: string
 
 jobs:
@@ -68,8 +68,20 @@ jobs:
         if: matrix.name == 'linux'
         run: cargo build --release --locked -p app --no-default-features --bin galeed
 
+  nix:
+    if: github.event_name != 'workflow_dispatch' || inputs.cell == 'nix'
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+      - name: build
+        run: nix build -L
+
   one:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.cell != 'nix' && inputs.only != ''
     name: ${{ inputs.cell }} only
     runs-on: ${{ inputs.cell == 'macos' && 'macos-latest' || inputs.cell == 'linux' && 'ubuntu-24.04' || 'windows-latest' }}
     steps:

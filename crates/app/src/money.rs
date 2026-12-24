@@ -1,5 +1,6 @@
 use crate::lang::{t, Key};
 use galeed_cli::units;
+use crate::tokens::Coins;
 use galeed_store::global::TokenRow;
 use std::path::Path;
 use std::sync::Mutex;
@@ -64,9 +65,15 @@ pub fn words() -> units::Words<'static> {
     units::Words { smallest: t(Key::MoneyRawUnit), unlisted: t(Key::StudioTokenUnlisted) }
 }
 
-fn learned() -> &'static Mutex<Vec<(String, u8)>> {
-    static LEARNED: std::sync::OnceLock<Mutex<Vec<(String, u8)>>> = std::sync::OnceLock::new();
+type Learned = Vec<(u64, String, u8)>;
+
+fn learned() -> &'static Mutex<Learned> {
+    static LEARNED: std::sync::OnceLock<Mutex<Learned>> = std::sync::OnceLock::new();
     LEARNED.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn learned_of(chain: u64, token: &str) -> Option<u8> {
+    learned().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(c, a, _)| *c == chain && a.eq_ignore_ascii_case(token)).map(|(_, _, d)| *d)
 }
 
 #[cfg(test)]
@@ -74,18 +81,18 @@ thread_local! {
     pub static LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub fn decimals(rows: &[TokenRow], token: &str) -> Option<u8> {
+pub fn decimals(coins: &Coins, token: &str) -> Option<u8> {
     #[cfg(test)]
     LOOKUPS.with(|n| n.set(n.get() + 1));
-    crate::tokens::decimals_in(rows, token).or_else(|| learned().lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(a, _)| a.eq_ignore_ascii_case(token)).map(|(_, d)| *d))
+    crate::tokens::decimals_in(coins, token).or_else(|| learned_of(coins.chain(), token))
 }
 
-pub fn learn(data: &Path, addr: &str, token: &str) {
-    if token.trim().is_empty() || crate::tokens::decimals_in(&crate::tokens::list(data, crate::endpoints::home_chain(data, addr).unwrap_or(0)), token).is_some() || learned().lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(a, _)| a.eq_ignore_ascii_case(token)) {
+pub fn learn(data: &Path, addr: &str, chain: u64, token: &str) {
+    if token.trim().is_empty() || crate::tokens::decimals_in(&crate::tokens::list(data, chain), token).is_some() || learned_of(chain, token).is_some() {
         return;
     }
-    if let crate::tokens::Reading::Decimals(d, _) = crate::tokens::read_chain(&crate::endpoints::seat_line(data, addr), token) {
-        learned().lock().unwrap_or_else(|e| e.into_inner()).push((token.to_ascii_lowercase(), d));
+    if let crate::tokens::Reading::Decimals(d, _) = crate::tokens::read_chain(&crate::endpoints::read_line(data, addr, chain), token) {
+        learned().lock().unwrap_or_else(|e| e.into_inner()).push((chain, token.to_ascii_lowercase(), d));
     }
 }
 
@@ -116,7 +123,7 @@ pub fn action_decimals_by(rows: &[TokenRow], token: &str, ask: &mut dyn FnMut() 
     units::action_decimals((source, row.and_then(|r| r.decimals)), ask)
 }
 
-pub fn name(rows: &[TokenRow], token: &str) -> String {
+pub fn name(rows: &Coins, token: &str) -> String {
     crate::tokens::label_in(rows, token).unwrap_or_else(|| units::unlisted(token, &words()))
 }
 
@@ -129,18 +136,18 @@ pub fn figure_amount(decimals: Option<u8>, raw: &Raw) -> galeed_ui::layer::Amoun
     galeed_ui::layer::Amount::new(shown, whole)
 }
 
-pub fn show(rows: &[TokenRow], token: &str, raw: &Raw) -> String {
+pub fn show(rows: &Coins, token: &str, raw: &Raw) -> String {
     let (d, n) = (decimals(rows, token), name(rows, token));
     units::amount(&raw.digits(), d, &n, units::Form::Full, &words())
 }
 
-pub fn amount(rows: &[TokenRow], token: &str, raw: &Raw) -> galeed_ui::layer::Amount {
+pub fn amount(rows: &Coins, token: &str, raw: &Raw) -> galeed_ui::layer::Amount {
     let (d, n) = (decimals(rows, token), name(rows, token));
     let (shown, whole) = units::pair(&raw.digits(), d, Some(&n), &words());
     galeed_ui::layer::Amount::new(shown, whole)
 }
 
-pub fn cell(rows: &[TokenRow], token: &str, raw: &Raw) -> galeed_ui::own::table::Cell {
+pub fn cell(rows: &Coins, token: &str, raw: &Raw) -> galeed_ui::own::table::Cell {
     let a = amount(rows, token, raw);
     galeed_ui::own::table::Cell::Money(a.shown, a.whole)
 }

@@ -37,7 +37,7 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
     }
     let mut log_indexes: Vec<String> = Vec::new();
     for u in c.log_indexes.split_whitespace() {
-        let url = super::archive::log_index_url(chain_id, u)?;
+        let url = crate::own::index_spelled(chain_id, &registry, super::archive::log_index_url(chain_id, u)?);
         if !log_indexes.contains(&url) {
             log_indexes.push(url);
         }
@@ -47,7 +47,15 @@ pub fn record_of(c: &Cells) -> Result<Chain, Fault> {
         None => Some(c.name.trim().to_string()).filter(|n| !n.is_empty()),
     };
     let mut record = Chain { name, nodes, log_indexes, book: Some(book), ..Chain::new(chain_id, Standing::Watch, registry, from_block) };
-    crate::own::index_offered(&mut record);
+    crate::own::index_offered(&mut record, false);
+    Ok(record)
+}
+
+fn record_kept(c: &Cells, index_cleared: bool) -> Result<Chain, Fault> {
+    let mut record = record_of(c)?;
+    if index_cleared {
+        crate::own::index_offered(&mut record, true);
+    }
     Ok(record)
 }
 
@@ -84,15 +92,15 @@ pub enum Then {
     Test,
 }
 
-fn rest_keyed(shell: &Shell, base: &str) -> bool {
+fn rest_asks(shell: &Shell, base: &str) -> bool {
     let keys = &shell.machine.rest_keys;
-    galeed_chain::rest::service_key(base).is_some_and(|s| keys.of(&s).is_some_and(|k| !k.is_empty()) || galeed_chain::rest::file_gives(&s))
+    !galeed_chain::rest::needs_key(base) || galeed_chain::rest::service_key(base).is_some_and(|s| keys.of(&s).is_some_and(|k| !k.is_empty()) || galeed_chain::rest::file_gives(&s))
 }
 
 pub(super) fn check_nodes(shell: &Shell, c: &Chain) -> Vec<String> {
     let mut out = c.nodes.clone();
     if shell.settings.rest_on {
-        out.extend(c.rest.iter().filter(|b| rest_keyed(shell, b)).map(|b| galeed_chain::rest::lane(b, c.chain_id)));
+        out.extend(c.rest.iter().filter(|b| rest_asks(shell, b)).map(|b| galeed_chain::rest::lane(b, c.chain_id)));
     }
     out
 }
@@ -157,9 +165,9 @@ fn spawn_check(shell: &mut Shell, cells: &Cells, record: Chain, then: Then) -> S
     })
 }
 
-pub(super) fn add_chain(shell: &mut Shell, cells: &Cells) -> Result<Spawned, Fault> {
+pub(super) fn add_chain(shell: &mut Shell, cells: &Cells, index_cleared: bool) -> Result<Spawned, Fault> {
     shell.may_save_settings()?;
-    let record = record_of(cells)?;
+    let record = record_kept(cells, index_cleared)?;
     may_add(shell, record.chain_id)?;
     Ok(spawn_check(shell, cells, record, Then::Watch))
 }
@@ -169,8 +177,18 @@ pub(super) fn test_chain(shell: &mut Shell, cells: &Cells) -> Result<Spawned, Fa
     Ok(spawn_check(shell, cells, record, Then::Test))
 }
 
-pub(super) fn choose_chain(shell: &mut Shell, cells: &Cells) -> Result<Spawned, Fault> {
-    let record = record_of(cells)?;
+fn may_choose(shell: &Shell) -> Result<(), Fault> {
+    shell.may_save_settings()?;
+    if shell.rooted {
+        let have = shell.settings.chain_id().map(|c| c.to_string()).unwrap_or_default();
+        return Err(Fault::known(Known::NetworkOtherChain, format!("{} {have}", crate::deploy::CUSTOM)));
+    }
+    Ok(())
+}
+
+pub(super) fn choose_chain(shell: &mut Shell, cells: &Cells, index_cleared: bool) -> Result<Spawned, Fault> {
+    may_choose(shell)?;
+    let record = record_kept(cells, index_cleared)?;
     Ok(spawn_check(shell, cells, record, Then::Write))
 }
 

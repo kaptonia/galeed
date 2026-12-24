@@ -481,12 +481,14 @@ pub struct Clock {
     pub says: Option<String>,
     pub checked: Option<(u64, usize)>,
     pub on: Option<u64>,
+    pub line: Option<u64>,
+    wanted: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for Clock {
     fn default() -> Clock {
         let (tx, rx) = std::sync::mpsc::channel();
-        Clock { tx, rx, running: None, last: 0, report: None, landed: 0, says: None, checked: None, on: None }
+        Clock { tx, rx, running: None, last: 0, report: None, landed: 0, says: None, checked: None, on: None, line: None, wanted: Default::default() }
     }
 }
 
@@ -499,10 +501,19 @@ impl Clock {
     pub fn start(&mut self, now: u64, data: std::path::PathBuf, addr: String, w: crate::publish::Wire, wake: Option<crate::work::Handle>) {
         self.last = now;
         let tx = self.tx.clone();
+        self.wanted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let wanted = self.wanted.clone();
         let spawned = crate::desk_task::start_named(&crate::desk_task::Kind::Audit.as_str(), move || {
             let _round = galeed_chain::phase::open();
             galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
-            let out = once_kept(&data, &addr, &w);
+            let still = move || wanted.load(std::sync::atomic::Ordering::SeqCst);
+            let told = still.clone();
+            galeed_chain::action::unwanted_when(std::sync::Arc::new(move || !told()));
+            let out = once(&data, &addr, &w);
+            if !still() {
+                return;
+            }
+            let out = out.and_then(|r| keep(&data, &addr, &r).map(|()| r));
             if tx.send(out).is_err() {
                 return;
             }
@@ -514,6 +525,16 @@ impl Clock {
             Ok(h) => self.running = Some(h),
             Err(e) => self.says = Some(e.to_string()),
         }
+    }
+
+    pub fn drop_running(&mut self) {
+        if self.running.take().is_none() {
+            return;
+        }
+        self.wanted.store(false, std::sync::atomic::Ordering::SeqCst);
+        (self.tx, self.rx) = std::sync::mpsc::channel();
+        self.checked = None;
+        self.last = 0;
     }
 
     pub fn shutdown(&mut self, until: std::time::Instant) -> crate::desk_task::Reaped {

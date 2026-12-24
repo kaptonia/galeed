@@ -102,7 +102,7 @@ impl Win {
             BookWrite::Readdress { was, to } => crate::desk_action::book_readdress(s, me, was, to),
             BookWrite::Rename { to, label } => crate::desk_action::book_rename(s, me, to, label),
             BookWrite::Remove { to } => crate::desk_action::book_remove(s, me, to),
-            BookWrite::Party { instance, label } => crate::desk_action::label_party(s, me, instance, label),
+            BookWrite::Party { instance, label, .. } => crate::desk_action::label_party(s, me, instance, label),
         };
         match got {
             Ok(w) => {

@@ -134,7 +134,7 @@ fn load(s: &mut Shell, h: &Here, me: &str, line: &str, stamp: u64) {
 }
 
 pub fn stamp(s: &Shell) -> u64 {
-    cp::generation() + s.post.local
+    cp::generation() + s.post.local + s.account().map_or(0, |a| crate::dossier::writes(&s.data, &a))
 }
 
 pub fn unread_of(s: &Shell, key: &str) -> (usize, bool) {
@@ -233,15 +233,22 @@ fn item_of(s: &Shell, m: &Value) -> Option<cc::Item> {
 
 pub fn evidence_body(e: &Value) -> cc::Body {
     use crate::exhibits as ex;
-    use galeed_ui::palette::Tone;
     let files = num(e, "files");
     let sub = match e.get("messages").and_then(Value::as_int) {
         Some(n) if files > 0 => crate::lang::fill2(Key::EvMsgsFiles, &n.to_string(), &files.to_string()),
         Some(n) => fill1(Key::EvMsgs, &n.to_string()),
         None => fill1(Key::VerdictFilesN, &files.to_string()),
     };
-    let why = txt(e, "why");
-    let (pill, tone, live) = match txt(e, "state").as_str() {
+    let (pill, tone, live) = evidence_pill(&txt(e, "state"), &txt(e, "why"));
+    let checked = txt(e, "state") == ex::CHECKED;
+    let save = checked && e.get("opened") != Some(&Value::Bool(false));
+    cc::Body::Evidence { title: t(Key::VerdictTabEvidence).to_string(), sub, pill: pill.to_string(), tone, live, save: save.then(|| t(Key::ReadNetSave).to_string()), opens: checked }
+}
+
+pub fn evidence_pill(state: &str, why: &str) -> (&'static str, galeed_ui::palette::Tone, bool) {
+    use crate::exhibits as ex;
+    use galeed_ui::palette::Tone;
+    match state {
         ex::CHECKED => (t(Key::VerdictCheckedYes), Tone::Ok, false),
         ex::UNMATCHED if why == ex::OF_FILES => (t(Key::EvUnmatchedFiles), Tone::Bad, false),
         ex::UNMATCHED if why == ex::OF_MANIFEST => (t(Key::EvUnmatchedManifest), Tone::Bad, false),
@@ -249,9 +256,7 @@ pub fn evidence_body(e: &Value) -> cc::Body {
         ex::UNMATCHED => (t(Key::EvUnmatchedChain), Tone::Bad, false),
         ex::UNREAD => (t(Key::EvUnread), Tone::Grey, false),
         _ => (t(Key::EvChecking), Tone::Blue, true),
-    };
-    let checked = txt(e, "state") == ex::CHECKED;
-    cc::Body::Evidence { title: t(Key::VerdictTabEvidence).to_string(), sub, pill: pill.to_string(), tone, live, save: checked.then(|| t(Key::ReadNetSave).to_string()), opens: checked }
+    }
 }
 
 fn rows_of(s: &Shell, h: &Here, list: &Value) -> Vec<cc::Item> {

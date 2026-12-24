@@ -430,7 +430,7 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let nums = quality::numbers(&prof);
     crate::window::desk::common::section(ui, t(Key::QualityNumbers), "", |ui| galeed_ui::card::card(ui, |ui| {
-        let amounts = amounts_line(&s.token_rows, &nums);
+        let amounts = amounts_line(s, &prof);
         galeed_ui::kv::kv(ui, &[(t(col_key(n::SIGNAL_SEATS)), galeed_ui::kv::Val::mono(&count(nums.get(key::CASES))))]);
         if !amounts.is_empty() {
             galeed_ui::paint::text(ui, &(amounts.join(" + ")), galeed_ui::tokens::Type::Body, c(C::Ink2));
@@ -446,17 +446,8 @@ pub fn complete(p: &Profile) -> bool {
     p.says.is_none() && p.unqueried == 0
 }
 
-pub fn amounts_line(rows: &[galeed_store::global::TokenRow], nums: &Value) -> Vec<String> {
-    match nums.get(key::AMOUNTS) {
-        Some(Value::Arr(a)) => a
-            .iter()
-            .map(|x| {
-                let tok = x.get(key::TOKEN).and_then(Value::as_str).unwrap_or_default();
-                crate::money::show(rows, tok, &crate::money::Raw::of(x.get(key::AMOUNT).and_then(Value::as_str).unwrap_or_default()))
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+pub fn amounts_line(s: &Shell, p: &Profile) -> Vec<String> {
+    quality::amounts_on(p).iter().map(|(chain, token, n)| crate::money::show(&s.tokens_on(*chain), token, &crate::money::Raw::units(*n))).collect()
 }
 
 #[cfg(test)]

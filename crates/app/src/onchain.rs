@@ -177,7 +177,8 @@ pub fn cleared(shell: &Shell) -> Vec<String> {
 }
 
 pub fn requeue(home: &crate::home::Home, on_chain: &[(String, u64)], owed: &[String], read: &[u64], at: u64) -> Result<crate::queue::Queue, crate::fault::Fault> {
-    let set = crate::placing::set_of(&crate::settings::Settings::read(home)?);
+    let s = crate::settings::Settings::read(home)?;
+    let (set, alone) = (crate::placing::set_of(&s), crate::placing::alone_of(&s));
     let several = set.len() > 1;
     let pile = if owed.is_empty() || !several { Vec::new() } else { home.ledger()?.pile()?.items };
     crate::queue::amend(home, |q| {
@@ -190,7 +191,7 @@ pub fn requeue(home: &crate::home::Home, on_chain: &[(String, u64)], owed: &[Str
         q.blocks.retain(|b| !taken(&b.id, b.chain));
         let on: Vec<u64> = if several { set.iter().copied().filter(|c| read.contains(c)).collect() } else { set.clone() };
         for id in owed.iter().filter(|_| !several || !on.is_empty()) {
-            let _ = crate::placing::push(q, id, &pile, &on, at);
+            let _ = crate::placing::push(q, id, &pile, &on, &alone, at);
         }
     })
     .map(|(_, q)| q)

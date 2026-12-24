@@ -391,7 +391,7 @@ struct Said {
 
 impl Said {
     fn said(&self, method: &str, out: Result<W, Trouble>) -> Result<W, Trouble> {
-        let held_back = matches!(&out, Err(Trouble::Transport(galeed_chain::rpc::Broke::Short))) && galeed_chain::endpoints::stopped();
+        let held_back = matches!(&out, Err(Trouble::Transport(galeed_chain::rpc::Broke::Short))) && (galeed_chain::endpoints::stopped() || galeed_chain::action::unwanted());
         if let (Err(t), false) = (&out, held_back) {
             let words = match t {
                 Trouble::Node(w) | Trouble::NotServed(w) | Trouble::Contradiction(w) => w.clone(),

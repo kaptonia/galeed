@@ -1,4 +1,3 @@
-use crate::deskcore::now;
 use crate::lang::{t, Key};
 use crate::roster;
 use crate::state::Shell;
@@ -33,7 +32,6 @@ pub(crate) fn roster_remove_now(s: &mut Shell, g: &str, listed: &str) {
     if let Some(d) = s.roster.draft.clone() {
         match crate::desk_action::remove_listed(s, g.to_string(), d, listed.to_string()) {
             Ok((d, _)) => {
-                draft_moved(s, g, &d);
                 s.roster_kept = Some(d.clone());
                 s.roster.draft = Some(d);
             }
@@ -48,13 +46,6 @@ pub(crate) fn roster_remove_now(s: &mut Shell, g: &str, listed: &str) {
     }
     s.toast.say(t(Key::RosterRemoved));
     crate::desk_trace::mark(galeed::marks::Feature::G1);
-}
-
-pub fn draft_moved(s: &mut Shell, guild: &str, draft: &roster::Draft) {
-    if s.roster.built.is_some() {
-        s.roster.built = Some(roster::build(draft, guild, s.wire.chain_id, now()));
-        s.roster.estimate = None;
-    }
 }
 
 pub const SECTION_PUBLISH: usize = 4;

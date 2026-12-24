@@ -50,6 +50,8 @@ pub struct Background {
     pub last_draws: Vec<(u64, u64)>,
     pub draw_chains: Option<(u64, Vec<u64>)>,
     pub sent: usize,
+    pub pushed: u64,
+    pub offers_seen: Option<(u64, usize, usize, usize)>,
 }
 
 impl Background {

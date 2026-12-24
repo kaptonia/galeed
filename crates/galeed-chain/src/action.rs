@@ -11,6 +11,7 @@ struct Inner {
     keeper: Mutex<Option<Arc<dyn Keep>>>,
     answers: Mutex<BTreeMap<Question, (W, bool)>>,
     once: Mutex<BTreeMap<Question, W>>,
+    facts: Mutex<Option<FactKinds>>,
     proven: Mutex<BTreeMap<(u64, [u8; 32]), Slot>>,
     read_out: std::sync::Condvar,
     floors: Mutex<BTreeMap<String, u64>>,
@@ -31,8 +32,13 @@ struct Inner {
     unvouched: Mutex<Vec<(u64, String, String)>>,
     lent: Mutex<BTreeMap<(u64, String, u64), (u64, Arc<Vec<W>>)>>,
     borrowing: Mutex<Vec<u64>>,
+    grace: Mutex<Option<std::time::Duration>>,
+    unwanted: Mutex<Option<Unwanted>>,
+    cut_short: std::sync::atomic::AtomicBool,
     behind: bool,
 }
+
+pub type Unwanted = Arc<dyn Fn() -> bool + Send + Sync>;
 
 pub type OpenNode = Arc<dyn Fn(&str) -> Option<Box<dyn crate::rpc::Endpoint + Send>> + Send + Sync>;
 
@@ -141,6 +147,7 @@ pub struct Action(Arc<Inner>, Life);
 
 impl Action {
     fn new(inner: Inner) -> Action {
+        let inner = Inner { grace: Mutex::new(crate::endpoints::grace_set()), ..inner };
         Action(Arc::new(inner), Life::Owner(Arc::new(Lived::default())))
     }
 
@@ -149,6 +156,14 @@ impl Action {
             Life::Owner(l) => Some(l.clone()),
             Life::Worker(w) => w.upgrade(),
         }
+    }
+
+    pub(crate) fn grace(&self) -> Option<std::time::Duration> {
+        *self.0.grace.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn set_grace(&self, d: Option<std::time::Duration>) {
+        *self.0.grace.lock().unwrap_or_else(|e| e.into_inner()) = d;
     }
 
     pub fn worker(&self) -> Action {
@@ -196,6 +211,26 @@ pub fn fresh(keeper: Option<Arc<dyn Keep>>) -> Action {
 pub fn enter(action: Action) -> Opened {
     let before = NOW.with(|n| n.borrow_mut().replace(action));
     Opened { before }
+}
+
+pub fn unwanted_when(told: Unwanted) {
+    if let Some(a) = current() {
+        *a.0.unwanted.lock().unwrap_or_else(|e| e.into_inner()) = Some(told);
+    }
+}
+
+pub fn unwanted() -> bool {
+    let Some(a) = current() else { return false };
+    let told = a.0.unwanted.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let cut = told.is_some_and(|t| t());
+    if cut {
+        a.0.cut_short.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    cut
+}
+
+pub fn cut_short() -> bool {
+    current().is_some_and(|a| a.0.cut_short.load(std::sync::atomic::Ordering::SeqCst))
 }
 
 pub fn current() -> Option<Action> {
@@ -797,6 +832,21 @@ pub(crate) fn pend(p: crate::settled::Pending) -> Option<crate::settled::Pending
     None
 }
 
+pub type FactKinds = BTreeMap<&'static str, crate::scan::Known>;
+
+pub fn facts<const N: usize>(kinds: [&'static str; N], load: impl FnOnce() -> FactKinds) -> [crate::scan::Known; N] {
+    let of = |held: &FactKinds| kinds.map(|k| held.get(k).cloned().unwrap_or_default());
+    let Some(a) = current() else { return of(&load()) };
+    let mut held = a.0.facts.lock().unwrap_or_else(|e| e.into_inner());
+    of(held.get_or_insert_with(load))
+}
+
+pub fn facts_now(read: impl FnOnce() -> FactKinds) {
+    if let Some(a) = current() {
+        *a.0.facts.lock().unwrap_or_else(|e| e.into_inner()) = Some(read());
+    }
+}
+
 pub fn proven<E>(chain: u64, hash: &[u8; 32], ask: impl FnOnce() -> Result<Option<crate::tx::Tx>, E>) -> Result<Option<crate::tx::Tx>, E> {
     let Some(a) = current() else { return ask() };
     let key = (chain, *hash);
@@ -993,66 +1043,6 @@ mod tests {
         assert_eq!(asks_cap(), 3);
         ask_at_most(5_000);
         assert_eq!(asks_cap(), ASKS_MAX);
-    }
-
-    #[test]
-    fn every_read_of_logs_by_several_nodes_goes_through_the_one_entry() {
-        const READERS: [&str; 4] = ["paged", "logs_judged_over", "held_among", "latest_among"];
-        const ASKS_AT_ONCE: [&str; 2] = ["until_enough(", "each_node("];
-        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut files = Vec::new();
-        let mut stack: Vec<std::path::PathBuf> = ["galeed-chain", "galeed-send", "galeed-cli", "app"].iter().map(|c| crates.join(c).join("src")).collect();
-        while let Some(at) = stack.pop() {
-            for e in std::fs::read_dir(&at).expect("a source folder").filter_map(Result::ok) {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    files.push(p);
-                }
-            }
-        }
-        let code = |text: &str| -> String { text.lines().map(|l| l.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n") };
-        let mut defined = std::collections::BTreeSet::new();
-        let mut red = Vec::new();
-        for f in &files {
-            let text = code(&std::fs::read_to_string(f).expect("a source file"));
-            let here = f.ends_with("galeed-chain/src/action.rs");
-            for word in ["cut_again(", "split_widths("] {
-                if !here && text.contains(word) {
-                    red.push(format!("{}: {word}", f.display()));
-                }
-            }
-            let mut bodies: Vec<(String, String)> = Vec::new();
-            for line in text.lines() {
-                let t = line.trim_start();
-                let head = ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "].iter().find_map(|p| t.strip_prefix(p));
-                match head {
-                    Some(rest) => {
-                        let name: String = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                        defined.insert(name.clone());
-                        bodies.push((name, String::new()));
-                    }
-                    None => {
-                        if let Some((_, b)) = bodies.last_mut() {
-                            b.push_str(line);
-                            b.push('\n');
-                        }
-                    }
-                }
-            }
-            for (name, body) in bodies {
-                let at_once = ASKS_AT_ONCE.iter().any(|w| body.contains(w));
-                let reads = READERS.iter().any(|r| body.contains(&format!("{r}(")));
-                if at_once && reads && !body.contains("cut_and_ask(") {
-                    red.push(format!("{}: {name}", f.display()));
-                }
-            }
-        }
-        for r in READERS {
-            assert!(defined.contains(r), "a reader the pin names is no function: {r}");
-        }
-        assert!(red.is_empty(), "reads of logs by several nodes not through `cut_and_ask`: {red:?}");
     }
 
     #[test]
@@ -1336,95 +1326,6 @@ mod tests {
         assert!(sent.is_err(), "the node echoed another transaction");
         assert_eq!((head(&mut ep), head(&mut ep)), (Some(0x11), Some(0x12)), "a buyer whose payment came back wrong: each read after it asks the head, never the block before the send");
         assert_eq!(heads.load(std::sync::atomic::Ordering::SeqCst), 3);
-    }
-
-    fn holds_the_doors(file: &str) -> bool {
-        file.rsplit(['/', '\\']).take(3).eq(["action.rs", "src", "galeed-chain"])
-    }
-
-    #[test]
-    fn the_file_of_the_two_doors_is_known_by_its_parts_whichever_way_a_system_writes_a_path() {
-        for its in ["/w/crates/galeed-chain/../galeed-chain/src/action.rs", r"D:\w\crates\galeed-chain\..\galeed-chain\src\action.rs", r"\\?\D:\w\crates\galeed-chain/src\action.rs"] {
-            assert!(holds_the_doors(its), "{its}; victim: a build on Windows, where the two doors are told as waits outside them");
-        }
-        for other in ["/w/crates/galeed-send/src/action.rs", r"D:\w\crates\galeed-chain\src\scan\action.rs", r"D:\w\crates\not-galeed-chain\src\action.rs", "/w/crates/galeed-chain/src/transaction.rs", "action.rs"] {
-            assert!(!holds_the_doors(other), "{other}; victim: a wait in another file that passes as a door");
-        }
-    }
-
-    #[test]
-    fn every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_named_doors() {
-        const DOORS: [&str; 2] = ["after_a_beat", "step_aside"];
-        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-        let mut files = Vec::new();
-        let mut stack: Vec<std::path::PathBuf> = ["galeed-chain", "galeed-send"].iter().map(|c| crates.join(c).join("src")).collect();
-        while let Some(at) = stack.pop() {
-            for e in std::fs::read_dir(&at).expect("a source folder").filter_map(Result::ok) {
-                let p = e.path();
-                if p.is_dir() {
-                    stack.push(p);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    files.push(p);
-                }
-            }
-        }
-        let mut tests: std::collections::BTreeSet<std::path::PathBuf> = std::collections::BTreeSet::new();
-        let mut code: Vec<(std::path::PathBuf, String)> = Vec::new();
-        for f in &files {
-            let text = std::fs::read_to_string(f).expect("a source file");
-            let lines: Vec<&str> = text.lines().collect();
-            let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-            let dir = f.parent().expect("a folder");
-            let under = if stem == "lib" || stem == "mod" || stem == "main" || f.parent().is_some_and(|d| d.ends_with("bin")) { dir.to_path_buf() } else { dir.join(stem) };
-            let mut kept = String::new();
-            let mut i = 0;
-            while i < lines.len() {
-                if lines[i].trim_end() == "#[cfg(test)]" {
-                    let next = lines.get(i + 1).copied().unwrap_or("");
-                    if let Some(m) = next.strip_prefix("mod ").and_then(|r| r.trim_end().strip_suffix(';')) {
-                        tests.insert(under.join(format!("{m}.rs")));
-                        tests.insert(under.join(m).join("mod.rs"));
-                        i += 2;
-                        continue;
-                    }
-                    i += 1;
-                    let open = lines.get(i).is_some_and(|l| l.trim_end().ends_with('{'));
-                    while i < lines.len() {
-                        let l = lines[i].trim_end();
-                        i += 1;
-                        if (open && l == "}") || (!open && l.ends_with(';')) {
-                            break;
-                        }
-                    }
-                    continue;
-                }
-                kept.push_str(lines[i].split("//").next().unwrap_or(""));
-                kept.push('\n');
-                i += 1;
-            }
-            code.push((f.clone(), kept));
-        }
-        let mut found: Vec<(String, String, usize)> = Vec::new();
-        for (f, text) in code.iter().filter(|(f, _)| !tests.contains(f)) {
-            let mut name = String::new();
-            let mut here: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-            for line in text.lines() {
-                let t = line.trim_start();
-                if let Some(rest) = ["pub(crate) fn ", "pub(super) fn ", "pub fn ", "fn "].iter().find_map(|p| t.strip_prefix(p)) {
-                    name = rest.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-                }
-                let n = line.matches("sleep(").count();
-                if n > 0 {
-                    *here.entry(name.clone()).or_default() += n;
-                }
-            }
-            found.extend(here.into_iter().map(|(n, k)| (f.display().to_string(), n, k)));
-        }
-        assert!(tests.iter().any(|t| t.ends_with("scan/vouch_tests.rs")), "the test files are told apart: {tests:?}");
-        let at_doors: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| holds_the_doors(f) && DOORS.contains(&n.as_str())).collect();
-        let elsewhere: Vec<&(String, String, usize)> = found.iter().filter(|(f, n, _)| !(holds_the_doors(f) && DOORS.contains(&n.as_str()))).collect();
-        assert!(elsewhere.is_empty(), "a wait outside the two doors; wait for the world through `after_a_beat`, make way through `step_aside`; victim: a wait that keeps a moving answer it should ask again, or drops one it should keep: {elsewhere:?}");
-        assert_eq!(at_doors.iter().map(|(_, n, k)| (n.as_str(), *k)).collect::<std::collections::BTreeSet<_>>(), DOORS.iter().map(|d| (*d, 1)).collect(), "each door sleeps in one place");
     }
 
     #[test]

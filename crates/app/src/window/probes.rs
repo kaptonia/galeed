@@ -794,3 +794,116 @@ pub fn probe_update_notice(ctx: &egui::Context, shell: Shell, steps: Vec<NoticeS
     (win.shell, seen)
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct Idled {
+    pub secs: f64,
+    pub turns: usize,
+    pub paints: usize,
+}
+
+pub fn probe_idle(ctx: &egui::Context, shell: Shell, place: Place, start: f64, secs: f64, seen: bool, width: f32, height: f32) -> (Shell, Idled) {
+    use std::sync::{Arc, Condvar, Mutex};
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(place, role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let bell: Arc<(Mutex<Option<std::time::Instant>>, Condvar)> = Arc::default();
+    let ring = bell.clone();
+    ctx.set_request_repaint_callback(move |asked| {
+        if let Some(at) = std::time::Instant::now().checked_add(asked.delay) {
+            let mut due = ring.0.lock().unwrap_or_else(|e| e.into_inner());
+            *due = Some(due.map_or(at, |d| d.min(at)));
+            ring.1.notify_all();
+        }
+    });
+    let woken = ctx.clone();
+    win.shell.tasks.wake_with(Some(Arc::new(move || woken.request_repaint())));
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let began = std::time::Instant::now();
+    let until = began + std::time::Duration::from_secs_f64(secs);
+    let vsync = std::time::Duration::from_micros(16_667);
+    let mut out = Idled::default();
+    loop {
+        let frame = std::time::Instant::now();
+        *bell.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(start + began.elapsed().as_secs_f64()), ..Default::default() };
+        let full = ctx.run_ui(input, |ui| if seen { win.draw(ui) } else { win.turn(ui.ctx()) });
+        out.turns += 1;
+        if seen {
+            let _ = ctx.tessellate(full.shapes, full.pixels_per_point);
+            out.paints += 1;
+        }
+        let asked = full.viewport_output.get(&egui::ViewportId::ROOT).map_or(std::time::Duration::MAX, |v| v.repaint_delay);
+        let next = frame.checked_add(asked.max(vsync)).unwrap_or(until).min(until);
+        let mut due = bell.0.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let at = due.map_or(next, |d| d.max(frame + vsync).min(next));
+            let now = std::time::Instant::now();
+            if now >= at {
+                break;
+            }
+            due = bell.1.wait_timeout(due, at - now).unwrap_or_else(|e| e.into_inner()).0;
+        }
+        drop(due);
+        if std::time::Instant::now() >= until {
+            break;
+        }
+    }
+    out.secs = began.elapsed().as_secs_f64();
+    ctx.set_request_repaint_callback(|_| {});
+    win.shell.tasks.wake_with(None);
+    (win.shell, out)
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Repicked {
+    pub sheet: &'static str,
+    pub shown: bool,
+    pub after: bool,
+    pub reopened: bool,
+    pub path: String,
+}
+
+pub fn probe_backup_repick(ctx: &egui::Context, shell: Shell, f: &crate::fault::Fault, to: &str, width: f32, height: f32) -> (Shell, Vec<Repicked>) {
+    let role = shell.settings.role;
+    let mut ux = Ux::default();
+    ux.nav.land(crate::nav::history_of(Place::Settings(Section::Data), role));
+    ux.wizard_asked = true;
+    let mut win = fresh_win(shell, Typed::default(), ux);
+    win.faults_told = usize::MAX;
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+    let mut clock = 0.0;
+    let mut reads = |win: &mut Win| -> bool {
+        let mut seen = false;
+        for _ in 0..8 {
+            clock += 0.1;
+            let input = egui::RawInput { screen_rect: Some(screen), time: Some(clock), ..Default::default() };
+            let out = ctx.run_ui(input, |ui| win.draw(ui));
+            seen = texts_of(&out).iter().any(|d| d.text.contains(f.human()));
+        }
+        seen
+    };
+    let mut got = Vec::new();
+    for (sheet, salt, which) in [("peek", "bk-peek", Bk::Peek), ("restore", "bk-restore", Bk::Restore(RestoreFrom::Settings))] {
+        let mut one = Repicked { sheet, ..Default::default() };
+        win.bk_open(which);
+        win.ux.bk_path = "/backups/one.galeed".into();
+        win.shell.failed.insert(crate::task::Kind::Backup, f.clone());
+        one.shown = reads(&mut win);
+        let pass = galeed_ui::motion::pass(ctx);
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<PathMail>(path_mail()).answer = Some((egui::Id::new(("galeed-foot-pick", salt)), to.to_string(), pass)));
+        one.after = reads(&mut win);
+        one.path = win.ux.bk_path.clone();
+        win.shell.failed.insert(crate::task::Kind::Backup, f.clone());
+        win.ux.bk_close();
+        win.bk_open(which);
+        one.reopened = reads(&mut win);
+        win.ux.bk_close();
+        win.shell.failed.remove(&crate::task::Kind::Backup);
+        let _ = reads(&mut win);
+        got.push(one);
+    }
+    (win.shell, got)
+}

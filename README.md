@@ -21,7 +21,7 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 | Linux（x86_64，glibc 2.31 起） | [`galeed-desk_0.1.4_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-desk_0.1.4_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-x86_64.AppImage) |
 | 源码 | [`galeed-0.1.4-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-0.1.4-src.tar.gz) |
 
-最新预览版 [`0.1.4.1`](https://github.com/kaptonia/galeed/releases/tag/v0.1.4.1)（未锚定）。
+最新预览版 [`0.1.4.2`](https://github.com/kaptonia/galeed/releases/tag/v0.1.4.2)（未锚定）。
 
 下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
@@ -48,7 +48,7 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 
 每个家建立时定一条账本根链（首次启动向导的选席一步选「以太坊主网」或「自定义」，或打开「测试模式」钉在 Sepolia；「新建身份」「导入密钥」的单上同此；命令行不给 `--chain` 即以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了。之后可以在「设置 > 网络」「添加网络」添链（预置 OP Mainnet，或检测过两份合约的自定义链），这个家已有的约法、判官文件、名单与名片照搬过去（新链上自动找不到的场所与币，判官席在添加时补填，或添链后在约法页「添加到 …」补），此后各条链同读同发；添过的网络不能移除，测试模式的家只能添加自定义链。一台机器上可以有建在不同链上的家，各属自己的身份。
 
-每个预置网络配三个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。以太坊主网、Sepolia 与 OP Mainnet 另各预置一个日志索引节点：读日志先问它，它给的每一条都要在节点的回执里查得到才算数。「设置 > 网络」里可以逐台增删 RPC 节点与日志索引节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
+每个预置网络配三至四个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。以太坊主网、Sepolia 与 OP Mainnet 另各预置一个日志索引节点：读日志先问它，它给的每一条都要在节点的回执里查得到才算数。「设置 > 网络」里可以逐台增删 RPC 节点与日志索引节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
 
 在以太坊主网上发布与上链都花真实的 ETH 付 gas；想先试用，建家时打开「测试模式」（Sepolia）。要发交易的席位各需要一点 gas。
 
@@ -81,6 +81,8 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 要求 macOS 11 或更新。命令行在 `Galeed.app/Contents/MacOS/galeed`；用 pkg 安装时，装完即可在终端里敲 `galeed`；用 dmg 安装时，先把应用拖进「应用程序」，再在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」（它在 `/usr/local/bin` 放一个指向应用包内命令行的链接，需要时弹出 macOS 自己的管理员口令框），即可在终端里直接敲 `galeed`；直接从 dmg 里运行的应用不能启用。本机数据在 `~/.galeed-desk.d/`。
 
 **Linux。** x86_64 用 `.deb` 或 AppImage。`.deb` 用于 Debian、Ubuntu 及其衍生版，用 `sudo apt install ./galeed-desk_0.1.4_amd64.deb` 安装，把窗口程序 `galeed-desk`（应用菜单里也有）与命令行 `galeed` 装进 `/usr/bin`，装完即可在终端里敲 `galeed`。AppImage 不用安装：`chmod +x GALEED-0.1.4-x86_64.AppImage` 之后直接运行，打开的是窗口程序；包里的命令行不直接暴露，「启用 galeed 命令」与「接入 AI 应用」在 AppImage 里也不可用，要用命令行请装 `.deb`；系统没有 FUSE 时加 `--appimage-extract-and-run` 运行。两者都要求 glibc 2.31 或更新（Ubuntu 20.04、Debian 11 起），包没有签名，先用 `sha256sum <文件>` 核对。系统文件对话框经由桌面门户，所以要装 `xdg-desktop-portal` 和一个后端，如 `xdg-desktop-portal-gtk`（`.deb` 把两者列为推荐依赖）；没有门户时，可以把文件直接拖进窗口。只有关掉 XWayland 的 GNOME 上，拖放到不了窗口，请用选档框。本机数据在 `~/.galeed-desk.d/`。
+
+Linux 也可以用 Nix 安装（自 0.1.4.2 起；x86_64 与 aarch64，要开着 flakes），由 Nix 从源码编译：`nix profile install github:kaptonia/galeed/v0.1.4.2`，装上窗口程序 `galeed-desk` 与命令行 `galeed`；`nix run github:kaptonia/galeed/v0.1.4.2` 不安装、直接打开窗口。
 
 **Windows。** x86_64 的 Windows 10 或 11 用安装包 `GALEED-0.1.4-windows-x86_64.msi` 或 `GALEED-0.1.4-windows-x86_64.zip`，先在 PowerShell 里用 `Get-FileHash <文件> -Algorithm SHA256` 核对 SHA-256。程序与安装包都没有签名，首次打开时 Windows 会提示「Windows 已保护你的电脑」，按「更多信息」再按「仍要运行」。Windows 11 开着「智能应用控制」时，未签名的程序会被直接拦下、不能单独放行，要先在「Windows 安全中心 › 应用和浏览器控制 › 智能应用控制设置」里关掉它。安装包：双击安装，可为所有用户（装进 `Program Files\Galeed`，要管理员权限）或只为自己装，开始菜单添「Galeed」；「附加任务」页的「添加到 PATH」与「创建桌面快捷方式」默认都勾上。勾了「添加到 PATH」，之后新开的终端可直接敲 `galeed`，应用里「启用 galeed 命令」显示「已由安装包提供」；没勾的，它显示命令没有加入 PATH、重新运行安装包可添加。升级直接装新版，低版本装不到高版本之上；在「设置 › 应用」里卸载。zip 包：解压到任意文件夹，双击 `galeed-desk.exe` 即开，命令行是同一文件夹里的 `galeed.exe`（要在终端里运行，双击它会打印用法后立刻关掉），不需另装运行库；升级时用新版的文件夹替换旧的；不加开始菜单项和桌面快捷方式；要在任何终端里直接敲 `galeed`，在应用的「设置 > 命令行与 AI 控制」里打开「启用 galeed 命令」，它把命令行所在的文件夹加进本用户的 `PATH`（不需管理员权限）。本机数据在 `%LOCALAPPDATA%\galeed-desk\`，卸载或删掉解压的文件夹都不会删掉它。
 

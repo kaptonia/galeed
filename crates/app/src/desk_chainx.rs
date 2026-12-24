@@ -141,6 +141,7 @@ impl Known {
             Trouble::NotServed(_) => Known::NotRecorded,
             Trouble::Contradiction(_) => Known::Contradiction,
             Trouble::Transport(rpc::Broke::ReceiptNotKept { .. }) => Known::ReceiptNotKept,
+            Trouble::Transport(rpc::Broke::OtherChain { .. }) => Known::OtherChain,
             Trouble::Transport(_) => match said::refusal(t) {
                 Some(Refusal::Other(_) | Refusal::Coded(_)) => Known::Status,
                 Some(_) => Known::family(t),

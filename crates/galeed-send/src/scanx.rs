@@ -420,6 +420,7 @@ mod broken_tests {
 mod owed_tests {
     use super::*;
     use crate::keep::caught_up;
+    use crate::batch::tests::Told;
     use crate::{Code, End, Trouble};
     use galeed_seal::queue::Queue;
 
@@ -428,33 +429,36 @@ mod owed_tests {
     struct Pile(std::cell::RefCell<Queue>, Vec<Vec<u8>>);
 
     impl End for Pile {
-        type Fail = Trouble;
-        fn code_of(f: &Trouble) -> Option<String> {
-            Some(f.code.as_str().to_string())
+        type Fail = Told;
+        fn code_of(f: &Told) -> Option<String> {
+            Some(f.0.code.as_str().to_string())
         }
-        fn read_queue(&self) -> Result<Queue, Trouble> {
+        fn put_out(f: Told, _tx: &str) -> Told {
+            f
+        }
+        fn read_queue(&self) -> Result<Queue, Told> {
             Ok(self.0.borrow().clone())
         }
-        fn write_queue(&self, q: &Queue) -> Result<(), Trouble> {
+        fn write_queue(&self, q: &Queue) -> Result<(), Told> {
             *self.0.borrow_mut() = q.clone();
             Ok(())
         }
-        fn pile(&self) -> Result<Vec<Vec<u8>>, Trouble> {
+        fn pile(&self) -> Result<Vec<Vec<u8>>, Told> {
             Ok(self.1.clone())
         }
-        fn behind(&self, lacks: &[String]) -> Trouble {
-            Trouble::text(Code::NewerElsewhere, lacks.len().to_string())
+        fn behind(&self, lacks: &[String]) -> Told {
+            Told(Trouble::text(Code::NewerElsewhere, lacks.len().to_string()))
         }
-        fn unread(&self, f: Trouble) -> Trouble {
+        fn unread(&self, f: Told) -> Told {
             f
         }
-        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Trouble> {
+        fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Told> {
             Ok(None)
         }
-        fn lift(&self) -> Result<(), Trouble> {
+        fn lift(&self) -> Result<(), Told> {
             Ok(())
         }
-        fn machine(&self) -> Result<std::path::PathBuf, Trouble> {
+        fn machine(&self) -> Result<std::path::PathBuf, Told> {
             Ok(std::path::PathBuf::new())
         }
     }

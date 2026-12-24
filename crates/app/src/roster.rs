@@ -131,6 +131,14 @@ impl Draft {
         Some(Draft::of(&v))
     }
 
+    fn stored(&self) -> Value {
+        Draft { carried: self.out_carried(), terms_draft: self.terms_draft.clone().by_acceptance(), ..self.clone() }.value()
+    }
+
+    pub fn same_stored(&self, other: &Draft) -> bool {
+        self == other || self.stored() == other.stored()
+    }
+
     pub fn write(&mut self, data: &Path, guild: &str) -> Result<(), String> {
         self.carried = self.out_carried();
         let path = Draft::path(data, guild).ok_or_else(|| guild.to_string())?;
@@ -230,6 +238,15 @@ impl Draft {
 
     pub fn is_covenant(&self, current: &ro::Covenant, chain: u64) -> bool {
         self.covenant_bytes(&current.guild, chain, current.issued).ok().and_then(|b| json::read_open(&b)).is_some_and(|v| v == current.raw)
+    }
+
+    pub fn version_to_send(&self, now: Option<&ro::Covenant>, chain: u64) -> u64 {
+        let held = self.terms_draft.version;
+        match now {
+            None => held.max(1),
+            Some(c) if held > c.version || self.is_covenant(c, chain) => held,
+            Some(c) => c.version.saturating_add(1),
+        }
     }
 
     pub fn covenant_word(&self) -> String {
@@ -682,7 +699,7 @@ pub fn diff(built: &Built, logs: &ro::Logs, guild: &str) -> Shown {
 
 pub fn publish_open(built: Option<&Built>, shown: Option<&Shown>, draft: Option<&Draft>) -> bool {
     let _ = shown;
-    built.is_some_and(|b| draft == Some(&b.from) && buildable(b))
+    built.is_some_and(|b| draft.is_some_and(|d| d.same_stored(&b.from)) && buildable(b))
 }
 
 pub fn same_as_current(built: &Built, logs: &ro::Logs, guild: &str) -> bool {
@@ -797,6 +814,12 @@ pub fn covenant_publish_on(net: &Net, eps: &Endpoints, data: &Path, guild: &str,
     let at = written_address(&on_chain(data, guild, Some(key)).map_err(|e| refused(&e))?);
     let time = galeed_chain::chaintime::chain_time(&net.wire, eps, w.chain_id);
     let Some(issued) = time.seconds else { return Err(galeed_cli::cmd::refused(galeed_cli::codes::Reason::Read, vec![(n::K_ERROR, time.face())])) };
+    let mut numbered = draft.clone();
+    if numbered.terms_draft.version == 0 {
+        let logs = record_logs(net, eps, w.chain_id, &w.registry, &at)?;
+        numbered.terms_draft.version = draft.version_to_send(covenant_standing(&logs, w.chain_id, &at).as_ref(), w.chain_id);
+    }
+    let draft = &numbered;
     let bytes = draft.covenant_bytes(&at, w.chain_id, issued).map_err(|t| refused(&t))?;
     let registry = word20(&w.registry)?;
     v4::registry_checked(net, eps, w.chain_id, &registry, &word32(&crate::publish::registry_code_hash())?)?;
@@ -1449,7 +1472,9 @@ pub struct Desk {
     pub removing: Option<usize>,
     pub confirming: bool,
     pub covenant_confirming: bool,
+    pub version_typed: Option<u64>,
     pub covenant_sent: Option<crate::kept::Sent<Draft>>,
+    pub roster_sent: Option<crate::kept::Sent<Draft>>,
     pub card: Option<Result<crate::namecard::Reading, String>>,
     pub card_standing: Option<crate::namecard::Reading>,
     pub diff_due: Option<String>,
@@ -1474,7 +1499,7 @@ pub fn sent_of_line(line: &str) -> Option<Sent> {
 }
 
 pub fn reason_of(face: &Value) -> String {
-    galeed_cli::codes::said_by(face).unwrap_or_else(|| n::R_SEND.to_string())
+    crate::moves::short_of(face).or_else(|| galeed_cli::codes::said_by(face)).unwrap_or_else(|| n::R_SEND.to_string())
 }
 
 #[cfg(test)]
@@ -1739,6 +1764,16 @@ pub(crate) mod tests {
 
     pub(crate) const K1: &str = "0x1111111111111111111111111111111111111111";
     pub(crate) const K2: &str = "0x2222222222222222222222222222222222222222";
+
+    pub(crate) fn said_by(p: &ro::Publication, guild: &str) -> Value {
+        let mut v = json::read_open(&p.document).expect("a paper");
+        if let Value::Obj(m) = &mut v {
+            for (_, x) in m.iter_mut().filter(|(k, _)| k == "guild") {
+                *x = Value::Str(guild.into());
+            }
+        }
+        v
+    }
 
     pub(crate) fn moved_record(chain: u64) -> ro::Logs {
         let roster = |g: &str, n: usize| {

@@ -141,55 +141,29 @@ fn a_verifier_key_change_ticks_its_three_steps_on_the_sheet() {
 }
 
 #[test]
-fn an_old_keys_row_says_the_balance_it_would_send_and_says_so_when_unread() {
-    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-sweep-{}", std::process::id())));
-    let from = "0x00000000000000000000000000000000000000a1";
-    assert_eq!(sweep_balance(&s, from), t(Key::PeekReading));
-    s.sweep_balances.push((from.to_string(), Ok(1_500_000_000_000_000_000)));
-    assert_eq!(sweep_balance(&s, &from.to_ascii_uppercase().replace("0X", "0x")), crate::window::common::eth_held(1_500_000_000_000_000_000));
-    s.sweep_balances[0].1 = Err("chain-read".into());
-    assert_eq!(sweep_balance(&s, from), t(Key::SaidChainNone));
-}
-
-#[test]
-fn an_old_keys_balance_belongs_to_one_opening_of_the_key_change_sheet() {
-    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-sweep-open-{}", std::process::id())));
-    let dead = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = dead.local_addr().unwrap().port();
-    drop(dead);
-    s.line_over = Some(crate::endpoints::Wire::of_nodes(1, &[&format!("http://127.0.0.1:{port}/")]));
-    let from = "0x00000000000000000000000000000000000000a1";
-    s.sweeps = vec![crate::moves::Due { household: String::new(), from: from.to_string(), to: String::new(), pay_to: String::new() }];
+fn an_old_keys_row_names_its_chain_and_an_unread_one_is_said_unread_without_keys() {
+    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2858-sweep-{}", std::process::id())));
+    let of = |k: &str| crate::moves::Former { household: String::new(), from: k.to_string(), to: String::new(), pay_to: "0x00000000000000000000000000000000000000b2".into() };
+    let (a, b) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2");
+    let due = |k: &str, chain: u64, held: Result<u128, String>| crate::moves::Due { of: of(k), chain, held };
+    s.sweeps = vec![due(a, 1, Ok(1_500_000_000_000_000_000)), due(a, 8453, Ok(7_000_000_000_000_000)), due(b, 1, Err("chain-read".into())), due(b, 8453, Err("chain-read".into()))];
     let ctx = egui::Context::default();
-    let ask = |s: &mut Shell| {
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-            egui::CentralPanel::default().show_inside(ui, |ui| read_sweep_balances(ui, s));
-        });
-    };
-    let land = |s: &mut Shell| {
-        for _ in 0..2000 {
-            s.settle_reads();
-            if !s.reading_now(crate::desk_task::Read::SweepBalances) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+    let _ = galeed_ui::skin::dress(&ctx);
+    let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        egui::CentralPanel::default().show_inside(ui, |ui| sweep_rows(ui, &mut s));
+    });
+    let mut said = Vec::new();
+    for c in &out.shapes {
+        if let egui::Shape::Text(x) = &c.shape {
+            said.push(x.galley.text().to_string());
         }
-        panic!("the balance read never landed");
-    };
-    let unread = |s: &Shell| s.sweep_balances.iter().any(|(k, r)| k == from && r.is_err());
-    ask(&mut s);
-    land(&mut s);
-    assert!(unread(&s), "a node that does not answer: the row says unread");
-    close(&mut s);
-    assert!(s.sweep_balances.is_empty(), "closing the sheet lets the reading go");
-    ask(&mut s);
-    assert!(s.reading_now(crate::desk_task::Read::SweepBalances), "the sheet opened again reads again");
-    close(&mut s);
-    land(&mut s);
-    assert!(s.sweep_balances.is_empty(), "a reading that lands after its opening closed is not kept for the next one");
-    ask(&mut s);
-    land(&mut s);
-    assert!(unread(&s), "the next opening reads for itself");
+    }
+    let on = |c: u64| crate::own::chain_word(&s.data, "", c);
+    let has = |w: &str| said.iter().any(|x| x.contains(w));
+    assert!(has(&format!("{} · {}", on(1), crate::window::common::eth_held(1_500_000_000_000_000_000))), "{said:?}");
+    assert!(has(&format!("{} · {}", on(8453), crate::window::common::eth_held(7_000_000_000_000_000))), "{said:?}");
+    assert!(has(&format!("{}{}{} · {}", on(1), t(Key::ListJoin), on(8453), t(Key::SaidChainNone))), "one line names every chain that did not read: {said:?}");
+    assert_eq!(s.sweep_to.len(), 2, "each chain keeps its own payee; an unread one has none to fill");
 }
 
 #[test]

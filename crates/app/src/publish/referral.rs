@@ -10,6 +10,12 @@ use galeed_chain::endpoints::Endpoints;
 use galeed_roster as ro;
 use std::path::Path;
 
+pub const R_PAUSED: &str = "payout-paused";
+
+pub fn paused(verb: &str) -> Option<&'static str> {
+    [n::V_REFERRAL_DECLARE, n::V_REFERRAL_PUBLISH, n::V_REFERRAL_CLIENT_ADD, n::V_DUES_DECLARE].contains(&verb).then_some(R_PAUSED)
+}
+
 pub fn refused(name: &str, detail: &str) -> String {
     if detail.is_empty() {
         name.to_string()
@@ -1435,12 +1441,17 @@ pub fn seats_on(seats: &[crate::watch::Seat], items: &[crate::watch::Item]) -> V
 pub struct Cases {
     pub rows: Vec<Value>,
     pub unread: Vec<(u64, String)>,
+    pub judges: Option<Vec<(String, String)>>,
 }
 
 impl Cases {
     pub fn face(&self) -> Vec<(&'static str, Value)> {
         let unread = self.unread.iter().map(|(c, why)| cmd::obj(vec![(n::K_CHAIN, Value::Int(*c)), (n::K_WHY, cmd::s(why))])).collect();
-        vec![(n::K_SEATS, Value::Arr(self.rows.clone())), (n::K_UNREAD_ON, Value::Arr(unread))]
+        let mut out = vec![(n::K_SEATS, Value::Arr(self.rows.clone())), (n::K_UNREAD_ON, Value::Arr(unread))];
+        if let Some(judges) = &self.judges {
+            out.push((K_UNREAD_JUDGES, Value::Arr(judges.iter().map(|(j, why)| cmd::obj(vec![(n::K_JUDGE, cmd::s(j)), (n::K_WHY, cmd::s(why))])).collect())));
+        }
+        out
     }
 }
 
@@ -1448,7 +1459,7 @@ pub fn judge_cases_on(data: &Path, addr: &str, w: &Wire, seats: &[OnChain]) -> R
     let set = crate::endpoints::home_chains(data, addr).unwrap_or_default();
     let of = |c: Option<u64>| -> Vec<(String, crate::watch::Seat)> { seats.iter().filter(|(on, _, _)| c.is_none_or(|c| *on == c)).map(|(_, h, x)| (h.clone(), x.clone())).collect() };
     if !(set.len() > 1 && set.contains(&w.chain_id)) {
-        return judge_cases(data, addr, w, &of(None)).map(|rows| Cases { rows, unread: Vec::new() });
+        return judge_cases(data, addr, w, &of(None)).map(|rows| Cases { rows, ..Cases::default() });
     }
     let mut out = Cases::default();
     for c in &set {
@@ -1519,20 +1530,23 @@ pub fn judge_cases(data: &Path, addr: &str, w: &Wire, seats: &[(String, crate::w
     Ok(rows)
 }
 
-pub fn guild_cases(data: &Path, guild: &str, w: &Wire) -> Result<Vec<Value>, String> {
-    guild_cases_read(data, guild, w).map(|(rows, _)| rows)
+pub const K_UNREAD_JUDGES: &str = "unreadJudges";
+
+pub fn guild_cases(data: &Path, guild: &str, w: &Wire) -> Result<Cases, String> {
+    guild_cases_read(data, guild, w).map(|(cases, _)| cases)
 }
 
-pub fn guild_cases_read(data: &Path, guild: &str, w: &Wire) -> Result<(Vec<Value>, Vec<Vec<String>>), String> {
+pub fn guild_cases_read(data: &Path, guild: &str, w: &Wire) -> Result<(Cases, Vec<Vec<String>>), String> {
     let (net, eps) = registry_net(w)?;
     let chain = w.chain_id;
     let at = crate::roster::written_address(&crate::roster::on_chain(data, guild, None)?);
     let pointer = format!("{}{}:{}", ro::POINTER_PREFIX, chain, at);
     let reading = crate::gstats::guild_now(data, guild, w, &pointer, &at);
     let (facts, _) = match reading.got.clone() {
-        Err(why) if why == ro::Refusal::NoDocument.name() => return Ok((Vec::new(), Vec::new())),
+        Err(why) if why == ro::Refusal::NoDocument.name() => return Ok((Cases { judges: Some(Vec::new()), ..Cases::default() }, Vec::new())),
         got => got?,
     };
+    let judges = reading.profiles.iter().filter(|p| !p.whole()).map(|p| (p.listed.to_ascii_lowercase(), p.says.clone().unwrap_or_else(|| super::CHAIN_UNREAD.to_string()))).collect();
     let issued = guild_issued_now(&net, &eps, chain, &w.registry, &at);
     let from = GuildFrom::Given(&issued);
     let mut judged = Vec::new();
@@ -1569,7 +1583,7 @@ pub fn guild_cases_read(data: &Path, guild: &str, w: &Wire) -> Result<(Vec<Value
         };
         rows.extend(got);
     }
-    Ok((rows, facts.iter().map(|f| f.parties.clone()).collect()))
+    Ok((Cases { rows, judges: Some(judges), ..Cases::default() }, facts.iter().map(|f| f.parties.clone()).collect()))
 }
 
 fn member_seat<'a>(profiles: &'a [crate::quality::Profile], f: &crate::gstats::Fact) -> Option<(&'a crate::watch::Item, &'a crate::watch::Seat, &'a [Vec<u8>])> {
@@ -1612,7 +1626,7 @@ mod tests {
 
     #[test]
     fn an_unread_ledger_keeps_the_client_note_on_the_seats_own_road() {
-        let data = std::env::temp_dir().join(format!("gd-t101-{}", std::process::id()));
+        let data = std::env::temp_dir().join(format!("gd-t123-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         let judge = "0x00000000000000000000000000000000000000e1";
         let ask = || ClientAsk { declaration: format!("0x{}", "01".repeat(32)), client: "0x00000000000000000000000000000000000000c1".into(), until: Some(900), strict: false };
@@ -1662,7 +1676,7 @@ mod tests {
     fn chains_found_unread_and_chains_failed_on_the_cases_are_named_once_each() {
         let got = unread_with(vec![(10, "a".into())], vec![(1, "b".into()), (10, "c".into())]);
         assert_eq!(got, vec![(1, "b".to_string()), (10, "a".to_string())]);
-        let face = cmd::obj(Cases { rows: Vec::new(), unread: got }.face());
+        let face = cmd::obj(Cases { unread: got, ..Cases::default() }.face());
         assert_eq!(galeed::json::canonical_text(&face), r#"{"seats":[],"unreadOn":[{"chain":1,"why":"b"},{"chain":10,"why":"a"}]}"#);
     }
 

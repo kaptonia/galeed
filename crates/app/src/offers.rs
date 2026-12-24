@@ -15,11 +15,11 @@ pub enum Decision {
 
 impl Decision {
     pub fn button_on(&self) -> bool {
-        matches!(self, Decision::ByHand | Decision::CapReached { .. })
+        matches!(self, Decision::ByHand | Decision::VenueSide | Decision::CapReached { .. })
     }
     pub const fn action(&self) -> &'static str {
         match self {
-            Decision::ByHand | Decision::CapReached { .. } => ACTION_BY_HAND,
+            Decision::ByHand | Decision::VenueSide | Decision::CapReached { .. } => ACTION_BY_HAND,
             Decision::SendNow => ACTION_SEND_NOW,
             _ => ACTION_NONE,
         }
@@ -207,6 +207,7 @@ mod tests {
         assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 0, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
         assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
         assert!(Decision::CapReached { open: 2, cap: 2 }.button_on());
+        assert!(Decision::VenueSide.button_on() && Decision::VenueSide.action() == ACTION_BY_HAND, "victim: a judge whose covenant says the venue accepts, whose offer the venue left standing, and who found the key grey until it lapsed");
         assert_eq!(Decision::CapReached { open: 2, cap: 2 }.action(), ACTION_BY_HAND);
         assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 99, None, &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
         let seated = Seat { accepted: 1, ..s };

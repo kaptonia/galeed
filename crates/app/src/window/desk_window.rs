@@ -41,6 +41,12 @@ pub fn follow_frame(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
         land_watch(shell, *w);
     }
     follow_held(shell);
+    let lang = crate::lang::lang();
+    if shell.desk.rows_said.replace(lang) != Some(lang) {
+        if let Some((rows, _)) = shell.rows.as_mut() {
+            crate::entry_words::again(rows);
+        }
+    }
 }
 
 pub(crate) use crate::deskcore::deskwin::follow_held;

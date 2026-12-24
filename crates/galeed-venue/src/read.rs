@@ -956,10 +956,13 @@ fn refused_as(e: ReadError, said: &'static str) -> ReadError {
     }
 }
 
-fn eth_call(rpc: &Nodes, eps: &Endpoints, chain_id: u64, contract: &str, data: &[u8], what: &'static str) -> Result<Sourced<Vec<u8>>, ReadError> {
+pub(crate) fn eth_call(rpc: &Nodes, eps: &Endpoints, chain_id: u64, contract: &str, data: &[u8], what: &'static str) -> Result<Sourced<Vec<u8>>, ReadError> {
     let reading = galeed_chain::consensus::at_head(rpc, eps, chain_id, CALL_METHOD, vec![call_object(contract, data)]);
     if reading.reverted() {
         return Err(ReadError::Refused { what, said: REVERTED });
+    }
+    if reading.reverted_by_one() {
+        return Err(ReadError::Unread { what, reading: SOURCING_SINGLE.to_string(), who: reading.who_said() });
     }
     let v = sourced(reading, what)?;
     let bytes = v.value.as_str().and_then(deployment::code_bytes).ok_or(ReadError::Shape { what })?;
@@ -1214,7 +1217,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t156_ahead_tests {
+mod t155_ahead_tests {
     use super::*;
     use galeed_chain::rpc::{Ask, Batched, Endpoint, Trouble};
     use galeed_chain::wire::W;

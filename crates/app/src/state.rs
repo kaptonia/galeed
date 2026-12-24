@@ -92,6 +92,7 @@ pub const GREY_HANDED: &str = "grey.handed";
 pub const GREY_PEN_UNREAD: &str = "grey.pen-unread";
 pub const GREY_OTHER_WINDOW: &str = "grey.other-window";
 pub const GREY_NO_PEN: &str = "grey.no-pen";
+pub const GREY_PEN_LOOKING: &str = "grey.pen-looking";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Writer {
@@ -109,12 +110,13 @@ impl Writer {
         }
     }
 
-    pub fn sentence(&self) -> crate::lang::Key {
+    pub fn sentence(&self) -> String {
+        use crate::lang::{fill1, t, Key};
         match self {
-            Writer::Machine(m) if m == crate::pen::RESTORED_ELSEWHERE => crate::lang::Key::BannerPenRestored,
-            Writer::Machine(_) => crate::lang::Key::BannerPenElsewhere,
-            Writer::Window(_) => crate::lang::Key::BannerPenOtherWindow,
-            Writer::Unread(_) => crate::lang::Key::SetMarkUnread,
+            Writer::Machine(m) if m == crate::pen::RESTORED_ELSEWHERE => fill1(Key::BannerPenRestored, t(Key::SetTakeWriter)),
+            Writer::Machine(_) => t(Key::BannerPenElsewhere).to_string(),
+            Writer::Window(_) => t(Key::BannerPenOtherWindow).to_string(),
+            Writer::Unread(_) => t(Key::SetMarkUnread).to_string(),
         }
     }
     pub fn detail(&self) -> String {
@@ -316,6 +318,7 @@ pub struct Shell {
     pub payout_typed: String,
     pub pen_path: String,
     pub pen_mode: crate::lock::Mode,
+    pub pen_seen: bool,
     pub pen_holder: String,
     pub pen_trouble: Option<String>,
     pub pen_mark: Option<String>,
@@ -358,9 +361,11 @@ pub struct Shell {
     pub gate_said: Option<GateSaid>,
     pub refusal_seq: u64,
     pub unsaid: Vec<Refusal>,
-    pub unsaid_auto: Vec<Refusal>,
-    pub status_said: Option<Refusal>,
+    pub unsaid_auto: Vec<(Option<crate::desk_task::Read>, Refusal)>,
+    pub net_failed: Vec<(Option<crate::desk_task::Read>, Refusal)>,
+    pub net_shown: Option<String>,
     pub landing_auto: bool,
+    pub landing_read: Option<crate::desk_task::Read>,
     pub chain_by_person: bool,
     pub chain_status_said: Option<String>,
     pub rereads_due: Vec<(crate::state::outcome::Reread, u64)>,
@@ -512,9 +517,9 @@ pub struct Shell {
     pub frame_seen: Option<crate::desk_nav::Frame>,
     pub verdict_drafts: std::collections::BTreeMap<String, (String, u64)>,
     pub reader_open: Option<(String, String, Result<crate::governing::Opened, String>)>,
-    pub reader_saved: Option<(String, String, Result<std::path::PathBuf, String>)>,
+    pub reader_saved: Option<(String, String, std::path::PathBuf)>,
     pub terms_path: String,
-    pub terms_checked: Option<(String, Result<(u64, Result<crate::governing::Opened, String>), String>)>,
+    pub terms_checked: Option<(String, (u64, Result<crate::governing::Opened, String>))>,
     pub pack_for: String,
     pub pack_sealed: Option<Option<std::path::PathBuf>>,
     pub pack: crate::deskcore::picked::Picked<(&'static str, Vec<crate::dossier::FileCheck>)>,
@@ -531,7 +536,9 @@ pub struct Shell {
     pub need: Option<crate::deskcore::studio::Need>,
     pub token_seen: Option<crate::deskcore::settings::TokenSeen>,
     pub token_decimals_open: bool,
-    pub wallet_chain_at: crate::chaintime::ChainNow,
+    pub wallet_chain_at: ReadAt,
+    pub gas_at: ReadAt,
+    pub guilds_at: ReadAt,
     pub stuck_asked: Option<String>,
     pub cases_filter: usize,
     pub cases_search: String,
@@ -547,6 +554,8 @@ pub struct Shell {
     pub accept_sent: Vec<(String, u64, String)>,
     pub accept_tried: Vec<(String, u64)>,
     pub accept_unsent: Vec<(String, u64, Refusal)>,
+    pub accept_auto: bool,
+    pub unsaid_accept: Vec<(String, u64, Refusal)>,
     pub seat_items: Vec<crate::watch::Item>,
     pub amount_cap: Vec<Option<String>>,
     pub case_rows: Vec<(String, String, String)>,
@@ -629,6 +638,12 @@ pub struct Shell {
     pub wallet_unwritten: Option<String>,
     pub wallet_sent: Vec<String>,
     pub wallet_run: WalletRun,
+    pub wallet_settled: Option<(String, galeed::json::Value)>,
+    pub split_standards: Vec<(u64, crate::publish::payout::Standard)>,
+    pub wallet_splits: Vec<crate::publish::settling::SplitRow>,
+    pub wallet_splits_unread: Vec<(u64, String)>,
+    pub wallet_goes: Option<Vec<(String, Result<crate::publish::settling::Steps, String>)>>,
+    pub wallet_settling: Option<Result<crate::publish::settling::Ahead, String>>,
     pub wallet_queue: Vec<(String, bool)>,
     pub wallet_prefs: crate::wallet::Prefs,
     pub wallet_reg: crate::wallet::Session,
@@ -651,6 +666,7 @@ pub struct Shell {
     pub taken_up: Option<String>,
     pub decimals_asked: Vec<((u64, String), galeed_cli::units::Asked)>,
     pub key_moved: bool,
+    pub awaits: Option<(String, String)>,
     pub bind_counted: Option<std::collections::BTreeSet<String>>,
 
     pub notified: Option<crate::notify::Book>,
@@ -693,6 +709,18 @@ impl KeyTable {
 
     pub fn signs_for(&self, seat: &str) -> bool {
         self.of_seat(seat).iter().any(|i| !i.current_retired)
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReadAt {
+    pub now: crate::chaintime::ChainNow,
+    pub chains: Vec<u64>,
+}
+
+impl ReadAt {
+    pub fn stale(&self, now: &ReadAt) -> bool {
+        self.now < now.now || self.chains != now.chains
     }
 }
 
@@ -739,6 +767,7 @@ impl Shell {
             payout_typed: String::new(),
             pen_path: String::new(),
             pen_mode: crate::lock::Mode::Reader,
+            pen_seen: false,
             pen_holder: String::new(),
             pen_trouble: None,
             pen_mark: None,
@@ -794,7 +823,9 @@ impl Shell {
             refusal_seq: 0,
             unsaid: Vec::new(),
             unsaid_auto: Vec::new(),
-            status_said: None,
+            net_failed: Vec::new(),
+            net_shown: None,
+            landing_read: None,
             landing_auto: false,
             chain_by_person: false,
             chain_status_said: None,
@@ -966,7 +997,9 @@ impl Shell {
             need: None,
             token_seen: None,
             token_decimals_open: false,
-            wallet_chain_at: crate::chaintime::ChainNow::default(),
+            wallet_chain_at: ReadAt::default(),
+            gas_at: ReadAt::default(),
+            guilds_at: ReadAt::default(),
             stuck_asked: None,
             cases_filter: 1,
             cases_search: String::new(),
@@ -981,6 +1014,8 @@ impl Shell {
             accept_sent: Vec::new(),
             accept_tried: Vec::new(),
             accept_unsent: Vec::new(),
+            accept_auto: false,
+            unsaid_accept: Vec::new(),
             seat_items: Vec::new(),
             amount_cap: Vec::new(),
             case_rows: Vec::new(),
@@ -1059,6 +1094,12 @@ impl Shell {
             wallet_unwritten: None,
             wallet_sent: Vec::new(),
             wallet_run: WalletRun::Idle,
+            wallet_settled: None,
+            split_standards: Vec::new(),
+            wallet_splits: Vec::new(),
+            wallet_splits_unread: Vec::new(),
+            wallet_goes: None,
+            wallet_settling: None,
             wallet_queue: Vec::new(),
             wallet_prefs: crate::wallet::Prefs::default(),
             wallet_reg: Default::default(),
@@ -1080,6 +1121,7 @@ impl Shell {
             taken_up: None,
             decimals_asked: Vec::new(),
             key_moved: false,
+            awaits: None,
             bind_counted: None,
             notified: None,
             notify_status: String::new(),
@@ -1300,12 +1342,23 @@ impl Shell {
     pub fn fail(&mut self, r: Refusal) {
         self.note_key_code(&r.fault().evidence());
         if self.landing_auto {
-            self.unsaid_auto.push(r.clone());
+            self.unsaid_auto.push((self.landing_read, r.clone()));
         } else {
             self.unsaid.push(r.clone());
         }
         self.refusal = Some(r);
         self.refusal_seq += 1;
+    }
+
+    pub fn accept_failed(&mut self, case: String, seat: u64, why: Refusal) {
+        self.accept_unsent.retain(|(c, n, _)| !(*c == case && *n == seat));
+        self.accept_unsent.push((case.clone(), seat, why.clone()));
+        if self.accept_auto {
+            self.note_key_code(&why.fault().evidence());
+            self.unsaid_accept.push((case, seat, why));
+        } else {
+            self.fail(why);
+        }
     }
 
     pub fn note_key_code(&mut self, said: &str) {
@@ -1352,11 +1405,14 @@ impl Shell {
                         s.faults_said.clear();
                     }
                     let was = std::mem::replace(&mut s.landing_auto, !pressed);
+                    let was_read = s.landing_read.replace(key);
                     let seq = s.refusal_seq;
                     s.read_outcome = None;
                     apply(s);
                     s.landing_auto = was;
+                    s.landing_read = was_read;
                     let outcome = if s.refusal_seq != seq { Some(false) } else { s.read_outcome.take() };
+                    s.net_landed(key, outcome != Some(false));
                     if let (Some(id), Some(ok)) = (claimed, outcome) {
                         s.read_landed.push((id, ok));
                     }
@@ -1405,8 +1461,47 @@ impl Shell {
         }
     }
 
-    pub fn take_status_said(&mut self) -> Option<String> {
-        self.status_said.take().map(|r| r.fault().evidence())
+    pub fn net_down(&mut self, read: Option<crate::desk_task::Read>, why: Refusal) {
+        self.net_failed.retain(|(k, _)| *k != read);
+        self.net_failed.push((read, why));
+    }
+
+    fn net_landed(&mut self, read: crate::desk_task::Read, answered: bool) {
+        let why = self.chain_says.clone().filter(|w| read == crate::deskcore::cases::READ_CHAIN && !crate::deskcore::cases::is_state(w));
+        match why {
+            Some(why) if !self.chain_by_person => self.chain_down(why),
+            Some(_) => {}
+            None if answered => self.net_failed.retain(|(k, _)| *k != Some(read)),
+            None => {}
+        }
+    }
+
+    pub fn chain_down(&mut self, why: String) {
+        if self.chain_status_said.as_deref() == Some(why.as_str()) {
+            return;
+        }
+        self.net_down(Some(crate::deskcore::cases::READ_CHAIN), Refusal::named(crate::lang::with_detail(crate::desk_fault::Name::ChainUnreadable.as_str(), &why)));
+        self.chain_status_said = Some(why);
+    }
+
+    pub fn net_said(&self) -> Option<&Refusal> {
+        self.net_failed.last().map(|(_, r)| r)
+    }
+
+    pub fn net_turn(&mut self, status: Option<(crate::lang::Key, String)>) -> Option<(crate::lang::Key, String)> {
+        if self.net_shown.is_some() && status.is_none() {
+            self.net_failed.clear();
+            self.net_shown = None;
+        }
+        let now = self.net_said().map(|r| r.fault().evidence());
+        if now == self.net_shown {
+            return status;
+        }
+        let was = std::mem::replace(&mut self.net_shown, now.clone());
+        match now {
+            Some(why) => Some((crate::lang::Key::StatusNet, why)),
+            None => status.filter(|(k, said)| !(*k == crate::lang::Key::StatusNet && Some(said) == was.as_ref())),
+        }
     }
 
     pub(crate) fn reread_after_receipt(&mut self, r: crate::state::outcome::Reread) {
@@ -1636,6 +1731,7 @@ impl Shell {
         crate::casepost::hold(crate::deskcore::now());
         crate::keybox::lock();
         self.vault_open = Some(false);
+        self.pen_seen = false;
         self.context_gen += 1;
         self.locked_gen = self.context_gen;
         crate::desk_task::locked(&self.data);
@@ -1868,6 +1964,29 @@ impl Shell {
         self.chain_times.iter().find(|(c, _, _)| *c == chain).map_or(self.chain_now, |(_, t, _)| *t)
     }
 
+    pub fn chain_words(&self, chains: &[u64]) -> String {
+        crate::own::chain_words(&self.data, &self.account().unwrap_or_default(), chains)
+    }
+
+    pub fn chains_now(&self) -> Vec<u64> {
+        let acct = self.account().unwrap_or_default();
+        crate::kept::held(crate::endpoints::CHAINS_HELD[3], &acct, || crate::endpoints::home_chains(&self.data, &acct).unwrap_or_default())
+    }
+
+    pub fn read_at(&self) -> ReadAt {
+        ReadAt { now: self.chain_now, chains: self.chains_now() }
+    }
+
+    pub fn stage_at(&self, i: usize) -> crate::stage::Stage {
+        let now = self.now_on(self.seat_items.get(i).map_or(0, |it| it.chain_id));
+        self.seats.get(i).map_or(crate::stage::Stage::Ended, |x| crate::stage::Stage::of(x, now))
+    }
+
+    pub fn case_ended(&self, case_id: &str) -> bool {
+        let mut mine = (0..self.seats.len()).filter(|i| self.seats[*i].case_id.eq_ignore_ascii_case(case_id)).peekable();
+        mine.peek().is_some() && mine.all(|i| self.stage_at(i).ended())
+    }
+
     pub fn interval_on(&self, chain: u64) -> Option<galeed_chain::chaintime::Interval> {
         self.chain_times.iter().find(|(c, _, _)| *c == chain).and_then(|(_, _, i)| *i).or(self.block_interval)
     }
@@ -2008,8 +2127,21 @@ impl Shell {
     }
 
     pub fn read_opened(&mut self) {
-        self.opened_seats = SEATS.map(|s| self.seat_opened_now(s));
-        self.key_moved = self.account().is_some_and(|a| crate::moves::record_of(&self.data, &a).len() > 1);
+        let table: Vec<(&str, &str, bool)> = self.vault.iter().flat_map(|v| v.identities.iter()).map(|i| (i.address.as_str(), i.current.as_str(), i.current_retired)).collect();
+        let of = format!("{:?}", (self.seat, self.key(), self.seated, table));
+        (self.opened_seats, self.key_moved) = crate::kept::held(crate::desk_port::OPENED_HELD, &of, || (SEATS.map(|s| self.seat_opened_now(s)), self.account().is_some_and(|a| crate::moves::record_of(&self.data, &a).len() > 1)));
+    }
+
+    pub fn office(&self) -> crate::moves::Office {
+        use crate::moves::Office;
+        let Some(key) = self.key() else { return Office::Holds };
+        if self.vault.as_ref().is_some_and(|v| v.retired(key)) {
+            return Office::Retired(crate::kept::held("moves.in-office", key, || crate::moves::in_office(&self.data, key)));
+        }
+        match &self.awaits {
+            Some((of, to)) if of.eq_ignore_ascii_case(key) => Office::Awaits(to.clone()),
+            _ => Office::Holds,
+        }
     }
 
     pub fn seat_keys(&self) -> Vec<galeed_cli::vault_own::Ident> {
@@ -2458,6 +2590,18 @@ mod cross_said_tests {
 }
 
 #[cfg(test)]
+mod other_seat_tests {
+    #[test]
+    fn a_seat_taken_up_after_another_shows_none_of_its_split_rows() {
+        let mut s = super::Shell::new(std::path::PathBuf::from("/nonexistent/galeed-other-seat"));
+        s.wallet_splits.push(crate::publish::settling::SplitRow::default());
+        s.wallet_splits_unread.push((1, "x".into()));
+        s.forget_duty();
+        assert!(s.wallet_splits.is_empty() && s.wallet_splits_unread.is_empty(), "victim: a judge who pays to settle the split of another seat, listed as its own");
+    }
+}
+
+#[cfg(test)]
 mod case_chain_tests {
     #[test]
     fn a_case_is_found_on_the_chain_the_open_pick_names_and_times_are_kept_per_chain() {
@@ -2475,6 +2619,37 @@ mod case_chain_tests {
         assert_eq!(s.now_on(10).secs(), 500);
         assert_eq!(s.now_on(1).secs(), 100);
         assert_eq!(s.now_on(11), s.chain_now, "a chain with no time of its own reads the first");
+    }
+}
+
+#[cfg(test)]
+mod net_status_tests {
+    use super::*;
+    use crate::desk_task::Read;
+    use crate::lang::Key;
+
+    #[test]
+    fn the_red_line_goes_when_the_read_that_failed_answers_and_leaves_another_s_alone() {
+        let (_turn, d) = crate::desk_port::bench::empty();
+        let mut s = Shell::new(d);
+        let net = |n: &str| Refusal::named(crate::lang::with_detail(crate::desk_fault::Name::ChainUnreadable.as_str(), n));
+        s.net_down(Some(Read::GuildFollow), net("a"));
+        let shown = s.net_turn(None);
+        assert!(matches!(&shown, Some((Key::StatusNet, w)) if w.contains('a')), "{shown:?}");
+        assert_eq!(s.net_turn(shown.clone()), shown, "the same failure is told once");
+        s.net_landed(Read::WalletGas, true);
+        assert_eq!(s.net_turn(shown.clone()), shown, "another read answering does not clear it");
+        s.net_landed(Read::GuildFollow, true);
+        assert_eq!(s.net_turn(shown.clone()), None, "victim: one who reads the page and is still told the sync failed");
+        s.net_down(Some(Read::GuildFollow), net("b"));
+        let ours = s.net_turn(None);
+        s.net_landed(Read::GuildFollow, true);
+        let theirs = Some((Key::StatusNet, "the shell's own".to_string()));
+        assert_eq!(s.net_turn(theirs.clone()), theirs, "one the shell set itself stays");
+        s.net_down(Some(Read::GuildFollow), net("c"));
+        assert_ne!(s.net_turn(ours), None);
+        assert_eq!(s.net_turn(None), None, "cleared by the shell: not put back");
+        assert!(s.net_failed.is_empty());
     }
 }
 

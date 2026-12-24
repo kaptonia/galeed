@@ -164,6 +164,7 @@ pub fn cited_manifests(cites: &[Cite]) -> Vec<String> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Committed {
+    pub chain: u64,
     pub case_id: String,
     pub at: String,
     pub manifest: String,
@@ -278,6 +279,7 @@ pub fn submitters_for(data: &std::path::Path, addr: &str, rows: &[crate::ledger:
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CaseCommitted {
+    pub chain: u64,
     pub at: String,
     pub case_id: String,
     pub set: Submitters,
@@ -894,6 +896,10 @@ pub fn committed_files(data: &std::path::Path, addr: &str, case_id: &str, manife
 
 pub const SEALED_DIR: &str = "sealed";
 
+pub fn only_sealed(pack: &std::path::Path) -> Option<std::path::PathBuf> {
+    sealed_place(pack).filter(|_| !galeed_store::local::is_file(&pack.join(MANIFEST_FILE)))
+}
+
 pub fn sealed_place(pack: &std::path::Path) -> Option<std::path::PathBuf> {
     let holds = |dir: &std::path::Path| {
         std::fs::read_dir(dir).ok().is_some_and(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(crate::reports::CIPHER_SUFFIX) || e.file_name() == std::ffi::OsStr::new(SEALED_RECORD)))
@@ -1289,7 +1295,7 @@ mod tests {
         let cites = cites_in(&md);
         assert_eq!(cites.len(), 2);
         assert_eq!(cited_manifests(&cites).len(), 1);
-        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "买方".into(), block: 7, log_index: 0, verifier: None, note_hash: None, produced: true }];
+        let committed = vec![Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "买方".into(), block: 7, log_index: 0, verifier: None, note_hash: None, produced: true }];
         assert_eq!(evidence_of(&cites, &committed).len(), 1, "数组只一员");
     }
 
@@ -1298,8 +1304,8 @@ mod tests {
         let report = cite(CLASSES[0], 0x11, 5);
         let venue = cite(CLASSES[1], 0x22, 6);
         let committed = vec![
-            Committed { case_id: String::new(), at: String::new(), manifest: report.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: Some("验证人甲".into()), note_hash: Some("0xnote".into()), produced: true },
-            Committed { case_id: String::new(), at: String::new(), manifest: venue.manifest.clone(), by: "买方".into(), block: 6, log_index: 0, verifier: None, note_hash: None, produced: true },
+            Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: report.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: Some("验证人甲".into()), note_hash: Some("0xnote".into()), produced: true },
+            Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: venue.manifest.clone(), by: "买方".into(), block: 6, log_index: 0, verifier: None, note_hash: None, produced: true },
         ];
         let got = evidence_of(&[report, venue], &committed);
         let keys = |v: &Value| match v {
@@ -1322,7 +1328,7 @@ mod tests {
     #[test]
     fn the_checkout_list_names_what_is_missing() {
         let c = cite(CLASSES[0], 0x11, 5);
-        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: Some("验证人甲".into()), note_hash: Some("0xn".into()), produced: true }];
+        let committed = vec![Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: Some("验证人甲".into()), note_hash: Some("0xn".into()), produced: true }];
         let good = format!("本案交付一节,见 {}。\n\n| 项 | 结果 |\n|---|---|\n| 交付 | 成立 |\n", c.render());
         let stored = vec![c.manifest.clone()];
         let d = Draft {
@@ -1360,7 +1366,7 @@ mod tests {
     #[test]
     fn the_body_writes_the_rung_as_an_object_and_omits_an_empty_extra() {
         let c = cite(CLASSES[0], 0x11, 5);
-        let committed = vec![Committed { case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: None, note_hash: None, produced: true }];
+        let committed = vec![Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: c.manifest.clone(), by: "验证人甲".into(), block: 5, log_index: 0, verifier: None, note_hash: None, produced: true }];
         let md = format!("见 {}。", c.render());
         let d = Draft { verdict_md: &md, committed: &committed, stored: &[], rungs: Rungs { rungs: 3, min: 0, max: 2 }, rung: 2, amanah: ENTRY, signers_checked: true, subject_id: CASE, subject_seat: 0, case_id: CASE, seat: 0,
             chain_id: 31337, contract: "0x1111111111111111111111111111111111111111", code_hash: "0x2222222222222222222222222222222222222222222222222222222222222222", governed: true };
@@ -1384,7 +1390,7 @@ mod tests {
     const S: &str = "0xdddddddddddddddddddddddddddddddddddddddd";
 
     fn row(by: &str, seed: u8, block: u64) -> Committed {
-        Committed { case_id: CASE.into(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, log_index: 0, verifier: None, note_hash: None, produced: true }
+        Committed { chain: 0, case_id: CASE.into(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, log_index: 0, verifier: None, note_hash: None, produced: true }
     }
 
     #[test]

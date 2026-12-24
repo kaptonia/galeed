@@ -81,19 +81,20 @@ pub(super) fn run_audit(
     let head = |c: u64| crate::scanx::serving_head(eps, c).map_err(|f| crate::placing::named_on(Some(root), c, f)).map(|n| n.max(landed.iter().find(|(x, _)| *x == c).map_or(0, |(_, b)| *b)));
     let mut starts = vec![(g.chain, g.from_block)];
     for (c, registry, from) in &g.others {
-        if head(*c).is_ok() {
-            if let Ok(more) = crate::audit::parts_at(&pile.items, &seat_root, &g.data, &g.addr, *c, Some(registry)) {
-                parts.extend(more);
-                starts.push((*c, *from));
-            }
+        if let Ok(more) = crate::audit::parts_at(&pile.items, &seat_root, &g.data, &g.addr, *c, Some(registry)) {
+            parts.extend(more);
+            starts.push((*c, *from));
         }
     }
-    let basis = crate::audit::to_heads(&parts, head)?;
+    let (basis, off) = crate::audit::to_heads(&parts, g.chain, head)?;
+    starts.retain(|(c, _)| !off.iter().any(|(x, _)| x == c));
+    let off_said = off.iter().map(|(c, f)| crate::lang::with_detail(&format!("{}={c}", galeed_cli::names::K_CHAIN), f.which().map_or_else(|| f.class().as_str(), |k| k.as_str())));
     let record = crate::checked::Checked::open(&g.data, &g.addr);
     let s = crate::scanx::scan_from_kept(eps, &basis, &starts, Some(&record));
     record.save_said();
     let s = s?;
-    crate::audit::audited(&pile.items, &s.fragment, s.unanswered, s.asked, s.single_source)
+    let unanswered = s.unanswered.into_iter().chain(off_said).collect();
+    crate::audit::audited(&pile.items, &s.fragment, unanswered, s.asked, s.single_source)
 }
 
 

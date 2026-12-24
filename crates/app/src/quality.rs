@@ -119,6 +119,7 @@ pub struct Profile {
     pub says: Option<String>,
     pub pool_word: Option<String>,
     pub held: Option<Vec<String>>,
+    pub off: Vec<(u64, String)>,
 }
 
 pub fn landed(was: &[Profile], read: Vec<Profile>) -> Vec<Profile> {
@@ -127,7 +128,7 @@ pub fn landed(was: &[Profile], read: Vec<Profile>) -> Vec<Profile> {
         .map(|mut p| {
             let Some(old) = was.iter().find(|o| !p.whole() && o.listed.eq_ignore_ascii_case(&p.listed)) else { return p };
             if p.case.ledger.is_none() {
-                return Profile { says: p.says, unqueried: p.unqueried.max(1), now: p.now.or(old.now), ..old.clone() };
+                return Profile { says: p.says, off: p.off, unqueried: p.unqueried.max(1), now: p.now.or(old.now), ..old.clone() };
             }
             for (i, x) in old.seats.iter().enumerate() {
                 if !p.seats.iter().any(|y| same(x, y)) {
@@ -142,7 +143,7 @@ pub fn landed(was: &[Profile], read: Vec<Profile>) -> Vec<Profile> {
 
 impl Profile {
     pub fn whole(&self) -> bool {
-        self.unqueried == 0 && self.says.is_none()
+        self.unqueried == 0 && self.says.is_none() && self.off.is_empty()
     }
 
     pub fn keys(&self) -> Vec<String> {
@@ -936,11 +937,56 @@ pub fn pool_pointer(data: &std::path::Path, account: &str, chain: u64) -> Result
     Ok(galeed_roster::pointer_string(chain, &crate::roster::written_address(&at)))
 }
 
-pub fn profiles_on(wire: &crate::publish::Wire, pointer: &str, who: &[String], chains: &[u64]) -> Vec<Profile> {
-    profiles_held(wire, pointer, who, chains).0
+pub fn profiles_on(wire: &crate::publish::Wire, pointer: &str, who: &[String], chains: &[u64], others: &[crate::publish::Wire]) -> Vec<Profile> {
+    profiles_held(wire, pointer, who, chains, others).0
 }
 
-pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String], chains: &[u64]) -> (Vec<Profile>, Result<galeed_cli::v7::Pool, String>) {
+pub fn other_lines(data: &std::path::Path, guild: &str, chain: u64) -> Vec<crate::publish::Wire> {
+    crate::panel::guild_chains(data, guild, chain).into_iter().filter(|c| *c != chain).map(|c| crate::endpoints::read_line(data, guild, c)).collect()
+}
+
+fn found_beside(heads: &mut [Result<Head, Profile>], w: &crate::publish::Wire) {
+    let chain = w.chain_id;
+    let mut ready: Vec<&mut Head> = heads.iter_mut().filter_map(|h| h.as_mut().ok()).filter(|h| h.subs.iter().any(|i| i.chain_id == chain)).collect();
+    if ready.is_empty() {
+        return;
+    }
+    let off = |ready: &mut Vec<&mut Head>, why: &str| ready.iter_mut().for_each(|h| h.p.off.push((chain, why.to_string())));
+    let line = crate::publish::Line::Wire(w);
+    let (ahead, eps) = match line.open(chain) {
+        Ok(x) => x,
+        Err(why) => return off(&mut ready, &why),
+    };
+    let now = match crate::chaintime::ChainNow::read_said(&ahead.wire, &eps, chain) {
+        Ok(now) => now,
+        Err(why) => return off(&mut ready, &why),
+    };
+    let who: Vec<(&[String], &[Item])> = ready.iter().map(|h| (h.keys.as_slice(), h.subs.as_slice())).collect();
+    crate::publish::discovery_ahead(&ahead, &eps, chain, &who);
+    for h in ready {
+        let (net, eps) = match line.open(chain) {
+            Ok(x) => x,
+            Err(why) => {
+                h.p.off.push((chain, why));
+                continue;
+            }
+        };
+        let case = std::mem::take(&mut h.p.case);
+        let mut there = Head { p: Profile { listed: h.p.listed.clone(), case, ..Profile::default() }, net, eps, record: h.record.clone(), keys: h.keys.clone(), subs: h.subs.clone(), now: Some(Ok(now)), carried: None, asked: Vec::new() };
+        profile_found(&mut there, chain);
+        profile_carried(&mut there, chain);
+        let got = there.p;
+        h.p.case = got.case;
+        h.p.seats.extend(got.seats);
+        h.p.starts.extend(got.starts);
+        h.p.carried.extend(got.carried);
+        if got.unqueried > 0 || got.says.is_some() {
+            h.p.off.push((chain, got.says.unwrap_or_else(|| crate::publish::CHAIN_UNREAD.to_string())));
+        }
+    }
+}
+
+pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String], chains: &[u64], others: &[crate::publish::Wire]) -> (Vec<Profile>, Result<galeed_cli::v7::Pool, String>) {
     let line = crate::publish::Line::Wire(wire);
     let chain = wire.chain_id;
     let mut profiles: Vec<Profile> = {
@@ -977,16 +1023,13 @@ pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String],
             let members: Vec<&Head> = heads.iter().filter_map(|h| h.as_ref().ok()).collect();
             carried_txs_ahead(&h.net, &h.eps, chain, &members);
         }
-        heads
-            .into_iter()
-            .map(|h| match h {
-                Ok(mut h) => {
-                    profile_carried(&mut h, chain);
-                    h.p
-                }
-                Err(p) => p,
-            })
-            .collect()
+        for h in heads.iter_mut().filter_map(|h| h.as_mut().ok()) {
+            profile_carried(h, chain);
+        }
+        for w in others {
+            found_beside(&mut heads, w);
+        }
+        heads.into_iter().map(|h| h.map_or_else(|p| p, |h| h.p)).collect()
     };
     let copies = |p: &Profile| p.case.ledger.as_ref().map(|(entries, _)| copies_of(entries)).unwrap_or_default();
     let pool = line.open(chain).and_then(|(net, eps)| {

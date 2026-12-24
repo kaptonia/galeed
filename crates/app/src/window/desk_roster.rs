@@ -115,7 +115,7 @@ pub(crate) fn details(ui: &mut egui::Ui, id: &str, raw: &[(String, String)]) {
     }
     galeed_ui::fold::fold(ui, id, t(Key::ToastDetail), |ui| {
         for (k, v) in raw {
-            galeed_ui::kv::kv(ui, &[(k, galeed_ui::kv::Val::mono(v))]);
+            crate::window::desk::kv(ui, &[(k, galeed_ui::kv::Val::mono(v))]);
         }
     });
 }
@@ -160,7 +160,7 @@ fn members(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dr
             roster::matches(&s.roster.query, &a, &label)
         })
         .collect();
-    let cols = [Col::new(t(Key::RosterColLabel)), Col::new(t(Key::Address)), Col::new(t(Key::ColState)), Col::new(t(Key::RosterColSince)), Col::new(t(Key::RosterColGuildVersion))];
+    let cols = [Col::new(t(Key::RosterColLabel)), Col::new(t(Key::Address)), Col::new(t(Key::ColState)), Col::new(t(Key::RosterColSince)), Col::new(t(Key::NavLogView))];
     let row_of = |k: usize| {
         let j = &draft.judges[shown[k]];
         let a = roster::written_address(&j.addr);
@@ -169,7 +169,7 @@ fn members(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dr
         let track = Cell::Lamp(mark, t(word).to_string());
         let since = if j.since.trim().is_empty() { "—".to_string() } else { j.since.clone() };
         let standing = s.tenure.seen.iter().find(|x| x.listed.eq_ignore_ascii_case(&a)).map(crate::window::desk::rail::status_words).unwrap_or_default();
-        vec![Cell::Text(label), Cell::Mono(crate::window::desk::rail::short(&a)), Cell::Note(standing), Cell::Mono(since), track, Cell::Empty]
+        vec![Cell::Text(label), Cell::Mono(crate::window::desk::rail::short(&a)), Cell::Note(standing), Cell::Mono(since), track]
     };
     let mut open: Option<usize> = None;
     let mut adding = false;
@@ -177,7 +177,7 @@ fn members(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dr
     let generation = crate::window::desk::common::gen_of(s, (guild, &query, shown.len(), draft.judges.len()));
     crate::window::desk::common::section(ui, &fill1(Key::GuildJudges, &(draft.judges.len()).to_string()), "", |ui| {
         if let Err(e) = &labels {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", e);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
         }
         galeed_ui::width::then(ui, |ui| {
             if crate::window::desk::keys::key(ui, t(Key::RosterAdd), galeed_ui::button::Role::Secondary, true).clicked() {
@@ -297,9 +297,9 @@ fn card_at(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
+fn card_edit(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     if s.roster.card_draft.is_none() {
-        let Some(guild) = s.account() else { return };
+        let Some(guild) = s.account() else { return false };
         match crate::roster::card_kept(&s.data, &guild) {
             Ok(Some(c)) => {
                 s.roster.card_saved = Some(c.clone());
@@ -309,11 +309,11 @@ fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
                 Some(Ok(_)) => s.roster.card_draft = Some(s.roster.card_standing.as_ref().and_then(crate::roster::card_cells).unwrap_or_default()),
                 Some(Err(why)) => {
                     galeed_ui::card::hero(ui, t(Key::GuildCardEdit), t(Key::GuildCardAlone), false, &[]);
-                    super::fault(ui, &super::said(&why), "", &why);
+                    super::fault(ui, super::Unread::said(&crate::actions::Refusal::named(why.to_string())));
                     if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::key(ui, t(Key::NameCardRead), galeed_ui::button::Role::Secondary, !s.worker.busy()).clicked()) {
                         s.read_guild_card();
                     }
-                    return;
+                    return false;
                 }
                 None => {
                     if !s.reading_now(crate::desk_task::Read::GuildCard) {
@@ -321,16 +321,16 @@ fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
                     }
                     galeed_ui::card::hero(ui, t(Key::GuildCardEdit), t(Key::GuildCardAlone), false, &[]);
                     galeed_ui::paint::text(ui, t(Key::Resolving), galeed_ui::tokens::Type::Note, c(C::Ink2));
-                    return;
+                    return false;
                 }
             },
             Err(why) => {
                 s.fail(crate::actions::Refusal::named(why));
-                return;
+                return false;
             }
         }
     }
-    let Some(mut card) = s.roster.card_draft.clone() else { return };
+    let Some(mut card) = s.roster.card_draft.clone() else { return false };
     galeed_ui::card::hero(ui, t(Key::GuildCardEdit), t(Key::GuildCardAlone), false, &[]);
     galeed_ui::card::form(ui, |ui, fm| {
         fm.row_with(ui, None, t(Key::ReadNetName), "", galeed_ui::card::Value::None, |ui| {
@@ -345,8 +345,10 @@ fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
         super::studio::note_editor(ui, "guild.card.note", &mut card.note_md, 200.0, Key::StudioTextChars, None);
     });
     super::roster::receipt(ui, s, crate::work::SignedKind::CardPublish);
-    let mut publish = false;
+    let dirty = s.roster.card_saved.as_ref() != Some(&card);
+    let (mut publish, mut save) = (false, false);
     crate::window::desk::common::keys_row(ui, |ui| {
+        save = crate::window::desk::keys::key(ui, t(Key::ReadNetSave), galeed_ui::button::Role::Secondary, dirty).clicked();
         publish = crate::window::desk::keys::write_key(ui, t(Key::GuildCardPublish), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked();
     });
     if s.roster.card_draft.as_ref() != Some(&card) {
@@ -355,15 +357,12 @@ fn card_edit(ui: &mut egui::Ui, s: &mut Shell) {
     if publish {
         s.roster.card_confirming = true;
     }
+    save
 }
 
 pub(crate) fn card_page(ui: &mut egui::Ui, s: &mut Shell) {
-    card_edit(ui, s);
-    if let Some(card) = s.roster.card_draft.clone() {
-        let dirty = s.roster.card_saved.as_ref() != Some(&card);
-        if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::primary(galeed_ui::page::Page::new(), ui, t(Key::ReadNetSave), dirty).clicked()) {
-            save_card(s);
-        }
+    if card_edit(ui, s) {
+        save_card(s);
     }
     confirm_card(ui.ctx(), s);
     super::company::time_dialog(ui.ctx(), s);
@@ -475,7 +474,7 @@ fn member_detail(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::
     let figures = s.figures.of(&acct).map(|f| crate::gstats::tally(f.iter().filter(|x| x.member.eq_ignore_ascii_case(&addr))));
     let cases: Vec<crate::gcases::Row> = crate::gcases::rows(&s.quality.profiles).into_iter().filter(|r| r.member == addr).collect();
     let read_any = s.quality.profiles.iter().any(|p| p.listed.eq_ignore_ascii_case(&addr));
-    let figures_line = figures.as_ref().map_or_else(|| t(Key::SetNotRead).to_string(), |tl| fill1(Key::MemberRuledN, &tl.ruled.to_string()));
+    let figures_line = figures.as_ref().map_or_else(|| t(Key::SetNotRead).to_string(), |tl| fill1(Key::MemberRuledN, &tl.cases.ruled.to_string()));
     let cases_line = if read_any { fill2(Key::MemberCasesN, &cases.len().to_string(), &cases.iter().filter(|r| crate::gcases::tab_of(&r.seat.state_name) == crate::gcases::Tab::Disputed).count().to_string()) } else { t(Key::SetNotRead).to_string() };
     let seen = s.tenure.seen.iter().find(|x| x.listed.eq_ignore_ascii_case(&addr)).cloned();
     let (mut to_label, mut to_figures, mut to_cases, mut update) = (false, false, false, false);
@@ -634,6 +633,7 @@ pub fn build_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
         _ => fee_unsaid(s),
     };
     let mut raw = vec![(t(Key::RosterKeccak).to_string(), b.hash.clone())];
+    raw.extend(fee_why(s.roster.estimate.and_then(Result::err)));
     if let Some(Ok((gas, _, fallback))) = s.roster.estimate {
         raw.push((t(Key::U3GasUsed).to_string(), gas.to_string()));
         if fallback {
@@ -653,7 +653,7 @@ pub fn build_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
                 }
             }
             fm.row(ui, t(Key::StudioQuoteBytes), "", galeed_ui::card::Value::Mono(&b.bytes.to_string()));
-            fm.row(ui, t(Key::U3GasEstimate), "", galeed_ui::card::Value::Text(&fee));
+            let _ = fm.info(ui, t(Key::U3GasEstimate), galeed_ui::card::Show::Text(&fee));
             let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
             crate::window::common::details_row(ui, fm, "roster.build.details", &rows);
         });
@@ -695,10 +695,14 @@ pub fn fee_unsaid(s: &Shell) -> String {
 
 pub fn fee_not_figured(refused: Option<&str>, reading: bool) -> String {
     match refused {
-        Some(why) if why != crate::publish::CHAIN_UNREAD => super::refusal_parts(&crate::actions::Refusal::named(why.to_string())).0,
-        _ if reading => t(Key::U3Estimating).to_string(),
+        Some(crate::roster::ESTIMATE_REVERT) => super::refusal_parts(&crate::actions::Refusal::named(crate::roster::ESTIMATE_REVERT.to_string())).0,
+        None if reading => t(Key::U3Estimating).to_string(),
         _ => t(Key::RosterGasUnread).to_string(),
     }
+}
+
+pub fn fee_why(refused: Option<&str>) -> Option<(String, String)> {
+    refused.filter(|why| *why != crate::roster::ESTIMATE_REVERT).map(|why| (t(Key::RosterGasUnread).to_string(), super::refusal_sentence(&crate::actions::Refusal::named(why.to_string()))))
 }
 
 fn publish(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Draft) {
@@ -823,7 +827,8 @@ fn confirm_publish(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     }
     body.extend(super::panel::publishes_on(s));
     body.extend(super::company::confirm_lines(s, false));
-    let raw = vec![(t(Key::RosterPublishFrom).to_string(), guild.to_string()), (t(Key::RosterKeccak).to_string(), built.hash.clone())];
+    let mut raw = vec![(t(Key::RosterPublishFrom).to_string(), guild.to_string()), (t(Key::RosterKeccak).to_string(), built.hash.clone())];
+    raw.extend(fee_why(s.roster.estimate.and_then(Result::err)));
     let busy = s.worker.busy();
     let words = crate::window::desk::sheets::Confirm {
         id: "roster-publish",
@@ -854,7 +859,7 @@ fn confirm_publish(ctx: &egui::Context, s: &mut Shell, guild: &str) {
 
 fn history(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     if let Some(why) = &s.roster.read_says {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     super::company::past_line(ui, s);
     let rows = s.roster.logs.as_ref().map(|l| roster::history(l, guild)).unwrap_or_default();
@@ -937,9 +942,9 @@ fn version_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roste
     let issued = issued_of(s, &face);
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            fm.row(ui, t(Key::ColOnChain), "", galeed_ui::card::Value::Text(&super::chain_at(zone, on)));
-            fm.row(ui, t(Key::RosterColIssued), "", galeed_ui::card::Value::Text(&issued));
-            fm.row(ui, t(Key::RosterColJudges), "", galeed_ui::card::Value::Text(&face_cell(&face, galeed_cli::names::K_JUDGES)));
+            let _ = fm.info(ui, t(Key::ColOnChain), galeed_ui::card::Show::Text(&super::chain_at(zone, on)));
+            let _ = fm.info(ui, t(Key::RosterColIssued), galeed_ui::card::Show::Text(&issued));
+            let _ = fm.info(ui, t(Key::RosterColJudges), galeed_ui::card::Show::Text(&face_cell(&face, galeed_cli::names::K_JUDGES)));
             let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
             crate::window::common::details_row(ui, fm, "roster.version.details", &rows);
         });
@@ -961,7 +966,7 @@ fn version_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roste
                     if let (true, galeed::json::Value::Arr(a)) = (k == galeed_cli::names::K_CHANGED, &x) {
                         x = galeed::json::Value::Arr(a.iter().map(|m| galeed::json::Value::Str(m.as_str().map_or_else(String::new, changed_word))).collect());
                     }
-                    fm.row(ui, &label, "", galeed_ui::card::Value::Text(&super::quality::brief(&x).unwrap_or_else(|| t(Key::SetNone).to_string())));
+                    let _ = fm.info(ui, &label, galeed_ui::card::Show::Text(&super::quality::brief(&x).unwrap_or_else(|| t(Key::SetNone).to_string())));
                 }
                 let removed: Vec<String> = match d.get(galeed_cli::names::K_REMOVED) {
                     Some(galeed::json::Value::Arr(a)) => a.iter().filter_map(galeed::json::Value::as_str).map(str::to_string).collect(),
@@ -985,7 +990,7 @@ fn version_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roste
                 for (k, x) in v.as_obj().unwrap_or_default() {
                     let label = crate::window::desk::member(crate::lang::Key::of_roster_verify(&(k)));
                     if let Some(b) = verify_value(s, &k, x) {
-                        fm.row(ui, label, "", galeed_ui::card::Value::Text(&b));
+                        let _ = fm.info(ui, label, galeed_ui::card::Show::Text(&b));
                     }
                     vraw.push((label.to_string(), galeed::json::canonical_text(x)));
                 }
@@ -1067,7 +1072,7 @@ fn status(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster::Dra
                 Some(false) => t(Key::RosterStatusClosed),
                 None => t(Key::SetNotRead),
             };
-            fm.row(ui, t(Key::RosterStatusNow), "", galeed_ui::card::Value::Text(now_says));
+            let _ = fm.info(ui, t(Key::RosterStatusNow), galeed_ui::card::Show::Text(now_says));
             let raw: Vec<(String, String)> = receipt_raw(s, crate::work::SignedKind::RosterStatus);
             if !raw.is_empty() {
                 let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();

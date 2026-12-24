@@ -62,12 +62,16 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 ui.add_space(galeed_ui::tokens::CARD_GAP);
                 venues_save = super::studio::venues_tab(ui, s, &mut draft.terms_draft);
             }
-            2 => super::studio::fees_tab(ui, s, &mut draft.terms_draft),
+            2 => {
+                super::studio::fees_tab(ui, s, &mut draft.terms_draft);
+                untyped_quotes(ui, s, &draft);
+            }
             3 => super::studio::text_tab(ui, s, &mut draft.terms_draft),
             _ => publish_tab(ui, s, &guild, &mut draft),
         }
     }
     if save || venues_save {
+        draft.type_quotes();
         super::studio::quotes_across(&s.data, &mut draft.terms_draft, &super::studio::home_set(s, s.seat_chain().unwrap_or(0)));
     }
     s.roster.draft = Some(draft.clone());
@@ -81,6 +85,18 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         super::covpages::preview(ui.ctx(), s, "gstudio-scroll", &title, &shown);
     }
     super::studio::need_sheet(ui.ctx(), s);
+}
+
+fn untyped_quotes(ui: &mut egui::Ui, s: &Shell, draft: &roster::Draft) {
+    if draft.carried_quotes.is_empty() {
+        return;
+    }
+    galeed_ui::card::form(ui, |ui, fm| {
+        for (key, _) in &draft.carried_quotes {
+            let _ = fm.info(ui, &crate::window::desk::cases::venue_of_quote_key(s, key), galeed_ui::card::Show::Text(t(Key::StudioVenueTypeNone)));
+        }
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
 }
 
 pub const NO_ACCEPT_CELL: &str = "gstudio-no-accept-cell";
@@ -127,7 +143,7 @@ fn allocation_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut roster::Draft) {
     let cols = [Col::new(t(Key::PrecedentVenue)), Col::new(t(Key::GstudioAcceptRow))];
     let row_of = |i: usize| {
         let q = &quotes[i];
-        let venue = q.key.split(amanah::KEY_SEP).nth(1).map(crate::window::desk::rail::short).unwrap_or_default();
+        let venue = crate::window::desk::cases::venue_of_quote_key(s, &q.key);
         let after = match q.accepts() {
             Some(true) => Cell::Text(t(Key::GstudioAcceptAuto).to_string()),
             Some(_) => Cell::Text(t(Key::GstudioAcceptOffer).to_string()),
@@ -168,10 +184,10 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster
             Some(galeed::json::Value::Obj(m)) => m.len(),
             _ => 0,
         };
-        galeed_ui::kv::kv(ui, &[(t(Key::GstudioVersionQuotes), galeed_ui::kv::Val::text(&quotes.to_string()))]);
+        crate::window::desk::kv(ui, &[(t(Key::GstudioVersionQuotes), galeed_ui::kv::Val::text(&quotes.to_string()))]);
         let standards = draft.terms_draft.items.iter().filter(|i| i.standard).count();
         let addresses = draft.terms_draft.items.len() - standards;
-        galeed_ui::kv::kv(ui, &[(t(Key::GstudioCovenantVenues), galeed_ui::kv::Val::text(&crate::lang::fill2(Key::GstudioVenueKinds, &addresses.to_string(), &standards.to_string())))]);
+        crate::window::desk::kv(ui, &[(t(Key::GstudioCovenantVenues), galeed_ui::kv::Val::text(&crate::lang::fill2(Key::GstudioVenueKinds, &addresses.to_string(), &standards.to_string())))]);
         let buf = ui.id().with("gstudio.version.typed");
         let held = numbered.map(|n| n.to_string()).unwrap_or_default();
         let mut typed = ui.data(|d| d.get_temp::<String>(buf)).filter(|x| x.trim().parse::<u64>().map_or(numbered.is_some(), |n| Some(n) == numbered)).unwrap_or(held);
@@ -206,8 +222,8 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster
     crate::window::desk::common::section(ui, t(Key::GstudioCovenantNow), "", |ui| galeed_ui::card::card(ui, |ui| {
         match &current {
             Some(c) => {
-                galeed_ui::kv::kv(ui, &[(t(Key::GstudioVersionNumber), galeed_ui::kv::Val::text(&c.version.to_string()))]);
-                galeed_ui::kv::kv(ui, &[(t(Key::StudioScrollDigest), galeed_ui::kv::Val::mono(&c.sha256))]);
+                crate::window::desk::kv(ui, &[(t(Key::GstudioVersionNumber), galeed_ui::kv::Val::text(&c.version.to_string()))]);
+                crate::window::desk::kv(ui, &[(t(Key::StudioScrollDigest), galeed_ui::kv::Val::mono(&c.sha256))]);
                 let same = draft.is_covenant(c, s.wire.chain_id);
                 if moved_from(s, galeed_roster::Kind::Guildamanah) {
                     galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Warn, &fill1(Key::GstudioCovenantElsewhere, &c.version.to_string()));
@@ -215,7 +231,7 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut roster
                 galeed_ui::paint::text(ui, &t(if same { Key::GstudioCovenantSame } else { Key::GstudioCovenantDiffers }), galeed_ui::tokens::Type::Note, c_of(same));
             }
             None if s.roster.logs.is_none() => match &s.roster.read_says {
-                Some(why) => super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why),
+                Some(why) => super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone()))),
                 None => {
                     super::note_row(ui, t(Key::PeekReading));
                 }

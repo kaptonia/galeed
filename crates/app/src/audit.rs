@@ -212,6 +212,11 @@ fn counted(report: &Value) -> Vec<(String, usize)> {
     }
 }
 
+pub fn entries_of<'a>(report: &'a Value, kind: &str) -> Vec<&'a str> {
+    let rows = report.get(key::UNKNOWN_TYPE).and_then(Value::as_arr).map(Vec::as_slice).unwrap_or_default();
+    rows.iter().filter(|r| r.get(key::ENTRY_TYPE).and_then(Value::as_str) == Some(kind)).filter_map(|r| r.get(key::ENTRY_ID).and_then(Value::as_str)).collect()
+}
+
 fn push(into: &mut Vec<(String, usize)>, ty: String, n: usize) {
     match into.iter_mut().find(|(t, _)| *t == ty) {
         Some(row) => row.1 += n,
@@ -236,7 +241,7 @@ pub fn basis_on(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<V
     let chain = crate::cli_app::chain_taken(found).ok_or_else(|| galeed_cli::chain::R_CHAIN_UNSET.to_string())?;
     match galeed_cli::basisgen::seat_basis(net, &dir, &root, chain, registry.as_ref().map(|(_, a)| a.as_str()), &docs, latest.as_ref()) {
         Ok(Ok(b)) => Ok(b),
-        Ok(Err(face)) => Err(says_of(&named_by(data, addr, net, face))),
+        Ok(Err(face)) => Err(says_of(&named_by(net, face))),
         Err(e) => Err(e.text()),
     }
 }
@@ -248,12 +253,21 @@ pub fn parts_at(entries: &[Vec<u8>], root: &str, data: &Path, addr: &str, chain:
     galeed_cli::basisgen::seat_parts_of(entries, root, chain, registry, &docs, latest.as_ref()).map_err(|face| says_of(&face))
 }
 
-pub fn to_heads<E>(parts: &[Value], head: impl Fn(u64) -> Result<u64, E>) -> Result<Value, E> {
+pub fn to_heads<E>(parts: &[Value], first: u64, head: impl Fn(u64) -> Result<u64, E>) -> Result<(Value, Vec<(u64, E)>), E> {
     let mut heads = std::collections::BTreeMap::new();
+    let mut off = Vec::new();
     for c in galeed_cli::basisgen::chain_ids_of(parts) {
-        heads.insert(c, head(c)?);
+        match head(c) {
+            Ok(h) => {
+                heads.insert(c, h);
+            }
+            Err(e) if c == first => return Err(e),
+            Err(e) => off.push((c, e)),
+        }
     }
-    Ok(galeed_cli::basisgen::merge(parts, &heads))
+    let read: Vec<u64> = heads.keys().copied().collect();
+    let kept: Vec<Value> = parts.iter().map(|p| galeed_cli::basisgen::only_chains(p, &read)).collect();
+    Ok((galeed_cli::basisgen::merge(&kept, &heads), off))
 }
 
 pub fn my_docs(data: &Path, addr: &str) -> Vec<Value> {
@@ -282,8 +296,8 @@ pub struct Assembled {
     pub unread: Vec<Value>,
 }
 
-fn named_by(data: &Path, addr: &str, net: &galeed_cli::net::Net, face: Value) -> Value {
-    let name = |alias: &str| net.whose(alias).map(|(chain, host)| crate::lang::who_named(&format!("{} \u{b7} {host}", crate::own::chain_word(data, addr, chain))));
+fn named_by(net: &galeed_cli::net::Net, face: Value) -> Value {
+    let name = |alias: &str| net.whose(alias).map(|(chain, host)| crate::lang::who_named(&crate::lang::at_chain(chain, host)));
     fn walk(v: Value, name: &dyn Fn(&str) -> Option<String>) -> Value {
         match v {
             Value::Obj(m) => {
@@ -308,7 +322,7 @@ fn assemble(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Assem
     let basis = basis_on(data, addr, net)?;
     let scanned = galeed_cli::ledger::scan_input(net, &basis, &root);
     match scanned.map_err(|e| e.text())? {
-        galeed_cli::ledger::Scanned::Failed(face) => Err(says_of(&named_by(data, addr, net, face))),
+        galeed_cli::ledger::Scanned::Failed(face) => Err(says_of(&named_by(net, face))),
         galeed_cli::ledger::Scanned::Input { value, sourcing, unread } => Ok(Assembled { value, sourcing, unread }),
     }
 }
@@ -639,7 +653,7 @@ mod tests {
         let row = |chain, node: &str| galeed_cli::net::Row { chain, nodes: vec![node.to_string()], start: None };
         let net = galeed_cli::net::Net::of_rows(&[row(1, "https://one.example/key-of-mine"), row(10, "http://127.0.0.1:8545/")]).ok().expect("a net");
         let split = galeed_scan::scan::ScanError::NotBorne { what: "receipt", reading: "disagreed".into(), who: vec![("rpc-1".into(), "ab12".into()), ("rpc-2".into(), "null".into())], unread: Vec::new() }.face();
-        let said = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(says_of(&named_by(Path::new("/nowhere"), "0x01", &net, split))));
+        let said = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(says_of(&named_by(&net, split))));
         let name = |c: u64| crate::own::chain_named(c).expect("a known chain");
         assert!(said.contains(&format!("{} \u{b7} one.example 答 ab12", name(1))) && said.contains(&format!("{} \u{b7} 127.0.0.1:8545 答 null", name(10))), "victim: one told that node 4 differs, in a list they never see: {said}");
         assert!(!said.contains("key-of-mine") && !said.contains("端点"), "the address alone, never its path: {said}");
@@ -778,6 +792,18 @@ pub fn audited(items: &[Vec<u8>], fragment: &galeed::json::Value, unanswered: Ve
 
 #[cfg(test)]
 mod export_tests {
+    #[test]
+    fn a_chain_with_no_head_costs_only_its_own_part_and_the_first_chain_is_not_done_without() {
+        use galeed::json::Value;
+        let window = |c: u64| Value::Obj(vec![("chainId".into(), Value::Int(c)), ("fromBlock".into(), Value::Int(1)), ("registry".into(), Value::Str(format!("0x{}", "11".repeat(20)))), ("senders".into(), Value::Arr(vec![Value::Str(format!("0x{}", "22".repeat(20)))])), ("toBlock".into(), Value::Int(1))]);
+        let part = Value::Obj(vec![("chains".into(), Value::Arr(vec![window(1), window(10)]))]);
+        let on = |down: u64| super::to_heads(std::slice::from_ref(&part), 1, |c| if c == down { Err(c) } else { Ok(50) });
+        let (basis, off) = on(10).expect("the first chain reads");
+        assert_eq!((galeed_cli::basisgen::chain_ids_of(&[basis]), off), (vec![1], vec![(10, 10)]), "victim: a judge whose anchored entries stay unconfirmed while another network is down");
+        assert_eq!(on(1), Err(1));
+        assert_eq!(on(99).map(|(b, off)| (galeed_cli::basisgen::chain_ids_of(&[b]), off.len())), Ok((vec![1, 10], 0)));
+    }
+
     #[test]
     fn an_exported_input_is_named_by_its_bytes() {
         let a = super::input_file_name(b"{\"anchors\":[]}");

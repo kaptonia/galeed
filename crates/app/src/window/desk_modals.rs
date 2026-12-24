@@ -219,7 +219,7 @@ pub(crate) fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
         }
         if let Some(c) = &left {
             galeed_ui::card::form(ui, |ui, fm| {
-                fm.row_with(ui, Some(galeed_ui::mark::Mark::Warn), t(Key::RotateLeft), &crate::moves::chain_names(&c.owed), galeed_ui::card::Value::None, |ui| {
+                fm.row_with(ui, Some(galeed_ui::mark::Mark::Warn), t(Key::RotateLeft), &s.chain_words(&c.owed), galeed_ui::card::Value::None, |ui| {
                     finish = crate::window::desk::keys::key(ui, t(Key::RotateFinish), galeed_ui::button::Role::Secondary, !s.worker.busy()).clicked();
                 });
             });
@@ -271,7 +271,7 @@ pub(crate) fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
                     });
                 });
             }
-            fm.row(ui, t(Key::SettingsRotateAfter), "", galeed_ui::card::Value::Text(t(*after)));
+            let _ = fm.info(ui, t(Key::SettingsRotateAfter), galeed_ui::card::Show::Text(t(*after)));
         });
         let new = rotate_new(s);
         let reason = galeed_cli::names::SUCCESSION_REASONS[s.rotate_reason.min(1)];

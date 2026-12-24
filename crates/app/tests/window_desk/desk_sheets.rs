@@ -115,16 +115,16 @@ fn whatever_takes_a_leaving_word_lays_it_apart_at_the_left() {
         set(lang);
         let (cancel, go) = (t(Key::CfBack), t(Key::ReadNetSave));
         let picked = |given: &str, right: &[(&str, Role, bool)], left: &[(&str, Role, bool)], ctx: &egui::Context| {
-            let _ = Win::sheet_pick(ctx, "t84.pick", galeed_ui::tokens::SHEET_W, |ui, keys| {
-                Win::sheet_head(ui, "t84", "");
+            let _ = Win::sheet_pick(ctx, "t83.pick", galeed_ui::tokens::SHEET_W, |ui, keys| {
+                Win::sheet_head(ui, "t83", "");
                 Win::sheet_keys_sides(keys, given, right, left);
             });
         };
         let ways: [(&str, Lay<'_>); 7] = [
-            ("a confirm", &|ctx| { let _ = confirm(ctx, &Confirm { id: "t84.confirm", title: "t84", cancel, go, enabled: true, ..Default::default() }); }),
-            ("a row of keys", &|ctx| { let _ = sheet_area(ctx, "t84.keys", 480.0, |ui| sheet_keys(ui, &[(Role::Primary, go, true), (Role::Secondary, cancel, true)])); }),
-            ("two keys", &|ctx| { let _ = sheet_area(ctx, "t84.two", 480.0, |ui| crate::window::desk::two(ui, cancel, go, true)); }),
-            ("a preview", &|ctx| scroll_preview(ctx, "t84.scroll", &mut ScrollState { open: true, ..Default::default() }, "t84", &ScrollWords { close: t(Key::ToastClose), smaller: "-", larger: "+" }, |_, _| {})),
+            ("a confirm", &|ctx| { let _ = confirm(ctx, &Confirm { id: "t83.confirm", title: "t83", cancel, go, enabled: true, ..Default::default() }); }),
+            ("a row of keys", &|ctx| { let _ = sheet_area(ctx, "t83.keys", 480.0, |ui| sheet_keys(ui, &[(Role::Primary, go, true), (Role::Secondary, cancel, true)])); }),
+            ("two keys", &|ctx| { let _ = sheet_area(ctx, "t83.two", 480.0, |ui| crate::window::desk::two(ui, cancel, go, true)); }),
+            ("a preview", &|ctx| scroll_preview(ctx, "t83.scroll", &mut ScrollState { open: true, ..Default::default() }, "t83", &ScrollWords { close: t(Key::ToastClose), smaller: "-", larger: "+" }, |_, _| {})),
             ("the cancel of a picked sheet", &|ctx| picked(cancel, &[(go, Role::Primary, true)], &[], ctx)),
             ("the left keys of a picked sheet", &|ctx| picked("", &[(go, Role::Primary, true)], &[(cancel, Role::Secondary, true)], ctx)),
             ("the right keys of a picked sheet", &|ctx| picked("", &[(go, Role::Primary, true), (cancel, Role::Secondary, true)], &[], ctx)),
@@ -178,12 +178,12 @@ fn the_cancel_of_a_confirm_and_of_a_sheet_of_four_keys_stands_alone_at_the_left(
     let _turn = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
     let four = |ctx: &egui::Context| {
-        sheet_area(ctx, "t66.four", 480.0, |ui| {
+        sheet_area(ctx, "t65.four", 480.0, |ui| {
             let _ = sheet_keys(ui, &[(Role::Secondary, t(Key::MoveEntryOnly), true), (Role::Secondary, t(Key::CfBack), true), (Role::Commit, t(Key::SettingsRotateGo), true)]);
         });
     };
     let asked = |ctx: &egui::Context| {
-        let _ = confirm(ctx, &Confirm { id: "t66.confirm", title: "上链", cancel: t(Key::CfBack), go: t(Key::U3SendGo), enabled: true, ..Default::default() });
+        let _ = confirm(ctx, &Confirm { id: "t65.confirm", title: "上链", cancel: t(Key::CfBack), go: t(Key::U3SendGo), enabled: true, ..Default::default() });
     };
     let sheets: [(&str, &dyn Fn(&egui::Context), &[&str]); 2] = [("four", &four, &[t(Key::MoveEntryOnly), t(Key::SettingsRotateGo)]), ("confirm", &asked, &[t(Key::U3SendGo)])];
     for (name, paint, others) in sheets {
@@ -351,7 +351,7 @@ fn the_hint_beside_the_cancel_key_stands_apart_from_the_keys_at_the_right() {
         for i in 0..40 {
             let raw = egui::RawInput { time: Some(f64::from(i) * 0.1), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1080.0, 720.0))), ..Default::default() };
             out = Some(ctx.run_ui(raw, |ui| {
-                sheet_area(&ui.ctx().clone(), "t79", crate::window::desk::dims::PASSCODE_CARD_WIDTH, |ui| {
+                sheet_area(&ui.ctx().clone(), "t78", crate::window::desk::dims::PASSCODE_CARD_WIDTH, |ui| {
                     sheet_foot_note(ui, &said);
                     let _ = sheet_keys(ui, &[(Role::Secondary, t(Key::MoveEntryOnly), false), (Role::Secondary, t(Key::CfBack), true), (Role::Commit, t(Key::SettingsRotateGo), false)]);
                 })

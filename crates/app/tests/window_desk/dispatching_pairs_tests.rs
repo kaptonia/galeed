@@ -153,7 +153,7 @@ fn the_notes_signed_for_a_case_are_listed_off_the_disk() {
     let hb = galeed_cli::papers::keep_note(&d, &me, &b).unwrap();
     galeed_cli::papers::keep_note(&d, &me, &c).unwrap();
     let entry = galeed::json::canonical(&Value::Obj(vec![("body".into(), galeed_cli::papers::dispatch_body_of(&ha, None))])).unwrap();
-    let row = crate::ledger::Row { entry_id: "0xe1".into(), kind: galeed_papers::literals::DISPATCH.into(), seq: 1, prev: None, lamp: crate::ledger::Lamp::Warn, bytes: entry, anchor_tx: None, anchor_chain: None, proven: false, at: None };
+    let row = crate::ledger::Row { entry_id: "0xe1".into(), kind: galeed_papers::literals::DISPATCH.into(), seq: 1, prev: None, lamp: crate::ledger::Lamp::Warn, bytes: entry, anchor_tx: None, anchor_chain: None, included: false, proven: false, at: None };
     let case = format!("0x{}", "04".repeat(32));
     let got = signed_for(&d, &me, &case, &[row]);
     let mut want = vec![(ha.clone(), Some("0xe1".to_string()), false), (hb.clone(), None, false)];

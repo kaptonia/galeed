@@ -40,7 +40,7 @@ pub fn start_pool_read(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pre
 
 pub fn histories_now(ui: &egui::Ui, s: &mut Shell, guild: &str, judges: &[roster::Judge]) {
     if let Some(Err(why)) = pool_now(ui, s, guild, judges).filter(|got| got.as_ref().err().is_none_or(|w| !crate::desk_fault::is_state(w))) {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
 }
 
@@ -148,7 +148,7 @@ fn pool_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draf
             if crate::desk_fault::is_state(why) {
                 galeed_ui::paint::text(ui, &said, galeed_ui::tokens::Type::Small, galeed_ui::palette::c(galeed_ui::palette::C::Ink3));
             } else {
-                super::fault(ui, &said, "", why);
+                super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
             }
         }
         let _ = crate::window::desk::common::rows(ui, "panel.pool", &cols, true, false, t(Key::PanelPoolNone), generation, raw.len(), row_of);
@@ -181,7 +181,7 @@ fn engaged_table(ui: &mut egui::Ui, s: &mut Shell, engaged: &Result<Vec<Value>, 
     let generation = crate::window::desk::common::gen_of(s, targets.len());
     let open = crate::window::desk::common::section(ui, &fill1(Key::PanelEngagements, &targets.len().to_string()), "", |ui| {
         if let Err(why) = engaged {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         }
         crate::window::desk::common::rows(ui, "panel.engaged", &cols, true, true, t(Key::TenureCostNone), generation, targets.len(), |i| target_row(s, &targets[i])).row
     });
@@ -396,15 +396,15 @@ fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<
     let landed_at = panel::row_block(&row).map(|b| super::chain_at(s.zone(), super::block_at(s, s.wire.chain_id, Some(b))));
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            fm.row(ui, t(Key::U3RawType), "", galeed_ui::card::Value::Text(kind));
+            let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
             fm.row(ui, t(if book { Key::PanelBook } else { Key::StudioItemContract }), "", galeed_ui::card::Value::Mono(&short(target)));
-            fm.row(ui, t(Key::PanelFormRouter), "", galeed_ui::card::Value::Text(&router));
-            fm.row(ui, t(Key::RosterColExpires), "", galeed_ui::card::Value::Text(&expires));
+            let _ = fm.info(ui, t(Key::PanelFormRouter), galeed_ui::card::Show::Text(&router));
+            let _ = fm.info(ui, t(Key::RosterColExpires), galeed_ui::card::Show::Text(&expires));
             if let Some(owed) = not_on(s, target) {
                 fm.row_with(ui, Some(galeed_ui::mark::Mark::Warn), &owed, "", galeed_ui::card::Value::None, |_| ());
             }
             if let Some(at) = &landed_at {
-                fm.row(ui, t(Key::PanelEngagedAt), "", galeed_ui::card::Value::Text(at));
+                let _ = fm.info(ui, t(Key::PanelEngagedAt), galeed_ui::card::Show::Text(at));
             }
             let rows: Vec<(&str, galeed_ui::kv::Val)> = raw.iter().map(|(k, v)| (k.as_str(), galeed_ui::kv::Val::mono(v.clone()))).collect();
             crate::window::common::details_row(ui, fm, "panel.engaged.details", &rows);
@@ -462,7 +462,7 @@ fn draws_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let d = match s.draws_shown(guild) {
         Ok(d) => d,
         Err(why) => {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
             return;
         }
     };
@@ -481,7 +481,7 @@ fn draws_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let mut typed = None;
     crate::window::desk::common::section(ui, t(Key::PanelDraw), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            fm.row(ui, t(Key::PanelDraw), "", galeed_ui::card::Value::Text(&line));
+            let _ = fm.info(ui, t(Key::PanelDraw), galeed_ui::card::Show::Text(&line));
             typed = crate::window::desk::common::setting(ui, fm, t(Key::PanelDrawer), &mut s.drawer_edit, &d.drawer, |x| if x.is_empty() || galeed::hexform::is_hex20(&x.to_ascii_lowercase()) { Ok(()) } else { Err(t(Key::RefAddrShape)) });
         });
         super::roster::details(ui, "panel.draw.details", &raw);
@@ -657,6 +657,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     if let Some(w) = &word {
         raw.push((t(Key::PanelFormTerms).to_string(), w.clone()));
     }
+    raw.extend(super::roster::fee_why(s.panel.fee.as_ref().and_then(|r| r.as_ref().err()).map(String::as_str)));
     let code = s.panel.form.standard_code_hash.trim().to_ascii_lowercase();
     if book && !code.is_empty() {
         raw.push((t(Key::StudioItemCodeHash).to_string(), code));
@@ -672,7 +673,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
         }
         galeed_ui::card::form(ui, |ui, fm| {
             for (k, v) in &rows {
-                fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+                let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
             }
             if let Some(line) = each_chain_said(s, &engaging_on(s)) {
                 fm.row(ui, &line, "", galeed_ui::card::Value::None);
@@ -691,7 +692,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
             fm.row_with(ui, None, t(Key::RosterExpires), "", galeed_ui::card::Value::None, |ui| {
                 crate::window::desk::common::row_control(ui, |ui| crate::window::desk::common::moment(ui, zone, "panel.form.expires", &mut s.panel.form.expires));
             });
-            fm.row(ui, t(Key::U3GasEstimate), "", galeed_ui::card::Value::Text(&fee));
+            let _ = fm.info(ui, t(Key::U3GasEstimate), galeed_ui::card::Show::Text(&fee));
             if fallback {
                 fm.note(ui, t(Key::RosterFeeFallback));
             }
@@ -895,7 +896,7 @@ pub fn venues_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let generation = crate::window::desk::common::gen_of(s, (guild, targets.len()));
     crate::window::desk::common::section(ui, t(Key::PanelDispatched), "", |ui| {
         if let Err(why) = &engaged {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         }
         let _ = crate::window::desk::common::rows(ui, "panel.venues", &cols, true, false, t(Key::TenureCostNone), generation, targets.len(), |i| target_row(s, &targets[i]));
     });

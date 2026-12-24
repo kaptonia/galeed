@@ -98,7 +98,10 @@ fn recognise_one(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, wan
     };
     let Some(code) = code else { return Recognised::Unavailable { reading: reading.kind().to_string(), who: reading.who() } };
     if code.is_empty() {
-        return Recognised::NoCode { sourcing };
+        return match reading.agreed_value() {
+            Some(_) => Recognised::NoCode { sourcing },
+            None => Recognised::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() },
+        };
     }
     let got = hexform::encode(&cryptox::keccak256(&code));
     if got.eq_ignore_ascii_case(want) {
@@ -199,8 +202,10 @@ mod tests {
         assert_eq!(no.kind(), "red-line");
         assert!(!no.ok(), "不符即零义务");
         assert_eq!(no.face().get("obligation"), Some(&Value::Bool(false)));
-        let (r0, e0) = setup(&["a"], "0x");
+        let (r0, e0) = setup(&["a", "b"], "0x");
         assert_eq!(recognise(&r0, &e0, 1, ADDR, &want).kind(), "no-code");
+        let (r1, e1) = setup(&["a"], "0x");
+        assert_eq!(recognise(&r1, &e1, 1, ADDR, &want).kind(), "unavailable", "one node alone does not make a no");
     }
 
     #[test]

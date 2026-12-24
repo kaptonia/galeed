@@ -151,6 +151,7 @@ pub mod verifier_books;
 pub mod sift;
 pub mod guildaudit;
 pub mod silence;
+pub mod stage;
 pub mod state;
 pub mod tenure;
 pub mod tokens;

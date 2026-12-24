@@ -9,6 +9,19 @@ impl Shell {
         self.go_now(page);
     }
 
+    pub fn go_into(&mut self, page: Page, to: Vec<crate::desk_nav::Frame>) {
+        self.nav.root(page);
+        self.go(page);
+        for f in to {
+            self.nav.push(page, f);
+        }
+    }
+
+    pub fn write_report(&mut self) {
+        self.desk.report_tab = 0;
+        self.go_into(Page::Report, Vec::new());
+    }
+
     pub fn go_place(&mut self, place: crate::nav::Place) {
         let Some(page) = crate::deskcore::deskwin::page_at(place) else { return };
         if self.page != page && self.unsaved() {
@@ -170,7 +183,7 @@ impl Shell {
                 return Err(crate::actions::Refusal::named(crate::desk_action::drafts::R_COVENANT_MOVED.to_string()));
             }
             let Some(mut draft) = self.draft.clone() else { return Ok(()) };
-            draft = draft.by_acceptance();
+            draft = draft.by_acceptance().draft;
             settled(self, &mut draft)?;
             crate::desk_action::save_judge_draft(self, addr.clone(), draft.clone()).map_err(crate::actions::Refusal::named)?;
             self.draft = Some(draft.clone());
@@ -227,7 +240,7 @@ impl Shell {
             self.wallet_run_after();
             if !self.cases_read {
                 crate::deskcore::cases::read_chain_then(self, None, false, Some(|s: &mut Shell, ctx, pressed| s.wallet_read_async(ctx, pressed)));
-            } else if !self.wallet_landed || self.wallet_chain_at < self.chain_now {
+            } else if !self.wallet_landed || self.wallet_chain_at.stale(&self.read_at()) {
                 self.wallet_read_async(None, false)
             }
         }

@@ -84,14 +84,14 @@ fn saved_row(ui: &mut egui::Ui, s: &mut Shell, case_id: &str, manifest: &str, na
     let who = egui::Id::new(("reader.save", manifest, name));
     let room = ui.available_width() * 0.6;
     let (save, reveal) = galeed_ui::card::form(ui, |ui, fm| match &saved {
-        Some(Ok(at)) => {
+        Some(at) => {
             let shown = galeed_ui::width::elide_mid(ui, &at.display().to_string(), galeed_ui::tokens::Type::Note.font(), room);
             (false, fm.go(ui, t(Key::ReaderReveal), &shown, true, "").clicked())
         }
         _ => (fm.go(ui, t(Key::ReaderSaveTo), name, true, "").clicked(), false),
     });
     if reveal {
-        if let Some(Ok(at)) = &saved {
+        if let Some(at) = &saved {
             if !galeed_os::reveal(at) {
                 s.fail(crate::actions::Refusal::named(governing::R_UNSAVED.to_string()));
             }
@@ -102,10 +102,10 @@ fn saved_row(ui: &mut egui::Ui, s: &mut Shell, case_id: &str, manifest: &str, na
             Some(me) => governing::save_file(&s.data, &me, case_id, manifest, name, std::path::Path::new(&dir)).map_err(str::to_string),
             None => Err(governing::R_GONE.to_string()),
         };
-        s.reader_saved = Some((manifest.to_string(), name.to_string(), got));
-    }
-    if let Some(Err(why)) = saved {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+        match got {
+            Ok(at) => s.reader_saved = Some((manifest.to_string(), name.to_string(), at)),
+            Err(why) => s.fail(crate::actions::Refusal::named(why)),
+        }
     }
 }
 
@@ -120,7 +120,7 @@ fn opened_view(ui: &mut egui::Ui, got: &Result<Opened, String>) {
             });
         }
         Ok(Opened::Elsewhere) => {}
-        Err(why) => super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why),
+        Err(why) => super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone()))),
     }
 }
 
@@ -134,20 +134,19 @@ pub fn terms_section(ui: &mut egui::Ui, s: &mut Shell, venue: &str, case_id: &st
         let seats = governing::seats_of(&s.seats, venue, case_id);
         let got = governing::check_path(&picked, &seats);
         s.terms_path = case_id.to_string();
-        s.terms_checked = Some((picked, got));
-    }
-    let Some((_, got)) = s.terms_checked.clone().filter(|_| s.terms_path == case_id) else { return };
-    match got {
-        Ok((seat, shown)) => {
-            galeed_ui::card::form(ui, |ui, fm| {
-                let _ = fm.info(ui, t(Key::ReviewLineageMatch), galeed_ui::card::Show::Pill(&fill1(Key::GovOfSeat, &seat.to_string()), galeed_ui::palette::Tone::Ok));
-            });
-            if matches!(shown, Ok(Opened::Markdown(_) | Opened::Text(_))) {
-                ui.add_space(galeed_ui::tokens::CARD_GAP);
-                opened_view(ui, &shown);
-            }
+        s.terms_checked = None;
+        match got {
+            Ok(x) => s.terms_checked = Some((picked, x)),
+            Err(why) => s.fail(crate::actions::Refusal::named(why)),
         }
-        Err(why) => super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why),
+    }
+    let Some((_, (seat, shown))) = s.terms_checked.clone().filter(|_| s.terms_path == case_id) else { return };
+    galeed_ui::card::form(ui, |ui, fm| {
+        let _ = fm.info(ui, t(Key::ReviewLineageMatch), galeed_ui::card::Show::Pill(&fill1(Key::GovOfSeat, &seat.to_string()), galeed_ui::palette::Tone::Ok));
+    });
+    if matches!(shown, Ok(Opened::Markdown(_) | Opened::Text(_))) {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        opened_view(ui, &shown);
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
 }

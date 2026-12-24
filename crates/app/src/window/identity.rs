@@ -893,7 +893,9 @@ fn key_file_passwords(st: &mut fields::Stack, ui: &mut egui::Ui, me: &mut Win) {
 }
 
 pub(super) fn id_name(r: &crate::identity::Row) -> String {
-    id_name_of(&r.label, crate::roles::Role::ALL.iter().find_map(|s| r.address(*s)))
+    let named = Some(&r.label).filter(|l| !l.trim().is_empty());
+    let first = if named.is_some() { None } else { crate::desk_port::first_seat(r) };
+    id_name_of(&r.label, first.into_iter().chain(crate::roles::Role::ALL).find_map(|s| r.address(s)))
 }
 
 fn id_name_of(label: &str, addr: Option<crate::key::Address>) -> String {
@@ -976,11 +978,10 @@ fn import_page<T>(ctx: &egui::Context, state: &mut T, main: Option<(f32, &str, &
             }
             body(ui, state);
             ui.add_space(tk::S3);
-            let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), galeed_ui::tokens::KEY_H), egui::Sense::hover());
-            let mut leaving = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            left = foot_cancel(&mut leaving, true);
-            let doing = egui::Rect::from_min_max(egui::pos2(leaving.min_rect().right() + sheet::LEAVE_APART, row.top()), row.max);
-            foot(&mut ui.new_child(egui::UiBuilder::new().max_rect(doing).layout(egui::Layout::right_to_left(egui::Align::Center))), state);
+            sheet::page_keys_here(ui, |ui| {
+                foot(ui, state);
+                left = foot_cancel(ui, true);
+            });
         });
     };
     match main {

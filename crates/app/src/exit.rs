@@ -311,7 +311,7 @@ pub fn gate(data: &Path, addr: &str, act: Act, w: &Wire<'_>, local: &dyn Fn() ->
         None => witnessed(data, addr, act, single),
         Some(r) if r == R_BROKEN => Err(Refusal::named(crate::state::GREY_BROKEN_CHAIN.into())),
         Some(r) => Err(Refusal::named(match &g {
-            Gate::Unreadable { chain: Some(c), .. } if whole => crate::lang::with_detail(r, crate::own::chain_word(data, addr, *c)),
+            Gate::Unreadable { chain: Some(c), why, .. } => crate::lang::with_detail(&crate::lang::with_detail(r, format!("{}={c}", galeed_cli::names::K_CHAIN)), why.name()),
             _ => r.to_string(),
         })),
     }

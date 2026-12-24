@@ -139,7 +139,7 @@ pub fn send_tracked(h: &Home, owner: &str, c: &CaseRef, line: &Line, only: Optio
         if x.address.eq_ignore_ascii_case(owner) || only.is_some_and(|o| !o.eq_ignore_ascii_case(&x.address)) {
             continue;
         }
-        let row = |state: &str, why: Option<&str>| Delivery { address: x.address.clone(), seat: post::role_word(&m, &x.address), state: state.into(), why: why.map(str::to_string), stands_for: owner.to_ascii_lowercase() };
+        let row = |state: &str, why: Option<&str>| Delivery { address: x.address.clone(), seat: post::role_word(&m, &x.address), state: state.into(), why: why.map(str::to_string), stands_for: x.stands_for.clone() };
         if book0.member_closed(&x.address) {
             rows.push(row("closed", None));
             continue;
@@ -1159,21 +1159,17 @@ pub fn folder_word(s: &str) -> String {
     if t.is_empty() { "-".to_string() } else { t }
 }
 
-pub fn save_dir(data: &Path, parties: &str) -> PathBuf {
+pub fn save_dir(data: &Path) -> PathBuf {
     let kept = galeed_store::global::read(data).ok().and_then(|g| g.extra.iter().find(|(k, _)| k == SAVE_DIR).and_then(|(_, v)| v.as_str().map(PathBuf::from)));
-    let root = kept.filter(|d| galeed_store::local::is_dir(d)).unwrap_or_else(|| crate::actions::documents_dir().join(crate::lang::t(crate::lang::Key::VerdictTabEvidence)));
-    root.join(folder_word(parties))
+    kept.filter(|d| galeed_store::local::is_dir(d)).unwrap_or_else(|| crate::actions::documents_dir().join(crate::lang::t(crate::lang::Key::VerdictTabEvidence)))
 }
 
-pub fn save_root(dir: &Path, parties: Option<&str>) -> PathBuf {
-    match (parties, dir.parent()) {
-        (Some(p), Some(up)) if dir.file_name().is_some_and(|n| n.to_string_lossy() == folder_word(p)) => up.to_path_buf(),
-        _ => dir.to_path_buf(),
-    }
+pub fn save_place(dir: &Path, parties: Option<&str>) -> PathBuf {
+    parties.map_or_else(|| dir.to_path_buf(), |p| dir.join(folder_word(p)))
 }
 
-pub fn keep_save_dir(data: &Path, dir: &Path, parties: Option<&str>) {
-    let v = Value::Str(save_root(dir, parties).display().to_string());
+pub fn keep_save_dir(data: &Path, dir: &Path) {
+    let v = Value::Str(dir.display().to_string());
     let _ = galeed_store::global::update(data, |g| {
         g.extra.retain(|(k, _)| k != SAVE_DIR);
         g.extra.push((SAVE_DIR.to_string(), v.clone()));
@@ -1182,9 +1178,9 @@ pub fn keep_save_dir(data: &Path, dir: &Path, parties: Option<&str>) {
 }
 
 pub fn save_into(data: &Path, owner: &str, c: &CaseRef, manifest: Option<&str>, dir: &Path, parties: Option<&str>) -> Result<Value, Said> {
-    let got = save(data, owner, c, manifest, dir)?;
+    let got = save(data, owner, c, manifest, &save_place(dir, parties))?;
     if galeed_store::local::is_dir(dir) {
-        keep_save_dir(data, dir, parties);
+        keep_save_dir(data, dir);
     }
     Ok(got)
 }
@@ -1215,7 +1211,7 @@ mod tests {
     const J: &str = "0x00000000000000000000000000000000000000d1";
 
     fn row(by: &str, block: u64, log_index: u64, seed: u8) -> Committed {
-        Committed { case_id: String::new(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, log_index, verifier: None, note_hash: None, produced: false }
+        Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, log_index, verifier: None, note_hash: None, produced: false }
     }
 
     fn landed(c: &Committed, at: u64) -> Landed {
@@ -1417,11 +1413,17 @@ mod tests {
     }
 
     #[test]
-    fn the_folder_kept_for_later_cases_is_the_one_above_this_case() {
-        let here = Path::new("/docs/证据").join(folder_word("甲 × 乙"));
-        assert_eq!(save_root(&here, Some("甲 × 乙")), Path::new("/docs/证据"), "victim: a judge whose next case's evidence lands in this case's folder");
-        assert_eq!(save_root(Path::new("/elsewhere"), Some("甲 × 乙")), Path::new("/elsewhere"), "a folder picked by hand is kept as the place each case's folder goes in");
-        assert_eq!(save_root(&here, None), here, "a command line folder is kept as given");
+    fn a_case_saves_in_its_own_folder_and_the_folder_shown_stays_the_same() {
+        let (_turn, d) = crate::desk_port::bench::empty();
+        let root = std::env::temp_dir().join(format!("galeed-save-dir-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        for case in ["甲 × 乙", "甲 × 丙"] {
+            keep_save_dir(&d, &root);
+            assert_eq!(save_dir(&d), root, "victim: a judge whose folder goes one deeper each time they save");
+            assert_eq!(save_place(&save_dir(&d), Some(case)), root.join(folder_word(case)));
+        }
+        assert_eq!(save_place(&root, None), root, "a command line folder is taken as given");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

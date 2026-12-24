@@ -38,6 +38,9 @@ fn unsafe_is_only_in_the_platform_pieces() {
             let text = std::fs::read_to_string(&f).expect("source");
             let shipped = if rel == "galeed-ui/src/secret.rs" { text.split("#[cfg(test)]").next().unwrap_or("") } else { text.as_str() };
             for (i, line) in shipped.lines().enumerate() {
+                if rel == "galeed-read/src/page.rs" && line == "#[unsafe(no_mangle)]" {
+                    continue;
+                }
                 if uses_unsafe(line) && !line.contains("unsafe_code") {
                     found.push(format!("{rel}:{}", i + 1));
                 }
@@ -68,7 +71,7 @@ fn every_crate_root_forbids_unsafe_but_the_platform_piece() {
         let text = std::fs::read_to_string(&f).expect("root");
         let want = match rel.as_str() {
             r if r.starts_with("galeed-os/") => continue,
-            "app/src/lib.rs" => "#![deny(unsafe_code)]",
+            "app/src/lib.rs" | "galeed-read/src/lib.rs" => "#![deny(unsafe_code)]",
             "galeed-ui/src/lib.rs" => "#![cfg_attr(not(test), forbid(unsafe_code))]",
             _ => "#![forbid(unsafe_code)]",
         };
@@ -77,4 +80,7 @@ fn every_crate_root_forbids_unsafe_but_the_platform_piece() {
     let app = std::fs::read_to_string(root.join("app/src/lib.rs")).expect("app root");
     assert!(app.contains("#[allow(unsafe_code)]\npub mod platform;"), "the app lifts the denial for its platform module alone");
     assert_eq!(app.matches("allow(unsafe_code)").count(), 1, "and nowhere else");
+    let read = std::fs::read_to_string(root.join("galeed-read/src/lib.rs")).expect("reading library root");
+    assert!(read.contains("#[cfg(target_arch = \"wasm32\")]\n#[allow(unsafe_code)]\nmod page;"), "the reading library lifts it for the names a web page calls, and only there");
+    assert_eq!(read.matches("allow(unsafe_code)").count(), 1, "and nowhere else");
 }

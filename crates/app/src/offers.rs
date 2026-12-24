@@ -1,4 +1,5 @@
 use crate::amanah;
+use crate::stage::Stage;
 use crate::watch::Seat;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -10,6 +11,8 @@ pub enum Decision {
     NoQuote { token: String },
     GuildCopy,
     Unread,
+    Past,
+    LandsLate,
     NotAnOffer,
 }
 
@@ -33,9 +36,17 @@ impl Decision {
             Decision::NoQuote { .. } => SAYS_NO_QUOTE,
             Decision::GuildCopy => crate::resolve::SAYS_GUILD_COPY,
             Decision::Unread => SAYS_UNREAD,
+            Decision::Past => galeed_cli::names::D_PAST_WINDOW,
+            Decision::LandsLate => galeed_cli::names::D_LANDS_LATE,
             Decision::NotAnOffer => SAYS_NOT_OFFER,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Clock {
+    pub now: crate::chaintime::ChainNow,
+    pub block_secs: Option<u64>,
 }
 
 pub const ACTION_NONE: &str = "none";
@@ -50,9 +61,14 @@ pub const SAYS_NO_QUOTE: &str = "offers.no-quote";
 pub const SAYS_UNREAD: &str = "offers.covenant-unread";
 pub const SAYS_NOT_OFFER: &str = "offers.not-offer";
 
-pub fn decide(seat: &Seat, mode: &str, open: u64, cap: Option<u64>, quotes: &[amanah::Quote], chain_id: u64, contract: &str, code_hash: &str, quote_keys: &str) -> Decision {
-    if seat.accepted != 0 {
-        return Decision::NotAnOffer;
+pub fn decide(seat: &Seat, clock: Clock, mode: &str, open: u64, cap: Option<u64>, quotes: &[amanah::Quote], chain_id: u64, contract: &str, code_hash: &str, quote_keys: &str) -> Decision {
+    match Stage::of(seat, clock.now) {
+        Stage::Offer => {}
+        Stage::OfferPast => return Decision::Past,
+        Stage::InHand | Stage::InHandPast | Stage::Disputed | Stage::DisputedPast | Stage::Ended => return Decision::NotAnOffer,
+    }
+    if clock.now.secs() != 0 && seat.window_end != 0 && clock.block_secs.is_some_and(|b| galeed_cli::v3::lands_late(seat.window_end, clock.now.secs(), b)) {
+        return Decision::LandsLate;
     }
     if !quoted(quotes, chain_id, contract, code_hash, &seat.token, quote_keys) {
         return Decision::NoQuote { token: seat.token.clone() };
@@ -131,7 +147,7 @@ pub fn open_count(seats: &[Seat]) -> u64 {
 }
 
 fn is_open(s: &Seat) -> bool {
-    s.accepted > 0 && (s.state_name == galeed_venue::seat::STATES[0] || s.disputed())
+    Stage::of(s, crate::chaintime::ChainNow::default()).shelf() == crate::stage::Shelf::InHand
 }
 
 pub fn open_on_item(seats: &[Seat], items: &[crate::watch::Item], item: &crate::watch::Item) -> u64 {
@@ -182,8 +198,8 @@ mod tests {
         let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
         let raw = galeed::json::Value::Obj(vec![(key, galeed::json::Value::Str("0x01".into()))]);
         let typed: Vec<amanah::Quote> = Vec::new();
-        assert_eq!(decide(&offer("0xtok"), galeed_cli::names::MODE_MANUAL, 0, None, &typed, 1, "0xaa", "0xcc", ""), Decision::NoQuote { token: "0xtok".into() }, "the typed reading is empty while the type did not read");
-        let by_keys = decide(&offer("0xtok"), galeed_cli::names::MODE_MANUAL, 0, None, &keys_of(&raw), 1, "0xaa", "0xcc", "");
+        assert_eq!(decide(&offer("0xtok"), Clock::default(), galeed_cli::names::MODE_MANUAL, 0, None, &typed, 1, "0xaa", "0xcc", ""), Decision::NoQuote { token: "0xtok".into() }, "the typed reading is empty while the type did not read");
+        let by_keys = decide(&offer("0xtok"), Clock::default(), galeed_cli::names::MODE_MANUAL, 0, None, &keys_of(&raw), 1, "0xaa", "0xcc", "");
         assert_eq!(by_keys, Decision::ByHand, "the keys quote the token");
         assert!(frozen_quotes_token(&galeed::json::Value::Null, &raw, 1, "0xaa", "0xcc", false, "0xtok"), "and the send judges it so");
         assert_eq!(Decision::Unread.says(), SAYS_UNREAD);
@@ -193,7 +209,7 @@ mod tests {
     #[test]
     fn a_token_with_no_quote_is_refused_before_anything_else() {
         let qs = vec![quote("150")];
-        let got = decide(&offer("0xOTHER"), galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", "");
+        let got = decide(&offer("0xOTHER"), Clock::default(), galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", "");
         assert_eq!(got, Decision::NoQuote { token: "0xOTHER".into() });
         assert!(!got.button_on());
     }
@@ -202,16 +218,30 @@ mod tests {
     fn the_three_modes_each_answer_their_own_way() {
         let qs = vec![quote("150")];
         let s = offer("0xtok");
-        assert_eq!(decide(&s, galeed_cli::names::MODE_MANUAL, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::ByHand);
-        assert_eq!(decide(&s, galeed_cli::names::MODE_VENUE, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::VenueSide);
-        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 0, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
-        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_MANUAL, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::ByHand);
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_VENUE, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::VenueSide);
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 0, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
         assert!(Decision::CapReached { open: 2, cap: 2 }.button_on());
         assert!(Decision::VenueSide.button_on() && Decision::VenueSide.action() == ACTION_BY_HAND, "victim: a judge whose covenant says the venue accepts, whose offer the venue left standing, and who found the key grey until it lapsed");
         assert_eq!(Decision::CapReached { open: 2, cap: 2 }.action(), ACTION_BY_HAND);
-        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 99, None, &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 99, None, &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow);
         let seated = Seat { accepted: 1, ..s };
-        assert_eq!(decide(&seated, galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::NotAnOffer);
+        assert_eq!(decide(&seated, Clock::default(), galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", ""), Decision::NotAnOffer);
+    }
+
+    #[test]
+    fn an_offer_whose_time_is_past_or_would_be_on_landing_is_neither_sent_nor_offered_a_key() {
+        let qs = vec![quote("150")];
+        let s = Seat { window_end: 1_000, ..offer("0xtok") };
+        let ask = |now: u64, block_secs: Option<u64>| decide(&s, Clock { now: crate::chaintime::ChainNow::at(now), block_secs }, galeed_cli::names::MODE_DESK, 0, None, &qs, 1, "0xaa", "0xcc", "");
+        assert_eq!(ask(900, Some(12)), Decision::SendNow);
+        assert_eq!(ask(1_001, Some(12)), Decision::Past, "victim: a judge told on unlocking that an offer they never touched is past its time");
+        assert_eq!((ask(995, Some(12)), ask(995, None)), (Decision::LandsLate, Decision::SendNow));
+        assert_eq!(ask(0, Some(12)), Decision::SendNow, "a clock not read is not past");
+        for d in [Decision::Past, Decision::LandsLate] {
+            assert!(!d.button_on() && d.action() == ACTION_NONE && crate::lang::Key::of_refusal(d.says()).is_some(), "{d:?}");
+        }
     }
 
     #[test]
@@ -238,9 +268,9 @@ mod tests {
         assert_eq!(open_on_item(&seats, &items, &item("0xb")), 1);
         let qs = vec![quote("150")];
         let s = offer("0xtok");
-        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
-        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 1, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow, "B 未满照接");
-        assert_eq!(decide(&s, galeed_cli::names::MODE_DESK, 0, Some(0), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 0, cap: 0 }, "写零即一件不接");
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 2, cap: 2 });
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 1, Some(2), &qs, 1, "0xaa", "0xcc", ""), Decision::SendNow, "B 未满照接");
+        assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 0, Some(0), &qs, 1, "0xaa", "0xcc", ""), Decision::CapReached { open: 0, cap: 0 }, "写零即一件不接");
         assert_eq!(galeed_cli::v3::max_open(&galeed::json::Value::Obj(vec![])), None, "不写即无上限");
         let written = |v: galeed::json::Value| galeed::json::Value::Obj(vec![(galeed_cli::names::S_MAX_OPEN.to_string(), v)]);
         for odd in [galeed::json::Value::Str("3".into()), galeed::json::Value::Null, galeed::json::Value::Bool(true)] {

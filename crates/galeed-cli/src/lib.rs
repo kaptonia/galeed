@@ -6,6 +6,7 @@ pub fn seam() {
     galeed::trace::mark(V1);
 }
 
+pub mod addressing;
 pub mod app_own;
 pub mod args;
 pub mod basisgen;
@@ -23,6 +24,7 @@ pub mod exit;
 pub mod handoff;
 pub mod handoff_own;
 pub mod keysource;
+pub mod landings;
 pub mod ledger;
 pub mod logs;
 pub mod mcp;

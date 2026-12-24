@@ -14,12 +14,17 @@ fn say_failures(ctx: &egui::Context, s: &mut Shell) {
     for r in std::mem::take(&mut s.unsaid) {
         say_refusal(s, &r, false);
     }
-    for r in std::mem::take(&mut s.unsaid_auto) {
+    for (read, r) in std::mem::take(&mut s.unsaid_auto) {
         if r.fault().is_network() {
-            s.status_said = Some(r);
+            s.net_down(read, r);
         } else {
             say_refusal(s, &r, true);
         }
+    }
+    for (case, seat, why) in std::mem::take(&mut s.unsaid_accept) {
+        let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
+        let name = s.seats.iter().position(|x| x.case_id == case && x.seat == seat).map_or_else(|| crate::window::desk::rail::short(&case), |i| crate::window::desk::cases::case_name(s, &labels, i));
+        s.toast.say_bad(crate::lang::fill2(Key::AcceptAutoFailed, &name, &crate::window::desk::refusal_parts(&why).0), next_of(&why, true), crate::window::desk::refusal_details(&why));
     }
     say_trace(s);
     say_faults(ctx, s);
@@ -200,8 +205,7 @@ impl Settle<'_> {
             Outcome::Desk(d) => {
                 if d.ok && d.what == crate::work::DeskWhat::Migrate {
                 } else if d.ok {
-                    let head = Key::of_desk_done(d.what.name()).map_or_else(|| d.what.name().to_string(), |k| t(k).to_string());
-                    self.s.toast.say_landed(&head, &d.files);
+                    self.s.toast.say_landed(t(d.what.done()), &d.files);
                     if d.what == crate::work::DeskWhat::Commit {
                         self.s.duty_refresh(crate::window::desk::now(), Some(crate::work::Window::handle(ctx)), true);
                     }
@@ -234,7 +238,7 @@ pub fn chores(ctx: &egui::Context, s: &mut Shell) {
         ctx.request_repaint_after(std::time::Duration::from_secs(1));
     }
     s.slot_shown = std::mem::take(&mut s.slot);
-    let lock = s.grey().filter(|g| ![crate::state::GREY_NO_KEY, crate::state::GREY_RETIRED].contains(g)).and(s.grey_sentence()).map(|k| crate::lang::t(k).to_string());
+    let lock = s.grey().filter(|g| *g != crate::state::GREY_NO_KEY).and(s.grey_sentence()).map(|k| crate::lang::t(k).to_string());
     crate::window::desk::keys::set_write_lock(ctx, lock);
 }
 

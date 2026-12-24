@@ -65,7 +65,7 @@ pub fn watch_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &mut ros
     let generation = crate::window::desk::common::gen_of(s, (guild, rows.len(), resolving));
     let pressed = crate::window::desk::common::section(ui, t(Key::TenureWatch), "", |ui| {
         if let Some(why) = &s.tenure.says {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         }
         crate::window::desk::common::rows(ui, "tenure.watch", &cols, true, false, empty, generation, rows.len(), row_of).key
     });

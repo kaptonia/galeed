@@ -17,7 +17,7 @@ pub mod key {
 pub fn compose(guild: &str, at: u64, board: &Board, words: &str) -> String {
     let t = crate::lang::t;
     let mut out = String::new();
-    out.push_str(&format!("# {} · {} · {}\n\n", t(Key::SeatreportTitle), roster::written_address(guild), at));
+    out.push_str(&format!("# {} · {} · {}\n\n", t(Key::SeatreportTitle), roster::written_address(guild), crate::clock::paper_text(at, crate::clock::Zone::Utc)));
     out.push_str(&snapshot(board));
     out.push('\n');
     out.push_str(words.replace("\r\n", "\n").trim_end());
@@ -28,7 +28,7 @@ pub fn compose(guild: &str, at: u64, board: &Board, words: &str) -> String {
 
 fn snapshot(b: &Board) -> String {
     let t = crate::lang::t;
-    let labels = b.labels.iter().map(|(l, c)| format!("{l} {c}")).collect::<Vec<_>>().join(", ");
+    let labels = b.labels.iter().map(|(l, c)| format!("{} {c}", crate::lang::Key::of_board_label(l).map_or_else(|| l.to_string(), |k| t(k).to_string()))).collect::<Vec<_>>().join(", ");
     let verifiers = b.verifiers.iter().map(|(a, c)| format!("{a} {}", c.map_or_else(|| "—".to_string(), |n| n.to_string()))).collect::<Vec<_>>().join(", ");
     let rows = [
         (t(Key::WizardStepSeat), b.seats.to_string()),

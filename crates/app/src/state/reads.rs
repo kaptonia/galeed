@@ -331,13 +331,14 @@ impl Shell {
     }
 
     pub fn read_status(&mut self) {
-        let Some(me) = self.key().map(|k| k.trim().to_ascii_lowercase()) else { return };
+        let Some(key) = self.key().map(|k| k.trim().to_ascii_lowercase()) else { return };
+        let me = if let crate::moves::Office::Retired(to) = self.office() { to } else { key.clone() };
         self.status = crate::seat_desk::Status::default();
         let w = self.line_first();
         crate::desk_action::read(self, None, false, crate::desk_task::Read::SeatStatus, move || {
             let got = crate::roster::active_now(&w, &me);
             Box::new(move |s: &mut Shell| {
-                if s.key().map(|k| k.trim().to_ascii_lowercase()).as_deref() != Some(me.as_str()) {
+                if s.key().map(|k| k.trim().to_ascii_lowercase()).as_deref() != Some(key.as_str()) {
                     return;
                 }
                 if let Ok(open) = got {
@@ -418,6 +419,8 @@ pub struct ChainReading {
     chain_times: Vec<(u64, crate::chaintime::ChainNow, Option<galeed_chain::chaintime::Interval>)>,
     chains_unread: Vec<(u64, String, String)>,
     chain_says: Option<String>,
+    wallet_rows: Vec<crate::wallet::Row>,
+    wallet_gas: Vec<(u64, String, Result<u128, String>)>,
 }
 
 impl Shell {
@@ -435,6 +438,8 @@ impl Shell {
             chain_times: self.chain_times.clone(),
             chains_unread: self.chains_unread.clone(),
             chain_says: self.chain_says.clone(),
+            wallet_rows: self.wallet_rows.clone(),
+            wallet_gas: self.wallet_gas.clone(),
         }
     }
 
@@ -442,6 +447,7 @@ impl Shell {
         (self.seats, self.resolved, self.seat_items, self.amount_cap, self.case_rows, self.watch_rows) = (k.seats, k.resolved, k.seat_items, k.amount_cap, k.case_rows, k.watch_rows);
         (self.cases_read, self.cases_unqueried, self.chain_now, self.chain_says) = (k.cases_read, k.cases_unqueried, k.chain_now, k.chain_says);
         (self.chain_times, self.chains_unread) = (k.chain_times, k.chains_unread);
+        (self.wallet_rows, self.wallet_gas, self.gas_at) = (k.wallet_rows, k.wallet_gas, crate::state::ReadAt::default());
     }
 }
 

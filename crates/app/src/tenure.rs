@@ -121,6 +121,9 @@ pub fn succeed(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &
     if galeed_cli::succession::to_itself(&guild, &to) {
         return Err(refused_as(R_CYCLE, Value::Null));
     }
+    if let Err(why) = crate::moves::nothing_of_its_own(data, &account, line, chain, &to) {
+        return Err(refused_as(&why, s(&to)));
+    }
     let a = v4::SucceedIn { from: guild.clone(), to: to.clone(), chain };
     let failed: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let own = |why: String| {

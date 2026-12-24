@@ -1,4 +1,5 @@
 use crate::abi;
+use crate::split::SplitCall;
 use galeed::cryptox::Privkey;
 use galeed::hexform;
 
@@ -11,6 +12,7 @@ pub enum Call {
     Accede { book: [u8; 20], holder: [u8; 20] },
     Venue { venue: [u8; 20], data: Vec<u8> },
     Router { table: Vec<u8> },
+    Split(SplitCall),
     ClearDelegation,
     WithValue { to: [u8; 20], value: u128, data: Vec<u8> },
 }
@@ -22,6 +24,7 @@ pub const KIND_DECLARE: &str = "declare";
 pub const KIND_ACCEDE: &str = "accede";
 pub const KIND_VENUE: &str = "venue";
 pub const KIND_ROUTER: &str = "router";
+pub const KIND_SPLIT: &str = "split";
 pub const KIND_CLEAR_DELEGATION: &str = "clear-delegation";
 pub const KIND_WITH_VALUE: &str = "with-value";
 
@@ -35,6 +38,7 @@ impl Call {
             Call::Accede { .. } => KIND_ACCEDE,
             Call::Venue { .. } => KIND_VENUE,
             Call::Router { .. } => KIND_ROUTER,
+            Call::Split(_) => KIND_SPLIT,
             Call::ClearDelegation => KIND_CLEAR_DELEGATION,
             Call::WithValue { .. } => KIND_WITH_VALUE,
         }
@@ -56,6 +60,7 @@ impl Call {
             Call::Accede { book, holder } => (*book, abi::call_address(abi::BOOK_ACCEDE, holder)),
             Call::Venue { venue, data } => (*venue, data.clone()),
             Call::Router { table } => (public_deployer(), crate::router::deploy_data(&crate::router::init_code().unwrap_or_default(), signer, table)),
+            Call::Split(c) => c.to_and_data(),
             Call::ClearDelegation => (*signer, Vec::new()),
             Call::WithValue { to, data, .. } => (*to, data.clone()),
         }
@@ -108,6 +113,7 @@ impl Call {
                 m.push(s(key::DATA, hexform::encode(data)));
             }
             Call::Router { table } => m.push(s(key::TABLE, hexform::encode(table))),
+            Call::Split(c) => m.extend(c.members()),
             Call::ClearDelegation => {}
             Call::WithValue { to, value, data } => {
                 m.push(s(key::TO, hexform::encode(to)));
@@ -141,6 +147,7 @@ impl Call {
             KIND_ACCEDE if members(&[key::KIND, key::BOOK, key::HOLDER]) => Some(Call::Accede { book: addr(key::BOOK)?, holder: addr(key::HOLDER)? }),
             KIND_VENUE if members(&[key::KIND, key::VENUE, key::DATA]) => Some(Call::Venue { venue: addr(key::VENUE)?, data: bytes(key::DATA)? }),
             KIND_ROUTER if members(&[key::KIND, key::TABLE]) => Some(Call::Router { table: bytes(key::TABLE)? }),
+            KIND_SPLIT => SplitCall::of_members(v).map(Call::Split).filter(|c| c.face().as_obj().map(<[_]>::len) == v.as_obj().map(<[_]>::len)),
             KIND_CLEAR_DELEGATION if members(&[key::KIND]) => Some(Call::ClearDelegation),
             KIND_WITH_VALUE if members(&[key::KIND, key::TO, key::VALUE, key::DATA]) => Some(Call::WithValue { to: addr(key::TO)?, value: text(key::VALUE)?.parse().ok()?, data: bytes(key::DATA)? }),
             _ => None,
@@ -203,6 +210,8 @@ mod tests {
             Call::Declare { book: [7; 20], to: [8; 20] },
             Call::Accede { book: [7; 20], holder: [9; 20] },
             Call::Venue { venue: [6; 20], data: vec![0xde, 0xad] },
+            Call::Split(SplitCall::Open(crate::split::Terms::new(vec![([1; 20], 100)], [2; 20]).unwrap())),
+            Call::Split(SplitCall::Release { terms: crate::split::Terms::new(vec![([1; 20], 100)], [2; 20]).unwrap(), token: [3; 20] }),
             Call::ClearDelegation,
             Call::WithValue { to: [5; 20], value: 7_000_000_000_000_000, data: vec![0x09, 0xfc] },
         ]
@@ -220,6 +229,11 @@ mod tests {
         let empty = format!(r#"{{"entries":[],"kind":"anchor","registry":"0x{}"}}"#, "5f".repeat(20));
         assert_eq!(Call::of_face(&read(&empty)), None, "一条也不带的锚不是锚");
         assert_eq!(Call::of_face(&read(r#"{"kind":"clear-delegation","to":"0x00"}"#)), None, "多一员即不是那一类");
+        let shares = |bps: &str| format!(r#"{{"does":"open","kind":"split","rest":"0x{0}","shares":[{{"bps":{bps},"payee":"0x{0}"}}]}}"#, "11".repeat(20));
+        assert!(Call::of_face(&read(&shares("100"))).is_some());
+        for bad in [shares("0"), shares("10001"), shares("65637"), shares("100").replace("\"open\"", "\"init\""), shares("100").replace("\"does\"", "\"to\":\"0x00\",\"does\""), shares("100").replace("\"open\"", "\"release\"")] {
+            assert_eq!(Call::of_face(&read(&bad)), None, "{bad}: only the two calls, on terms in their form");
+        }
         let hexed = format!(r#"{{"data":"0x","kind":"with-value","to":"0x{}","value":"0x10"}}"#, "05".repeat(20));
         assert_eq!(Call::of_face(&read(&hexed)), None, "金额只认十进制");
     }
@@ -240,7 +254,7 @@ mod tests {
         let mut kinds: Vec<&str> = calls().iter().map(Call::kind).collect();
         kinds.sort_unstable();
         kinds.dedup();
-        assert_eq!(kinds.len(), 8, "八类各有各的名");
+        assert_eq!(kinds.len(), 9, "九类各有各的名");
         for c in &calls() {
             let signed = sign_and_encode(&k, &plan(), c).expect("signed");
             assert_eq!(signed.sender, signer);

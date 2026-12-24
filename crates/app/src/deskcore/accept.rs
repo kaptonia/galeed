@@ -69,10 +69,13 @@ pub(crate) fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
     let cap = crate::resolve::cap_of(&body, &contract, &code, standard);
     let open = it.as_ref().map_or(0, |x| offers::open_on_item(&s.seats, &s.seat_items, x));
     let guild_copy = s.resolved.get(i).is_some_and(|r| r.guild_copy);
+    let now = s.now_on(chain);
+    let clock = offers::Clock { now, block_secs: s.interval_on(chain).map(|i| i.secs) };
+    let stage = crate::stage::Stage::of(seat, now);
     let decision = match material_raw(s, i).map(|(_, q)| q) {
-        _ if guild_copy && seat.accepted == 0 => offers::Decision::GuildCopy,
-        Some(None) if pool => offers::Decision::Unread,
-        raw => offers::decide(seat, &mode, open, cap, &offers::keys_of(&raw.flatten().unwrap_or(galeed::json::Value::Null)), chain, &contract, &code, &keys),
+        _ if guild_copy && stage == crate::stage::Stage::Offer => offers::Decision::GuildCopy,
+        Some(None) if pool && stage == crate::stage::Stage::Offer => offers::Decision::Unread,
+        raw => offers::decide(seat, clock, &mode, open, cap, &offers::keys_of(&raw.flatten().unwrap_or(galeed::json::Value::Null)), chain, &contract, &code, &keys),
     };
     let fees = fees_of(s, i)?;
     let lapse = picked.and_then(|q| q.lapse()).map(crate::amanah::lapse_words);
@@ -83,13 +86,12 @@ pub(crate) fn auto_accept_due(decision: &offers::Decision, busy: bool, sent: boo
     *decision == offers::Decision::SendNow && !busy && !sent && !tried.iter().any(|(c, n)| c == case && *n == seat)
 }
 
-pub(crate) fn send_accept(ctx: &dyn crate::work::Window, s: &mut Shell, seat: &watch::Seat, contract: &str) {
+pub(crate) fn send_accept(ctx: &dyn crate::work::Window, s: &mut Shell, seat: &watch::Seat, contract: &str, auto: bool) {
+    s.accept_auto = auto;
     let wire = match crate::endpoints::press_line(&s.data, &s.account().unwrap_or_default(), s.case_chain(&seat.case_id, contract), "") {
         Ok(w) => w,
         Err(why) => {
-            let why = crate::actions::Refusal::named(why);
-            s.accept_unsent.push((seat.case_id.clone(), seat.seat, why.clone()));
-            s.fail(why);
+            s.accept_failed(seat.case_id.clone(), seat.seat, crate::actions::Refusal::named(why));
             return;
         }
     };
@@ -121,7 +123,7 @@ pub(crate) fn accept_waiting(s: &mut Shell, wake: Option<&dyn crate::work::Windo
     }
     let waiting = (0..s.seats.len()).find_map(|i| {
         let seat = &s.seats[i];
-        if seat.accepted != 0 || galeed_venue::seat::is_final(&seat.state_name) {
+        if crate::stage::Stage::of(seat, s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id))) != crate::stage::Stage::Offer {
             return None;
         }
         let r = offer_reading(s, i)?;
@@ -132,6 +134,6 @@ pub(crate) fn accept_waiting(s: &mut Shell, wake: Option<&dyn crate::work::Windo
         return false;
     };
     s.accept_tried.push((seat.case_id.clone(), seat.seat));
-    send_accept(wake.unwrap_or(&crate::work::NoWindow), s, &seat, &contract);
+    send_accept(wake.unwrap_or(&crate::work::NoWindow), s, &seat, &contract, true);
     true
 }

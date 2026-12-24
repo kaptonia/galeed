@@ -40,11 +40,11 @@ pub fn member_name(s: &Shell, addr: &str) -> String {
 }
 
 pub fn tiles(ui: &mut egui::Ui, s: &Shell, id: &str, tally: &Tally) {
-    let cases = fill1(Key::GstatsCasesSub, &tally.seated.to_string());
+    let cases = fill1(Key::GstatsCasesSub, &tally.cases.all.to_string());
     let (standby, standby_sub) = tile_money(s, &tally.standby());
     let (litigation, litigation_sub) = tile_money(s, &tally.litigation());
     galeed_ui::card::grid3(ui, id, 3, |ui, i| {
-        let ruled = galeed_ui::layer::Amount::new(tally.ruled.to_string(), tally.ruled.to_string());
+        let ruled = galeed_ui::layer::Amount::new(tally.cases.ruled.to_string(), tally.cases.ruled.to_string());
         let (title, figure, sub) = match i {
             0 => (t(Key::VerdictRuled), &ruled, cases.as_str()),
             1 => (t(Key::WalletExpectedStandby), &standby, standby_sub.as_str()),
@@ -54,7 +54,9 @@ pub fn tiles(ui: &mut egui::Ui, s: &Shell, id: &str, tally: &Tally) {
         let _ = galeed_ui::layer::amount_tip(r, figure);
     });
     ui.add_space(galeed_ui::tokens::S1);
-    galeed_ui::paint::text(ui, &fill3(Key::GstatsCounts, &tally.in_flight.to_string(), &tally.disputed.to_string(), &tally.ended.to_string()), galeed_ui::tokens::Type::Small, c(C::Ink3));
+    let counts = fill3(Key::GstatsCounts, &tally.cases.in_flight.to_string(), &tally.cases.disputed.to_string(), &tally.cases.ended.to_string());
+    let counts = if tally.cases.offered > 0 { format!("{} {} \u{b7} {counts}", t(Key::WatchGroupOffers), tally.cases.offered) } else { counts };
+    galeed_ui::paint::text(ui, &counts, galeed_ui::tokens::Type::Small, c(C::Ink3));
     if tally.fees_unread > 0 {
         galeed_ui::paint::text(ui, &fill1(Key::GstatsFeesUnread, &tally.fees_unread.to_string()), galeed_ui::tokens::Type::Small, c(C::Warn));
     }
@@ -90,7 +92,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(acct) = s.account() else { return };
     ensure(s, ui.ctx());
     if let Some(why) = s.figures.says.clone() {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     let mut period = s.figures.period.min(Period::ALL.len() - 1);
     crate::window::desk::common::segmented(ui, "gstats.period", &period_labels(), &[], &[], &mut period);
@@ -130,7 +132,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 return vec![Cell::Text(member_name(s, m)), audit, Cell::Note("—".to_string()), Cell::Note("—".to_string()), Cell::Note("—".to_string()), Cell::Note("—".to_string())];
             }
             let tl = gstats::tally(gstats::of_member(&kept, m));
-            vec![Cell::Text(member_name(s, m)), audit, Cell::Mono(tl.seated.to_string()), Cell::Mono(tl.ruled.to_string()), money_cell(s, &tl.standby()), money_cell(s, &tl.litigation())]
+            vec![Cell::Text(member_name(s, m)), audit, Cell::Mono(tl.cases.all.to_string()), Cell::Mono(tl.cases.ruled.to_string()), money_cell(s, &tl.standby()), money_cell(s, &tl.litigation())]
         })
         .collect();
     if let Some(i) = crate::window::desk::common::section(ui, t(Key::GstatsByMember), "", |ui| galeed_ui::own::table::stacked(ui, "gstats.members", &cols, &rows, true, true, t(Key::RosterJudgesNone))) {
@@ -145,13 +147,13 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
     let Some(facts) = s.figures.of(&acct).map(<[Fact]>::to_vec) else { return crate::window::desk::gone(ui) };
     let mine: Vec<Fact> = gstats::of_member(&gstats::of_period(s, &facts, period), who).cloned().collect();
     let tl = gstats::tally(mine.iter());
-    let ruled = format!("{} / {}", tl.ruled, tl.seated);
+    let ruled = format!("{} / {}", tl.cases.ruled, tl.cases.all);
     let standby = money_text(s, &tl.standby());
     let litigation = money_text(s, &tl.litigation());
     galeed_ui::card::form(ui, |ui, fm| {
-        fm.row(ui, t(Key::VerdictRuled), "", galeed_ui::card::Value::Text(&ruled));
-        fm.row(ui, t(Key::WalletExpectedStandby), "", galeed_ui::card::Value::Text(&standby));
-        fm.row(ui, t(Key::WalletExpectedLitigation), "", galeed_ui::card::Value::Text(&litigation));
+        let _ = fm.info(ui, t(Key::VerdictRuled), galeed_ui::card::Show::Text(&ruled));
+        let _ = fm.info(ui, t(Key::WalletExpectedStandby), galeed_ui::card::Show::Text(&standby));
+        let _ = fm.info(ui, t(Key::WalletExpectedLitigation), galeed_ui::card::Show::Text(&litigation));
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::ColAmount)), Col::new(t(Key::WalletExpectedStandby)), Col::new(t(Key::WalletExpectedLitigation)), Col::new(t(Key::ColState))];
@@ -164,7 +166,7 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
+            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, super::gcases::state_cell(s, f)]
         })
         .collect();
     let open = crate::window::desk::common::section(ui, t(Key::GstatsByCase), "", |ui| galeed_ui::own::table::stacked(ui, "gstats.cases", &cols, &rows, true, true, t(Key::GuildIncomeNone)));
@@ -173,7 +175,7 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
         crate::window::common::details_card(ui, "gstats.member.raw", &raw);
     }
     if let Some(i) = open {
-        let key = super::gcases::case_key(&mine[i].venue, &mine[i].case_id, mine[i].seat);
+        let key = super::gcases::case_key(mine[i].chain, &mine[i].venue, &mine[i].case_id, mine[i].seat);
         s.go(crate::state::Page::Cases);
         s.push(crate::desk_nav::Frame::GuildCase(key));
     }

@@ -1,4 +1,4 @@
-use crate::lang::{fill1, t, Key};
+use crate::lang::{t, Key};
 use crate::publish::referral::{Draft, DuesAsk};
 use crate::state::Shell;
 use crate::window::desk::referral as page;
@@ -11,10 +11,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mine = s.desk.referral.mine.clone();
     let current = page::current_dues(s);
     let sent = s.desk.referral.sent.iter().any(|(_, d, _)| matches!(d, Draft::Dues(_)));
-    if let Some(d) = &current {
-        page::read_code_pub(s, &d.payout.to_ascii_lowercase());
-    }
-    let code = current.as_ref().and_then(|d| s.desk.referral.code.iter().find(|(a, _)| a.eq_ignore_ascii_case(&d.payout)).map(|(_, r)| r.clone()));
+    let code = current.as_ref().filter(|d| !d.split).map(|d| page::code_words(s, d.chain, &d.payout)).unwrap_or_default();
     let stopped = current.as_ref().is_some_and(|d| d.until.saturating_sub(d.from) <= crate::publish::referral::STOP_MARGIN);
     let live = current.as_ref().is_some_and(|d| d.status == "live") && !stopped && !sent && page::company_line(s).is_none();
     let stop = crate::window::desk::common::section(ui, t(Key::DuesCurrent), "", |ui| {
@@ -29,16 +26,12 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         } else {
             page::status_words(&d.status, now, s.zone()).1
         };
-        let code_words = match &code {
-            Some(Ok(Some(h))) => fill1(Key::RefCodeHash, &crate::window::desk::rail::short(h)),
-            Some(Ok(None)) => t(Key::RefNoCode).to_string(),
-            Some(Err(w)) => super::refusal_sentence(&crate::actions::Refusal::named(w.clone())),
-            None => t(Key::PeekReading).to_string(),
-        };
         use galeed_ui::own::formrow::KvVal;
         let mut rows: Vec<(String, KvVal)> = vec![
+            (t(Key::RefId).to_string(), KvVal::mono(d.id.clone())),
             (t(Key::ColState).to_string(), KvVal::text(word)),
-            (t(Key::RefPayout).to_string(), KvVal::mono(page::shown(&d.payout)).under(code_words)),
+            (t(Key::RefMethod).to_string(), KvVal::text(t(if d.split { Key::RefSplitWord } else { Key::RefOwn }))),
+            (t(if d.split { Key::RefGuildPayee } else { Key::RefPayout }).to_string(), KvVal::mono(page::shown(&d.payout)).under(code)),
             (t(Key::DuesRate).to_string(), KvVal::text(page::pct(d.bps))),
             (t(Key::DuesTerm).to_string(), KvVal::text(format!("{} {} {}", crate::clock::day_text(s.zone(), d.from), t(Key::RefTo), crate::clock::day_text(s.zone(), d.until)))),
         ];
@@ -53,7 +46,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
         galeed_ui::own::formrow::kv_card(ui, &rows);
         let hidden: Vec<usize> = if live { vec![] } else { vec![0] };
-        page::paused_keys(ui, "", &[(Role::Secondary, t(Key::DuesStop))], &hidden, 0).is_some()
+        page::keys_with(ui, "", &[(Role::Secondary, t(Key::DuesStop))], &hidden).is_some()
     });
     if stop {
         page::open_card(s, Draft::Dues(DuesAsk { stop: true, ..DuesAsk::default() }));
@@ -67,8 +60,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let got = s.desk.referral.cases.clone();
-    let rows: Vec<page::CaseRow> = got.as_ref().and_then(|c| c.as_ref().ok()).map(|cs| cs.iter().filter(|c| c.dues || c.verdict == galeed_cli::v4::payrule::Verdict::Undetermined(String::new()).word()).cloned().collect()).unwrap_or_default();
+    let rows: Vec<page::CaseRow> = got.as_ref().and_then(|c| c.as_ref().ok()).map(|cs| cs.iter().filter(|c| c.dues || c.verdict.is_empty()).cloned().collect()).unwrap_or_default();
     crate::window::desk::common::section(ui, &format!("{} {}", t(Key::DuesMembers), if rows.is_empty() { String::new() } else { rows.len().to_string() }), "", |ui| {
+        page::cases_unread(ui, s);
         page::cases_table(ui, s, "dues.members", &rows, true, true, &page::empty_words(got.as_ref(), Key::CasesTableNone));
     });
     page::card(ui.ctx(), s);

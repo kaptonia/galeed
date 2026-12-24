@@ -24,15 +24,17 @@ pub enum Subject {
 pub enum Wide {
     WholeCase,
     OwnProposal,
+    OneEvent,
 }
 
-pub const WIDE: [Wide; 2] = [Wide::WholeCase, Wide::OwnProposal];
+pub const WIDE: [Wide; 3] = [Wide::WholeCase, Wide::OwnProposal, Wide::OneEvent];
 
 impl Wide {
     pub fn name(self) -> &'static str {
         match self {
             Wide::WholeCase => "whole-case",
             Wide::OwnProposal => "own-proposal",
+            Wide::OneEvent => "one-event",
         }
     }
 
@@ -450,7 +452,9 @@ pub fn read_floor(eps: &Endpoints, chain_id: u64, addresses: &[[u8; 20]]) -> u64
 }
 
 pub fn named(filter: &[(String, Value)], subject: Subject) -> Result<bool, LogsError> {
-    let Subject::At(position) = subject else { return Ok(true) };
+    let Subject::At(position) = subject else {
+        return if subject == Subject::Named(Wide::OneEvent) && !one_event_of_one(filter) { Err(LogsError::Unnamed) } else { Ok(true) };
+    };
     let at = match filter.iter().find(|(m, _)| m == TOPICS).map(|(_, v)| v) {
         Some(Value::Arr(t)) => t.get(position),
         _ => None,
@@ -461,6 +465,12 @@ pub fn named(filter: &[(String, Value)], subject: Subject) -> Result<bool, LogsE
         Some(Value::Arr(a)) if a.iter().all(|x| x.as_str().is_some_and(|s| !s.is_empty())) => Ok(true),
         _ => Err(LogsError::Unnamed),
     }
+}
+
+fn one_event_of_one(filter: &[(String, Value)]) -> bool {
+    let member = |k: &str| filter.iter().find(|(m, _)| m == k).map(|(_, v)| v);
+    let one = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    member(ADDRESS).is_some_and(one) && matches!(member(TOPICS), Some(Value::Arr(t)) if t.len() == 1 && one(&t[0]))
 }
 
 
@@ -982,6 +992,16 @@ mod tests {
     }
 
     #[test]
+    fn one_event_is_asked_of_one_contract_and_names_nobody() {
+        let ask = |f: Vec<(&str, Value)>| named(&f.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Vec<_>>(), Subject::Named(Wide::OneEvent));
+        let (a, t) = (Value::Str(format!("0x{}", "5f".repeat(20))), topic("aa"));
+        assert_eq!(ask(vec![(ADDRESS, a.clone()), (TOPICS, Value::Arr(vec![t.clone()]))]), Ok(true));
+        for bad in [vec![(TOPICS, Value::Arr(vec![t.clone()]))], vec![(ADDRESS, a.clone()), (TOPICS, Value::Arr(vec![]))], vec![(ADDRESS, a.clone())], vec![(ADDRESS, Value::Arr(vec![a.clone(), a.clone()])), (TOPICS, Value::Arr(vec![t.clone()]))], vec![(ADDRESS, a), (TOPICS, Value::Arr(vec![Value::Arr(vec![t.clone(), t])]))]] {
+            assert_eq!(ask(bad), Err(LogsError::Unnamed), "a whole chain's logs are never asked for under this name");
+        }
+    }
+
+    #[test]
     fn a_question_asked_for_no_subject_is_written_only_where_the_table_names_it() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mut hits: Vec<String> = Vec::new();
@@ -996,7 +1016,7 @@ mod tests {
                     }
                 } else if name.ends_with(".rs") && !p.ends_with("galeed-chain/src/logs.rs") {
                     let text = std::fs::read_to_string(&p).unwrap();
-                    let named: Vec<&str> = ["Wide::WholeCase", "Wide::OwnProposal"].into_iter().filter(|w| text.contains(w)).collect();
+                    let named: Vec<&str> = ["Wide::WholeCase", "Wide::OwnProposal", "Wide::OneEvent"].into_iter().filter(|w| text.contains(w)).collect();
                     if !named.is_empty() || text.contains("Subject::Named(") {
                         hits.push(format!("{}:{}", p.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/"), named.join("+")));
                     }
@@ -1004,7 +1024,7 @@ mod tests {
             }
         }
         hits.sort();
-        assert_eq!(hits, vec!["app/src/publish.rs:Wide::WholeCase".to_string(), "galeed-anchor/src/company.rs:Wide::OwnProposal".to_string()], "不点名主体的问只在具名的两处");
+        assert_eq!(hits, vec!["app/src/publish.rs:Wide::WholeCase".to_string(), "galeed-anchor/src/company.rs:Wide::OwnProposal".to_string(), "galeed-cli/src/v4/payout.rs:Wide::OneEvent".to_string()], "不点名主体的问只在具名的三处");
     }
 
     struct StartingIndex {
@@ -1143,7 +1163,7 @@ mod tests {
                     self.0.clone()
                 }
             }
-            (format!("t140-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
+            (format!("t139-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
         });
         let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["good-a","good-b","bad-c","bad-d"]}]}"#).unwrap();
         let got = logs(&n, &eps, 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
@@ -1341,7 +1361,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t158_tests {
+mod t157_tests {
     use super::*;
     use crate::rpc::{Ask, Batched};
     use crate::wire;
@@ -1456,7 +1476,7 @@ mod t158_tests {
         let (pa, pb) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (fl, a2, b2) = (flip.clone(), pa.clone(), pb.clone());
         let n = Nodes::new(move |name| {
-            let place = format!("t142-{run}-{name}");
+            let place = format!("t141-{run}-{name}");
             let posts = if name == "a" { a2.clone() } else { b2.clone() };
             let node = Box::new(Node { name: name.to_string(), place: place.clone(), b, replaced: fl.clone(), posts }) as Box<dyn Endpoint + Send>;
             (place.clone(), Ok(crate::endpoints::remembering(&place, node)))

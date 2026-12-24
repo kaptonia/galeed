@@ -50,7 +50,7 @@ fn start(ctx: &egui::Context, s: &mut Shell, what: DeskJob) {
 }
 
 fn short(a: &str) -> String {
-    super::elide(a, 14, 8, 4)
+    crate::window::desk::rail::short(a)
 }
 
 pub fn short_id(a: &str) -> String {
@@ -104,7 +104,7 @@ pub fn home(ui: &mut egui::Ui, s: &mut Shell) {
     let (signed, signed_says) = split((*s.reports_signed()).clone());
     let (passes, passes_says) = split((*s.passes_all()).clone());
     for why in signed_says.iter().chain(passes_says.iter()) {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     let served = (*s.served_listed()).clone();
     let dropped = crate::window::desk_window::page_dropped(ui.ctx(), s, Some(crate::desk_action::DropKind::Report));
@@ -132,8 +132,7 @@ pub fn home(ui: &mut egui::Ui, s: &mut Shell) {
         if let Some(path) = dropped_at {
             s.desk.body = path.display().to_string();
         }
-        s.desk.report_tab = 0;
-        s.go(Page::Report);
+        s.write_report();
         return;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -209,7 +208,7 @@ fn relation_word(r: &crate::inbox::Relation, labels: &[(String, String)]) -> (To
 fn check_tracks(ctx: &egui::Context, s: &mut Shell, me: &str) {
     let (data, me, now) = (s.data.clone(), me.to_string(), super::now());
     crate::desk_action::read(s, Some(ctx), true, crate::desk_task::Read::DeskTracksCheck, move || {
-        let got = crate::served::wire_of(&data, &me).and_then(|w| crate::inbox::check_tracks(&data, &me, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, now));
+        let got = crate::served::wire_of(&data, &me).and_then(|w| crate::inbox::check_tracks_over(&data, &me, &w, now));
         Box::new(move |s: &mut Shell| match got {
             Ok(_) => s.refusal = None,
             Err(e) => s.fail(crate::actions::Refusal::named(e)),
@@ -275,9 +274,6 @@ pub fn tasks(ui: &mut egui::Ui, s: &mut Shell) {
     crate::window::desk::common::tabs(ui, "desk.tasks", &labels, &[], &mut s.desk.tasks_tab);
     if s.desk.tasks_tab == 1 {
         return blocked_tab(ui, s, &me);
-    }
-    if let Some(f) = crate::window::desk_window::page_dropped(ui.ctx(), s, Some(crate::desk_action::DropKind::Dispatch)) {
-        s.desk.import_note = f.display().to_string();
     }
     let zone = s.zone();
     let days = super::search_row(ui, zone, "desk.tasks.q", &mut s.desk.task_q, t(Key::DeskTasksSearch));
@@ -380,7 +376,7 @@ fn refusal_check_card(ui: &mut egui::Ui, s: &mut Shell, me: &str) {
                 super::pick_said(ui, &mut s.desk.refusal_doc, |ui, slot| super::pick_inline(ui, slot, crate::platform::Pick::File, t(Key::PickNone)));
             });
             for (k, v) in &rows {
-                fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+                let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
             }
         });
     });
@@ -524,7 +520,7 @@ fn blocked_tab(ui: &mut egui::Ui, s: &mut Shell, me: &str) {
             });
             if chosen.is_some() {
                 if let Some(why) = &passes_say {
-                    fm.free(ui, |ui| super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why));
+                    fm.free(ui, |ui| super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone()))));
                 } else if pass_ids.is_empty() {
                     fm.note(ui, t(Key::DeskBlockedNoPass));
                 }
@@ -670,15 +666,14 @@ fn task_detail(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
             }
             if crate::window::desk::keys::key(ui, t(Key::DeskReportWrite), galeed_ui::button::Role::Secondary, true).clicked() {
                 s.desk.report_note = Some(note.hash.clone());
-                s.desk.report_tab = 0;
                 go = Some(Page::Report);
             }
         });
     }
     if let Some(g) = go {
-        s.go(g);
-        if g == Page::Pass {
-            s.push(Frame::PassNew(note.hash.clone()));
+        match g {
+            Page::Pass => s.go_into(Page::Pass, vec![Frame::PassNew(note.hash.clone())]),
+            _ => s.write_report(),
         }
         return;
     }
@@ -695,7 +690,11 @@ fn task_detail(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
                 "UNKNOWN" => galeed_ui::mark::Mark::Warn,
                 _ => galeed_ui::mark::Mark::Todo,
             };
-            (crate::window::desk::member(crate::lang::Key::of_desk_check(&(name))).to_string(), if token.is_empty() { String::new() } else { super::check_token_words(token) }, m)
+            (crate::window::desk::member(crate::lang::Key::of_desk_check(&(name))).to_string(), match (*name, token) {
+                (_, "") => String::new(),
+                ("pass", "NO_PASS") => t(Key::DeskNoteWithoutPass).to_string(),
+                _ => super::check_token_words(token),
+            }, m)
         })
         .collect();
     let (vt, vk) = verdict_tone(&crate::inbox::verdict_of(&result));
@@ -704,15 +703,15 @@ fn task_detail(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::card(ui, |ui| {
         galeed_ui::fold::fold(ui, "desk.task.details", t(Key::ToastDetail), |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::IdSeatAuthor), galeed_ui::kv::Val::mono(&note.judge))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskTaskHash), galeed_ui::kv::Val::mono(&note.hash))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&galeed::json::canonical_text(&note.case)))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskTaskProtocolHash), galeed_ui::kv::Val::mono(&note.protocol))]);
+            crate::window::desk::kv(ui, &[(t(Key::IdSeatAuthor), galeed_ui::kv::Val::mono(&note.judge))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskTaskHash), galeed_ui::kv::Val::mono(&note.hash))]);
+            crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&galeed::json::canonical_text(&note.case)))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskTaskProtocolHash), galeed_ui::kv::Val::mono(&note.protocol))]);
             for name in ["note", "pass", "clock", "ledger", "anchor", "bench"] {
                 let c = result.get("checks").and_then(|x| x.get(name));
                 let state = c.and_then(|x| x.get("state")).and_then(Value::as_str).unwrap_or_default();
                 let token = c.and_then(|x| x.get("token")).and_then(Value::as_str).unwrap_or_default();
-                galeed_ui::kv::kv(ui, &[(crate::window::desk::member(crate::lang::Key::of_desk_check(&(name))), galeed_ui::kv::Val::mono(&format!("{state} {token}")))]);
+                crate::window::desk::kv(ui, &[(crate::window::desk::member(crate::lang::Key::of_desk_check(&(name))), galeed_ui::kv::Val::mono(&format!("{state} {token}")))]);
             }
         });
     });
@@ -772,17 +771,17 @@ fn blocked_detail(ui: &mut egui::Ui, s: &mut Shell, me: &str, key: &str) {
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
             let at = f.at.map(|x| crate::clock::time_text(x, s.zone())).unwrap_or_else(|| t(Key::DeskBlockedUnpaired).to_string());
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskColAt), galeed_ui::kv::Val::mono(&at))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&case))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskBlockedPlace), galeed_ui::kv::Val::text(&place))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskBlockedPhotosN), galeed_ui::kv::Val::text(&f.photos.to_string()))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskColAt), galeed_ui::kv::Val::mono(&at))]);
+            crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&case))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskBlockedPlace), galeed_ui::kv::Val::text(&place))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskBlockedPhotosN), galeed_ui::kv::Val::text(&f.photos.to_string()))]);
         });
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::card(ui, |ui| {
         galeed_ui::fold::fold(ui, "desk.blocked.details", t(Key::ToastDetail), |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskTaskHash), galeed_ui::kv::Val::mono(&note))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskBlockedBytes), galeed_ui::kv::Val::mono(String::from_utf8_lossy(&bytes).into_owned()))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskTaskHash), galeed_ui::kv::Val::mono(&note))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskBlockedBytes), galeed_ui::kv::Val::mono(String::from_utf8_lossy(&bytes).into_owned()))]);
         });
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -850,7 +849,7 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
     let inbox = s.inbox();
     let held = inbox.as_ref().as_ref().ok();
     if let Some(why) = &all_says {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     let cols = [Col::new(t(Key::DeskPassOrder)), Col::new(t(Key::ColCase)), Col::new(t(Key::RosterExpires)), Col::new(t(Key::DeskPassColN)), Col::new(t(Key::ColState))];
     let mut seen_pairs: Vec<&str> = Vec::new();
@@ -896,7 +895,7 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
             }
             galeed_ui::fold::fold(ui, "desk.pass.details", t(Key::ToastDetail), |ui| {
                 for f in &d.files {
-                    galeed_ui::kv::kv(ui, &[(t(Key::DeskPassDir), galeed_ui::kv::Val::mono(&f.display().to_string()))]);
+                    crate::window::desk::kv(ui, &[(t(Key::DeskPassDir), galeed_ui::kv::Val::mono(&f.display().to_string()))]);
                 }
             });
         }
@@ -905,6 +904,19 @@ pub fn passes(ui: &mut egui::Ui, s: &mut Shell) {
         let what = DeskJob::PassIssue { note, from, to, order, second: None, dir: None, zone: s.zone(), out: Vec::new() };
         start(ui.ctx(), s, what);
     }
+}
+
+pub(crate) fn pass_rows(what: &DeskJob, note: &crate::inbox::Note) -> Vec<(String, String)> {
+    let DeskJob::PassIssue { note: _, from: _, to, order, second, dir, zone, out: _ } = what else { return Vec::new() };
+    let mut rows = vec![
+        (t(Key::LedgerKindGaleedDispatch1).to_string(), format!("{} · {}", short(&note.judge), case_name(&note.case))),
+        (t(Key::RosterExpires).to_string(), crate::clock::time_text(*to, *zone)),
+        (t(Key::DeskPassColN).to_string(), t(if second.is_some() { Key::DeskPassTwo } else { Key::DeskPassOne }).to_string()),
+    ];
+    let orders = std::iter::once((Key::DeskPassOrder, order)).chain(second.iter().map(|(_, _, order2)| (Key::DeskPassOrder2, order2)));
+    rows.extend(orders.filter(|(_, x)| !x.trim().is_empty()).map(|(k, x)| (t(k).to_string(), x.trim().to_string())));
+    rows.extend(dir.iter().map(|d| (t(Key::DeskPassDir).to_string(), d.display().to_string())));
+    rows
 }
 
 const PASS_DEFAULT: u64 = 48 * 3600;
@@ -962,11 +974,10 @@ fn pass_new(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
         s.desk.pass_confirm = false;
         return;
     };
-    let rows = vec![
-        (t(Key::LedgerKindGaleedDispatch1).to_string(), format!("{} · {}", short(&note.judge), case_name(&note.case))),
-        (t(Key::RosterExpires).to_string(), crate::clock::time_text(until, s.zone())),
-        (t(Key::DeskPassColN).to_string(), t(if s.desk.pass_two { Key::DeskPassTwo } else { Key::DeskPassOne }).to_string()),
-    ];
+    let second = s.desk.pass_two.then(|| (now, until, s.desk.pass_order2.clone()));
+    let dir = (!s.desk.pass_dir.trim().is_empty()).then(|| std::path::PathBuf::from(s.desk.pass_dir.trim()));
+    let what = DeskJob::PassIssue { note: note.hash.clone(), from: now, to: until, order: s.desk.pass_order.clone(), second, dir, zone: s.zone(), out: Vec::new() };
+    let rows = pass_rows(&what, &note);
     let c = crate::window::desk::sheets::Confirm {
         id: "desk.pass.confirm",
         title: t(Key::DeskPassConfirmTitle),
@@ -979,9 +990,6 @@ fn pass_new(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
     };
     match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
         Some(true) => {
-            let second = s.desk.pass_two.then(|| (now, until, s.desk.pass_order2.clone()));
-            let dir = (!s.desk.pass_dir.trim().is_empty()).then(|| std::path::PathBuf::from(s.desk.pass_dir.trim()));
-            let what = DeskJob::PassIssue { note: note.hash.clone(), from: now, to: until, order: s.desk.pass_order.clone(), second, dir, zone: s.zone(), out: Vec::new() };
             start(ui.ctx(), s, what);
         }
         Some(false) => s.desk.pass_confirm = false,
@@ -1164,7 +1172,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
                 ui.add_space(galeed_ui::tokens::CARD_GAP);
                 crate::window::desk::common::section(ui, t(Key::DeskReportSigned), "", |ui| {
                     galeed_ui::card::card(ui, |ui| {
-                        galeed_ui::kv::kv(ui, &[(t(Key::DeskReportSignedAt), galeed_ui::kv::Val::mono(&crate::clock::time_text(at, s.zone())))]);
+                        crate::window::desk::kv(ui, &[(t(Key::DeskReportSignedAt), galeed_ui::kv::Val::mono(&crate::clock::time_text(at, s.zone())))]);
                         let sent = last_for(s, Some(note.hash.as_str())).filter(|d| d.what == crate::work::DeskWhat::Sign && d.ok).cloned();
                         if let Some(d) = &sent {
                             for f in &d.files {
@@ -1174,7 +1182,7 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
                         let open = crate::reports::case_on_chain(&note).is_some();
                         let landed = crate::duty::committed_block(&s.duty_extra, &note.hash);
                         if let Some(block) = landed {
-                            galeed_ui::kv::kv(ui, &[(t(Key::DeskReportOnChain), galeed_ui::kv::Val::mono(&fill1(Key::VerdictAtBlock, &block.to_string())))]);
+                            crate::window::desk::kv(ui, &[(t(Key::DeskReportOnChain), galeed_ui::kv::Val::mono(&fill1(Key::VerdictAtBlock, &block.to_string())))]);
                         }
                         let state = match last_for(s, Some(note.hash.as_str())).filter(|d| d.what == crate::work::DeskWhat::Commit) {
                             _ if s.worker.busy() => crate::window::desk::keys::Long::Busy(None),
@@ -1190,10 +1198,10 @@ pub fn report(ui: &mut egui::Ui, s: &mut Shell) {
                             galeed_ui::paint::text(ui, &t(Key::RefusalReportCaseNotOnChain), galeed_ui::tokens::Type::Small, c(C::Ink3));
                         }
                         galeed_ui::fold::fold(ui, "desk.report.pack", t(Key::ToastDetail), |ui| {
-                            galeed_ui::kv::kv(ui, &[(t(Key::DeskReportPack), galeed_ui::kv::Val::mono(&pack))]);
+                            crate::window::desk::kv(ui, &[(t(Key::DeskReportPack), galeed_ui::kv::Val::mono(&pack))]);
                             if let Some(d) = &sent {
                                 for f in &d.files {
-                                    galeed_ui::kv::kv(ui, &[(t(Key::DeskReportDir), galeed_ui::kv::Val::mono(&f.display().to_string()))]);
+                                    crate::window::desk::kv(ui, &[(t(Key::DeskReportDir), galeed_ui::kv::Val::mono(&f.display().to_string()))]);
                                 }
                             }
                         });
@@ -1386,8 +1394,8 @@ fn procedure_detail(ui: &mut egui::Ui, s: &mut Shell, me: &str, hash: &str) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::card(ui, |ui| {
         galeed_ui::fold::fold(ui, "desk.procedure.details", t(Key::ToastDetail), |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::DeskProcedureHash), galeed_ui::kv::Val::mono(hash))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::ColState), galeed_ui::kv::Val::text(pill.1))]);
+            crate::window::desk::kv(ui, &[(t(Key::DeskProcedureHash), galeed_ui::kv::Val::mono(hash))]);
+            crate::window::desk::kv(ui, &[(t(Key::ColState), galeed_ui::kv::Val::text(pill.1))]);
         });
     });
 }
@@ -1487,9 +1495,6 @@ fn counter_word(c: &galeed_cli::service::Counter) -> (Tone, String) {
 pub fn subs(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(me) = me(s) else { return };
     let mut receiving = false;
-    if let Some(f) = crate::window::desk_window::page_dropped(ui.ctx(), s, Some(crate::desk_action::DropKind::Invitation)) {
-        s.desk.request_file = f.display().to_string();
-    }
     let rows = (*s.served_rows()).clone().unwrap_or_default();
     let listed = (*s.served_listed()).clone();
     let owed = listed.as_ref().map(|l| l.owed.clone()).unwrap_or_default();

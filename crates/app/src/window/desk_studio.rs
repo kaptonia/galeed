@@ -39,11 +39,11 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 }
             }
             Some(crate::amanah::Unread::Unreadable) => {
-                super::fault(ui, t(Key::StudioDraftUnread), "", crate::amanah::DRAFT_UNREAD);
+                super::fault(ui, super::Unread::headed(Key::StudioDraftUnread, &crate::actions::Refusal::named(crate::amanah::DRAFT_UNREAD.to_string())));
                 galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::SetNotRead));
             }
             Some(crate::amanah::Unread::Format) => {
-                super::fault(ui, t(Key::StudioDraftUnreadable), "", crate::amanah::DRAFT_UNREADABLE);
+                super::fault(ui, super::Unread::headed(Key::StudioDraftUnreadable, &crate::actions::Refusal::named(crate::amanah::DRAFT_UNREADABLE.to_string())));
                 galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::SetNotRead));
             }
             None => galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::SetNotRead)),
@@ -82,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if hit == Some(0) || venues_save {
         quotes_across(&s.data, &mut draft, &home_set(s, s.seat_chain().unwrap_or(0)));
     }
-    draft = draft.by_acceptance();
+    draft = draft.by_acceptance().draft;
     s.draft = Some(draft.clone());
     if hit == Some(0) || venues_save {
         s.save_draft_then(Some(ui.ctx()), Box::new(|s, got| if let Err(r) = got { s.fail(r) }));
@@ -814,9 +814,9 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
         s.venue_edit = None;
         crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
             galeed_ui::card::form(ui, |ui, fm| {
-                fm.row(ui, t(Key::U3RawType), "", galeed_ui::card::Value::Text(kind));
+                let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
                 fm.row(ui, t(Key::StudioItemCodeHash), "", galeed_ui::card::Value::Mono(&it.code_hash));
-                fm.row(ui, t(Key::StudioViewsDecl), "", galeed_ui::card::Value::Text(&reads_words(&it)));
+                let _ = fm.info(ui, t(Key::StudioViewsDecl), galeed_ui::card::Show::Text(&reads_words(&it)));
             });
         });
         ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -1187,7 +1187,7 @@ fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]
     let lead = group_lead(&draft.quotes, idx)?;
     let fields = draft.quotes[lead].fields();
     if fields.is_empty() {
-        super::fault(ui, t(Key::StudioQuoteNoType), "", "studio.quote.no-type");
+        super::fault(ui, super::Unread::headed(Key::StudioQuoteNoType, &crate::actions::Refusal::named("studio.quote.no-type".to_string())));
         return None;
     }
     let form = draft.quotes[lead].form();
@@ -1678,6 +1678,7 @@ mod spacing_tests;
 
 pub(crate) fn code_words(got: Option<&Result<Option<String>, String>>, typed: &str) -> Option<(Mark, String)> {
     match got? {
+        Ok(Some(_)) if typed.trim().is_empty() => Some((Mark::Todo, t(Key::StudioCodeEmpty).to_string())),
         Ok(Some(h)) if h.eq_ignore_ascii_case(typed.trim()) => Some((Mark::Ok, t(Key::StudioCodeSame).to_string())),
         Ok(Some(_)) => Some((Mark::Warn, t(Key::StudioCodeDiffers).to_string())),
         Ok(None) => Some((Mark::Warn, t(Key::StudioCodeNone).to_string())),
@@ -1727,7 +1728,8 @@ pub(crate) fn sign_confirm(ctx: &egui::Context, s: &mut Shell, what: crate::stat
     };
     let fell = matches!(&s.sign_figures, Some(Ok(f)) if f.fell_back);
     let body: Vec<String> = fell.then(|| t(Key::RosterFeeFallback).to_string()).into_iter().collect();
-    let c = crate::window::desk::sheets::Confirm { id: "sign.again", title, body: &body, rows: &rows, cancel: t(Key::CfBack), go: title, enabled: s.sign_figures.is_some() && !s.worker.busy(), ..Default::default() };
+    let raw: Vec<(String, String)> = super::roster::fee_why(s.sign_figures.as_ref().and_then(|r| r.as_ref().err()).map(String::as_str)).into_iter().collect();
+    let c = crate::window::desk::sheets::Confirm { id: "sign.again", title, body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: title, enabled: s.sign_figures.is_some() && !s.worker.busy(), ..Default::default() };
     if let Some(yes) = crate::window::desk::sheets::confirm(ctx, &c) {
         s.sign_asked = None;
         if yes {
@@ -1899,7 +1901,7 @@ pub fn token_check(reads: &dyn crate::align::Reads, typed: &str, decimals: u8) -
         Err(why) => match why.split_once(crate::lang::DETAIL_JOIN) {
             Some((head, got)) if head == crate::tokens::R_DECIMALS_MISMATCH => got.parse().map_or(Fill::Bad(Said::Unread(why.clone())), |d| Fill::Bad(Said::Decimals(d))),
             _ if why == crate::tokens::R_NO_CODE => Fill::Bad(Said::NoCode),
-            _ if matches!(read, crate::tokens::Reading::NoDecimals | crate::tokens::Reading::Unreachable) => Fill::Bad(Said::Read(read)),
+            _ if matches!(read, crate::tokens::Reading::NoDecimals | crate::tokens::Reading::Unreachable | crate::tokens::Reading::OneNode) => Fill::Bad(Said::Read(read)),
             _ => Fill::Bad(Said::Unread(why)),
         },
     }
@@ -2405,7 +2407,7 @@ mod across_tests {
         let mut odd = Draft { items: vec![item(1), item(424_271)], quotes: vec![amanah::Quote { key: amanah::quote_key(1, &part, Some(stray)), type_string: "(uint256 fee)".into(), cells: vec!["7".into()] }], ..Draft::default() };
         let across = quotes_across(&no_table(), &mut odd, &[1, 424_271]);
         assert_eq!(across.wrote, 0);
-        assert_eq!(across.left, vec![amanah::LeftQuote { chain: 424_271, key: amanah::quote_key(1, &part, Some(stray)), token: stray.into() }], "t23: the quote with no matching token is named as left behind, not dropped quietly");
+        assert_eq!(across.left, vec![amanah::LeftQuote { chain: 424_271, key: amanah::quote_key(1, &part, Some(stray)), token: stray.into() }], "t22: the quote with no matching token is named as left behind, not dropped quietly");
     }
 
     fn preset_usdc(chain: u64) -> (String, String) {

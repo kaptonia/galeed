@@ -471,6 +471,8 @@ fn held(address: &str) -> Result<(Row, Role), Fault> {
         .ok_or_else(|| Fault::known(Known::NoIdentity, address.to_string()))
 }
 
+pub const OPENED_HELD: &str = "seat.opened";
+
 pub fn opened_unsigned(address: &str) -> Result<bool, Fault> {
     let address = address.to_ascii_lowercase();
     let (row, seat) = held(&address)?;
@@ -495,17 +497,57 @@ pub fn open_unsigned(address: &str) -> Result<(), Fault> {
     if have.contains(&one) {
         return Ok(());
     }
+    let first = with_first(&row, seat);
     have.push(one);
-    write_opened(have)
+    write_opened(have, first)
 }
 
-fn write_opened(mut have: Vec<Opened>) -> Result<(), Fault> {
+type Firsts = Vec<(String, Role)>;
+
+fn firsts() -> Firsts {
+    let read = opened_path().ok().and_then(|p| read_machine(&p).ok().flatten()).and_then(|b| galeed::json::read_open(&b));
+    let role = |r: &Value| Role::ALL.into_iter().find(|x| Some(seat_name(*x)) == r.get("seat").and_then(Value::as_str));
+    read.and_then(|v| v.get("first").and_then(Value::as_arr).map(|rows| rows.iter().filter_map(|r| Some((r.get("identity")?.as_str()?.to_string(), role(r)?))).collect())).unwrap_or_default()
+}
+
+fn open_seats(row: &Row) -> Vec<Role> {
+    let rows = opened_rows().unwrap_or_default();
+    let rooted = || home_of(row, Role::Judge).is_some_and(|h| crate::ledgerx::rooted(&crate::home::Home::bare(h)));
+    Role::ALL.into_iter().filter(|s| if *s == Role::Judge { rooted() } else { rows.iter().any(|o| o.identity == row.id && o.seat == seat_name(*s)) }).collect()
+}
+
+fn with_first(row: &Row, opening: Role) -> Firsts {
+    let mut all = firsts();
+    if !all.iter().any(|(id, _)| *id == row.id) {
+        all.push((row.id.clone(), open_seats(row).first().copied().unwrap_or(opening)));
+    }
+    all
+}
+
+pub fn first_seat(row: &Row) -> Option<Role> {
+    crate::kept::held(OPENED_HELD, &format!("first:{}", row.id), || firsts().into_iter().find(|(id, _)| *id == row.id).map(|(_, s)| s).or_else(|| open_seats(row).first().copied()))
+}
+
+pub fn judge_opening(home: &Path) -> Result<(), Fault> {
+    let Some(row) = rows_of_register()?.into_iter().find(|r| home_of(r, Role::Judge).is_some_and(|h| crate::home::same_place(&h, home))) else { return Ok(()) };
+    let first = with_first(&row, Role::Judge);
+    if first == firsts() {
+        return Ok(());
+    }
+    write_opened(opened_rows()?, first)
+}
+
+fn write_opened(mut have: Vec<Opened>, mut first: Firsts) -> Result<(), Fault> {
+    first.sort_by(|a, b| a.0.cmp(&b.0));
+    let first: Vec<Value> = first.into_iter().map(|(id, s)| Value::Obj(vec![("identity".to_string(), Value::Str(id)), ("seat".to_string(), Value::Str(seat_name(s).to_string()))])).collect();
     have.sort_by(|a, b| (&a.identity, a.seat, &a.address).cmp(&(&b.identity, b.seat, &b.address)));
     let rows = have
         .into_iter()
         .map(|o| Value::Obj(vec![("address".to_string(), Value::Str(o.address)), ("identity".to_string(), Value::Str(o.identity)), ("seat".to_string(), Value::Str(o.seat.to_string()))]))
         .collect();
-    write_machine(&opened_path()?, &galeed::json::canon_bytes(&Value::Obj(vec![("opened".to_string(), Value::Arr(rows))])))
+    write_machine(&opened_path()?, &galeed::json::canon_bytes(&Value::Obj(vec![("first".to_string(), Value::Arr(first)), ("opened".to_string(), Value::Arr(rows))])))?;
+    crate::kept::forget_kind(OPENED_HELD);
+    Ok(())
 }
 
 enum Place {

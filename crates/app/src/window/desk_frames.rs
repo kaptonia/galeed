@@ -97,6 +97,16 @@ impl Painter {
         self.win.ux.wiz_from.as_ref().map(|(role, _, place, _)| format!("{}/{place:?}", role.as_str()))
     }
 
+    #[cfg(test)]
+    pub fn nav_mark(&self) -> (u64, f32) {
+        (u64::from(self.win.ux.nav.entry_key), self.win.ux.nav.scroll_y)
+    }
+
+    #[cfg(test)]
+    pub fn scroll_to(&mut self, y: f32) {
+        self.win.ux.nav.scroll_y = y;
+    }
+
     pub fn new(mut shell: Shell) -> Painter {
         let root = crate::action::start(&mut shell);
         if let Some(l) = shell.speaks() {

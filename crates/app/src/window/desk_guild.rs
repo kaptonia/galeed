@@ -15,8 +15,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let Some(versions) = super::versions_or_say(ui, s) else { return };
     let rows = guild::memberships(&versions);
-    let read_for: Vec<&String> = s.guilds_now.iter().map(|(p, _)| p).collect();
-    if !rows.is_empty() && rows.iter().any(|m| !read_for.contains(&&m.pointer)) {
+    let unread = rows.iter().any(|m| !s.guilds_now.iter().any(|(p, _)| *p == m.pointer));
+    if !rows.is_empty() && (unread || s.guilds_at.stale(&s.read_at())) {
         read_followed(s, &rows, false);
     }
     match s.guild_at.clone() {
@@ -125,6 +125,7 @@ pub fn read_followed(s: &mut Shell, rows: &[Membership], pressed: bool) {
     let home = if s.chain_id == 0 { crate::endpoints::listed(&s.data, &addr).first().map_or(0, |(c, _)| *c) } else { s.first_chain() };
     let set = crate::endpoints::home_chains(&s.data, &addr).unwrap_or_default();
     let data = s.data.clone();
+    let at = s.read_at();
     let pointers: Vec<String> = rows.iter().map(|m| m.pointer.clone()).collect();
     crate::desk_action::read(s, None, pressed, READ_FOLLOW, move || {
         let got: Vec<(String, Result<(galeed_cli::v4::GuildRead, galeed_roster::Logs), String>)> = pointers.iter().map(|p| (p.clone(), crate::publish::read_guild_logs(&crate::endpoints::read_line(&data, &addr, pointer_chain(p, &set, home)), p))).collect();
@@ -133,6 +134,7 @@ pub fn read_followed(s: &mut Shell, rows: &[Membership], pressed: bool) {
                 s.guilds_now.retain(|(x, _)| *x != p);
                 s.guilds_now.push((p, r));
             }
+            s.guilds_at = at;
         })
     });
 }
@@ -159,14 +161,20 @@ fn period_row(ui: &mut egui::Ui, s: &mut Shell) {
     s.figures.period = period;
     ui.add_space(galeed_ui::tokens::S2);
     if let Some(why) = s.figures.says.clone() {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
 }
 
 fn list(ui: &mut egui::Ui, s: &mut Shell, rows: &[Membership]) {
     match super::head_as(ui, s, &[(t(Key::GuildJoin), galeed_ui::button::Role::Guide), (t(Key::GuildRefresh), galeed_ui::button::Role::Secondary)]) {
-        Some(0) => s.guild_join = Some(0),
-        Some(1) => crate::window::desk::cases::read_chain_then(s, Some(ui.ctx()), true, None),
+        Some(0) => {
+            (s.guild_pointer, s.guild_read, s.guild_join_doc, s.guild_says, s.guild_miss) = (String::new(), None, None, None, None);
+            s.guild_join = Some(0);
+        }
+        Some(1) => {
+            read_followed(s, rows, true);
+            crate::window::desk::cases::read_chain_then(s, Some(ui.ctx()), true, None);
+        }
         _ => {}
     }
     let labels: Vec<&str> = ROOT_TABS.iter().map(|k| t(*k)).collect();
@@ -248,8 +256,7 @@ fn join_sheet(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
                 });
                 if let (Some(why), Some((at, miss))) = (says.as_ref(), s.guild_miss.as_ref()) {
                     if at == pointer.trim() {
-                        let (head, next) = miss_words(*miss, why);
-                        super::fault(ui, &head, next, why);
+                        super::fault(ui, miss_unread(*miss, why));
                     }
                 }
                 let got = crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::WizardNext), read_guild.is_some())]);
@@ -262,11 +269,11 @@ fn join_sheet(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
                 let listed = read_guild.as_ref().is_some_and(|g| guild::listed(&g.judges, &me));
                 if let Some(g) = read_guild.as_ref() {
                     let roster = format!("{} · {}", t(if listed { Key::GuildListed } else { Key::GuildNotListed }), fill1(Key::GuildJudges, &(g.judges.len()).to_string()));
-                    galeed_ui::kv::kv(ui, &[(t(Key::GuildRoster), galeed_ui::kv::Val::Mark(if listed { Mark::Ok } else { Mark::Bad }, roster.to_string()))]);
-                    galeed_ui::kv::kv(ui, &[(t(Key::GuildTabTerms), galeed_ui::kv::Val::text(&fill1(Key::GuildVersion, &(g.version as usize).to_string())))]);
-                    galeed_ui::kv::kv(ui, &[(t(Key::StampDoes), galeed_ui::kv::Val::text(t(Key::GuildJoinWhatSays)))]);
+                    crate::window::desk::kv(ui, &[(t(Key::GuildRoster), galeed_ui::kv::Val::Mark(if listed { Mark::Ok } else { Mark::Bad }, roster.to_string()))]);
+                    crate::window::desk::kv(ui, &[(t(Key::GuildTabTerms), galeed_ui::kv::Val::text(&fill1(Key::GuildVersion, &(g.version as usize).to_string())))]);
+                    crate::window::desk::kv(ui, &[(t(Key::StampDoes), galeed_ui::kv::Val::text(t(Key::GuildJoinWhatSays)))]);
                     if let Some(chains) = s.guild_join_doc.as_ref() {
-                        galeed_ui::kv::kv(ui, &[(t(Key::AlignDoc), galeed_ui::kv::Val::text(&fill1(Key::GuildJoinDocSays, &chains.len().to_string())))]);
+                        crate::window::desk::kv(ui, &[(t(Key::AlignDoc), galeed_ui::kv::Val::text(&fill1(Key::GuildJoinDocSays, &chains.len().to_string())))]);
                     }
                 }
                 if let Some(g) = read_guild.as_ref() {
@@ -277,8 +284,8 @@ fn join_sheet(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
                 galeed_ui::states::note_box(ui, t(Key::GuildJoinFinal));
                 if let Some(g) = read_guild.as_ref() {
                     galeed_ui::fold::fold(ui, "guild.join.raw", t(Key::ToastDetail), |ui| {
-                        galeed_ui::kv::kv(ui, &[(t(Key::GuildPointerShort), galeed_ui::kv::Val::mono(pointer.trim()))]);
-                        galeed_ui::kv::kv(ui, &[(t(Key::GuildCovenantVersion), galeed_ui::kv::Val::mono(&format!("{} · {}", g.version, g.sha256)))]);
+                        crate::window::desk::kv(ui, &[(t(Key::GuildPointerShort), galeed_ui::kv::Val::mono(pointer.trim()))]);
+                        crate::window::desk::kv(ui, &[(t(Key::GuildCovenantVersion), galeed_ui::kv::Val::mono(&format!("{} · {}", g.version, g.sha256)))]);
                     });
                 }
                 let fresh = read_guild.as_ref().is_some_and(|g| !rows.iter().any(|m| m.pointer == pointer.trim()) || guild::follow_due(rows.iter().find(|m| m.pointer == pointer.trim()), g.version, &g.sha256));
@@ -315,13 +322,14 @@ pub fn read_state(reading: bool, read: bool, failed: bool) -> crate::window::des
     }
 }
 
-pub fn miss_words(miss: crate::publish::GuildMiss, why: &str) -> (String, &'static str) {
+pub fn miss_unread(miss: crate::publish::GuildMiss, why: &str) -> super::Unread {
     use crate::publish::GuildMiss;
+    let named = crate::actions::Refusal::named(why.to_string());
     match miss {
-        GuildMiss::Pointer => (t(Key::GuildUnread).to_string(), t(Key::GuildUnreadNext)),
-        GuildMiss::NoRoster => (t(Key::GuildNoRoster).to_string(), t(Key::GuildReadAfterPublish)),
-        GuildMiss::NoCovenant => (t(Key::GuildNoCovenant).to_string(), t(Key::GuildReadAfterPublish)),
-        GuildMiss::Other => (super::refusal_sentence(&crate::actions::Refusal::named(why.to_string())), ""),
+        GuildMiss::Pointer => super::Unread::headed(Key::GuildUnread, &named).next(Some(Key::GuildUnreadNext)),
+        GuildMiss::NoRoster => super::Unread::headed(Key::GuildNoRoster, &named).next(Some(Key::GuildReadAfterPublish)),
+        GuildMiss::NoCovenant => super::Unread::headed(Key::GuildNoCovenant, &named).next(Some(Key::GuildReadAfterPublish)),
+        GuildMiss::Other => super::Unread::of(&named),
     }
 }
 
@@ -460,9 +468,9 @@ fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointe
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::card(ui, |ui| match mine {
             Some(m) => {
-                galeed_ui::kv::kv(ui, &[(t(Key::GuildColTrack), galeed_ui::kv::Val::text(&fill1(Key::GuildVersion, &(m.my_version as usize).to_string())))]);
+                crate::window::desk::kv(ui, &[(t(Key::GuildColTrack), galeed_ui::kv::Val::text(&fill1(Key::GuildVersion, &(m.my_version as usize).to_string())))]);
                 let state = standing_said(s, m).1;
-                galeed_ui::kv::kv(ui, &[(t(Key::GuildFollow), galeed_ui::kv::Val::text(&state))]);
+                crate::window::desk::kv(ui, &[(t(Key::GuildFollow), galeed_ui::kv::Val::text(&state))]);
             }
             None => galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::GuildMineNone)),
         });
@@ -472,10 +480,10 @@ fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointe
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::card(ui, |ui| {
         galeed_ui::fold::fold(ui, "guild.detail.raw", t(Key::ToastDetail), |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::GuildPointerShort), galeed_ui::kv::Val::mono(pointer))]);
+            crate::window::desk::kv(ui, &[(t(Key::GuildPointerShort), galeed_ui::kv::Val::mono(pointer))]);
             if let Some(m) = mine {
-                galeed_ui::kv::kv(ui, &[(t(Key::StudioScrollDigest), galeed_ui::kv::Val::mono(&m.my_sha256))]);
-                galeed_ui::kv::kv(ui, &[(t(Key::DetailPick), galeed_ui::kv::Val::mono(&m.entry_id))]);
+                crate::window::desk::kv(ui, &[(t(Key::StudioScrollDigest), galeed_ui::kv::Val::mono(&m.my_sha256))]);
+                crate::window::desk::kv(ui, &[(t(Key::DetailPick), galeed_ui::kv::Val::mono(&m.entry_id))]);
             }
         });
     });
@@ -516,9 +524,9 @@ fn income_tab(ui: &mut egui::Ui, s: &mut Shell, pointer: &str) {
     let n = |x: usize| x.to_string();
     galeed_ui::card::grid3(ui, "guild.406", 3, |ui, i| {
         let (title, figure) = match i {
-            0 => (t(Key::ColCase), n(tally.seated)),
-            1 => (t(Key::GuildColSettled), n(tally.ruled + tally.ended)),
-            _ => (t(Key::GuildColInFlight), n(tally.in_flight + tally.disputed)),
+            0 => (t(Key::ColCase), n(tally.cases.all)),
+            1 => (t(Key::GuildColSettled), n(tally.cases.ruled + tally.cases.ended)),
+            _ => (t(Key::GuildColInFlight), n(tally.cases.in_flight + tally.cases.disputed)),
         };
         let _ = galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title, figure: &figure, mark: None, figure_colour: None, sub: "", mono_figure: false, clickable: false });
     });
@@ -534,7 +542,7 @@ fn income_tab(ui: &mut egui::Ui, s: &mut Shell, pointer: &str) {
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, Cell::Pill(super::gcases::state_tone(&f.state_name), crate::window::desk::cases::state_word_of(&f.state_name))]
+            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, super::gcases::state_cell(s, f)]
         })
         .collect();
     let empty = t(if s.figures.of(&acct).is_none() { Key::U4ChainUnread } else { Key::GuildIncomeNone });

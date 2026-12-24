@@ -5,7 +5,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("gl-t153-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t152-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("建得了临时目录");
         Scratch(dir)
@@ -180,7 +180,7 @@ fn an_accept_before_the_roster_is_out_leaves_its_line_on_the_page() {
     });
     assert!(words.iter().any(|w| w == t(Key::RefusalSubscriptionInviterUnpublished)), "页头有这一句");
     assert!(!s.toast.bad, "不报红");
-    assert!(s.status_said.is_none(), "不上状态行");
+    assert!(s.net_said().is_none(), "不上状态行");
 }
 
 #[test]
@@ -200,7 +200,7 @@ fn an_import_that_does_not_read_is_toasted_by_its_name() {
     let _ = galeed_ui::skin::dress(&ctx);
     let _ = ctx.run_ui(egui::RawInput { time: Some(0.0), ..Default::default() }, |ui| crate::window::desk_shell::overlays(&ui.ctx().clone(), &mut s));
     assert!(s.toast.bad && s.toast.text == t(Key::RefusalInboxNotADispatch), "{}", s.toast.text);
-    assert!(s.status_said.is_none());
+    assert!(s.net_said().is_none());
 }
 
 #[test]

@@ -61,6 +61,9 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
         }
     }
     if let Refusal::Fault(f) = r {
+        if let Some(said) = payout_unread(f.tail()) {
+            return said;
+        }
         let w = f.tail();
         let own = crate::actions::refusal_key(w);
         if let (None, Some(said)) = (own, Key::of_said(w)) {
@@ -79,6 +82,9 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
                 let mut rest: Vec<&str> = tail.split(crate::lang::DETAIL_JOIN).collect();
                 let inner = WRAPPERS.contains(&head).then(|| rest.iter().position(|n| crate::actions::refusal_key(n).is_some())).flatten().map(|i| rest.remove(i));
                 let named = inner.unwrap_or(head);
+                if let Some(said) = unread_on(named, &rest) {
+                    return (said, None);
+                }
                 let first = match crate::actions::refusal_key(named) {
                     Some(k) if crate::lang::slots_of(t(k)).is_ok_and(|s| s == [0]) => match rest.iter().position(|d| d.parse::<u64>().is_ok()) {
                         Some(i) => crate::lang::fill1(k, rest.remove(i)),
@@ -87,6 +93,9 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
                     _ => refusal_sentence(&Refusal::named(named.to_string())),
                 };
                 let chain = rest.iter().find_map(|d| d.split_once('=').filter(|(k, _)| k.trim() == galeed_cli::names::K_CHAIN).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
+                if let (Some(c), [_]) = (chain, rest.as_slice()) {
+                    return (first, Some(crate::own::chains_said(&[c])));
+                }
                 let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said_on(d, chain)).collect() };
                 return (first, (!words.is_empty()).then(|| words.join(t(Key::RefusalDetailJoin))));
             }
@@ -105,6 +114,20 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
     }
 }
 
+fn payout_unread(w: &str) -> Option<(String, Option<String>)> {
+    let bare = w.strip_prefix(galeed_cli::names::R_PAYOUT_UNDETERMINED).and_then(|r| r.strip_prefix(crate::lang::DETAIL_JOIN)).unwrap_or(w);
+    let (item, why) = crate::publish::payout::unread_of(bare)?;
+    let head = crate::lang::fill1(Key::RefUnreadItem, t(crate::lang::payout_item(item)?));
+    Some((head, (!why.is_empty()).then(|| refusal_sentence(&Refusal::named(why.to_string())))))
+}
+
+fn unread_on(named: &str, rest: &[&str]) -> Option<String> {
+    let [chain, why] = rest else { return None };
+    let chain = chain.strip_prefix(galeed_cli::names::K_CHAIN)?.strip_prefix('=')?.parse::<u64>().ok()?;
+    let why = Key::of_exit_unread(why).filter(|_| named == galeed_cli::exit::R_UNREADABLE)?;
+    Some(crate::lang::fill2(Key::ExitUnreadOn, &crate::own::chains_said(&[chain]), t(why)))
+}
+
 pub fn refusal_details(r: &Refusal) -> String {
     match refusal_parts(r).1 {
         Some(words) if !words.is_empty() => crate::lang::two_lines(words, r.name()),
@@ -120,18 +143,21 @@ pub const ABSENT_BODY: &str = "page.not-this-seat";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Act {
-    Key { label: String, code: u8, kind: galeed_ui::button::Role },
+    Key { label: String, code: u8, kind: galeed_ui::button::Role, on: bool },
     Segment { labels: Vec<String>, counts: Vec<Option<usize>>, at: usize, code: u8 },
     Menu { label: String, items: Vec<String>, code: u8 },
 }
 
-pub(crate) const HOLDER_DETAIL: [&str; 1] = [crate::state::GREY_OTHER_WINDOW];
+pub(crate) const HOLDER_DETAIL: [&str; 2] = [crate::state::GREY_OTHER_WINDOW, galeed_cli::names::R_REFERRAL_UNREAD];
 
 pub(crate) fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
     if let Some(who) = crate::lang::who_of_detail(d) {
         let n_said: Vec<String> = who.iter().map(|(n, said)| match n {
             crate::lang::Who::Nth(n) => crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said]),
-            crate::lang::Who::Named(name) => crate::lang::filln(Key::RefusalWhoNode, &[name, said]),
+            crate::lang::Who::Named(name) => {
+                let place = crate::lang::chain_of_place(name).map(|(c, host)| format!("{} \u{b7} {host}", crate::own::chains_said(&[c])));
+                crate::lang::filln(Key::RefusalWhoNode, &[place.as_deref().unwrap_or(name), said])
+            }
         }).collect();
         return Some(n_said.join(t(Key::RefusalDetailJoin)));
     }

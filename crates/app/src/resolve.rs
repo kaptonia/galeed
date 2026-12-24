@@ -119,6 +119,29 @@ pub fn frozen(index: &[Indexed], amanah_hash: &str) -> Frozen {
 }
 
 
+fn frozen_by_quote(index: &[Indexed], amanah_hash: &str, quote_hash: &str) -> Frozen {
+    let Frozen::Hit(h) = frozen(index, amanah_hash) else { return frozen(index, amanah_hash) };
+    if h.key != Key::Text || quote_hash.trim().is_empty() || is_zero_word(quote_hash) {
+        return Frozen::Hit(h);
+    }
+    let same: Vec<&Indexed> = index.iter().filter(|i| i.track != galeed_cli::names::TRACK_PERSONAL && i.text_sha256.eq_ignore_ascii_case(amanah_hash.trim())).collect();
+    if same.len() < 2 {
+        return Frozen::Hit(h);
+    }
+    let quotes = |i: &Indexed| i.body.as_ref().is_some_and(|b| shares_of_body(b).iter().any(|(_, q)| q.as_ref().is_some_and(|q| galeed::hexform::encode(&galeed::cryptox::keccak256(q)).eq_ignore_ascii_case(quote_hash.trim()))));
+    Frozen::Hit(match same.iter().rev().find(|i| quotes(i)) {
+        Some(i) => Hit { key: Key::Text, entry_id: i.entry_id.clone(), version: i.version, track: i.track.clone() },
+        None => Hit { version: UNPLACED, ..h },
+    })
+}
+
+pub const UNPLACED: u64 = 0;
+
+pub fn version_words(version: u64) -> String {
+    use crate::lang::{fill1, t, Key};
+    if version == UNPLACED { t(Key::VersionUnplaced).to_string() } else { fill1(Key::GuildVersion, &version.to_string()) }
+}
+
 pub fn hit(index: &[Indexed], amanah_hash: &str) -> Option<Hit> {
     match frozen(index, amanah_hash) {
         Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
@@ -273,9 +296,12 @@ impl Resolved {
     }
 }
 
-pub fn not_to_rule(accepted: u64, state_name: &str, r: Option<&Resolved>) -> Option<crate::lang::Key> {
-    if accepted == 0 || galeed_venue::seat::is_final(state_name) {
+pub fn not_to_rule(stage: crate::stage::Stage, r: Option<&Resolved>) -> Option<crate::lang::Key> {
+    if stage.offered() || stage.ended() {
         return Some(crate::lang::Key::CasesDetailNotToRule);
+    }
+    if stage.past() {
+        return Some(crate::lang::Key::RefusalSeatPastWindow);
     }
     match r {
         None => Some(crate::lang::Key::CasesDetailRuleReading),
@@ -315,7 +341,7 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
         _ => 0,
     };
     let token = s(field::TOKEN);
-    let word = frozen(index, &s(field::AMANAH_HASH));
+    let word = frozen_by_quote(index, &s(field::AMANAH_HASH), &s(field::QUOTE_HASH));
     let not_offered = matches!(word, Frozen::NotOffered(_));
     let guild_copy = matches!(word, Frozen::GuildCopy);
     let got = match word {
@@ -505,6 +531,28 @@ mod tests {
     }
 
     #[test]
+    fn of_followed_versions_with_one_text_the_frozen_quote_says_which() {
+        let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
+        let pointer = "galeed:guild:1:0x00000000000000000000000000000000000000b2";
+        let copy = |n: u64, on: &str| {
+            let mut q = amanah::Quote::blank(&key, "(bool autoAccept)");
+            q.cells = vec![on.into()];
+            let bytes = q.encode().unwrap();
+            let body = Value::Obj(vec![(amanah::member::QUOTES.to_string(), Value::Obj(vec![(key.clone(), Value::Str(galeed::hexform::encode(&bytes)))])), (n::B_TEXT_MD.to_string(), Value::Str("a".into())), ("track".into(), Value::Obj(vec![("kind".into(), Value::Str("guild".into())), ("pointer".into(), Value::Str(pointer.into()))]))]);
+            (galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes)), Indexed { entry_id: format!("0xe{n}"), version: n, track: pointer.into(), text_sha256: sha("a"), offered: true, body: Some(body), anchored_on: None, anchored: Vec::new() })
+        };
+        let ((first, a), (second, b)) = (copy(1, "false"), copy(2, "true"));
+        let index = vec![a, b];
+        let version = |hash: &str| match frozen_by_quote(&index, &sha("a"), hash) {
+            Frozen::Hit(h) => h.version,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!((version(&first), version(&second)), (1, 2), "victim: a judge shown the first version's venues for a case fixed to the second");
+        assert_eq!(version(&format!("0x{}", "ab".repeat(32))), UNPLACED, "neither fits: said so, not the nearest taken");
+        assert_eq!(version_words(UNPLACED), crate::lang::t(crate::lang::Key::VersionUnplaced));
+    }
+
+    #[test]
     fn a_case_frozen_at_a_published_version_is_reconciled_against_that_version_not_the_draft() {
         let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
         let v1 = amanah::Quote::blank(&key, "(bool autoAccept)");
@@ -589,20 +637,22 @@ mod tests {
             quote: Quote::Agrees,
             accept: Accept::Agrees,
         };
-        let live = galeed_venue::seat::STATES[1];
-        assert_eq!(not_to_rule(1, live, Some(&ok)), None, "ready: the key is on");
+        use crate::stage::Stage;
+        let live = Stage::Disputed;
+        assert_eq!(not_to_rule(live, Some(&ok)), None, "ready: the key is on");
         let shapes = [
-            (0, live, Some(ok.clone())),
-            (1, galeed_venue::seat::STATES[3], Some(ok.clone())),
-            (1, live, None),
-            (1, live, Some(Resolved { hit: None, ..ok.clone() })),
-            (1, live, Some(Resolved { quote: Quote::NoShare, ..ok.clone() })),
-            (1, live, Some(Resolved { accept: Accept::Differs, ..ok.clone() })),
+            (Stage::Offer, Some(ok.clone())),
+            (Stage::DisputedPast, Some(ok.clone())),
+            (Stage::Ended, Some(ok.clone())),
+            (live, None),
+            (live, Some(Resolved { hit: None, ..ok.clone() })),
+            (live, Some(Resolved { quote: Quote::NoShare, ..ok.clone() })),
+            (live, Some(Resolved { accept: Accept::Differs, ..ok.clone() })),
         ];
-        for (accepted, state, r) in shapes {
-            let why = not_to_rule(accepted, state, r.as_ref());
+        for (stage, r) in shapes {
+            let why = not_to_rule(stage, r.as_ref());
             let words = why.map(|k| crate::lang::t(k).to_string()).unwrap_or_default();
-            assert!(!words.trim().is_empty(), "victim: a judge facing a grey 撰写判词 with no reason ({accepted}, {state}, {r:?})");
+            assert!(!words.trim().is_empty(), "victim: a judge facing a grey 撰写判词 with no reason ({stage:?}, {r:?})");
             if let Some(r) = &r {
                 assert_eq!(r.ready_to_rule(), r.not_ready().is_none(), "one judgement");
             }

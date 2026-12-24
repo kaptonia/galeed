@@ -276,11 +276,11 @@ fn door_lineage(input: &galeed::audit::Input, held: &[Vec<u8>]) -> std::collecti
 }
 
 
-pub fn track_of(line: &crate::publish::Line, chain: u64, registry: &str, judge: &str, case: &Value) -> Result<Option<String>, String> {
-    tracks_of(line, chain, registry, judge, &[case]).pop().unwrap_or_else(|| Err(MISSING_SCAN.to_string()))
+pub fn track_of(line: &crate::publish::Line, chain: u64, registry: &str, judge: &str, case: &Value, set: &[u64]) -> Result<Option<String>, String> {
+    tracks_of(line, chain, registry, judge, &[case], set).pop().unwrap_or_else(|| Err(MISSING_SCAN.to_string()))
 }
 
-pub fn tracks_of(line: &crate::publish::Line, chain: u64, registry: &str, judge: &str, cases: &[&Value]) -> Vec<Result<Option<String>, String>> {
+pub fn tracks_of(line: &crate::publish::Line, chain: u64, registry: &str, judge: &str, cases: &[&Value], set: &[u64]) -> Vec<Result<Option<String>, String>> {
     let ask = Ask { payload: b"", judge, judge_from: FROM_TYPED, endpoint: "", chain_id: chain, registry, start: None, bench: false, own_clock: None, record: None, kits: None };
     let net = match line.open(chain) {
         Ok(n) => n,
@@ -300,7 +300,7 @@ pub fn tracks_of(line: &crate::publish::Line, chain: u64, registry: &str, judge:
         let faces: Vec<(String, [u8; 32], u64)> = cases.iter().filter_map(|case| seat_ref(case, chain).ok()).collect();
         galeed_venue::read::faces_together(&net.0.wire, &net.1, chain, &faces);
     }
-    cases.iter().map(|case| track_in(&got, &net, chain, case)).collect()
+    cases.iter().map(|case| track_in(&got, &net, chain, case, set)).collect()
 }
 
 fn seat_ref(case: &Value, chain: u64) -> Result<(String, [u8; 32], u64), &'static str> {
@@ -318,7 +318,7 @@ fn seat_ref(case: &Value, chain: u64) -> Result<(String, [u8; 32], u64), &'stati
     Ok((contract, case_id, seat))
 }
 
-fn track_in(got: &DoorRead, net: &(galeed_cli::net::Net, galeed_chain::endpoints::Endpoints), chain: u64, case: &Value) -> Result<Option<String>, String> {
+fn track_in(got: &DoorRead, net: &(galeed_cli::net::Net, galeed_chain::endpoints::Endpoints), chain: u64, case: &Value, set: &[u64]) -> Result<Option<String>, String> {
     let (Some(held), Ledger::Given(input)) = (&got.held, &got.ledger) else { return Err(got.missing.unwrap_or(MISSING_SCAN).to_string()) };
     let (contract, case_id, seat) = seat_ref(case, chain).map_err(str::to_string)?;
     let face = galeed_venue::read::seat_of(&net.0.wire, &net.1, chain, &contract, &case_id, seat).map_err(|_| MISSING_CHAIN.to_string())?;
@@ -335,7 +335,7 @@ fn track_in(got: &DoorRead, net: &(galeed_cli::net::Net, galeed_chain::endpoints
     if hit.track == n::TRACK_PERSONAL {
         return Ok(None);
     }
-    ro::pointer(&hit.track).filter(|(pc, _)| *pc == chain).map(|(_, g)| Some(g.to_ascii_lowercase())).ok_or_else(|| TRACK_UNRESOLVED.to_string())
+    ro::pointer(&hit.track).filter(|(pc, _)| *pc == chain || (set.contains(pc) && set.contains(&chain))).map(|(_, g)| Some(g.to_ascii_lowercase())).ok_or_else(|| TRACK_UNRESOLVED.to_string())
 }
 
 fn hit_set<'a>(held: &'a galeed_cli::papers::DoorHeld, input: &galeed::audit::Input) -> Vec<(String, &'a [u8])> {

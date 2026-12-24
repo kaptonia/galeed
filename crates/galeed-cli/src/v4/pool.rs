@@ -805,7 +805,7 @@ mod reader_chains_tests {
 }
 
 #[cfg(test)]
-mod t52_tests {
+mod t51_tests {
     use super::*;
 
     const M: &str = "0x00000000000000000000000000000000000000a1";

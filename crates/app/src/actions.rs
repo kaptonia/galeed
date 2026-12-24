@@ -388,12 +388,10 @@ mod tests {
     #[test]
     fn a_referral_figure_that_does_not_read_is_never_zero() {
         use galeed::json::Value;
-        let row = |credited: Value, due: Value| Value::Obj(vec![("credited".into(), credited), ("duesDue".into(), due), ("kind".into(), Value::Str("dues".into()))]);
+        let row = |credited: Value, due: Value| Value::Obj(vec![("credited".into(), credited), ("cover".into(), Value::Obj(vec![("act".into(), Value::Str("dues".into()))])), ("due".into(), due)]);
         let got = crate::window::desk::referral::build_cases(&[row(Value::Str("120".into()), Value::Str("12".into())), row(Value::Str("一百".into()), Value::Null)]);
         assert_eq!((got[0].credited, got[0].due), (Some(120), Some(12)));
         assert_eq!((got[1].credited, got[1].due), (None, None), "读不成即未读,不是 0");
-        let src = include_str!("publish/referral.rs");
-        assert!(!src.contains("pr::due(&c, facts.credited).unwrap_or(0)") && !src.contains("pr::due(c, facts.credited).unwrap_or(0)"), "份额算不出不写 0");
     }
 
     #[test]

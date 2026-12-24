@@ -79,7 +79,7 @@ impl ChainError {
     pub fn face(&self) -> Value {
         let (kind, words) = self.said();
         let mut m = vec![
-            (K_ENDPOINT.to_string(), Value::Str(self.endpoint.clone())),
+            (K_ENDPOINT.to_string(), Value::Str(crate::consensus::named_place(&self.endpoint))),
             (K_KIND.to_string(), Value::Str(kind.to_string())),
             (K_WORDS.to_string(), Value::Str(tail_of(&words))),
         ];

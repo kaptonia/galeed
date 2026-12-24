@@ -20,6 +20,10 @@ fn sepolia(head: u64) -> Node {
     })
 }
 
+fn beside(url: &str) -> String {
+    url.replace("127.0.0.1", "localhost")
+}
+
 fn starts(n: &Node) -> Vec<u64> {
     n.asked("eth_getLogs")
         .iter()
@@ -29,7 +33,7 @@ fn starts(n: &Node) -> Vec<u64> {
 
 fn fetched(at: &std::path::Path, url: &str, from: u64, asks: &std::path::Path) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_galeed"))
-        .args(["roster-fetch", "--chain", &CHAIN.to_string(), "--registry", row().registry, "--from-block", &from.to_string(), "--who", &format!("0x{}", "22".repeat(20)), "--rpc", url])
+        .args(["roster-fetch", "--chain", &CHAIN.to_string(), "--registry", row().registry, "--from-block", &from.to_string(), "--who", &format!("0x{}", "22".repeat(20)), "--rpc", url, "--rpc", &beside(url)])
         .current_dir(at)
         .env(galeed_os::HOME_VAR, at.join("user"))
         .env("LANG", "en_US.UTF-8")
@@ -86,9 +90,10 @@ fn mcp_fetch(at: &std::path::Path, public: &str, index: Option<&str>, asks: &std
         .expect("galeed mcp starts");
     let mut input = child.stdin.take().expect("stdin");
     let call = format!(
-        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"roster-fetch","arguments":{{"chain":"{CHAIN}","registry":"{}","from-block":"0","who":["0x{}"],"rpc":["{public}"]}}}}}}"#,
+        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"roster-fetch","arguments":{{"chain":"{CHAIN}","registry":"{}","from-block":"0","who":["0x{}"],"rpc":["{public}","{}"]}}}}}}"#,
         row().registry,
-        "22".repeat(20)
+        "22".repeat(20),
+        beside(public)
     );
     for line in [r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#, call.as_str()] {
         input.write_all(line.as_bytes()).and_then(|_| input.write_all(b"\n")).expect("a line goes in");

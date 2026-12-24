@@ -29,7 +29,7 @@ fn a_registry_code_one_node_did_not_answer_is_unread_with_that_node_and_its_word
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (c, v, out) = anchor("t55-one-answered", ("whole", Kind::Whole), ("refused", Kind::CodeRefused));
+    let (c, v, out) = anchor("t54-one-answered", ("whole", Kind::Whole), ("refused", Kind::CodeRefused));
     assert_eq!((c, reason(&v)), (4, Some("E_UNREACHABLE")), "victim: a script told the registry's code does not match, a refusal it never asks again, while one node did not answer: {out}");
     assert_eq!(v.get(galeed_cli::names::K_TOKEN).and_then(Value::as_str), Some(galeed_cli::names::REGISTRY_CHECK_UNREAD), "{out}");
     assert_eq!(code_face(&v).get("reading").and_then(Value::as_str), Some(galeed_chain::consensus::SOURCING_SINGLE), "{out}");
@@ -42,10 +42,10 @@ fn a_registry_code_read_that_differs_or_is_absent_is_still_a_mismatch() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (c, v, out) = anchor("t55-differs", ("other-a", Kind::OtherCode), ("other-b", Kind::OtherCode));
+    let (c, v, out) = anchor("t54-differs", ("other-a", Kind::OtherCode), ("other-b", Kind::OtherCode));
     assert_eq!((c, reason(&v)), (1, Some("E_CODE_HASH")), "{out}");
     assert_eq!(code_face(&v).get(galeed_cli::names::K_CODE_HASH).and_then(Value::as_str), Some("differs"), "{out}");
-    let (c, v, out) = anchor("t55-no-code", ("none-a", Kind::NoCode), ("none-b", Kind::NoCode));
+    let (c, v, out) = anchor("t54-no-code", ("none-a", Kind::NoCode), ("none-b", Kind::NoCode));
     assert_eq!((c, reason(&v)), (1, Some("E_CODE_HASH")), "{out}");
     assert_eq!(code_face(&v).get(galeed_cli::names::K_CODE_HASH).and_then(Value::as_str), Some("no-code"), "{out}");
 }

@@ -115,7 +115,7 @@ pub fn signed_for(data: &std::path::Path, me: &str, case_id: &str, rows: &[crate
         .filter(|r| r.kind == galeed_papers::literals::DISPATCH)
         .filter_map(|r| {
             let body = galeed::json::read_open(&r.bytes)?.get("body")?.clone();
-            Some((body.get(n::D_NOTE_HASH)?.as_str()?.to_ascii_lowercase(), r.entry_id.clone(), r.anchor_tx.is_some() || r.proven))
+            Some((body.get(n::D_NOTE_HASH)?.as_str()?.to_ascii_lowercase(), r.entry_id.clone(), r.included || r.proven))
         })
         .collect();
     let mut out: Vec<Signed> = read

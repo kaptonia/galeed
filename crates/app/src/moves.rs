@@ -320,6 +320,9 @@ pub fn accede(data: &Path, who: &Signer, line: &crate::publish::Line, chain: u64
         Ok(x) => x,
         Err(e) => return galeed::answer::refused(&e, vec![]),
     };
+    if let Err(why) = nothing_of_its_own(data, who.account(), line, chain, who.key()) {
+        return galeed_cli::cmd::refused_by(galeed_cli::codes::Reason::SuccessionRefused, &why, vec![(n::RD_TO, galeed_cli::cmd::s(&who.key().to_ascii_lowercase()))]);
+    }
     if let Ok(Some(cm)) = crate::company::mode_read(data, who.account()) {
         return company_accede(data, who.account(), &cm, &key, (&net, &eps), chain, holder);
     }
@@ -371,6 +374,7 @@ fn take_from(data: &Path, root: &str, holder: &str, key: &str, keys: &[String]) 
 pub fn request(data: &Path, who: &Signer, line: &crate::publish::Line, chain: u64, holder: &str, out: &Path) -> Result<Vec<u8>, String> {
     one_record(data, who.key(), holder)?;
     let key = crate::publish::signing_key(data, who).map_err(|r| r.name())?;
+    nothing_of_its_own(data, who.account(), line, chain, who.key())?;
     let (net, eps) = line.open(chain)?;
     let bytes = galeed_cli::v4::request_signed(&net, &eps, chain, &key, holder).map_err(|f| crate::publish::says_of(&f))?;
     galeed_store::local::write(out, &bytes).map_err(|e| crate::lang::with_detail(R_CERTIFICATE_UNWRITTEN, e.to_string()))?;
@@ -430,6 +434,22 @@ pub fn moved_on(w: &crate::publish::Wire, key: &str) -> Option<String> {
 fn moved_on_net(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &str) -> Option<String> {
     let current = galeed_cli::v4::current_of(net, eps, chain, key).ok()?;
     (!current.eq_ignore_ascii_case(key)).then_some(current)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Office {
+    Holds,
+    Awaits(String),
+    Retired(String),
+}
+
+pub fn office_on(w: &crate::publish::Wire, key: &str) -> Option<Office> {
+    let (net, eps) = crate::publish::net_with_wire(w).ok()?;
+    if let Some(to) = moved_on_net(&net, &eps, w.chain_id, key) {
+        return Some(Office::Retired(to));
+    }
+    let pending = galeed_cli::v4::pending_of(&net, &eps, w.chain_id, key).ok()?;
+    Some(pending.map_or(Office::Holds, Office::Awaits))
 }
 
 pub fn record_of(data: &Path, household: &str) -> Vec<String> {
@@ -972,6 +992,117 @@ pub fn one_record(data: &Path, key: &str, holder: &str) -> Result<(), String> {
     }
 }
 
+fn published_there(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, registry: &str, new: &str) -> Result<bool, String> {
+    let registry = registry.trim().to_ascii_lowercase();
+    if !galeed::hexform::is_hex20(&registry) || galeed_chain::nodes::undeployed(chain, &registry) {
+        return Ok(false);
+    }
+    let new = new.to_ascii_lowercase();
+    let (logs, _) = galeed_cli::v4::identity_logs(net, eps, chain, &registry, eps.start(chain), std::slice::from_ref(&new)).map_err(|f| crate::publish::says_of(&f))?;
+    Ok(galeed_cli::v4::payout::publishes_payouts(&logs, &new))
+}
+
+
+fn published_said(chain: u64) -> String {
+    crate::lang::with_detail(n::R_KEY_PUBLISHED, format!("{}={chain}", n::K_CHAIN))
+}
+
+pub fn nothing_of_its_own(data: &Path, account: &str, line: &crate::publish::Line, chain: u64, new: &str) -> Result<(), String> {
+    let registry = match line {
+        crate::publish::Line::Wire(w) if !w.registry.trim().is_empty() => w.registry.clone(),
+        _ => crate::endpoints::registry_read(data, account)?.map(|(_, a)| a).unwrap_or_default(),
+    };
+    let (net, eps) = line.open(chain)?;
+    if published_there(&net, &eps, chain, &registry, new)? {
+        return Err(published_said(chain));
+    }
+    for c in crate::endpoints::home_chains(data, account).unwrap_or_default().into_iter().filter(|c| *c != chain) {
+        let there = book_line(data, account, c).and_then(|(net, eps, w)| published_there(&net, &eps, c, &w.registry, new));
+        if there == Ok(true) {
+            return Err(published_said(c));
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Earlier {
+    pub key: String,
+    pub entered: bool,
+    pub holds: Vec<(String, String)>,
+    pub unread: Vec<(What, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum What {
+    Record,
+    Balance(String),
+}
+
+impl Earlier {
+    pub fn kept(&self) -> bool {
+        self.entered || !self.holds.is_empty()
+    }
+
+    pub fn unread_record(&self) -> bool {
+        self.unread.iter().any(|(what, _)| *what == What::Record)
+    }
+}
+
+pub const NATIVE: &str = "";
+
+pub fn earlier_there(data: &Path, account: &str, me: &str, w: &crate::publish::Wire) -> Vec<Earlier> {
+    let keys: Vec<String> = record_of(data, &crate::account::root_of(data, account)).into_iter().filter(|k| !k.eq_ignore_ascii_case(me)).collect();
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let chain = w.chain_id;
+    let opened = crate::publish::net_with_wire(w);
+    let tokens = crate::tokens::coins_in(galeed_store::global::read(data).ok().as_ref(), chain);
+    let line = || opened.as_ref().map_err(String::clone);
+    let record = |key: &str| -> Result<bool, String> {
+        let (net, eps) = line()?;
+        let said = |f: Value| crate::publish::says_of(&f);
+        let Some((book, _)) = galeed_cli::chain::book_at(chain) else { return Ok(false) };
+        if !galeed_cli::v4::book_present(net, eps, chain, &book).map_err(said)? {
+            return Ok(false);
+        }
+        let v = galeed_cli::v4::book_views(net, eps, chain, &book, key).map_err(said)?;
+        Ok(v.entered || !v.current.eq_ignore_ascii_case(key) || v.pending.is_some())
+    };
+    let native = |key: &str| -> Result<String, String> {
+        let (net, eps) = line()?;
+        galeed_chain::settle::balance_first(&net.wire, eps, chain, key).map(|x| x.to_string()).map_err(|_| crate::publish::CHAIN_UNREAD.to_string())
+    };
+    let coin = |key: &str, token: &[u8; 20]| -> Result<String, String> {
+        let (net, eps) = line()?;
+        let who = address20(key).ok_or_else(|| n::R_REQUEST_FORM.to_string())?;
+        galeed_venue::split::balance_of(&net.wire, eps, chain, token, &who).map(|h| h.value.to_string()).map_err(|e| crate::publish::read_failure(&e))
+    };
+    let one = |key: &String| {
+        let balances = std::iter::once((NATIVE.to_string(), native(key))).chain(tokens.iter().filter_map(|t| address20(&t.address)).map(|t| (galeed::hexform::encode(&t), coin(key, &t))));
+        gathered(key, record(key), balances)
+    };
+    keys.iter().map(one).filter(|e| e.kept() || !e.unread.is_empty()).collect()
+}
+
+fn gathered(key: &str, record: Result<bool, String>, balances: impl IntoIterator<Item = (String, Result<String, String>)>) -> Earlier {
+    let mut out = Earlier { key: key.to_string(), ..Earlier::default() };
+    match record {
+        Ok(entered) => out.entered = entered,
+        Err(why) => out.unread.push((What::Record, why)),
+    }
+    for (token, got) in balances {
+        match got {
+            Ok(held) if held == "0" => {}
+            Ok(held) => out.holds.push((token, held)),
+            Err(why) => out.unread.push((What::Balance(token), why)),
+        }
+    }
+    out
+}
+
+
 pub const K_CHAINS: &str = "chains";
 pub const K_OWED_ON: &str = "owedOn";
 
@@ -1020,6 +1151,7 @@ pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &gale
     let one = |chain: u64| -> Result<Carried, String> {
         let (net, eps, w) = book_line(data, account, chain)?;
         match up_to(data, account, &net, &eps, &w, holder)? {
+            Carried::Landed if published_there(&net, &eps, chain, &w.registry, &taker.to())? => Ok(Carried::Owed(published_said(chain))),
             Carried::Landed => Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, holder, Some(key), taker))),
             stopped => Ok(stopped),
         }
@@ -1147,14 +1279,6 @@ pub fn owed_in(face: &Value) -> Vec<u64> {
         return here;
     }
     face.get("move").map(owed_on_of).unwrap_or_default()
-}
-
-pub fn chain_names(chains: &[u64]) -> String {
-    chains
-        .iter()
-        .map(|c| crate::deploy::KNOWN.iter().find(|d| d.chain_id == *c).map_or_else(|| c.to_string(), |d| crate::lang::t(d.label).to_string()))
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 pub const CARRY_FILE: &str = "carry-on.json";

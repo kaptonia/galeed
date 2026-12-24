@@ -245,12 +245,12 @@ pub use crate::deskcore::company::landed;
 pub fn past_line(ui: &mut egui::Ui, s: &Shell) {
     let past = s.company_setting().map(|x| x.past).unwrap_or_default();
     if !past.is_empty() {
-        galeed_ui::kv::kv(ui, &[(t(Key::CompanyPast), galeed_ui::kv::Val::mono(&past.join("\n")))]);
+        crate::window::desk::kv(ui, &[(t(Key::CompanyPast), galeed_ui::kv::Val::mono(&past.join("\n")))]);
     }
 }
 
 pub fn identity_line(ui: &mut egui::Ui, s: &Shell) {
     if let Some(m) = s.company_mode() {
-        galeed_ui::kv::kv(ui, &[(t(Key::SettingsHomeCompany), galeed_ui::kv::Val::mono(&m.company))]);
+        crate::window::desk::kv(ui, &[(t(Key::SettingsHomeCompany), galeed_ui::kv::Val::mono(&m.company))]);
     }
 }

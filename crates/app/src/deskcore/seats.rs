@@ -1,11 +1,11 @@
-use crate::seat_desk::{self, Stampable};
+use crate::seat_desk::Stampable;
 use crate::state::Shell;
 
 pub fn stampable(s: &Shell) -> Vec<Stampable> {
     s.seats
         .iter()
         .enumerate()
-        .filter(|(i, x)| seat_desk::window_passed(x, s.now_on(s.seat_items.get(*i).map_or(0, |it| it.chain_id))))
+        .filter(|(i, _)| s.stage_at(*i).past())
         .map(|(i, x)| Stampable {
             chain: s.seat_items.get(i).map_or(0, |it| it.chain_id),
             case_id: x.case_id.clone(),

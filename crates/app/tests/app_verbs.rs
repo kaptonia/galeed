@@ -365,7 +365,7 @@ fn a_home_on_its_fixed_network_adds_a_log_index_to_the_chain_it_added_naming_no_
         assert!(out.status.success() && said.contains("1 passed"), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
         return;
     }
-    let b = Bench::new("t59");
+    let b = Bench::new("t58");
     let judge = b.made();
     b.open();
     const ADDED: u64 = 11_155_420;

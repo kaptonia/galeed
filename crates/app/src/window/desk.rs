@@ -92,7 +92,29 @@ pub fn absent(ui: &mut egui::Ui, page: &str) {
 pub const PAGE_TITLE: &str = "page.title";
 pub use crate::deskcore::ABSENT_BODY;
 
-const MACHINE: &str = settings::SECTION_DATA;
+pub fn pen_bar(ui: &mut egui::Ui, s: &mut Shell) -> bool {
+    if let Some(w) = s.pen_elsewhere.clone() {
+        let take = !matches!(w, crate::state::Writer::Window(_));
+        if crate::window::desk::common::banner(ui, false, &w.sentence(), take.then(|| t(Key::SetTakeWriter))) {
+            s.take_over();
+        }
+        return true;
+    }
+    let Some(g) = s.pen_grey() else { return false };
+    let words = match (g, &s.pen_unread) {
+        (crate::state::GREY_PEN_LOOKING, _) => return true,
+        (crate::state::GREY_PEN_UNREAD, Some(why)) => crate::lang::with_detail(t(Key::GreyPenUnread), said(why)),
+        (crate::state::GREY_PENDING | crate::state::GREY_HANDED | crate::state::GREY_PEN_UNREAD, _) => t(crate::lang::Key::of_said(g).unwrap_or(Key::GreyPending)).to_string(),
+        _ => return false,
+    };
+    let _ = crate::window::desk::common::banner(ui, false, &words, None);
+    true
+}
+
+pub fn fetch_bar(ui: &mut egui::Ui, s: &Shell) -> bool {
+    let say = s.lacking.map_or_else(|| t(Key::BannerNotFetched).to_string(), |n| crate::lang::fill1(Key::FetchNewerTitle, &n.to_string()));
+    crate::window::desk::common::banner(ui, false, &say, Some(t(Key::DoFetchLedger)))
+}
 
 pub fn banners(ui: &mut egui::Ui, s: &mut Shell) {
     if crate::audit::writes_locked(s.audit.report.as_ref()) {
@@ -104,30 +126,27 @@ pub fn banners(ui: &mut egui::Ui, s: &mut Shell) {
             s.go(crate::state::Page::Ledger);
         }
     }
-    if let Some(w) = s.pen_elsewhere.clone() {
-        match w {
-            crate::state::Writer::Machine(_) | crate::state::Writer::Unread(_) => {
-                if crate::window::desk::common::banner(ui, false, t(w.sentence()), Some(t(Key::SetTakeWriter))) {
-                    s.take_over();
-                }
-            }
-            crate::state::Writer::Window(ref holder) => {
-                let words = if holder.trim().is_empty() { t(w.sentence()).to_string() } else { crate::lang::with_detail(t(w.sentence()), holder.trim()) };
-                let _ = crate::window::desk::common::banner(ui, false, &words, None);
-            }
-        }
-    }
-    if let Some(g) = s.pen_grey().filter(|g| [crate::state::GREY_PENDING, crate::state::GREY_HANDED, crate::state::GREY_PEN_UNREAD].contains(g)) {
-        let words = match (g, &s.pen_unread) {
-            (crate::state::GREY_PEN_UNREAD, Some(why)) => crate::lang::with_detail(t(Key::GreyPenUnread), said(why)),
-            _ => t(crate::lang::Key::of_said(g).unwrap_or(Key::GreyPending)).to_string(),
-        };
-        let _ = crate::window::desk::common::banner(ui, false, &words, None);
-    }
+    office_banner(ui, s);
     ledger_banner(ui, s);
     owed_banner(ui, s);
     exit_banner(ui, s);
     stuck_card(ui, s);
+}
+
+fn office_banner(ui: &mut egui::Ui, s: &Shell) {
+    let short = |a: &str| crate::window::desk::rail::short(a);
+    let words = match s.office() {
+        crate::moves::Office::Holds => return,
+        crate::moves::Office::Awaits(to) => crate::lang::fill1(Key::TenurePendingTo, &short(&to)),
+        crate::moves::Office::Retired(to) => {
+            let said = crate::lang::fill1(Key::IdRetiredTo, &short(&to));
+            match crate::duty::tasks_left(s) {
+                0 => said,
+                n => crate::lang::fill2(Key::RetiredTasksHere, &said, &n.to_string()),
+            }
+        }
+    };
+    let _ = crate::window::desk::common::banner(ui, false, &words, None);
 }
 
 pub fn owed_now(s: &Shell) -> Vec<crate::owed::Row> {
@@ -192,11 +211,7 @@ fn ledger_banner(ui: &mut egui::Ui, s: &mut Shell) {
         if crate::window::desk::common::banner(ui, false, &crate::lang::fill1(Key::SeatElsewhere, &name), Some(t(Key::SeatElsewhereGo))) {
             s.go_to_record(&id, &name, seat);
         }
-    } else if judge && s.unfetched && (s.no_ledger_here() || s.pen_elsewhere.is_some()) {
-        let say = s.lacking.map_or_else(|| t(Key::BannerNotFetched).to_string(), |n| crate::lang::fill1(Key::FetchNewerTitle, &n.to_string()));
-        if crate::window::desk::common::banner(ui, false, &say, Some(t(Key::DoFetchLedger))) {
-            open_section(s, MACHINE);
-        }
+    } else if judge && s.unfetched {
     } else if judge && s.no_ledger_here() {
         let _ = crate::window::desk::common::banner(ui, false, t(Key::BannerNoLedgerHere), None);
     } else if s.seat_unopened(judge) && crate::window::desk::common::banner(ui, false, &crate::lang::fill1(Key::BannerNotOpened, step), Some(step)) {
@@ -334,7 +349,7 @@ fn exit_banner(ui: &mut egui::Ui, s: &mut Shell) {
     } else if let Some(why) = &st.recheck {
         let line = crate::lang::two_lines(t(Key::ExitRecheckFailed), t(crate::actions::refusal_key(why).unwrap_or(Key::RefusalOther)));
         crate::window::desk::common::banner(ui, false, &line, None);
-    } else if matches!(&s.refusal, Some(Refusal::Fault(f)) if f.tail() == R_UNREADABLE) {
+    } else if matches!(&s.refusal, Some(Refusal::Fault(f)) if f.tail().split(crate::lang::DETAIL_JOIN).next() == Some(R_UNREADABLE)) {
         let line = format!("{}\n{}", unread_words(&st), t(Key::ExitRetryLater));
         let go = matches!(st.unread, Some((Unread::Unset, _))).then(|| t(Key::ExitGoNetwork));
         if crate::window::desk::common::banner(ui, false, &line, go) {
@@ -368,8 +383,7 @@ pub use crate::deskcore::BROKEN_BAR;
 pub use crate::deskcore::RECHECK_FAILED;
 
 pub fn ledger_refused(ui: &mut egui::Ui, why: &str) {
-    let head = crate::lang::with_detail(t(Key::LedgerRefused), t(crate::actions::refusal_key(why).unwrap_or(Key::RefusalOther)));
-    fault(ui, &head, "", why);
+    fault(ui, Unread::detailed(Key::LedgerRefused, t(crate::actions::refusal_key(why).unwrap_or(Key::RefusalOther)), &Refusal::named(why.to_string())));
 }
 
 pub fn versions_or_say(ui: &mut egui::Ui, s: &Shell) -> Option<Vec<crate::amanah::Version>> {
@@ -542,7 +556,11 @@ pub fn toolbar_primary(page: galeed_ui::page::Page, s: &mut Shell, label: &str, 
 }
 
 pub fn toolbar_key_as(s: &mut Shell, label: &str, code: u8, kind: galeed_ui::button::Role) -> bool {
-    s.slot.push(Act::Key { label: label.to_string(), code, kind });
+    toolbar_key_on(s, label, code, kind, true)
+}
+
+pub fn toolbar_key_on(s: &mut Shell, label: &str, code: u8, kind: galeed_ui::button::Role, on: bool) -> bool {
+    s.slot.push(Act::Key { label: label.to_string(), code, kind, on });
     if matches!(s.slot_hit, Some((c, _)) if c == code) {
         s.slot_hit = None;
         return true;
@@ -593,12 +611,17 @@ pub fn head_key(ui: &mut egui::Ui, label: &str, kind: galeed_ui::button::Role, e
 }
 
 pub fn head_as(ui: &mut egui::Ui, s: &mut Shell, actions: &[(&str, galeed_ui::button::Role)]) -> Option<usize> {
+    let all: Vec<(&str, galeed_ui::button::Role, bool)> = actions.iter().map(|(a, kind)| (*a, *kind, true)).collect();
+    head_on(ui, s, &all)
+}
+
+pub fn head_on(ui: &mut egui::Ui, s: &mut Shell, actions: &[(&str, galeed_ui::button::Role, bool)]) -> Option<usize> {
     if keys_in_page(s) {
         let on = !s.worker.busy();
         return common::keys_row(ui, |ui| {
             let mut hit = None;
-            for (i, (a, kind)) in actions.iter().enumerate() {
-                if head_key(ui, a, *kind, on).clicked() {
+            for (i, (a, kind, able)) in actions.iter().enumerate() {
+                if head_key(ui, a, *kind, on && *able).clicked() {
                     hit = Some(i);
                 }
             }
@@ -606,8 +629,8 @@ pub fn head_as(ui: &mut egui::Ui, s: &mut Shell, actions: &[(&str, galeed_ui::bu
         });
     }
     let mut hit = None;
-    for (i, (a, kind)) in actions.iter().enumerate() {
-        if toolbar_key_as(s, a, SLOT_HEAD + i as u8, *kind) {
+    for (i, (a, kind, able)) in actions.iter().enumerate() {
+        if toolbar_key_on(s, a, SLOT_HEAD + i as u8, *kind, *able) {
             hit = Some(i);
         }
     }
@@ -670,8 +693,36 @@ fn amount_input(ui: &mut egui::Ui, id: &str, cell: &mut String, decimals: Option
     }
 }
 
-pub fn fault(ui: &egui::Ui, head: &str, next: &str, raw: &str) {
-    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(String, String, String)>>(egui::Id::new(FAULTS)).push((head.to_string(), next.to_string(), raw.to_string())));
+pub struct Unread {
+    head: String,
+    next: &'static str,
+    raw: String,
+}
+
+impl Unread {
+    #[cfg(test)]
+    pub fn words(&self) -> (String, &'static str) {
+        (self.head.clone(), self.next)
+    }
+    pub fn of(why: &Refusal) -> Unread {
+        Unread { head: refusal_sentence(why), next: "", raw: why.name() }
+    }
+    pub fn said(why: &Refusal) -> Unread {
+        Unread { head: said(&why.name()), next: "", raw: why.name() }
+    }
+    pub fn headed(head: Key, why: &Refusal) -> Unread {
+        Unread { head: t(head).to_string(), next: "", raw: why.name() }
+    }
+    pub fn detailed(head: Key, detail: impl std::fmt::Display, why: &Refusal) -> Unread {
+        Unread { head: crate::lang::with_detail(t(head), detail), next: "", raw: why.name() }
+    }
+    pub fn next(self, next: Option<Key>) -> Unread {
+        Unread { next: next.map_or("", |k| t(k)), ..self }
+    }
+}
+
+pub fn fault(ui: &egui::Ui, why: Unread) {
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Vec<(String, String, String)>>(egui::Id::new(FAULTS)).push((why.head, why.next.to_string(), why.raw)));
 }
 
 pub use crate::deskcore::refusal_sentence;
@@ -727,7 +778,7 @@ pub fn or_say<T>(ui: &mut egui::Ui, r: Result<T, String>) -> Option<T> {
     match r {
         Ok(v) => Some(v),
         Err(e) => {
-            fault(ui, &refusal_sentence(&Refusal::named(e.clone())), "", &e);
+            fault(ui, Unread::of(&Refusal::named(e.clone())));
             None
         }
     }
@@ -739,7 +790,7 @@ pub fn unread_or(read: bool, none: Key) -> &'static str {
 
 pub fn roster_draft_line(ui: &mut egui::Ui, s: &Shell) -> bool {
     if s.roster.draft.is_none() && s.roster.unreadable {
-        fault(ui, t(Key::RefusalRosterDraft), "", "roster.draft.unreadable");
+        fault(ui, Unread::headed(Key::RefusalRosterDraft, &Refusal::named("roster.draft.unreadable".to_string())));
     }
     s.roster.draft.is_some()
 }
@@ -765,8 +816,46 @@ pub fn field(ui: &mut egui::Ui, value: &mut String, placeholder: &str) -> egui::
     galeed_ui::input::line(ui, value, placeholder)
 }
 
-pub fn path_row(ui: &mut egui::Ui, label: &str, path: &str, key_label: &str, none: &str) -> (bool, egui::Id) {
-    let mut hit = false;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathHit {
+    Pick,
+    Clear,
+}
+
+const COPY_ROOM: f32 = 34.0;
+const LONG_ID: usize = 20;
+
+pub fn kv(ui: &mut egui::Ui, rows: &[(&str, galeed_ui::kv::Val)]) {
+    for (k, v) in rows {
+        let long = match v {
+            galeed_ui::kv::Val::Mono(s) if s.trim().chars().count() >= LONG_ID => Some(s.clone()),
+            _ => None,
+        };
+        let Some(whole) = long else {
+            galeed_ui::kv::kv(ui, &[(*k, v.clone())]);
+            continue;
+        };
+        let room = ui.available_width();
+        let drawn = ui
+            .scope(|ui| {
+                ui.set_max_width((room - COPY_ROOM).max(COPY_ROOM));
+                galeed_ui::kv::kv(ui, &[(*k, v.clone())]);
+            })
+            .response
+            .rect;
+        let line = galeed_ui::tokens::Type::Body.line();
+        let at = egui::Rect::from_center_size(egui::pos2(drawn.left() + room - COPY_ROOM / 2.0, drawn.top() + line / 2.0), egui::vec2(26.0, 26.0));
+        let r = ui.interact(at, ui.id().with(("galeed-kv-copy", *k, drawn.top() as i32)), egui::Sense::click());
+        galeed_ui::button::paint_icon_key_at(ui, at, &r, galeed_ui::icons::Glyph::Copy, true, 6.0);
+        if r.clicked() {
+            ui.ctx().copy_text(whole.clone());
+            crate::window::common::tell_copied(ui.ctx(), Some(whole));
+        }
+    }
+}
+
+pub fn path_row(ui: &mut egui::Ui, label: &str, path: &str, key_label: &str, none: &str) -> (Option<PathHit>, egui::Id) {
+    let mut hit = None;
     let mut who = ui.id();
     let w = ui.available_width();
     ui.allocate_ui_with_layout(egui::vec2(w, galeed_ui::tokens::KEY_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -777,8 +866,11 @@ pub fn path_row(ui: &mut egui::Ui, label: &str, path: &str, key_label: &str, non
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = crate::window::desk::keys::key(ui, key_label, galeed_ui::button::Role::Secondary, true);
-            hit = r.clicked();
+            hit = r.clicked().then_some(PathHit::Pick);
             who = r.id;
+            if !path.trim().is_empty() && crate::window::desk::keys::key(ui, t(Key::PickClear), galeed_ui::button::Role::Secondary, true).clicked() {
+                hit = Some(PathHit::Clear);
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| chosen_name(ui, path, none));
         });
     });
@@ -796,10 +888,11 @@ pub fn pick_path_or(ui: &mut egui::Ui, slot: &mut String, kind: crate::platform:
         crate::platform::Pick::FileOrFolder => t(Key::KitPickOpen),
     };
     let (hit, who) = path_row(ui, "", slot, key, none);
-    if clear_key(ui, slot) {
+    if hit == Some(PathHit::Clear) {
+        slot.clear();
         return true;
     }
-    match crate::window::desk::common::pick_at(ui.ctx(), who, hit.then_some(kind)) {
+    match crate::window::desk::common::pick_at(ui.ctx(), who, hit.map(|_| kind)) {
         Some(got) => {
             *slot = got;
             true
@@ -993,6 +1086,13 @@ mod refusal_word_tests {
         assert_eq!(held.spelled(), format!("refusal.{}", crate::state::GREY_OTHER_WINDOW), "the answer keeps the refusal's name");
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_words_and_sheets_tests.rs"]
+mod desk_words_and_sheets_tests;
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_network_names_tests.rs"]
+mod desk_network_names_tests;
 
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_flow_tests.rs"]

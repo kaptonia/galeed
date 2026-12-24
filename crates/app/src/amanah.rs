@@ -190,7 +190,7 @@ pub fn publish_card(subject: Subject, pipeline: &Pipeline) -> ([StepState; 4], C
         Subject::Publish(_) if pipeline.minted_here() => ([StepState::Waiting; 4], CardKey::Publish),
         Subject::Publish(_) => (pipeline.state, CardKey::Publish),
         Subject::InFlight(_) => (pipeline.state, pipeline.next().map_or(CardKey::None, CardKey::Step)),
-        Subject::Published(_) => (pipeline.state, CardKey::None),
+        Subject::Published(_) => ([StepState::Done; 4], CardKey::None),
     }
 }
 
@@ -1040,6 +1040,7 @@ mod tests {
         done.entry_id = "0xab".into();
         assert_eq!(publish_card(Subject::Publish(3), &done), ([StepState::Waiting; 4], CardKey::Publish));
         assert_eq!(publish_card(Subject::Published(2), &done), ([StepState::Done; 4], CardKey::None));
+        assert_eq!(publish_card(Subject::Published(2), &Pipeline::default()), ([StepState::Done; 4], CardKey::None), "published, and the desktop started again");
         let mut midway = done.clone();
         midway.state[2] = StepState::Failed;
         midway.state[3] = StepState::Waiting;
@@ -1462,6 +1463,7 @@ mod tests {
             bytes: format!("{{\"body\":{{\"{}\":\"{g}\"}}}}", galeed_cli::v7::B_LEFT_GUILD).into_bytes(),
             anchor_tx: None,
             anchor_chain: None,
+            included: false,
             proven: false,
             at: None,
         };

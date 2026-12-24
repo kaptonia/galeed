@@ -84,7 +84,7 @@ pub fn to_rule(s: &Shell, i: usize, seat: &crate::watch::Seat) -> bool {
 }
 
 pub fn not_to_rule(s: &Shell, i: usize, seat: &crate::watch::Seat) -> Option<crate::lang::Key> {
-    crate::resolve::not_to_rule(seat.accepted, &seat.state_name, s.resolved.get(i))
+    crate::resolve::not_to_rule(crate::stage::Stage::of(seat, s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id))), s.resolved.get(i))
 }
 
 fn class_key(c: &verdict::Committed) -> crate::lang::Key {
@@ -172,7 +172,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     if mismatch {
         if let Some(why) = pack_says {
-            super::fault(ui, &super::said(why), "", why);
+            super::fault(ui, super::Unread::said(&crate::actions::Refusal::named(why.to_string())));
         }
     }
     let signer = s.account().map_or(verdict::PackSigner::Unpacked, |a| verdict::pack_signer(&s.data, &a, &c.case_id, &c.manifest, false));
@@ -181,7 +181,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
         verdict::PackSigner::NoReport => (t(Key::VerdictSignerNone).to_string(), galeed_ui::mark::Mark::Todo),
         verdict::PackSigner::Unpacked => (t(Key::VerdictSignerUnpacked).to_string(), galeed_ui::mark::Mark::Todo),
         verdict::PackSigner::Refused(why) => {
-            super::fault(ui, t(Key::VerdictSignerRefused), "", why);
+            super::fault(ui, super::Unread::headed(Key::VerdictSignerRefused, &crate::actions::Refusal::named(why.to_string())));
             (t(Key::VerdictSignerRefused).to_string(), galeed_ui::mark::Mark::Bad)
         }
     };
@@ -260,16 +260,16 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     galeed_ui::card::card(ui, |ui| {
         galeed_ui::fold::fold(ui, "verdict.submission.details", t(Key::ToastDetail), |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::VerdictOnchainHash), galeed_ui::kv::Val::mono(&c.manifest))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::VerdictColBy), galeed_ui::kv::Val::mono(&c.by))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::ResignCaseId), galeed_ui::kv::Val::mono(&c.case_id))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::CasesDetailVenue), galeed_ui::kv::Val::mono(&c.at))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::VerdictBlock), galeed_ui::kv::Val::mono(&c.block.to_string()))]);
+            crate::window::desk::kv(ui, &[(t(Key::VerdictOnchainHash), galeed_ui::kv::Val::mono(&c.manifest))]);
+            crate::window::desk::kv(ui, &[(t(Key::VerdictColBy), galeed_ui::kv::Val::mono(&c.by))]);
+            crate::window::desk::kv(ui, &[(t(Key::ResignCaseId), galeed_ui::kv::Val::mono(&c.case_id))]);
+            crate::window::desk::kv(ui, &[(t(Key::CasesDetailVenue), galeed_ui::kv::Val::mono(&c.at))]);
+            crate::window::desk::kv(ui, &[(t(Key::VerdictBlock), galeed_ui::kv::Val::mono(&c.block.to_string()))]);
             if let Some(v) = &c.verifier {
-                galeed_ui::kv::kv(ui, &[(t(Key::IdSeatVerifier), galeed_ui::kv::Val::mono(v))]);
+                crate::window::desk::kv(ui, &[(t(Key::IdSeatVerifier), galeed_ui::kv::Val::mono(v))]);
             }
             if let Some(n) = &c.note_hash {
-                galeed_ui::kv::kv(ui, &[(t(Key::VerdictNote), galeed_ui::kv::Val::mono(n))]);
+                crate::window::desk::kv(ui, &[(t(Key::VerdictNote), galeed_ui::kv::Val::mono(n))]);
             }
         });
     });
@@ -333,6 +333,9 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
         let at = std::path::PathBuf::from(s.pack.path().trim());
         if let Some(place) = verdict::sealed_place(&at) {
             s.pack_sealed = Some(Some(place));
+        }
+        if verdict::only_sealed(&at).is_some() {
+            return;
         }
         let w = crate::endpoints::read_line(&s.data, &addr, s.case_chain(&case, &c.at));
         let manifest = c.manifest.clone();
@@ -424,7 +427,7 @@ fn evidence_tab(ui: &mut egui::Ui, s: &mut Shell) {
         galeed_ui::paint::text(ui, &t(k), galeed_ui::tokens::Type::Small, c(C::Warn));
     }
     if let Some(why) = &says {
-        super::fault(ui, &committed_words(why), "", why.name);
+        super::fault(ui, committed_unread(why));
     }
     if strays > 0 {
         galeed_ui::paint::text(ui, &(fill1(Key::VerdictCommittedStrays, &(strays).to_string())), galeed_ui::tokens::Type::Small, c(C::Warn));
@@ -494,7 +497,7 @@ fn evidence_tab(ui: &mut egui::Ui, s: &mut Shell) {
     galeed_ui::card::form(ui, |ui, fm| match &cc.all {
         None | Some(Err(_)) => {
             if let Some(Err(why)) = &cc.all {
-                super::fault(ui, &committed_words(why), "", why.name);
+                super::fault(ui, committed_unread(why));
             }
             fm.row_with(ui, None, t(Key::VerdictByOthersUnloaded), "", galeed_ui::card::Value::None, |ui| {
                 if crate::window::desk::keys::key(ui, t(Key::VerdictByOthersLoad), galeed_ui::button::Role::Secondary, !case.is_empty()).clicked() {
@@ -557,12 +560,12 @@ fn amanah_tab(ui: &mut egui::Ui, s: &mut Shell) {
     let got = picked(s).and_then(|i| s.resolved.get(i));
     let Some(h) = got.and_then(|r| r.hit.clone()) else {
         let says = got.and_then(|r| r.says()).unwrap_or(crate::resolve::SAYS_NO_HIT);
-        super::fault(ui, t(Key::of_said(says).unwrap_or(Key::ResolveNoHit)), "", says);
+        super::fault(ui, super::Unread::headed(Key::of_said(says).unwrap_or(Key::ResolveNoHit), &crate::actions::Refusal::named(says.to_string())));
         return;
     };
     let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
     galeed_ui::card::form(ui, |ui, fm| {
-        if fm.go(ui, t(Key::VerdictFrozenVersion), &fill1(Key::GuildVersion, &(h.version as usize).to_string()), true, "").clicked() {
+        if fm.go(ui, t(Key::VerdictFrozenVersion), &crate::resolve::version_words(h.version), true, "").clicked() {
             open = !open;
         }
         let _ = fm.info(ui, t(Key::DetailPick), galeed_ui::card::Show::Copy(&h.entry_id));
@@ -575,7 +578,7 @@ fn amanah_tab(ui: &mut egui::Ui, s: &mut Shell) {
             Some(md) => {
                 galeed_ui::paint::text(ui, &md, galeed_ui::tokens::Type::Body, c(C::Ink2));
             }
-            None => super::fault(ui, t(Key::VerdictFrozenUnread), "", "verdict.frozen.unread"),
+            None => super::fault(ui, super::Unread::headed(Key::VerdictFrozenUnread, &crate::actions::Refusal::named("verdict.frozen.unread".to_string()))),
         }));
     }
 }
@@ -725,7 +728,7 @@ fn split_card(ui: &mut egui::Ui, s: &mut Shell) {
     crate::window::desk::common::section(ui, &title, "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             for (k, v) in &rows {
-                fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+                let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
             }
         });
     });
@@ -871,12 +874,12 @@ fn sign_out(ctx: &egui::Context, s: &mut Shell) {
 }
 
 fn kv(ui: &mut egui::Ui, k: &str, v: &str) {
-    galeed_ui::kv::kv(ui, &[(k, galeed_ui::kv::Val::mono(v))]);
+    crate::window::desk::kv(ui, &[(k, galeed_ui::kv::Val::mono(v))]);
 }
 
-fn committed_words(why: &crate::publish::CommittedRefused) -> String {
-    let head = super::said(why.name);
-    if why.who.is_empty() { head } else { crate::lang::two_lines(head, super::detail_words(&crate::lang::who_detail(&why.who))) }
+fn committed_unread(why: &crate::publish::CommittedRefused) -> super::Unread {
+    let name = if why.who.is_empty() { why.name.to_string() } else { crate::lang::with_detail(why.name, crate::lang::who_detail(&why.who)) };
+    super::Unread::headed(Key::of_said(why.name).unwrap_or(Key::RefusalOther), &crate::actions::Refusal::named(name))
 }
 
 pub fn pack_hash_row(produced: bool, says: Option<&'static str>) -> (String, galeed_ui::mark::Mark) {

@@ -20,7 +20,9 @@ pub struct Row {
     pub holder: String,
     pub seats: Vec<(String, u64, String)>,
     pub read_at: u64,
-    pub cover: Option<crate::publish::referral::RowCover>,
+    pub cover: Option<crate::publish::covered::RowCover>,
+    pub taken: Vec<(String, u64)>,
+    pub seat_covers: Vec<crate::publish::covered::SeatCover>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,6 +71,14 @@ pub fn register_due(row: &Row, prefs: &Prefs, tried: &[String], accepted: bool, 
 }
 
 impl Row {
+    pub fn taken_seat(&self, case: &str, seat: u64) -> bool {
+        self.taken.iter().any(|(c, n)| *n == seat && c.eq_ignore_ascii_case(case))
+    }
+
+    pub fn seat_cover(&self, case: &str, seat: u64) -> Option<&crate::publish::covered::RowCover> {
+        self.seat_covers.iter().find(|s| s.seat == seat && s.case.eq_ignore_ascii_case(case)).and_then(|s| s.cover.as_ref())
+    }
+
     pub fn registered(&self) -> bool {
         !self.payout.trim().is_empty() && self.payout.to_ascii_lowercase() != zero_address()
     }
@@ -534,7 +544,9 @@ mod tests {
             claimable: crate::money::Raw::of(claimable),
             case_id: "0xc".into(),
             seat: 0,
-            state_name: state.into(), holder: String::new(), seats: Vec::new(), read_at: 0, cover: None }
+            state_name: state.into(),
+            ..Row::default()
+        }
     }
 
     const SEATED: &str = galeed_venue::seat::STATES[0];
@@ -658,7 +670,7 @@ mod tests {
 
     #[test]
     fn a_register_mark_left_by_a_closed_desk_goes_once_no_node_holds_a_transaction_of_the_account_and_stays_while_one_does() {
-        let cover = crate::publish::referral::RowCover { level: 2, payout: "0x00000000000000000000000000000000000000d1".into(), declaration: "0x01".into(), dues: true, ..Default::default() };
+        let cover = crate::publish::covered::RowCover { payout: "0x00000000000000000000000000000000000000d1".into(), declaration: "0x01".into(), dues: true, ..Default::default() };
         let row = Row { chain_id: 1, contract: "0xc0".into(), token: "0x70".into(), holder: "0xh1".into(), claimable: crate::money::Raw::units(5), cover: Some(cover), ..Row::default() };
         let other = Row { contract: "0xc1".into(), ..row.clone() };
         let (k, ko) = (key_of(&row), key_of(&other));
@@ -691,7 +703,7 @@ mod tests {
 
     #[test]
     fn a_covered_row_registers_once_by_itself() {
-        let cover = crate::publish::referral::RowCover { level: 2, payout: "0x00000000000000000000000000000000000000d1".into(), declaration: "0x01".into(), dues: true, ..Default::default() };
+        let cover = crate::publish::covered::RowCover { payout: "0x00000000000000000000000000000000000000d1".into(), declaration: "0x01".into(), dues: true, ..Default::default() };
         let r = Row { contract: "0xc0".into(), token: "0x70".into(), claimable: crate::money::Raw::units(5), cover: Some(cover.clone()), ..Row::default() };
         let on = Prefs::default();
         assert!(register_due(&r, &on, &[], true, true), "被覆盖、未登记、已接下、出厂开即发");
@@ -705,7 +717,7 @@ mod tests {
         assert!(!register_due(&r, &off, &[], true, true) && register_due(&r, &off, &[], true, false), "设置关:不自动发,留提前登记");
         let mine = Row { cover: None, ..r.clone() };
         assert!(!register_due(&mine, &on, &[], true, true), "未被覆盖的一笔不多");
-        let und = Row { cover: Some(crate::publish::referral::RowCover { undetermined: Some("payout-undetermined".into()), ..Default::default() }), ..r.clone() };
+        let und = Row { cover: Some(crate::publish::covered::RowCover { undetermined: Some("payout-undetermined".into()), ..Default::default() }), ..r.clone() };
         assert!(!register_due(&und, &on, &[], true, true), "判不出不发");
         assert_eq!(plan(&und), Plan::Skip, "批量跳过判不出的行");
         assert!(und.claimable_any() && und.undetermined() && !und.can_withdraw(), "未登记而判不出:有可领也不能提");

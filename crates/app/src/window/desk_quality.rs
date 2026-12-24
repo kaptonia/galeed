@@ -169,7 +169,7 @@ pub fn board_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) -> f32 {
     let b = match got {
         Ok(b) => b,
         Err(e) => {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", &e);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
             if read {
                 ask_audits(s, ui.ctx(), guild);
             }
@@ -180,13 +180,13 @@ pub fn board_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) -> f32 {
     galeed_ui::card::form(ui, |ui, fm| {
         fm.row(ui, t(Key::WizardStepSeat), "", galeed_ui::card::Value::Mono(&b.seats.to_string()));
         let labels = if b.labels.is_empty() { t(Key::SetNotRead).to_string() } else { auditing_apart(s, &b.labels).iter().map(|(l, c)| format!("{} {c}", t(label_key(l)))).collect::<Vec<_>>().join(" · ") };
-        fm.row(ui, t(Key::PageAudit), "", galeed_ui::card::Value::Text(&labels));
+        let _ = fm.info(ui, t(Key::PageAudit), galeed_ui::card::Show::Text(&labels));
         fm.row(ui, t(Key::BoardLapses), "", galeed_ui::card::Value::Mono(&b.lapses.to_string()));
         fm.row(ui, t(Key::BoardNear), "", galeed_ui::card::Value::Mono(&b.near.map_or_else(|| unread.clone(), |n| n.to_string())));
         fm.row(ui, t(Key::BoardSuccessions), "", galeed_ui::card::Value::Mono(&b.successions.map_or_else(|| unread.clone(), |n| n.to_string())));
         fm.row(ui, t(Key::BoardComplaints), "", galeed_ui::card::Value::Mono(&format!("{} / {}", b.complaints.0, b.complaints.1)));
         let v = if b.verifiers.is_empty() { t(Key::BoardVerifiersNone).to_string() } else { b.verifiers.iter().map(|(a, c)| format!("{} · {}", crate::window::desk::rail::short(a), c.map_or_else(|| unread.clone(), |n| n.to_string()))).collect::<Vec<_>>().join("\n") };
-        fm.row(ui, t(Key::BoardVerifiers), "", galeed_ui::card::Value::Text(&v));
+        let _ = fm.info(ui, t(Key::BoardVerifiers), galeed_ui::card::Show::Text(&v));
         let raw: Vec<(&str, galeed_ui::kv::Val)> = b.verifiers.iter().map(|(a, _)| (t(Key::BoardVerifiers), galeed_ui::kv::Val::mono(a.clone()))).collect();
         if !raw.is_empty() {
             crate::window::common::details_row(ui, fm, "board.details", &raw);
@@ -265,7 +265,7 @@ pub fn members_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         let prof = &profiles[*i];
         let standing = crate::admission::seen(&prof.case).map(|x| crate::window::desk::rail::status_words(&x)).unwrap_or_default();
         let read = prof.case.lineage.is_some();
-        let lamp = if !read { Lamp::Off } else if prof.says.is_some() || prof.unqueried > 0 || !prof.carried.is_empty() { Lamp::Warn } else { Lamp::Ok };
+        let lamp = if !read { Lamp::Off } else if prof.says.is_some() || prof.unqueried > 0 || !prof.off.is_empty() || !prof.carried.is_empty() { Lamp::Warn } else { Lamp::Ok };
         let mut cells = vec![galeed_ui::own::table::Cell::Text(member_name(s, prof)), galeed_ui::own::table::Cell::Lamp(crate::window::desk::common::mark_of(lamp), standing)];
         for c in COLS {
             if c == n::SIGNAL_AUDIT_LABEL {
@@ -314,12 +314,12 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     let near = match crate::silence::options(&s.data, &guild) {
         Ok(o) => Some(o.near_secs()),
         Err(why) => {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
             None
         }
     };
     if let Some(why) = &prof.says {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     let raw_of = |v: Option<&Value>| canon_json(v.unwrap_or(&Value::Null));
     let a = quality::archive(&prof);
@@ -335,16 +335,16 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     }
     let mut ask = false;
     crate::window::desk::common::section(ui, t(Key::QualityArchive), "", |ui| galeed_ui::card::card(ui, |ui| {
-        galeed_ui::kv::kv(ui, &[(t(Key::AuditSection), galeed_ui::kv::Val::text(&audit_line))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::PageAudit), galeed_ui::kv::Val::text(&label_words(a.get(key::LABEL))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityHead), galeed_ui::kv::Val::mono(&count(a.get(key::HEAD_SEQ))))]);
+        crate::window::desk::kv(ui, &[(t(Key::AuditSection), galeed_ui::kv::Val::text(&audit_line))]);
+        crate::window::desk::kv(ui, &[(t(Key::PageAudit), galeed_ui::kv::Val::text(&label_words(a.get(key::LABEL))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityHead), galeed_ui::kv::Val::mono(&count(a.get(key::HEAD_SEQ))))]);
         let age = match a.get(key::ANCHOR_AGE) {
             Some(Value::Int(x)) => fill1(Key::SpanDays, &((*x / crate::dossier::DAY_SECONDS) as usize).to_string()),
             _ => t(Key::VerdictRefundUnread).to_string(),
         };
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityAge), galeed_ui::kv::Val::text(&age))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityExcluded), galeed_ui::kv::Val::mono(&count(a.get(key::EXCLUDED))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityDiscarded), galeed_ui::kv::Val::mono(&count(a.get(key::DISCARDED))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityAge), galeed_ui::kv::Val::text(&age))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityExcluded), galeed_ui::kv::Val::mono(&count(a.get(key::EXCLUDED))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityDiscarded), galeed_ui::kv::Val::mono(&count(a.get(key::DISCARDED))))]);
         let raw = vec![
             (t(Key::IdSeatAuthor).to_string(), prof.final_addr()),
             (t(Key::PageAudit).to_string(), raw_of(a.get(key::LABEL))),
@@ -365,17 +365,17 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     let judges = s.roster.draft.as_ref().map(|d| d.judges.clone()).unwrap_or_default();
     let m = quality::amanah_region(&prof, &guild, &crate::panel::guild_chains(&s.data, &s.account().unwrap_or_default(), s.wire.chain_id), crate::panel::judged_over(&s.panel, s.wire.chain_id, &judges));
     crate::window::desk::common::section(ui, t(Key::GuildTabTerms), "", |ui| galeed_ui::card::card(ui, |ui| {
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityCurrent), galeed_ui::kv::Val::text(&version_words(m.get(key::CURRENT))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityHistory), galeed_ui::kv::Val::text(&fill1(Key::ReviewHistoryN, &(m.get(key::HISTORY).and_then(|h| if let Value::Arr(a) = h { Some(a.len()) } else { None }).unwrap_or(0)).to_string())))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityDiff), galeed_ui::kv::Val::mono(&count(m.get(key::DIFF))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityVenues), galeed_ui::kv::Val::mono(&format!("+{} −{}", count(m.get(key::VENUES_ADDED)), count(m.get(key::VENUES_REMOVED)))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityCurrent), galeed_ui::kv::Val::text(&version_words(m.get(key::CURRENT))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityHistory), galeed_ui::kv::Val::text(&fill1(Key::ReviewHistoryN, &(m.get(key::HISTORY).and_then(|h| if let Value::Arr(a) = h { Some(a.len()) } else { None }).unwrap_or(0)).to_string())))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityDiff), galeed_ui::kv::Val::mono(&count(m.get(key::DIFF))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityVenues), galeed_ui::kv::Val::mono(&format!("+{} −{}", count(m.get(key::VENUES_ADDED)), count(m.get(key::VENUES_REMOVED)))))]);
         let dp = match m.get(key::DOUBLE_PUB) {
             Some(Value::Bool(true)) => Key::QualityDoubleSame,
             Some(Value::Bool(false)) => Key::QualityDoubleDiffers,
             _ => Key::VerdictRefundUnread,
         };
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityDouble), galeed_ui::kv::Val::text(t(dp)))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::RosterColGuildVersion), galeed_ui::kv::Val::text(&version_words(m.get(key::GUILD_TRACK))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityDouble), galeed_ui::kv::Val::text(t(dp)))]);
+        crate::window::desk::kv(ui, &[(t(Key::RosterColGuildVersion), galeed_ui::kv::Val::text(&version_words(m.get(key::GUILD_TRACK))))]);
         let raw = vec![
             (t(Key::QualityCurrent).to_string(), raw_of(m.get(key::CURRENT))),
             (t(Key::QualityDiff).to_string(), raw_of(m.get(key::DIFF))),
@@ -388,15 +388,18 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     let wv = quality::watch_region(&prof, near.unwrap_or(0));
     let near_count = |v: Option<&Value>, f: fn(Option<&Value>) -> String| if near.is_some() { f(v) } else { t(Key::SetNotRead).to_string() };
     crate::window::desk::common::section(ui, t(Key::QualityWatch), "", |ui| galeed_ui::card::card(ui, |ui| {
-        galeed_ui::kv::kv(ui, &[(t(Key::HomeJudgeInFlight), galeed_ui::kv::Val::mono(&count(wv.get(key::IN_FLIGHT))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityNear), galeed_ui::kv::Val::mono(&near_count(wv.get(key::NEAR), count)))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityColOverdue), galeed_ui::kv::Val::mono(&count(wv.get(key::OVERDUE))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityLapsed), galeed_ui::kv::Val::mono(&count(wv.get(key::LAPSED))))]);
+        crate::window::desk::kv(ui, &[(t(Key::HomeJudgeInFlight), galeed_ui::kv::Val::mono(&count(wv.get(key::IN_FLIGHT))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityNear), galeed_ui::kv::Val::mono(&near_count(wv.get(key::NEAR), count)))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityColOverdue), galeed_ui::kv::Val::mono(&count(wv.get(key::OVERDUE))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityLapsed), galeed_ui::kv::Val::mono(&count(wv.get(key::LAPSED))))]);
         let seats = wv.get(key::SEATS).and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }).unwrap_or(0);
         let disputed = wv.get(key::DISPUTED).and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }).unwrap_or(0);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityDispute), galeed_ui::kv::Val::mono(&format!("{disputed}/{seats}")))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityDispute), galeed_ui::kv::Val::mono(&format!("{disputed}/{seats}")))]);
         if prof.unqueried > 0 {
             galeed_ui::paint::text(ui, &(fill1(Key::QualityUnqueried, &(prof.unqueried).to_string())), galeed_ui::tokens::Type::Small, c(C::Warn));
+        }
+        for (chain, why) in &prof.off {
+            galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Warn, &format!("{} · {}", crate::window::desk::cases::chain_named(s, *chain), crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(why.clone()))));
         }
         let mut raw = vec![
             (t(Key::HomeJudgeInFlight).to_string(), raw_of(wv.get(key::IN_FLIGHT))),
@@ -414,12 +417,12 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let id = quality::identity_region(&prof);
     crate::window::desk::common::section(ui, t(Key::IdGroup), "", |ui| galeed_ui::card::card(ui, |ui| {
-        galeed_ui::kv::kv(ui, &[(t(Key::QualitySuccessions), galeed_ui::kv::Val::mono(&count(id.get(key::SUCCESSIONS))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityResignations), galeed_ui::kv::Val::mono(&count(id.get(key::RESIGNATIONS))))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityRegistry), galeed_ui::kv::Val::mono(&count(id.get(key::REGISTRY))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualitySuccessions), galeed_ui::kv::Val::mono(&count(id.get(key::SUCCESSIONS))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityResignations), galeed_ui::kv::Val::mono(&count(id.get(key::RESIGNATIONS))))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityRegistry), galeed_ui::kv::Val::mono(&count(id.get(key::REGISTRY))))]);
         let sig = quality::signals(&prof);
         let forms = quality::RESIGN_FORMS.iter().map(|f| format!("{} {}", t(col_key(f)), cell(&sig, f))).collect::<Vec<_>>().join(" · ");
-        galeed_ui::kv::kv(ui, &[(t(Key::QualityForms), galeed_ui::kv::Val::text(&forms))]);
+        crate::window::desk::kv(ui, &[(t(Key::QualityForms), galeed_ui::kv::Val::text(&forms))]);
         let raw = vec![
             (t(Key::QualitySuccessions).to_string(), raw_of(id.get(key::SUCCESSIONS))),
             (t(Key::QualityResignations).to_string(), raw_of(id.get(key::RESIGNATIONS))),
@@ -431,7 +434,7 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     let nums = quality::numbers(&prof);
     crate::window::desk::common::section(ui, t(Key::QualityNumbers), "", |ui| galeed_ui::card::card(ui, |ui| {
         let amounts = amounts_line(s, &prof);
-        galeed_ui::kv::kv(ui, &[(t(col_key(n::SIGNAL_SEATS)), galeed_ui::kv::Val::mono(&count(nums.get(key::CASES))))]);
+        crate::window::desk::kv(ui, &[(t(col_key(n::SIGNAL_SEATS)), galeed_ui::kv::Val::mono(&count(nums.get(key::CASES))))]);
         if !amounts.is_empty() {
             galeed_ui::paint::text(ui, &(amounts.join(" + ")), galeed_ui::tokens::Type::Body, c(C::Ink2));
         }
@@ -459,9 +462,9 @@ pub fn chains_said(r: &Value) -> String {
     if read.is_empty() && unread.is_empty() {
         return String::new();
     }
-    let mut out = format!(" · {}", crate::lang_own::fill_chain(Key::AuditChainsRead, &crate::moves::chain_names(&read)));
+    let mut out = format!(" · {}", crate::lang_own::fill_chain(Key::AuditChainsRead, &crate::own::chains_said(&read)));
     if !unread.is_empty() {
-        out.push_str(&format!(" · {}", crate::lang_own::fill_chain(Key::AuditChainsOff, &crate::moves::chain_names(&unread.iter().map(|(c, _)| *c).collect::<Vec<_>>()))));
+        out.push_str(&format!(" · {}", crate::lang_own::fill_chain(Key::AuditChainsOff, &crate::own::chains_said(&unread.iter().map(|(c, _)| *c).collect::<Vec<_>>()))));
     }
     out
 }

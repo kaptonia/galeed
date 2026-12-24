@@ -12,7 +12,7 @@ struct Bench {
 
 impl Bench {
     fn new(tag: &str) -> Bench {
-        let root = std::env::temp_dir().join(format!("gd-t146-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("gd-t145-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("s.md"), "statement").unwrap();

@@ -80,7 +80,6 @@ pub(crate) fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>
         let draft = s.draft.clone().unwrap_or_default();
         let body = draft.body();
         let ctx2 = ctx.map(|c| c.handle());
-        let keeps = !s.desk.reading_only && only.is_none();
         let only_k = only.clone();
         crate::desk_action::read(s, ctx, pressed, READ_CHAIN, move || {
             let got = crate::watch::from_registry(&data, &who, over.as_ref()).and_then(|crate::watch::Rebuilt { versions, docs, keys }| {
@@ -92,7 +91,7 @@ pub(crate) fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>
                 let offered = docs.iter().map(|(id, _)| id.to_ascii_lowercase()).collect();
                 let index = crate::resolve::index(&versions, &offered, &|_: &str| None);
                 let addr = who.account().to_string();
-                Ok(found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data, addr, keys, subs, index, body, quotes: draft.quotes, keeps, only: only_k }))
+                Ok(found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data, addr, keys, subs, index, body, quotes: draft.quotes, only: only_k }))
             });
             Box::new(move |s: &mut Shell| {
                 land_each(s, got);
@@ -156,11 +155,10 @@ pub(crate) fn read_chain_on(s: &mut Shell, ctx: Option<&dyn crate::work::Window>
     let first = over.clone().unwrap_or_else(|| s.line_first());
     let ctx2 = ctx.map(|c| c.handle());
     let data = s.data.clone();
-    let keeps = !s.desk.reading_only && only.is_none();
     crate::desk_action::read(s, ctx, pressed, READ_CHAIN, move || {
         let got = crate::resolve::offered_read(&data, &addr, &first, &versions, offered).map(|offered| {
             let index = crate::resolve::index_on(&versions, &offered, &|id: &str| anchored.iter().find(|(e, _)| e == id).and_then(|(_, a)| *a), &|id: &str| on_chains.iter().find(|(e, _)| e == id).map(|(_, c)| c.clone()).unwrap_or_default());
-            found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data: data.clone(), addr: addr.clone(), keys, subs, index, body, quotes: draft.quotes, keeps, only })
+            found_each(Ask { lines: lines_of(&data, &addr, &subs, over.as_ref()), data: data.clone(), addr: addr.clone(), keys, subs, index, body, quotes: draft.quotes, only })
         });
         Box::new(move |s: &mut Shell| {
             land_each(s, got);
@@ -228,7 +226,6 @@ pub(crate) fn land_each(s: &mut Shell, got: Result<Each, String>) {
         found.rows.extend(f.rows);
         found.unqueried += f.unqueried;
         found.not_ours += f.not_ours;
-        found.guilds.extend(f.guilds);
     }
     land(s, Ok((found, chain, known)), failed);
     s.cases_unqueried_off = missed;
@@ -264,7 +261,6 @@ pub struct Ask {
     pub index: Vec<crate::resolve::Indexed>,
     pub body: galeed::json::Value,
     pub quotes: Vec<crate::amanah::Quote>,
-    pub keeps: bool,
     pub only: Option<String>,
 }
 
@@ -318,10 +314,6 @@ pub(crate) fn found_on(a: &Ask, wire: &crate::publish::Wire) -> Result<Landed, S
     }
     let blocks: Vec<u64> = f.seats.iter().filter(|(item, _, _)| item.chain_id == wire.chain_id).filter_map(|(_, seat, _)| seat.block).collect();
     let known = crate::blocktime::settle_wire(&a.data, &a.addr, wire, &blocks);
-    if a.keeps {
-        let net = crate::publish::net_with_wire(wire).ok();
-        crate::publish::referral::keep_found(&a.data, &a.addr, wire.chain_id, net.as_ref().map(|(n, e)| (n, e)), &f, &known);
-    }
     Ok((f, wire.chain_id, known))
 }
 

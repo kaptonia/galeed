@@ -97,6 +97,7 @@ pub fn same_in(from: &[TokenRow], token: &str, to: &[TokenRow]) -> Option<String
 pub fn checked_as(reading: Reading, decimals: u8) -> Result<bool, String> {
     match reading {
         Reading::NoCode => Err(R_NO_CODE.to_string()),
+        Reading::OneNode => Err(crate::publish::SINGLE_SOURCE.to_string()),
         Reading::Decimals(said, _) if said != decimals => Err(crate::lang::with_detail(R_DECIMALS_MISMATCH, said.to_string())),
         Reading::Decimals(_, single) => Ok(single),
         Reading::NoDecimals | Reading::Unreachable => Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()),
@@ -200,6 +201,7 @@ pub fn decimals_in(rows: &[TokenRow], address: &str) -> Option<u8> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reading {
     NoCode,
+    OneNode,
     NoDecimals,
     Decimals(u8, bool),
     Unreachable,
@@ -214,7 +216,8 @@ pub fn read_chain(w: &crate::publish::Wire, address: &str) -> Reading {
     };
     match code {
         None => Reading::Unreachable,
-        Some(c) if c.is_empty() => Reading::NoCode,
+        Some(c) if c.is_empty() && reading.agreed_value().is_some() => Reading::NoCode,
+        Some(c) if c.is_empty() => Reading::OneNode,
         Some(_) => match galeed_venue::read::decimals(&net.wire, &eps, w.chain_id, address) {
             Ok(d) => u8::try_from(d.value).ok().filter(|d| *d <= global::DECIMALS_MAX).map_or(Reading::NoDecimals, |n| Reading::Decimals(n, d.sourcing == galeed_chain::consensus::SOURCING_SINGLE)),
             Err(_) => Reading::NoDecimals,
@@ -263,6 +266,7 @@ pub fn add(data: &Path, chain: u64, address: &str, label: &str, read: &dyn Fn(&s
     let row = |decimals: Option<u8>, source: &str, single: bool| TokenRow { chain, address: address.clone(), label: label.trim().to_string(), decimals, decimals_source: source.to_string(), single_source: single };
     let (r, added) = match read(&address) {
         Reading::NoCode => return Err(R_NO_CODE.to_string()),
+        Reading::OneNode => return Err(crate::publish::SINGLE_SOURCE.to_string()),
         Reading::NoDecimals => return Ok(Added::NeedsDecimals),
         Reading::Decimals(d, single) => (row(Some(d), global::DECIMALS_CHAIN, single), Added::Read),
         Reading::Unreachable => {
@@ -289,6 +293,7 @@ pub fn add_typed(data: &Path, chain: u64, address: &str, label: &str, decimals: 
     let address = checked(data, chain, address, label)?;
     let (source, single) = match read(&address) {
         Reading::NoCode => return Err(R_NO_CODE.to_string()),
+        Reading::OneNode => return Err(crate::publish::SINGLE_SOURCE.to_string()),
         Reading::Unreachable => return Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()),
         Reading::Decimals(said, _) if said != d => return Err(crate::lang::with_detail(R_DECIMALS_MISMATCH, said.to_string())),
         Reading::Decimals(_, single) => (global::DECIMALS_CHAIN, single),
@@ -344,7 +349,7 @@ pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Readi
     for r in list(data, chain).into_iter().filter(pending) {
         match read(&r.address) {
             Reading::Decimals(d, single) => said.push((r.address, d, single)),
-            Reading::Unreachable => unread += 1,
+            Reading::Unreachable | Reading::OneNode => unread += 1,
             Reading::NoCode | Reading::NoDecimals => {}
         }
     }
@@ -737,7 +742,7 @@ mod tests {
         let chains: std::collections::BTreeSet<u64> = added.iter().map(|(c, _)| *c).collect();
         assert_eq!(chains, [BASE, HYPER_EVM, ARBITRUM_ONE, POLYGON_POS, AVALANCHE_C, X_LAYER, MONAD].into_iter().collect(), "七条链");
         assert!(added.iter().all(|(_, l)| ["USDT", "USDC", "EURC", "WETH", "WBTC"].contains(l)), "标签只用五个词:{added:?}");
-        let d = tmp("t29");
+        let d = tmp("t28");
         let arb: Vec<String> = list(&d, ARBITRUM_ONE).iter().map(|r| r.label.clone()).collect();
         assert_eq!(arb, vec!["USDC", "USDT", "WETH"], "链表外的链(家里添了即读这一张)列出它的预置行");
         assert!(list(&d, ARBITRUM_ONE).iter().all(|r| r.chain == ARBITRUM_ONE && r.decimals_source == global::DECIMALS_FACTORY));
@@ -778,6 +783,7 @@ mod tests {
         assert_eq!(checked_as(Reading::Decimals(6, true), 6), Ok(true));
         assert_eq!(checked_as(Reading::Decimals(6, false), 6), Ok(false));
         assert_eq!(checked_as(Reading::NoCode, 6), Err(R_NO_CODE.to_string()));
+        assert_eq!(checked_as(Reading::OneNode, 6), Err(crate::publish::SINGLE_SOURCE.to_string()), "victim: one told there is no contract on the word of a single node");
         assert_eq!(checked_as(Reading::Decimals(18, false), 6), Err(crate::lang::with_detail(R_DECIMALS_MISMATCH, "18")));
         assert_eq!(checked_as(Reading::NoDecimals, 6), Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()));
         assert_eq!(checked_as(Reading::Unreachable, 6), Err(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD.to_string()));

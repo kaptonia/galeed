@@ -315,7 +315,7 @@ fn a_batch_on_a_chain_beside_the_first_that_fell_out_of_the_pools_goes_out_again
     }
     let n = node(|m, b| chain(m, b, PLENTY));
     let main = node(|m, b| if m == "eth_chainId" { Reply::Result("\"0x7a6a\"".into()) } else { chain(m, b, PLENTY) });
-    let mut shell = bench("t91-beside", &[&n]);
+    let mut shell = bench("t90-beside", &[&n]);
     shell.anchor_wait = Duration::from_millis(300);
     let lands = |shell: &mut app::shell::Shell| {
         let until = Instant::now() + Duration::from_secs(60);

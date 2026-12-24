@@ -26,14 +26,14 @@ fn a_network_refusal_is_said_where_it_was_started() {
     frame(&mut s);
     assert_eq!((s.toast.text.as_str(), s.toast.bad), (t(Key::RefusalChainUnreadable), true), "人按的就在发起处说");
     assert_eq!(s.toast.next, crate::window::desk_shell::next_step(&net));
-    assert!(s.status_said.is_none(), "人按的不进状态行");
+    assert!(s.net_said().is_none(), "人按的不进状态行");
     s.toast = Default::default();
     s.landing_auto = true;
     s.fail(net.clone());
     s.fail(Refusal::named(crate::roster::R_DRAFT_MOVED.to_string()));
     s.landing_auto = false;
     frame(&mut s);
-    assert!(s.status_said.as_ref().is_some_and(|r| r.name() == net.name()), "产品自起的读的网络失败上状态行");
+    assert!(s.net_said().is_some_and(|r| r.name() == net.name()), "产品自起的读的网络失败上状态行");
     assert_eq!(s.toast.text, t(Key::RefusalRosterDraftMoved), "产品自起的读别的拒照样说,网络那一条没说成提示");
 }
 

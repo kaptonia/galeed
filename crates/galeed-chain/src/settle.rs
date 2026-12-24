@@ -136,6 +136,7 @@ pub fn confirm(nodes: &Nodes, eps: &Endpoints, chain_id: u64, hashes: &[String],
             if let Confirm::Included { block_number, .. } = c {
                 crate::phase::landed(chain_id, block_number);
                 crate::phase::note_landed(chain_id, &places, block_number);
+                crate::phase::keep_landed(chain_id, &places, block_number);
                 spent_on(chain_id);
             }
             return (c, Some(h.clone()));

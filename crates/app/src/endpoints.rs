@@ -540,6 +540,9 @@ pub fn account_line(data: &Path, account: &str, named: &Named) -> Result<Wire, S
     let registry = account_registry(data, account, "")?;
     let w = if named.rpcs.is_empty() {
         let own = wire(data, account, None).ok_or_else(|| R_NO_NODES.to_string())?;
+        if let Some(root) = home_chains(data, account).and_then(|set| set.first().copied().filter(|r| *r != own.chain_id && set.contains(&own.chain_id))) {
+            return Err(crate::lang::with_detail(R_NO_NODES, root));
+        }
         let endpoint = own.endpoint.clone();
         if named.tape.is_empty() { own } else { own.with_tape(endpoint, None, named.tape.clone()) }
     } else {

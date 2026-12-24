@@ -398,10 +398,11 @@ pub fn ledger_compare_on(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoin
     let (from, to) = (period.from(), period.to());
     let mut committed: u64 = 0;
     let mut unread = false;
-    let cases: Vec<(String, String)> = p.seats.iter().map(|(i, seat)| (seat.venue_at(i).to_string(), seat.case_id.to_ascii_lowercase())).collect();
+    let here: Vec<&(crate::watch::Item, crate::watch::Seat)> = p.seats.iter().filter(|(i, _)| i.chain_id == chain).collect();
+    let cases: Vec<(String, String)> = here.iter().map(|(i, seat)| (seat.venue_at(i).to_string(), seat.case_id.to_ascii_lowercase())).collect();
     let qs: Vec<galeed_venue::read::LogQuery> = cases.iter().map(|(venue, case)| galeed_venue::read::LogQuery { contract: venue, signature: galeed_venue::abi::COMMITTED, first: Some(case), from_block: from, to_block: Some(to), ..galeed_venue::read::LogQuery::default() }).collect();
     galeed_venue::read::events_ahead(&net.wire, eps, chain, &qs.iter().collect::<Vec<_>>());
-    for (i, seat) in &p.seats {
+    for (i, seat) in here {
         let case = seat.case_id.to_ascii_lowercase();
         let q = galeed_venue::read::LogQuery { contract: seat.venue_at(i), signature: galeed_venue::abi::COMMITTED, first: Some(&case), from_block: from, to_block: Some(to), ..galeed_venue::read::LogQuery::default() };
         match galeed_venue::read::events(&net.wire, eps, chain, &q) {
@@ -656,6 +657,7 @@ pub struct Desk {
     pub from: String,
     pub to: String,
     pub open: Option<String>,
+    pub filled: (String, bool),
     pub disposition: String,
     pub note: String,
     pub confirming: bool,

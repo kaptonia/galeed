@@ -273,8 +273,14 @@ impl MnemonicError {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
     galeed_os::random(n)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
+    Err(std::io::Error::other(format!("no random source for {n} bytes")))
 }
 
 pub const ENTROPY_LEN: usize = 16;

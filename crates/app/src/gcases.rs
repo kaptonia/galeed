@@ -13,19 +13,34 @@ pub enum Track {
 
 #[derive(Clone, Debug, Default)]
 pub struct Desk {
-    pub tab: usize,
+    pub tab: Option<usize>,
     pub member: Option<String>,
     pub committed: Option<Committed>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Offers,
     InFlight,
     Disputed,
     Ended,
 }
 
-pub const TABS: [Tab; 3] = [Tab::InFlight, Tab::Disputed, Tab::Ended];
+pub const TABS: [Tab; 4] = [Tab::Offers, Tab::InFlight, Tab::Disputed, Tab::Ended];
+
+pub fn first_tab(counts: &[usize; 4]) -> usize {
+    let [offers, in_flight, disputed, _] = *counts;
+    usize::from(in_flight + disputed > 0 || offers == 0)
+}
+
+pub fn tab_at(stage: crate::stage::Stage) -> Tab {
+    match stage.shelf() {
+        crate::stage::Shelf::Offers => Tab::Offers,
+        crate::stage::Shelf::Ended => Tab::Ended,
+        crate::stage::Shelf::InHand if stage.disputed() => Tab::Disputed,
+        crate::stage::Shelf::InHand => Tab::InFlight,
+    }
+}
 
 pub fn tab_of(state_name: &str) -> Tab {
     let s = galeed_venue::seat::STATES;
@@ -52,12 +67,19 @@ impl Row {
         self.seat.venue_at(&self.item).to_ascii_lowercase()
     }
     pub fn key(&self) -> String {
-        key(&self.venue(), &self.seat.case_id, self.seat.seat)
+        on_chain(&key(&self.venue(), &self.seat.case_id, self.seat.seat), self.item.chain_id)
+    }
+    pub fn is(&self, asked: &str) -> bool {
+        self.key() == asked || key(&self.venue(), &self.seat.case_id, self.seat.seat) == asked
     }
 }
 
 pub fn key(venue: &str, case_id: &str, seat: u64) -> String {
     format!("{}~{}~{seat}", venue.to_ascii_lowercase(), case_id.to_ascii_lowercase())
+}
+
+pub fn on_chain(key: &str, chain: u64) -> String {
+    format!("{key}~{chain}")
 }
 
 pub fn track_of(word: &str, versions: &[galeed_cli::v3::Version], held: Option<&[String]>) -> Track {
@@ -197,6 +219,17 @@ mod tests {
             assert_eq!(tab_of(x), Tab::Ended, "{x}");
         }
         assert_eq!(tab_of("unknown-state"), Tab::Ended, "集外状态名不当进行中");
+    }
+
+    #[test]
+    fn a_seat_nobody_took_is_an_offer_and_the_page_opens_on_what_there_is() {
+        use crate::stage::Stage;
+        let of = |s: Stage| tab_at(s);
+        assert_eq!([Stage::Offer, Stage::InHand, Stage::InHandPast, Stage::Disputed, Stage::DisputedPast, Stage::OfferPast, Stage::Ended].map(of), [Tab::Offers, Tab::InFlight, Tab::InFlight, Tab::Disputed, Tab::Disputed, Tab::Ended, Tab::Ended], "victim: a guild told two cases are in progress when no member took either");
+        assert_eq!(TABS[first_tab(&[2, 0, 0, 5])], Tab::Offers, "only offers: they are what is shown");
+        assert_eq!(TABS[first_tab(&[2, 1, 0, 0])], Tab::InFlight);
+        assert_eq!(TABS[first_tab(&[2, 0, 1, 0])], Tab::InFlight);
+        assert_eq!(TABS[first_tab(&[0, 0, 0, 0])], Tab::InFlight);
     }
 
     #[test]

@@ -4,10 +4,13 @@ impl Shell {
     pub(super) fn forget_duty(&mut self) {
         crate::deskcore::cases::clear_chain(self);
         self.chain_says = None;
+        self.net_failed.clear();
         self.chain_now = crate::chaintime::ChainNow::default();
         self.wallet_rows.clear();
         self.wallet_gas.clear();
         self.wallet_pushed.clear();
+        self.wallet_splits.clear();
+        self.wallet_splits_unread.clear();
         self.wallet_sent.clear();
         self.wallet_run = crate::state::WalletRun::Idle;
         self.wallet_says = None;
@@ -214,6 +217,29 @@ impl Shell {
         true
     }
 
+    pub fn read_office(&mut self, ctx: Option<&dyn crate::work::Window>) {
+        use crate::moves::Office;
+        let Some(key) = self.key().map(str::to_string) else { return };
+        let wire = self.line_first();
+        crate::desk_action::read(self, ctx, false, crate::desk_task::Read::MovedOn, move || {
+            let got = crate::moves::office_on(&wire, &key);
+            Box::new(move |s: &mut Shell| match got {
+                Some(Office::Awaits(to)) => s.awaits = Some((key, to)),
+                Some(Office::Holds) => s.awaits = None,
+                Some(Office::Retired(to)) => {
+                    s.awaits = None;
+                    if crate::moves::successor(&s.data, &key).is_none() {
+                        let household = crate::account::root_of(&s.data, &key);
+                        let _ = crate::moves::settle_landed(&s.data, &household, &key, &to);
+                        s.toast.say(crate::lang::fill1(crate::lang::Key::MovedElsewhere, &crate::deskcore::rail::short(&to)));
+                        s.refresh();
+                    }
+                }
+                None => {}
+            })
+        });
+    }
+
     pub fn duty_refresh(&mut self, now: u64, wake: Option<crate::work::Handle>, forced: bool) -> bool {
         if !forced && self.duty_extra.last != 0 && now.saturating_sub(self.duty_extra.last) < crate::duty::REFRESH_EVERY {
             return false;
@@ -224,22 +250,7 @@ impl Shell {
         self.load_wire();
         let ctx = crate::work::of(&wake);
         let data = self.data.clone();
-        if let Some(key) = self.key().map(str::to_string) {
-            let wire = self.line_first();
-            crate::desk_action::read(self, ctx, false, crate::desk_task::Read::MovedOn, move || {
-                let moved = crate::moves::moved_on(&wire, &key);
-                Box::new(move |s: &mut Shell| {
-                    if let Some(to) = moved {
-                        if crate::moves::successor(&s.data, &key).is_none() {
-                            let household = crate::account::root_of(&s.data, &key);
-                            let _ = crate::moves::settle_landed(&s.data, &household, &key, &to);
-                            s.toast.say(crate::lang::fill1(crate::lang::Key::MovedElsewhere, &crate::deskcore::rail::short(&to)));
-                            s.refresh();
-                        }
-                    }
-                })
-            });
-        }
+        self.read_office(ctx);
         if self.seat == SEATS[0] {
             self.read_ledger();
             self.read_studio();
@@ -259,7 +270,7 @@ impl Shell {
                 }
                 crate::desk_action::read(self, ctx, false, crate::duty::READ_PROFILES, move || {
                     let chains = crate::panel::guild_chains(&data, &acct, wire.chain_id);
-                    let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who, &chains));
+                    let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who, &chains, &crate::quality::other_lines(&data, &acct, wire.chain_id)));
                     Box::new(move |s: &mut Shell| {
                         if s.key() == Some(guild.as_str()) {
                             match profiles {
@@ -335,33 +346,11 @@ impl Shell {
         let Some(acct) = self.account() else { return };
         let (data, now) = (self.data.clone(), crate::deskcore::now());
         if self.seat == SEATS[2] {
-            let set = crate::endpoints::home_chains(&data, &acct).unwrap_or_default();
             crate::desk_action::read(self, ctx, false, crate::duty::READ_SERVED, move || {
                 let got = crate::served::wire_of(&data, &acct).and_then(|w| {
                     let line = crate::publish::Line::Wire(&w);
                     crate::served::refresh(&data, &acct, &line, w.chain_id, &w.registry, now)?;
-                    if set.len() < 2 {
-                        return crate::inbox::check_tracks(&data, &acct, &line, w.chain_id, &w.registry, now);
-                    }
-                    let first = w.chain_id;
-                    let lines: Vec<(u64, crate::publish::Wire)> = set.iter().map(|c| (*c, if *c == first { w.clone() } else { crate::endpoints::read_line(&data, &acct, *c) })).collect();
-                    let (d, a, others) = (data.clone(), acct.clone(), set.clone());
-                    let got = crate::endpoints::together(lines, move |c, wl: crate::publish::Wire| {
-                        let keep = |n: &crate::inbox::Note| {
-                            let at = crate::inbox::case_chain_of(n);
-                            at == c || (c == first && !others.contains(&at))
-                        };
-                        crate::inbox::check_tracks_where(&d, &a, &crate::publish::Line::Wire(&wl), c, &wl.registry, now, &keep)
-                    });
-                    let mut n = 0;
-                    let mut said = None;
-                    for (c, g) in got {
-                        match g {
-                            crate::endpoints::Got::Read(k) => n += k,
-                            other => said = said.or(crate::endpoints::said_of(&other).map(|w| crate::lang::with_detail(&w, c))),
-                        }
-                    }
-                    said.map_or(Ok(n), Err)
+                    crate::inbox::check_tracks_over(&data, &acct, &w, now)
                 });
                 Box::new(move |s: &mut Shell| {
                     if let Err(why) = got {
@@ -548,7 +537,8 @@ impl Shell {
     }
 
     pub fn pen_landed(&mut self, pen: crate::desk_watch::Pen) {
-        (self.pen_handed, self.pen_unread, self.pen_elsewhere) = (pen.handed, pen.unread, pen.elsewhere);
+        let elsewhere = pen.elsewhere.filter(|w| self.pen_seen || !matches!(w, crate::state::Writer::Window(_)));
+        (self.pen_handed, self.pen_unread, self.pen_elsewhere) = (pen.handed, pen.unread, elsewhere);
     }
 
     pub fn pen_writer(&self) -> crate::lock::Mode {

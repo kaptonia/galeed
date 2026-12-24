@@ -48,7 +48,7 @@ fn report_check_card(ui: &mut egui::Ui, s: &mut Shell) {
                 super::pick_said(ui, &mut s.desk.report_doc, |ui, slot| super::pick_inline(ui, slot, crate::platform::Pick::File, t(Key::PickNone)));
             });
             for (k, v) in &rows {
-                fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+                let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
             }
         });
     });
@@ -128,7 +128,7 @@ fn archive(ui: &mut egui::Ui, s: &mut Shell) {
     let got = s.ledger.as_ref().map(|l| l.rows().map(<[crate::ledger::Row]>::to_vec));
     let read = matches!(got, Some(Ok(_)));
     if let Some(Err(e)) = &got {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.to_string())), "", &e.to_string());
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.to_string())));
     }
     let rows = got.and_then(Result::ok).unwrap_or_default();
     let held = crate::dossier::holdings(&s.data, &me, &rows);
@@ -145,7 +145,7 @@ fn archive(ui: &mut egui::Ui, s: &mut Shell) {
             ui.add_space(galeed_ui::tokens::S2);
             galeed_ui::fold::fold(ui, "archive.due.raw", t(Key::ToastDetail), |ui| {
                 for h in &due {
-                    galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&h.case_id))]);
+                    crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&h.case_id))]);
                 }
             });
             ui.add_space(galeed_ui::tokens::S3);
@@ -203,7 +203,7 @@ fn archive(ui: &mut egui::Ui, s: &mut Shell) {
             ui.add_space(galeed_ui::tokens::S2);
             galeed_ui::fold::fold(ui, "archive.copies.raw", t(Key::ToastDetail), |ui| {
                 for r in &copies {
-                    galeed_ui::kv::kv(ui, &[(t(Key::ArchiveColCopies), galeed_ui::kv::Val::mono(&r.copy))]);
+                    crate::window::desk::kv(ui, &[(t(Key::ArchiveColCopies), galeed_ui::kv::Val::mono(&r.copy))]);
                 }
             });
         }
@@ -216,14 +216,14 @@ fn archive(ui: &mut egui::Ui, s: &mut Shell) {
     let generation = crate::window::desk::common::gen_of(s, records.len());
     crate::window::desk::common::section(ui, &fill1(Key::ArchiveRecords, &(records.len()).to_string()), "", |ui| {
         if let Err(e) = &got {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", e);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
         }
         let _ = crate::window::desk::common::past_table(ui, "archive.records", &cols, generation, records.len(), |i| vec![Cell::Short(short(&records[i].case_id)), Cell::Mono(crate::clock::time_text(records[i].at, zone)), Cell::Note(fill1(Key::VerdictFilesN, &(records[i].copies).to_string()))], false, super::unread_or(got.is_ok(), Key::ArchiveRecordsNone), &[]);
         if !records.is_empty() {
             ui.add_space(galeed_ui::tokens::S2);
             galeed_ui::fold::fold(ui, "archive.records.raw", t(Key::ToastDetail), |ui| {
                 for d in &records {
-                    galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&d.case_id))]);
+                    crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&d.case_id))]);
                 }
             });
         }
@@ -232,7 +232,7 @@ fn archive(ui: &mut egui::Ui, s: &mut Shell) {
 }
 
 fn short(a: &str) -> String {
-    super::elide(a, 14, 8, 4)
+    crate::window::desk::rail::short(a)
 }
 
 #[cfg(test)]

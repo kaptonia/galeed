@@ -290,13 +290,27 @@ impl Contract {
     }
 }
 
-pub type Verdicts = Vec<(Contract, crate::chainx::Checked)>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Check {
+    NoAddress,
+    NoNodes,
+    Read(crate::chainx::Checked),
+}
+
+impl Check {
+    pub fn passed(&self) -> bool {
+        matches!(self, Check::Read(x) if x.passed())
+    }
+}
+
+pub type Verdicts = Vec<(Contract, Check)>;
 
 
 pub fn check_contracts(c: &galeed_seal::ground::Chain, nodes: &[String]) -> Verdicts {
     crate::chainpages::each(&Contract::ALL, |k| match k.at(c) {
-        Some(at) => crate::chainx::contract_check(c.chain_id, &at, nodes, &k.pin()),
-        None => crate::chainx::Checked::NoContract,
+        None => Check::NoAddress,
+        Some(_) if nodes.is_empty() => Check::NoNodes,
+        Some(at) => Check::Read(crate::chainx::contract_check(c.chain_id, &at, nodes, &k.pin())),
     })
 }
 
@@ -305,32 +319,36 @@ fn chain_said(served: &str) -> String {
     u64::from_str_radix(bare, 16).map(|n| n.to_string()).unwrap_or_else(|_| served.to_string())
 }
 
-pub fn verdict_word(x: &crate::chainx::Checked) -> Option<String> {
+pub fn verdict_word(x: &Check) -> Option<String> {
     use crate::chainx::Checked;
     use crate::lang::{fill1, t, Key};
     match x {
-        Checked::Pass(_) => None,
-        Checked::NoContract => Some(t(Key::CheckNoContract).to_string()),
-        Checked::NotPinned => Some(t(Key::CheckNotPinned).to_string()),
-        Checked::OtherChain(said) => Some(fill1(Key::CheckOtherChain, &chain_said(said))),
-        Checked::Down(_) => Some(t(Key::CheckDown).to_string()),
+        Check::NoAddress => Some(t(Key::CheckNoAddress).to_string()),
+        Check::NoNodes => Some(t(Key::NoEndpointYet).to_string()),
+        Check::Read(Checked::Pass(_)) => None,
+        Check::Read(Checked::NoContract) => Some(t(Key::CheckNoContract).to_string()),
+        Check::Read(Checked::NotPinned) => Some(t(Key::CheckNotPinned).to_string()),
+        Check::Read(Checked::OtherChain(said)) => Some(fill1(Key::CheckOtherChain, &chain_said(said))),
+        Check::Read(Checked::Down(_)) => Some(t(Key::CheckDown).to_string()),
     }
 }
 
-pub fn verdict_kind(x: &crate::chainx::Checked) -> &'static str {
+pub fn verdict_kind(x: &Check) -> &'static str {
     use crate::chainx::Checked;
     match x {
-        Checked::Pass(_) => "pass",
-        Checked::NoContract => "noContract",
-        Checked::NotPinned => "notPinned",
-        Checked::OtherChain(_) => "otherChain",
-        Checked::Down(_) => "down",
+        Check::NoAddress => "noAddress",
+        Check::NoNodes => "noNodes",
+        Check::Read(Checked::Pass(_)) => "pass",
+        Check::Read(Checked::NoContract) => "noContract",
+        Check::Read(Checked::NotPinned) => "notPinned",
+        Check::Read(Checked::OtherChain(_)) => "otherChain",
+        Check::Read(Checked::Down(_)) => "down",
     }
 }
 
 pub fn gas_unit(chain: Option<u64>) -> Option<&'static str> {
     match chain {
-        Some(c) => chain_named(c).is_some().then_some(GAS_UNIT),
+        Some(c) => COINS.iter().find(|(x, _)| *x == c).map(|(_, coin)| *coin),
         None => Some(GAS_UNIT),
     }
 }
@@ -344,6 +362,8 @@ pub fn gas_said(chain: Option<u64>, amount: &str) -> String {
 
 const GAS_UNIT: &str = "ETH";
 
+pub const COINS: [(u64, &str); 7] = [(1, GAS_UNIT), (10, GAS_UNIT), (8453, GAS_UNIT), (42_161, GAS_UNIT), (84_532, GAS_UNIT), (11_155_111, GAS_UNIT), (11_155_420, GAS_UNIT)];
+
 pub fn gas_spent(reads: &mut crate::chainpages::GasReads) -> Vec<u64> {
     let spent = galeed_chain::settle::spent();
     for chain in &spent {
@@ -353,23 +373,41 @@ pub fn gas_spent(reads: &mut crate::chainpages::GasReads) -> Vec<u64> {
 }
 
 pub fn chain_named(chain: u64) -> Option<String> {
-    crate::lang::Key::of_chain_name(&chain.to_string())
-        .or_else(|| crate::deploy::KNOWN.iter().find(|d| d.chain_id == chain).map(|d| d.label))
-        .map(|k| crate::lang::t(k).to_string())
+    crate::lang::Key::of_chain_name(&chain.to_string()).map(|k| crate::lang::t(k).to_string())
+}
+
+pub fn chain_in(s: Option<&crate::settings::Settings>, chain: u64) -> String {
+    chain_name(s.and_then(|s| s.chain(chain)).and_then(|c| c.name.as_deref()), chain).unwrap_or_else(|| chain_numbered(chain))
+}
+
+pub fn chain_words(data: &std::path::Path, account: &str, chains: &[u64]) -> String {
+    joined(chains, |c| chain_word(data, account, c))
+}
+
+pub fn chains_said(chains: &[u64]) -> String {
+    joined(chains, chain_numbered)
+}
+
+fn joined(chains: &[u64], name: impl Fn(u64) -> String) -> String {
+    chains.iter().map(|c| name(*c)).collect::<Vec<_>>().join(crate::lang::t(crate::lang::Key::ListJoin))
+}
+
+fn chain_numbered(chain: u64) -> String {
+    chain_named(chain).unwrap_or_else(|| crate::lang::fill1(crate::lang::Key::ChainNumbered, &chain.to_string()))
 }
 
 pub fn chain_word(data: &std::path::Path, account: &str, chain: u64) -> String {
     let own = crate::endpoints::family_home(data, account).and_then(|h| crate::settings::Settings::read(&h).ok()).and_then(|s| s.chain(chain).and_then(|c| c.name.clone()));
-    chain_name(own.as_deref(), chain).unwrap_or_else(|| crate::lang::fill1(crate::lang::Key::ChainNumbered, &chain.to_string()))
+    chain_name(own.as_deref(), chain).unwrap_or_else(|| chain_numbered(chain))
 }
 
 pub fn chain_name(own: Option<&str>, chain: u64) -> Option<String> {
     own.map(str::trim).filter(|n| !n.is_empty()).map(str::to_string).or_else(|| chain_named(chain))
 }
 
-pub fn served_chain(x: &crate::chainx::Checked) -> Option<u64> {
+pub fn served_chain(x: &Check) -> Option<u64> {
     match x {
-        crate::chainx::Checked::OtherChain(said) => chain_said(said).parse().ok(),
+        Check::Read(crate::chainx::Checked::OtherChain(said)) => chain_said(said).parse().ok(),
         _ => None,
     }
 }
@@ -377,12 +415,15 @@ pub fn served_chain(x: &crate::chainx::Checked) -> Option<u64> {
 pub fn said_of(v: &Verdicts) -> Option<(crate::fault::Known, String)> {
     use crate::chainx::Checked;
     use crate::fault::Known;
-    let failed: Vec<&(Contract, Checked)> = v.iter().filter(|(_, x)| !x.passed()).collect();
+    let failed: Vec<&(Contract, Check)> = v.iter().filter(|(_, x)| !x.passed()).collect();
     if failed.is_empty() {
         return None;
     }
-    if failed.iter().all(|(_, x)| matches!(x, Checked::Down(_) | Checked::OtherChain(_))) {
-        let one = failed.iter().map(|(_, x)| x).find(|x| matches!(x, Checked::OtherChain(_))).unwrap_or(&failed[0].1);
+    if failed.iter().any(|(_, x)| *x == Check::NoNodes) {
+        return Some((Known::Unreachable, verdict_word(&Check::NoNodes).unwrap_or_default()));
+    }
+    if failed.iter().all(|(_, x)| matches!(x, Check::Read(Checked::Down(_) | Checked::OtherChain(_)))) {
+        let one = failed.iter().map(|(_, x)| x).find(|x| matches!(x, Check::Read(Checked::OtherChain(_)))).unwrap_or(&failed[0].1);
         return Some((Known::Unreachable, verdict_word(one).unwrap_or_default()));
     }
     let words: Vec<(String, String)> = failed.iter().filter_map(|(k, x)| verdict_word(x).map(|w| (crate::lang::t(k.label()).to_string(), w))).collect();
@@ -392,7 +433,7 @@ pub fn said_of(v: &Verdicts) -> Option<(crate::fault::Known, String)> {
 pub fn check_said(v: &Verdicts) -> Option<crate::fault::Fault> {
     let (known, _) = said_of(v)?;
     let f = crate::fault::Fault::known(known, crate::lang::both_of(|| said_of(v).map(|(_, w)| w).unwrap_or_default()));
-    let other = v.iter().any(|(_, x)| matches!(x, crate::chainx::Checked::OtherChain(_)));
+    let other = v.iter().any(|(_, x)| matches!(x, Check::Read(crate::chainx::Checked::OtherChain(_))));
     Some(if known == crate::fault::Known::Unreachable && other { f.worded(Some(crate::lang::Key::FaultWhatWrongChain), Some(crate::lang::Key::FaultNextWrongChain)) } else { f })
 }
 
@@ -766,16 +807,27 @@ pub fn ledger_elsewhere(found: &[(u64, Found)], first: Option<u64>, key: &str) -
     judged(found, first, None, key, &mut seen)
 }
 
+fn numbers_of(chains: &[u64]) -> String {
+    chains.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+}
+
+fn on_chains(f: crate::fault::Fault, chains: &[u64]) -> crate::fault::Fault {
+    match f.what_key() {
+        Some(k) => f.said_as(Some(crate::lang::both_of(|| format!("{} \u{b7} {}", chains_said(chains), crate::lang::t(k))))),
+        None => f,
+    }
+}
+
 pub fn judged(found: &[(u64, Found)], first: Option<u64>, named: Option<u64>, key: &str, seen: &mut Option<(String, Vec<u64>)>) -> Result<(), crate::fault::Fault> {
     use crate::fault::{Fault, Known};
     use crate::lang::Key;
     let key = key.to_ascii_lowercase();
     let on: Vec<u64> = found.iter().filter(|(_, f)| matches!(f, Found::Ledger(_))).map(|(c, _)| *c).collect();
     if !on.is_empty() {
-        return Err(Fault::known(Known::AlreadyRooted, crate::moves::chain_names(&on)).worded(Some(Key::GenesisElsewhere), Some(Key::GenesisElsewhereNext)));
+        return Err(on_chains(Fault::known(Known::AlreadyRooted, numbers_of(&on)).worded(Some(Key::GenesisElsewhere), Some(Key::GenesisElsewhereNext)), &on));
     }
     if let Some(c) = named.filter(|c| found.iter().any(|(x, f)| x == c && matches!(f, Found::Unasked(_)))) {
-        return Err(Fault::known(Known::Unreachable, crate::moves::chain_names(&[c])));
+        return Err(on_chains(Fault::known(Known::Unreachable, numbers_of(&[c])), &[c]));
     }
     let mut unasked: Vec<u64> = found.iter().filter(|(c, f)| matches!(f, Found::Unasked(_)) && Some(*c) != first && Some(*c) != named).map(|(c, _)| *c).collect();
     unasked.sort_unstable();
@@ -787,7 +839,7 @@ pub fn judged(found: &[(u64, Found)], first: Option<u64>, named: Option<u64>, ke
         return Ok(());
     }
     *seen = Some((key, unasked.clone()));
-    Err(Fault::known(Known::Unreachable, crate::moves::chain_names(&unasked)).worded(Some(Key::GenesisUnasked), None))
+    Err(on_chains(Fault::known(Known::Unreachable, numbers_of(&unasked)).worded(Some(Key::GenesisUnasked), None), &unasked))
 }
 
 
@@ -909,7 +961,7 @@ mod contract_tests {
 
     #[test]
     fn the_group_let_through_once_more_is_kept_in_the_home_across_command_line_runs() {
-        let dir = std::env::temp_dir().join(format!("t24-unasked-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("t23-unasked-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         crate::home::lay(&dir).unwrap();
         let h = crate::home::Home::open(&dir).unwrap();
@@ -977,7 +1029,7 @@ mod contract_tests {
 
     #[test]
     fn a_check_with_one_contract_failing_names_that_contract_and_a_check_no_node_answered_is_unreachable() {
-        let v = |reg: Checked, book: Checked| vec![(Contract::Registry, reg), (Contract::Book, book)];
+        let v = |reg: Checked, book: Checked| vec![(Contract::Registry, Check::Read(reg)), (Contract::Book, Check::Read(book))];
         assert!(said_of(&v(Checked::Pass(2), Checked::Pass(2))).is_none());
         for (reg, book, named) in [(Checked::NoContract, Checked::Pass(2), Contract::Registry), (Checked::Pass(2), Checked::NoContract, Contract::Book), (Checked::NotPinned, Checked::Pass(1), Contract::Registry)] {
             let (k, said) = said_of(&v(reg, book)).unwrap();
@@ -989,8 +1041,14 @@ mod contract_tests {
         assert_eq!(k, crate::fault::Known::Unreachable);
         let f = check_said(&v(Checked::OtherChain("0xa".into()), Checked::Down(Vec::new()))).unwrap();
         assert_eq!(f.what_key(), Some(crate::lang::Key::FaultWhatWrongChain));
-        assert_eq!(served_chain(&Checked::OtherChain("0xa".into())), Some(10));
-        assert_eq!(verdict_kind(&Checked::NotPinned), "notPinned");
+        assert_eq!(served_chain(&Check::Read(Checked::OtherChain("0xa".into()))), Some(10));
+        assert_eq!(verdict_kind(&Check::Read(Checked::NotPinned)), "notPinned");
+        let own = galeed_seal::ground::Chain::new(424_242, galeed_seal::ground::Standing::Watch, [0x11; 20], 0);
+        let bare = check_contracts(&own, &[]);
+        assert_eq!(bare, vec![(Contract::Registry, Check::NoNodes), (Contract::Book, Check::NoAddress)]);
+        assert_eq!(said_of(&bare), Some((crate::fault::Known::Unreachable, crate::lang::t(crate::lang::Key::NoEndpointYet).to_string())), "victim: one with no node set, sent to look at a network that is up");
+        let (_, said) = said_of(&vec![(Contract::Registry, Check::Read(Checked::Pass(2))), (Contract::Book, Check::NoAddress)]).unwrap();
+        assert!(said.contains(crate::lang::t(crate::lang::Key::CheckNoAddress)) && !said.contains(crate::lang::t(crate::lang::Key::CheckNoContract)), "victim: one who never gave the address, sent to look at the contract: {said}");
     }
 
     #[test]
@@ -1021,14 +1079,14 @@ mod same_key_tests {
         let key = "0x00000000000000000000000000000000000000c1";
         let had = ledger_elsewhere(&vec![(1, Found::None), (10, Found::Ledger(3))], Some(1), key).unwrap_err();
         assert_eq!((had.which(), had.what_key(), had.then_key()), (Some(crate::fault::Known::AlreadyRooted), Some(crate::lang::Key::GenesisElsewhere), Some(crate::lang::Key::GenesisElsewhereNext)), "有即不许创世,去处引到添链");
-        assert!(had.tail().contains(&crate::moves::chain_names(&[10])), "说出在哪条链:{had:?}");
+        assert!(had.human().contains(&chains_said(&[10])) && had.tail() == "10", "说出在哪条链;机器读的那一格只有链号:{had:?}");
         assert!(ledger_elsewhere(&vec![(1, Found::None), (10, Found::None)], Some(1), key).is_ok(), "各链都无即许");
         assert!(ledger_elsewhere(&vec![(1, Found::Ledger(1)), (10, Found::None)], Some(10), key).is_err(), "首链之外的链上有也拦");
         assert!(ledger_elsewhere(&vec![(1, Found::Unasked("E_UNREACHABLE".into())), (10, Found::None)], Some(1), key).is_ok(), "首链没问成不拦:锚首链时出口闸头一道读的就是它");
         let unasked = vec![(1, Found::None), (10, Found::Unasked("E_UNREACHABLE".into()))];
         let first = ledger_elsewhere(&unasked, Some(1), key).unwrap_err();
         assert_eq!((first.which(), first.what_key()), (Some(crate::fault::Known::Unreachable), Some(crate::lang::Key::GenesisUnasked)), "没问成点名");
-        assert!(first.tail().contains(&crate::moves::chain_names(&[10])));
+        assert!(first.human().contains(&chains_said(&[10])) && first.tail() == "10");
         assert!(ledger_elsewhere(&unasked, Some(1), key).is_ok(), "人确认之后(再按一次)才许");
         assert!(ledger_elsewhere(&unasked, Some(1), key).is_err(), "确认只算那一次");
         assert!(ledger_elsewhere(&[], Some(1), key).is_ok(), "无处可问即照旧");

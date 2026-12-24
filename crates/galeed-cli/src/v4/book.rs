@@ -1,25 +1,9 @@
 use super::*;
+use galeed_payout::reads;
 
 pub fn book_code_hash() -> Option<[u8; 32]> {
     let text = galeed::literals::datum_text(galeed::literals::DATA_BOOK_CODE_HASH)?;
     hexform::decode(&text).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
-}
-
-fn declaration_of(l: &Value) -> Option<ro::Declaration> {
-    let (block_number, log_index) = log_position(l)?;
-    let Some(Value::Arr(topics)) = l.get("topics") else { return None };
-    Some(ro::Declaration { emitter: topic_address(topics.get(1)?)?, block_number, log_index, to: topic_address(topics.get(2)?)? })
-}
-
-fn accession_of(l: &Value) -> Option<ro::Accession> {
-    let (block_number, log_index) = log_position(l)?;
-    let Some(Value::Arr(topics)) = l.get("topics") else { return None };
-    Some(ro::Accession { emitter: topic_address(topics.get(2)?)?, block_number, log_index, holder: topic_address(topics.get(1)?)?, root: topic_address(topics.get(3)?)? })
-}
-
-fn topic_address(t: &Value) -> Option<String> {
-    let b = deployment::code_bytes(t.as_str()?)?;
-    (b.len() == 32 && b[..12].iter().all(|x| *x == 0)).then(|| hexform::encode(&b[12..]))
 }
 
 fn ask<T>(net: &Net, eps: &Endpoints, chain: u64, q: &read::LogQuery, row: fn(&Value) -> Option<T>) -> Result<(Vec<T>, &'static str), Value> {
@@ -48,9 +32,9 @@ fn book_logs_group(net: &Net, eps: &Endpoints, chain: u64, book: &str, keys: &[S
     let as_holder = read::LogQuery { contract: book, signature: rabi::BOOK_ACCEDED, firsts: &topics, from_block: from, ..read::LogQuery::default() };
     let as_to = read::LogQuery { contract: book, signature: rabi::BOOK_ACCEDED, second: &topics, subject: read::Position::Second, from_block: from, ..read::LogQuery::default() };
     read::events_ahead(&net.wire, eps, chain, &[&declared, &as_holder, &as_to]);
-    let (d, s1) = ask(net, eps, chain, &declared, declaration_of)?;
-    let (a1, s2) = ask(net, eps, chain, &as_holder, accession_of)?;
-    let (a2, s3) = ask(net, eps, chain, &as_to, accession_of)?;
+    let (d, s1) = ask(net, eps, chain, &declared, reads::declared)?;
+    let (a1, s2) = ask(net, eps, chain, &as_holder, reads::acceded)?;
+    let (a2, s3) = ask(net, eps, chain, &as_to, reads::acceded)?;
     for s in [s1, s2, s3] {
         weakest = read::weaker(weakest, s);
     }
@@ -64,39 +48,12 @@ fn book_logs_group(net: &Net, eps: &Endpoints, chain: u64, book: &str, keys: &[S
 }
 
 pub fn book_records(net: &Net, eps: &Endpoints, chain: u64, book: &str, addrs: &[String], from: u64) -> Result<(ro::Logs, &'static str), Value> {
-    let mut logs = ro::Logs::default();
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-    let mut asked: Vec<String> = Vec::new();
-    let mut next: Vec<String> = addrs.iter().map(|a| lower(a)).collect();
-    loop {
-        next.retain(|a| !asked.contains(a));
-        let mut once: Vec<String> = Vec::new();
-        for a in next.drain(..) {
-            if !once.contains(&a) {
-                once.push(a);
-            }
-        }
-        next = once;
-        if next.is_empty() {
-            break;
-        }
-        let (more, s) = book_logs(net, eps, chain, book, &next, from)?;
+    let logs = reads::book_closure(addrs, |next| {
+        let (more, s) = book_logs(net, eps, chain, book, next, from)?;
         weakest = read::weaker(weakest, s);
-        asked.append(&mut next);
-        for d in more.declarations {
-            next.push(d.to.clone());
-            if !logs.declarations.iter().any(|x| (x.block_number, x.log_index) == (d.block_number, d.log_index)) {
-                logs.declarations.push(d);
-            }
-        }
-        for a in more.accessions {
-            next.push(a.holder.clone());
-            next.push(a.emitter.clone());
-            if !logs.accessions.iter().any(|x| (x.block_number, x.log_index) == (a.block_number, a.log_index)) {
-                logs.accessions.push(a);
-            }
-        }
-    }
+        Ok::<_, Value>(more)
+    })?;
     if let Some((bn, li)) = ro::Book::of(&logs).idle().first() {
         return Err(cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, cmd::s(n::BOOK_UNTRUSTED)), (n::K_BOOK_POSITION, cmd::s(&format!("{bn}:{li}")))]));
     }
@@ -113,7 +70,8 @@ pub fn book_present(net: &Net, eps: &Endpoints, chain: u64, book: &str) -> Resul
     let reading = galeed_chain::consensus::at_head(&net.wire, eps, chain, codehash::CODE_METHOD, vec![Value::Str(hexform::encode(&bytes))]);
     let check = match reading.agreed_value().or_else(|| reading.single_source_value()).and_then(Value::as_str).and_then(codehash::hex_bytes) {
         None => codehash::CodeCheck::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() },
-        Some(code) if code.is_empty() => return Ok(false),
+        Some(code) if code.is_empty() && reading.agreed_value().is_some() => return Ok(false),
+        Some(code) if code.is_empty() => codehash::CodeCheck::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() },
         Some(code) => match galeed::cryptox::keccak256(&code) {
             got if is_book_code(&got, &want) => return Ok(true),
             got => codehash::CodeCheck::Differs { want, got },
@@ -128,29 +86,7 @@ fn is_book_code(got: &[u8; 32], want: &[u8; 32]) -> bool {
 }
 
 
-pub fn merge(logs: &mut ro::Logs, more: ro::Logs) {
-    let mut at: std::collections::BTreeSet<(u64, u64)> = logs.publications.iter().map(|p| (p.block_number, p.log_index)).chain(logs.statuses.iter().map(|s| (s.block_number, s.log_index))).chain(logs.declarations.iter().map(|d| (d.block_number, d.log_index))).chain(logs.accessions.iter().map(|a| (a.block_number, a.log_index))).collect();
-    for p in more.publications {
-        if at.insert((p.block_number, p.log_index)) {
-            logs.publications.push(p);
-        }
-    }
-    for x in more.statuses {
-        if at.insert((x.block_number, x.log_index)) {
-            logs.statuses.push(x);
-        }
-    }
-    for d in more.declarations {
-        if at.insert((d.block_number, d.log_index)) {
-            logs.declarations.push(d);
-        }
-    }
-    for a in more.accessions {
-        if at.insert((a.block_number, a.log_index)) {
-            logs.accessions.push(a);
-        }
-    }
-}
+pub use galeed_payout::reads::join as merge;
 
 pub fn identity_logs(net: &Net, eps: &Endpoints, chain: u64, registry: &str, from: u64, addrs: &[String]) -> Result<(ro::Logs, &'static str), Value> {
     identity_logs_with(net, eps, chain, registry, from, addrs, None, true)
@@ -325,6 +261,15 @@ pub fn current_of(net: &Net, eps: &Endpoints, chain: u64, a: &str) -> Result<Str
     current_view(net, eps, chain, &book, a)
 }
 
+pub fn pending_of(net: &Net, eps: &Endpoints, chain: u64, a: &str) -> Result<Option<String>, Value> {
+    let Some((book, _)) = crate::chain::book_at(chain) else { return Ok(None) };
+    if !book_present(net, eps, chain, &book)? {
+        return Ok(None);
+    }
+    let pending = address_word(view(net, eps, chain, &book, rabi::BOOK_PENDING, a)?)?;
+    Ok((pending != hexform::encode(&[0u8; 20])).then_some(pending))
+}
+
 pub fn keys_before(net: &Net, eps: &Endpoints, chain: u64, me: &str, moved: bool) -> Result<Vec<String>, Value> {
     let me = lower(me);
     let Some((book, from)) = crate::chain::book_at(chain) else { return Ok(Vec::new()) };
@@ -369,7 +314,7 @@ pub fn stands_in(net: &Net, eps: &Endpoints, chain: u64, me: &str) -> Result<Sta
 fn declared_to(net: &Net, eps: &Endpoints, chain: u64, (book, from): (&str, u64), me: &str) -> Result<Option<String>, Value> {
     let topics = vec![n::address_topic(me)];
     let q = read::LogQuery { contract: book, signature: rabi::BOOK_DECLARED, second: &topics, subject: read::Position::Second, from_block: from, ..read::LogQuery::default() };
-    let (mut named, _) = ask(net, eps, chain, &q, declaration_of)?;
+    let (mut named, _) = ask(net, eps, chain, &q, reads::declared)?;
     named.sort_by_key(|d| std::cmp::Reverse((d.block_number, d.log_index)));
     let mut asked: Vec<String> = Vec::new();
     for d in named.into_iter().filter(|d| d.to == me) {
@@ -696,11 +641,11 @@ mod tests {
         let t0a = hexform::encode(&rabi::topic0(rabi::BOOK_ACCEDED));
         let (a, b) = ("0x".to_string() + &"11".repeat(20), "0x".to_string() + &"22".repeat(20));
         let topic = |x: &str| n::address_topic(x);
-        let d = declaration_of(&log(&[t0d.clone(), topic(&a), topic(&b)], 5, 2)).unwrap();
+        let d = reads::declared(&log(&[t0d.clone(), topic(&a), topic(&b)], 5, 2)).unwrap();
         assert_eq!((d.emitter.as_str(), d.to.as_str(), d.block_number, d.log_index), (a.as_str(), b.as_str(), 5, 2));
-        let x = accession_of(&log(&[t0a, topic(&a), topic(&b), topic(&a)], 6, 0)).unwrap();
+        let x = reads::acceded(&log(&[t0a, topic(&a), topic(&b), topic(&a)], 6, 0)).unwrap();
         assert_eq!((x.emitter.as_str(), x.holder.as_str(), x.root.as_str()), (b.as_str(), a.as_str(), a.as_str()));
-        assert!(declaration_of(&log(&[t0d, topic(&a), format!("0x{}", "ff".repeat(32))], 5, 2)).is_none(), "高位非零的字不是地址");
+        assert!(reads::declared(&log(&[t0d, topic(&a), format!("0x{}", "ff".repeat(32))], 5, 2)).is_none(), "高位非零的字不是地址");
         assert_eq!(book_code_hash().map(|h| hexform::encode(&h)).as_deref(), Some("0xdb3293b42187b8b7270e62d5eaafee45af02c9caf3a0c8fe376cb4195f2f6aca"));
     }
 }

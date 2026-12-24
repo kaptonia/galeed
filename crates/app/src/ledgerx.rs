@@ -140,10 +140,7 @@ fn int(v: &Value, k: &str) -> Option<u64> {
 }
 
 pub fn short(h: &str) -> String {
-    if h.chars().count() <= 12 {
-        return h.to_string();
-    }
-    format!("{}…", h.chars().take(12).collect::<String>())
+    galeed_ui::card::short(h)
 }
 
 pub fn work_of(kind: EntryType, body: &Value) -> Option<String> {

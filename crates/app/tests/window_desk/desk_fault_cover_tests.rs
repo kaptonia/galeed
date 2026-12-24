@@ -15,7 +15,7 @@ const NOT_REFUSALS: [(&str, &str); 12] = [
     ("expires", "答里的键名(面板一行的到期),只由面板行读,不作拒名"),
 ];
 
-const OWN_FACE: [(&str, &str); 1] = [("seated-at-unread", "分成页那一行的缘由栏自己有句(RefWhySeatedAt)")];
+const OWN_FACE: [(&str, &str); 0] = [];
 
 const UNREACHED: [(&str, &str); 11] = [
     ("some-undone", "几个对象没办成而缘由不一时由命令行合成的总名(codes_own::undone 只被命令行各动词的答调用);窗上每一笔各说自己的那一名"),

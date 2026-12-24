@@ -18,6 +18,9 @@ impl Win {
             }
             return;
         }
+        if self.own_bar(ui, now) {
+            return;
+        }
         match self.shell.banner() {
             crate::shell::Banner::None => {}
             crate::shell::Banner::Handed(_) => states::note_box(ui, t(Key::HandedBarPlain)),

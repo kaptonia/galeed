@@ -839,7 +839,7 @@ pub mod checked {
     }
 
     #[cfg(test)]
-    mod t160_tests {
+    mod t159_tests {
         use super::*;
         use galeed_scan::kept::Record as _;
 

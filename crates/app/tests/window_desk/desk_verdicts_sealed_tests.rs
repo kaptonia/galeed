@@ -26,7 +26,7 @@ fn a_pack_opened_from_its_sealed_copy_has_its_zikaron_kit_found_and_keeps_no_ear
         galeed::hexform::encode(&galeed::cryptox::sha256(&raw))
     };
     let manifest = sealed(&files);
-    let sub = |manifest: &str| verdict::Committed { case_id: case.clone(), at: venue.clone(), manifest: manifest.to_string(), by: format!("0x{}", "b2".repeat(20)), block: 7, log_index: 0, verifier: None, note_hash: None, produced: false };
+    let sub = |manifest: &str| verdict::Committed { chain: 0, case_id: case.clone(), at: venue.clone(), manifest: manifest.to_string(), by: format!("0x{}", "b2".repeat(20)), block: 7, log_index: 0, verifier: None, note_hash: None, produced: false };
     let stand = |w: &mut crate::window::desk_frames::walk::Walk, c: verdict::Committed| {
         let desk = &mut w.p.shell().desk;
         let at = crate::desk_nav::Frame::Submission(verdict::submission_key(&c));

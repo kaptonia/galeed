@@ -858,8 +858,7 @@ mod tests {
     #[test]
     fn an_inviter_with_only_a_referral_declaration_out_has_published_nothing() {
         let g = "0x3333333333333333333333333333333333333333";
-        let terms = galeed_cli::v4::referral::Terms { chain_id: 31337, broker: "0x1111111111111111111111111111111111111111".into(), bps: 1250, from: 1, until: 2, client_days: 90, payout: "0x2222222222222222222222222222222222222222".into(), replaces: None, consent_tx: None };
-        let declared = galeed_cli::v4::referral::declaration_doc(g, 1, &terms, None).unwrap();
+        let declared = galeed_payout::doc::document_bytes(Some(&galeed_payout::doc::Issue { guild: g.into(), issued: 1 }), &galeed_payout::doc::Body::Referral(galeed_payout::doc::Referral { chain_id: 31337, broker: "0x1111111111111111111111111111111111111111".into(), from: 1, until: 2, schedule: vec![galeed_payout::doc::Segment { bps: 1250, days: Some(90) }], to: galeed_payout::doc::ReferralTo::Split { guild: None }, replaces: None, note_md: None })).unwrap();
         let logs = |ps: Vec<galeed_roster::Publication>| galeed_roster::Logs { publications: ps, ..galeed_roster::Logs::default() };
         assert!(unpublished(&logs(vec![]), g), "什么都没发");
         assert!(unpublished(&logs(vec![galeed_roster::Publication::of(g, 5, 0, &declared)]), g), "只发了分成声明仍是尚未发布");
@@ -870,7 +869,7 @@ mod tests {
 
     #[test]
     fn inviting_the_same_verifier_again_lands_beside_the_last_invitation() {
-        let dir = std::env::temp_dir().join(format!("gl-t148-invite-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t147-invite-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let v = "0x2222222222222222222222222222222222222222";

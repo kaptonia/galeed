@@ -1,0 +1,13 @@
+[package]
+name = "galeed-payout"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The galeed.payout/1 core: the four payout documents, a publisher's documents on a chain, replacement, cover, destinations and the verdict, plus the gpo fixture binary."
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-roster = { path = "../galeed-roster" }
+
+[features]

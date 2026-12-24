@@ -71,18 +71,6 @@ impl Job {
 }
 
 impl Signing {
-    pub fn paused(&self) -> Option<&'static str> {
-        use galeed_cli::names as n;
-        let verb = match self {
-            Signing::ReferralDeclare { .. } => n::V_REFERRAL_DECLARE,
-            Signing::ReferralPublish { .. } => n::V_REFERRAL_PUBLISH,
-            Signing::ReferralClient { .. } | Signing::ReferralClientPublish { .. } => n::V_REFERRAL_CLIENT_ADD,
-            Signing::DuesPublish { .. } => n::V_DUES_DECLARE,
-            _ => return None,
-        };
-        crate::publish::referral::paused(verb)
-    }
-
     pub fn word(&self) -> crate::lang::Key {
         use crate::lang::Key;
         match self {
@@ -112,6 +100,7 @@ impl Signing {
             "Request" => Key::MoveRequestExport,
             "SetPayout" => Key::WalletEarly,
             "Withdraw" => Key::WalletWithdraw,
+            "SplitRelease" => Key::WalletSettle,
             "SignNote" => Key::DispatchGoNote,
             "DispatchEntry" => Key::DispatchGoEntry,
             "JoinGuild" => Key::GuildJoin,
@@ -187,7 +176,7 @@ impl Signing {
     pub fn effect(&self) -> crate::publish::Effect {
         use crate::publish::Effect;
         match self {
-            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::Bridge { .. } | Signing::BridgeNext { .. } => Effect::KeyOwn,
+            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::SplitRelease { .. } | Signing::Bridge { .. } | Signing::BridgeNext { .. } => Effect::KeyOwn,
             Signing::RotateKey { .. } | Signing::WriteSuccession { .. } => Effect::HandOff,
             _ => Effect::Write,
         }
@@ -214,7 +203,7 @@ impl Signing {
             Signing::ExitNote { .. } => Act::ExitNote,
             Signing::RotateKey { .. } | Signing::Accede { .. } | Signing::Request { .. } => Act::Succeed,
             Signing::SetPayout { .. } => Act::SetPayout,
-            Signing::Withdraw { .. } => Act::Withdraw,
+            Signing::Withdraw { .. } | Signing::SplitRelease { .. } => Act::Withdraw,
             Signing::SignNote { .. } => Act::SignNote,
             Signing::DispatchEntry { .. } => Act::DispatchEntry,
             Signing::JoinGuild { .. } => Act::JoinGuild,
@@ -281,6 +270,7 @@ pub enum Signing {
     Request { wire: crate::publish::Wire, holder: String, out: std::path::PathBuf },
     SetPayout { wire: crate::publish::Wire, contract: String, payout: String, holder: String },
     Withdraw { wire: crate::publish::Wire, contract: String, token: String, holder: String },
+    SplitRelease { wire: crate::publish::Wire, split: String, token: String },
     SignNote { draft: Box<crate::dispatching::Draft>, issued: u64 },
     DispatchEntry { note_hash: String },
     JoinGuild { wire: crate::publish::Wire, pointer: String },
@@ -365,6 +355,7 @@ pub enum SignedKind {
     Request,
     SetPayout,
     Withdraw,
+    SplitRelease,
     JoinGuild,
     LeaveGuild,
     ReferralDeclare,
@@ -843,6 +834,21 @@ pub enum DeskWhat {
 }
 
 impl DeskWhat {
+    pub fn done(self) -> crate::lang::Key {
+        use crate::lang::Key;
+        match self {
+            DeskWhat::Pass => Key::DeskDonePass,
+            DeskWhat::Abandon => Key::DeskDoneAbandon,
+            DeskWhat::Refusal => Key::DeskDoneRefusal,
+            DeskWhat::Gate => Key::DeskDoneGate,
+            DeskWhat::Sign => Key::DeskDoneSign,
+            DeskWhat::Commit => Key::DeskDoneReportCommit,
+            DeskWhat::Service | DeskWhat::Migrate => Key::DeskDoneService,
+            DeskWhat::Align => Key::AlignSent,
+            DeskWhat::Carry => Key::CarryLanded,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             DeskWhat::Pass => "pass",
@@ -979,7 +985,7 @@ fn paper_out(at: &std::path::Path, bytes: &[u8], issued: &[crate::passes::Issued
 fn read(r: Reading) -> Readout {
     match r {
         Reading::Profiles { data, guild, wire, pointer, who } => {
-            let profiles = crate::quality::profiles_on(&wire, &pointer, &who, &crate::panel::guild_chains(&data, &guild, wire.chain_id));
+            let profiles = crate::quality::profiles_on(&wire, &pointer, &who, &crate::panel::guild_chains(&data, &guild, wire.chain_id), &crate::quality::other_lines(&data, &guild, wire.chain_id));
             Readout::Profiles { guild, profiles }
         }
         Reading::Door(ask) => {
@@ -1113,9 +1119,16 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             Outcome::Signed { what: SignedKind::SetPayout, step: crate::publish::account_call(data, signer, &crate::publish::Line::Wire(&wire), wire.chain_id, &contract, &payout, false, &holder), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() }
         }
         Signing::Withdraw { wire, contract, token, holder } => {
-            let (step, declared) = crate::publish::account_call_declared(data, signer, &crate::publish::Line::Wire(&wire), wire.chain_id, &contract, &token, true, &holder);
-            let doc = declared.and_then(|d| galeed::json::canonical(&d).ok()).unwrap_or_default();
+            let (step, went) = crate::publish::account_call_declared(data, signer, &crate::publish::Line::Wire(&wire), wire.chain_id, &contract, &token, true, &holder);
+            let settled = if step.ok { crate::publish::settling::after_withdrawal(data, signer, &wire, &went.paid_to, &token) } else { None };
+            let facts: Vec<(&str, galeed::json::Value)> = went.declared.map(|d| (galeed_cli::names::K_DECLARED, d)).into_iter().chain(settled.map(|f| (crate::publish::settling::K_SETTLED, f))).collect();
+            let doc = if facts.is_empty() { Vec::new() } else { galeed::json::canonical(&galeed_cli::cmd::obj(facts)).unwrap_or_default() };
             Outcome::Signed { what: SignedKind::Withdraw, step, anchors: none, doc, hash: String::new(), reread: None, followed: Vec::new() }
+        }
+        Signing::SplitRelease { wire, split, token } => {
+            let got = crate::publish::settling::release(data, signer, &wire, &split, &token);
+            let doc = galeed::json::canonical(&got.face).unwrap_or_default();
+            Outcome::Signed { what: SignedKind::SplitRelease, step: got.step, anchors: none, doc, hash: split, reread: None, followed: Vec::new() }
         }
         Signing::ReferralDeclare { wire, ask } => referral_outcome(SignedKind::ReferralDeclare, crate::publish::referral::declare(data, signer, &wire, &ask)),
         Signing::ReferralClient { wire, ask } => referral_outcome(SignedKind::ReferralClient, crate::publish::referral::add_client(data, signer, &wire, &ask)),
@@ -1318,11 +1331,12 @@ impl Follow {
             let set = crate::endpoints::home_chains(data, address).unwrap_or_default();
             set.iter()
                 .skip(1)
-                .map(|c| match crate::endpoints::chain_line(data, address, *c) {
-                    None => (*c, Carried::Owed(crate::endpoints::R_NO_NODES.to_string())),
+                .filter_map(|c| match crate::endpoints::chain_line(data, address, *c) {
+                    None => Some((*c, Carried::Owed(crate::endpoints::R_NO_NODES.to_string()))),
                     Some(w) => {
                         let step = send(&w);
-                        (*c, if step.ok { Carried::Landed } else { Carried::Owed(step.says) })
+                        let nothing_there = !step.ok && (step.says == galeed_cli::names::R_COVENANT_NO_VENUE || step.says == crate::publish::referral::no_dues());
+                        (!nothing_there).then(|| (*c, if step.ok { Carried::Landed } else { Carried::Owed(step.says) }))
                     }
                 })
                 .collect()

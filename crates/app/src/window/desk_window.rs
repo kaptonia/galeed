@@ -270,15 +270,22 @@ fn page_of(p: crate::shell::Page) -> Option<crate::state::Page> {
     })
 }
 
-pub(super) fn sync_nav(desk: &mut crate::state::Shell, nav: &mut super::skeleton::Frame) {
+pub(super) fn synced(win: &mut super::Win, now: f64) {
+    if let Some(how) = sync_nav(&mut win.shell.desk, &mut win.ux.nav) {
+        galeed_ui::nav::entered(win, how, now);
+    }
+}
+
+pub(super) fn sync_nav(desk: &mut crate::state::Shell, nav: &mut super::skeleton::Frame) -> Option<galeed_ui::motion::Entry> {
     use crate::desk_nav::{Frame, Line};
     use crate::nav::Route;
-    let Some(place) = nav.place else { return };
+    let place = nav.place?;
     if page_at(place) != Some(desk.page) {
-        return;
+        return None;
     }
     let page = desk.page;
-    let Some(h) = nav.hist.get_mut(&nav.stack) else { return };
+    let h = nav.hist.get_mut(&nav.stack)?;
+    let mut how = None;
     let frame_of = |r: &Route| match r {
         Route::Desk(name) => Frame::parse(name),
         Route::Entry(id) if page == crate::state::Page::Ledger => Some(Frame::LedgerRow(id.clone())),
@@ -298,6 +305,9 @@ pub(super) fn sync_nav(desk: &mut crate::state::Shell, nav: &mut super::skeleton
         let mut all: Vec<Route> = h.back.iter().chain(std::iter::once(&h.cur)).filter(|r| frame_of(r).is_none()).cloned().collect();
         all.extend(mine.stack.iter().map(route_of));
         if let Some(cur) = all.pop() {
+            if h.cur != cur {
+                how = Some(if all.len() < h.back.len() { galeed_ui::motion::Entry::Pop } else { galeed_ui::motion::Entry::Push });
+            }
             h.cur = cur;
             h.back = all;
             h.fwd = mine.ahead.iter().rev().map(route_of).collect();
@@ -310,6 +320,7 @@ pub(super) fn sync_nav(desk: &mut crate::state::Shell, nav: &mut super::skeleton
     } else {
         desk.nav.synced = Some((desk.nav.serial, held));
     }
+    how
 }
 
 pub use crate::deskcore::deskwin::page_at;
@@ -430,8 +441,8 @@ pub fn acts(ui: &mut egui::Ui, shell: &mut crate::shell::Shell, page: crate::she
     let mut hit = None;
     for act in acts.iter().rev() {
         match act {
-            crate::window::desk::Act::Key { label, code, kind } => {
-                if crate::window::desk::head_key(ui, label, *kind, !busy).clicked() {
+            crate::window::desk::Act::Key { label, code, kind, on } => {
+                if crate::window::desk::head_key(ui, label, *kind, *on && !busy).clicked() {
                     hit = Some((*code, 0));
                 }
             }
@@ -496,8 +507,7 @@ fn open_read_drop(s: &mut crate::state::Shell, kind: crate::desk_action::DropKin
         }
         DropKind::Report => {
             s.desk.body = path.to_string();
-            s.desk.report_tab = 0;
-            s.go(crate::state::Page::Report);
+            s.write_report();
             true
         }
         _ => false,
@@ -556,12 +566,12 @@ pub(super) fn dropped(win: &mut super::Win, path: &str, now: f64) {
         DropKind::Dispatch => {
             s.desk.import_note = path.to_string();
             s.desk.tasks_tab = 0;
-            s.go(crate::state::Page::Tasks);
+            s.go_into(crate::state::Page::Tasks, Vec::new());
             let Some(me) = s.account() else {
                 s.fail(crate::actions::Refusal::named(galeed_cli::names::R_NO_KEY.to_string()));
                 return;
             };
-            match crate::window::desk::desk::picked_import(&s.desk.import_note, "") {
+            match crate::window::desk::desk::picked_import(&s.desk.import_note, &s.desk.import_audit) {
                 Ok((bytes, audit)) => crate::window::desk::desk::take_in(None, s, me, bytes, move || Ok(audit)),
                 Err(r) => s.fail(r),
             }

@@ -179,6 +179,8 @@ pub struct Desk {
     pub picking: bool,
     pub inbox_loading: Option<u64>,
     pub status_loading: Option<u64>,
+    pub carries: Option<(String, Result<(), String>)>,
+    pub carries_loading: Option<String>,
     pub attached_shown: Option<(String, u64)>,
     pub store: Option<(String, u64, Result<Value, String>)>,
     pub store_loading: Option<(String, u64)>,
@@ -237,6 +239,178 @@ impl Desk {
 pub struct Home {
     pub data: PathBuf,
     pub now: u64,
+}
+
+pub fn former_boxes(data: &Path) -> Vec<(String, String)> {
+    let Ok(ids) = galeed_cli::vault_own::port().identities() else { return Vec::new() };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for i in ids.iter().filter(|i| i.seat == crate::roles::Role::Judge.as_str()) {
+        let keys = crate::moves::record_of(data, &crate::account::root_of(data, &i.current));
+        let Some(owner) = keys.last() else { continue };
+        out.extend(keys.iter().filter(|k| *k != owner && crate::moves::held_here(k)).map(|k| (owner.clone(), k.clone())));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn former_record(key: &str) -> String {
+    format!("former-{}", key.trim_start_matches("0x").to_ascii_lowercase())
+}
+
+fn keep_formers(h: &Home) {
+    let boxes = former_boxes(&h.data);
+    if boxes.is_empty() {
+        return;
+    }
+    let _turn = post::guard();
+    for (owner, key) in boxes {
+        let b = Mailbox { home: h, former: Some(key) };
+        if matches!(b.fields(&owner, Shelf::Post, post::SELF_ID), Ok(None)) {
+            let had = post::mine_of(h, &owner);
+            let _ = post::save_mine(&b, &owner, &post::Mine { seen: had.seen, wait: had.wait, ..post::Mine::default() });
+        }
+    }
+}
+
+pub struct Mailbox<'a> {
+    home: &'a Home,
+    former: Option<String>,
+}
+
+impl Mailbox<'_> {
+    fn name(&self, shelf: Shelf, name: &str) -> String {
+        match &self.former {
+            Some(k) if shelf == Shelf::Post && name == post::SELF_ID => former_record(k),
+            _ => name.to_string(),
+        }
+    }
+}
+
+impl Store for Mailbox<'_> {
+    fn fields(&self, owner: &str, shelf: Shelf, name: &str) -> Result<Option<Vec<(String, String)>>, Said> {
+        self.home.fields(owner, shelf, &self.name(shelf, name))
+    }
+
+    fn part(&self, owner: &str, shelf: Shelf, name: &str, part: &str) -> Result<Option<Vec<u8>>, Said> {
+        self.home.part(owner, shelf, &self.name(shelf, name), part)
+    }
+
+    fn put(&self, owner: &str, shelf: Shelf, name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), Said> {
+        self.home.put(owner, shelf, &self.name(shelf, name), fields, parts)
+    }
+
+    fn names(&self, owner: &str, shelf: Shelf) -> Result<Vec<String>, Said> {
+        self.home.names(owner, shelf)
+    }
+
+    fn delete(&self, owner: &str, shelf: Shelf, name: &str) -> Result<(), Said> {
+        self.home.delete(owner, shelf, &self.name(shelf, name))
+    }
+}
+
+impl Keys for Mailbox<'_> {
+    fn address(&self, owner: &str) -> Result<String, Said> {
+        self.home.address(owner)
+    }
+
+    fn derive(&self, owner: &str, info: &str) -> Result<[u8; 32], Said> {
+        self.home.derive(owner, info)
+    }
+
+    fn sign(&self, owner: &str, text: &str) -> Result<[u8; 65], Said> {
+        self.home.sign(owner, text)
+    }
+}
+
+impl Host for Mailbox<'_> {
+    fn set(&self) -> Option<Set> {
+        self.home.set()
+    }
+
+    fn facts(&self, owner: &str, case: &Case, since: u64) -> Known<Fact<Members>> {
+        match self.home.facts(owner, case, since) {
+            Known::Is(f) if !f.value.holds(&Line::Group, owner) => match self.home.current_of(owner, case.chain) {
+                Ok(now) if now.eq_ignore_ascii_case(owner) => Known::Is(f),
+                Ok(_) => Known::NotYet,
+                Err(s) => Known::No(s),
+            },
+            got => got,
+        }
+    }
+
+    fn current(&self, owner: &str, chain: u64, since: u64) -> Known<Fact<String>> {
+        self.home.current(owner, chain, since)
+    }
+
+    fn ask(&self, owner: &str, want: &Want) {
+        self.home.ask(owner, want)
+    }
+
+    fn locals(&self) -> Vec<(String, String)> {
+        let here = self.home.locals();
+        keep_formers(self.home);
+        here
+    }
+
+    fn title(&self, case: &Case) -> String {
+        self.home.title(case)
+    }
+
+    fn now(&self) -> u64 {
+        self.home.now
+    }
+
+    fn stamp(&self) -> u64 {
+        self.home.stamp()
+    }
+}
+
+fn each_former(h: &Home, mut f: impl FnMut(&Mailbox, &str, &galeed_casepost::book::Me) -> Result<(), Said>) -> Result<(), Said> {
+    keep_formers(h);
+    for (owner, key) in former_boxes(&h.data) {
+        if galeed_casepost::halt::on() {
+            break;
+        }
+        let Ok(me) = galeed_casepost::book::Me::of(h, &key) else { continue };
+        f(&Mailbox { home: h, former: Some(key) }, &owner, &me)?;
+    }
+    Ok(())
+}
+
+fn pulled_with_formers(h: &Home, mut p: post::Pulled) -> Result<post::Pulled, Said> {
+    let Some(set) = h.set().filter(|s| s.on && !p.closing) else { return Ok(p) };
+    each_former(h, |b, owner, me| {
+        let more = post::pull_one(b, owner, SEAT_WORD, me, &set)?;
+        p.kept += more.kept;
+        p.closing |= more.closing;
+        Ok(())
+    })?;
+    Ok(p)
+}
+
+fn take_pushed(h: &Home, wraps: Vec<galeed_casepost::event::Event>) -> Result<usize, Said> {
+    let now = h.stamp();
+    let mut kept = post::take_pushed(&Mailbox { home: h, former: None }, wraps.clone())?;
+    let Some(set) = h.set() else { return Ok(kept) };
+    each_former(h, |b, owner, me| {
+        let mine: Vec<_> = wraps.iter().filter(|w| w.tag("p").iter().any(|t| t.get(1).is_some_and(|k| *k == hexs::lower(&me.key)))).map(|w| (w.clone(), now)).collect();
+        if !mine.is_empty() {
+            kept += post::take(b, owner, SEAT_WORD, me, &set, mine)?;
+        }
+        Ok(())
+    })?;
+    Ok(kept)
+}
+
+fn caught_up(h: &Home, url: &str) {
+    post::caught_up(&Mailbox { home: h, former: None }, url);
+    let _ = each_former(h, |b, owner, _| {
+        let _turn = post::guard();
+        let mut m = post::mine_of(b, owner);
+        m.answered(&[url.to_string()], h.now);
+        post::save_mine(b, owner, &m)
+    });
 }
 
 pub fn laid(data: &Path, now: u64) -> Home {
@@ -455,6 +629,7 @@ pub fn reading(data: &Path, owner: &str, c: &Case) -> Result<Reading, Said> {
         match vr::seat_of(&net.wire, &eps, c.chain, &c.venue, &id, k) {
             Ok(s) => seats.push(s.value),
             Err(ReadError::Refused { .. }) => break,
+            Err(ReadError::Unread { reading, .. }) if reading == vr::SOURCING_SINGLE && !seats.is_empty() => break,
             Err(e) => return Err(standing_read(e)),
         }
     }
@@ -581,8 +756,9 @@ pub fn round(data: &Path, now: u64) -> Result<post::Pulled, Said> {
     }
     ROUND.store(true, Ordering::SeqCst);
     cards_kept_out(&laid(data, now));
-    let got = galeed_casepost::listen::round(&laid(data, now), None);
-    galeed_casepost::listen::facts_changed(&laid(data, now), None, &Threads);
+    let h = laid(data, now);
+    let got = galeed_casepost::listen::round(&Mailbox { home: &h, former: None }, None).and_then(|p| pulled_with_formers(&h, p));
+    galeed_casepost::listen::facts_changed(&Mailbox { home: &h, former: None }, None, &Threads);
     live_start(data);
     if got.as_ref().is_ok_and(|p| !p.closing) {
         crate::exhibits::check_all(data, now);
@@ -614,7 +790,7 @@ pub fn last_round() -> Option<Reached> {
 }
 
 pub fn reached_any(p: &post::Pulled) -> bool {
-    p.reached > 0 || p.down.is_empty()
+    p.reached > 0
 }
 
 pub fn all_down(r: &Reached) -> bool {
@@ -748,7 +924,7 @@ impl Ask<'_> {
         laid(self.data, self.now)
     }
 
-    fn tail(&self) -> Vec<(&'static str, Value)> {
+    pub fn tail(&self) -> Vec<(&'static str, Value)> {
         let mut out = vec![("live", Value::Bool(live())), ("pulledAt", opt_n(self.pulled))];
         if let Some(r) = last_round().filter(all_down) {
             out.push(("relaysDown", Value::Arr(r.down.iter().map(|u| s(u)).collect())));
@@ -817,6 +993,7 @@ impl Ask<'_> {
             ("lines", Value::Arr(lines)),
             ("members", Value::Arr(members)),
             ("membersSaid", said.map_or(Value::Null, |x| s(&x.0))),
+            (K_IN_CASE, m.as_ref().map_or(Value::Null, |m| Value::Bool(m.parties.iter().chain(m.judges.iter()).any(|x| x.address.eq_ignore_ascii_case(self.me))))),
         ];
         out.extend(case_members(&c.case));
         out.extend(self.tail());
@@ -1079,7 +1256,7 @@ pub fn resend_judged(data: &Path, now: u64, me: &str, c: &CaseRef, id: &str) -> 
 
 pub enum Aim {
     All,
-    Rows(Vec<(String, String)>),
+    Rows(Vec<post::Delivery>),
 }
 
 pub(crate) fn aim_of(h: &dyn Host, me: &str, c: &CaseRef, id: &str) -> Aim {
@@ -1088,13 +1265,13 @@ pub(crate) fn aim_of(h: &dyn Host, me: &str, c: &CaseRef, id: &str) -> Aim {
     if rows.is_empty() {
         return Aim::All;
     }
-    Aim::Rows(rows.into_iter().filter(|d| !d.done()).map(|d| (d.address, d.seat)).collect())
+    Aim::Rows(rows.into_iter().filter(|d| !d.done()).collect())
 }
 
 fn aimed(o: &post::Out, aim: &Aim) -> post::Out {
     let to = match aim {
         Aim::All => o.to.clone(),
-        Aim::Rows(rows) => o.to.iter().filter(|d| rows.iter().any(|(a, s)| d.address.eq_ignore_ascii_case(a) && d.seat == *s)).cloned().collect(),
+        Aim::Rows(rows) => o.to.iter().filter(|d| rows.iter().any(|r| d.same_seat(r) && d.seat == r.seat)).cloned().collect(),
     };
     post::Out { id: o.id.clone(), seq: o.seq, to }
 }
@@ -1103,6 +1280,13 @@ fn unsent_of(o: &post::Out) -> Option<(usize, usize)> {
     let failed = o.to.iter().filter(|d| d.state == post::FAILED).count();
     let tried = o.to.iter().filter(|d| ![post::NONE, post::OFF, post::CLOSED].contains(&d.state.as_str())).count();
     (failed > 0).then_some((failed, tried))
+}
+
+pub const K_IN_CASE: &str = "inCase";
+
+fn no_longer_in(o: &post::Out) -> bool {
+    let mut failed = o.to.iter().filter(|d| d.state == post::FAILED).peekable();
+    failed.peek().is_some() && failed.all(|d| d.why.as_deref() == Some(post::NOT_MEMBER)) && !o.reached()
 }
 
 pub fn unsent(sent: &post::Sent) -> bool {
@@ -1124,6 +1308,9 @@ pub fn judged(sent: post::Sent, aim: &Aim) -> Judged {
     let rows = out_of(&sent.out());
     if this_time.handed_over() {
         return Err((no(post::E_NOT_CURRENT, format!("message {} was signed by a key that is no longer this seat's key; it was not sent", this_time.id)), rows));
+    }
+    if done && no_longer_in(&this_time) {
+        return Err((no(galeed_casepost::refuse::NOT_MEMBER, format!("this seat is no longer in the case; message {} was sent to no one and cannot be resent", this_time.id)), rows));
     }
     if let (true, Some((failed, tried))) = (done, unsent_of(&this_time)) {
         return Err((no(post::E_UNSENT, format!("no relay took message {} for {failed} of the {tried} it was sent to this time; it is kept and can be resent", this_time.id)), rows));
@@ -1169,10 +1356,20 @@ const LIVE_SLICE: std::time::Duration = std::time::Duration::from_millis(250);
 static STATIONS: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
 
 fn keys_here(h: &Home) -> Vec<[u8; 32]> {
-    let mut v: Vec<[u8; 32]> = h.locals().iter().filter_map(|(o, _)| galeed_casepost::book::Me::of(h, o).ok().map(|m| m.comm)).collect();
+    let formers = former_boxes(&h.data).into_iter().map(|(_, k)| k);
+    let mut v: Vec<[u8; 32]> = h.locals().into_iter().map(|(o, _)| o).chain(formers).filter_map(|o| galeed_casepost::book::Me::of(h, &o).ok().map(|m| m.comm)).collect();
     v.sort();
     v.dedup();
     v
+}
+
+fn marks_here(h: &Home, url: &str) -> Vec<u64> {
+    let mut marks: Vec<u64> = Mailbox { home: h, former: None }.locals().iter().map(|(o, _)| post::mine_of(h, o).mark_of(url)).collect();
+    let _ = each_former(h, |b, owner, _| {
+        marks.push(post::mine_of(b, owner).mark_of(url));
+        Ok(())
+    });
+    marks
 }
 
 fn rest(d: std::time::Duration) {
@@ -1207,7 +1404,7 @@ fn live_station(data: &Path, url: &str) {
             rest(retry);
             continue;
         }
-        let since = h.locals().iter().map(|(o, _)| post::mine_of(&h, o).mark_of(url)).min().unwrap_or(0);
+        let since = marks_here(&h, url).into_iter().min().unwrap_or(0);
         let Ok(mut live) = galeed_casepost::relay::Live::open(url, post::live_filter(&comms, since), comms.clone(), h.now) else {
             rest(retry);
             retry = (retry * 2).min(LIVE_RETRY_MOST);
@@ -1225,10 +1422,10 @@ fn live_station(data: &Path, url: &str) {
                     for x in heard {
                         match x {
                             galeed_casepost::relay::Heard::Wrap(e) => wraps.push(e),
-                            galeed_casepost::relay::Heard::CaughtUp => post::caught_up(&laid(data, crate::deskcore::now()), url),
+                            galeed_casepost::relay::Heard::CaughtUp => caught_up(&laid(data, crate::deskcore::now()), url),
                         }
                     }
-                    if !wraps.is_empty() && post::take_pushed(&laid(data, crate::deskcore::now()), wraps).is_ok_and(|n| n > 0) {
+                    if !wraps.is_empty() && take_pushed(&laid(data, crate::deskcore::now()), wraps).is_ok_and(|n| n > 0) {
                         PULLED_AT.store(crate::deskcore::now(), Ordering::SeqCst);
                         note_pushed();
                     }
@@ -1512,6 +1709,50 @@ mod tests {
         assert_eq!(said(old), (Some(Value::Bool(false)), Some(Value::Bool(true))), "the old key's letters are the seat's former key, not another member");
         assert!(lines_of(Some(&m), new).contains(&Line::Group) && lines_of(Some(&m), old).is_empty(), "the lines are the new key's; the old key holds none");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn judge_whose_key_moved(entropy: u8, held: bool) -> (std::sync::MutexGuard<'static, ()>, PathBuf, String, String, galeed_casepost::event::Event) {
+        let (turn, d, old) = crate::desk_port::bench::vault(&[entropy; 16], "judge");
+        let nowhere = vec!["ws://127.0.0.1:9".to_string()];
+        galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: nowhere.clone(), inbox: nowhere, files: vec!["http://127.0.0.1:9".into()] }));
+        write_settings(&d, |p| {
+            (p.set_up, p.on) = (true, true);
+            Ok(())
+        })
+        .expect("receiving on");
+        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let me = galeed_casepost::book::Me::of(&h, &old).expect("the old key's messaging key");
+        let sealed = galeed_casepost::wrap::wrap(&letter(1), &[], &me.key, h.now).expect("sealed to the old key");
+        let m = post::Mine { since: 1_699_000_000, marks: vec![("ws://127.0.0.1:9".into(), h.now)], seen: vec!["ab".repeat(32)], wait: vec![(sealed.clone(), 5)], ..post::Mine::default() };
+        post::save_mine(&h, &old, &m).expect("a letter waits under the old key");
+        let port = galeed_cli::vault_own::port();
+        let new = if held { port.add_existing(&[entropy ^ 0x3c; 32], "judge", "next", 2).ok().expect("the new key comes in") } else { "0x00000000000000000000000000000000000000f2".to_string() };
+        crate::moves::settle_landed(&d, &crate::account::root_of(&d, &old), &old, &new).expect("the office moves");
+        (turn, d, old, new, sealed)
+    }
+
+    #[test]
+    fn a_letter_waiting_under_a_key_that_left_office_waits_on_under_it_and_both_keys_are_listened_for() {
+        let (_turn, d, old, new, sealed) = judge_whose_key_moved(0x71, true);
+        let h = Home { data: d.clone(), now: 1_700_000_100 };
+        assert_eq!(former_boxes(&d), vec![(new.clone(), old.clone())]);
+        assert_eq!(Mailbox { home: &h, former: None }.locals(), vec![(new.clone(), SEAT_WORD.to_string())]);
+        let _ = post::rejudge(&Mailbox { home: &h, former: None });
+        let kept = post::mine_of(&Mailbox { home: &h, former: Some(old.clone()) }, &new);
+        assert_eq!(kept.wait, vec![(sealed, 5)], "victim: a party whose letter was fetched and waits to be checked when the key changes, dropped as sealed to nobody here");
+        assert_eq!((kept.mark_of("ws://127.0.0.1:9"), kept.seen.len()), (0, 1), "the old key's own mark starts over, so a letter that came while no station answered is asked for");
+        assert_eq!(keys_here(&h).len(), 2, "victim: a judge whose window listens for the new key alone");
+        caught_up(&h, "ws://127.0.0.1:9");
+        assert_eq!(post::mine_of(&Mailbox { home: &h, former: Some(old) }, &new).mark_of("ws://127.0.0.1:9"), h.now, "its mark is its own and moves with it");
+    }
+
+    #[test]
+    fn a_home_whose_office_went_to_a_key_elsewhere_still_takes_the_letters_sealed_to_its_own() {
+        let (_turn, d, old, new, _) = judge_whose_key_moved(0x72, false);
+        let h = Home { data: d.clone(), now: 1_700_000_100 };
+        assert!(h.locals().is_empty(), "no key in office here");
+        assert_eq!(former_boxes(&d), vec![(new, old)]);
+        assert_eq!(keys_here(&h).len(), 1);
     }
 
     fn shipped_code(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<String>)> {
@@ -1871,7 +2112,7 @@ mod this_time_tests {
     fn a_resend_that_reaches_some_of_those_it_was_sent_to_is_refused_by_the_rest() {
         let (a, b, c) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2", "0x00000000000000000000000000000000000000a3");
         let out = post::Out { id: "cd".repeat(32), seq: 4, to: vec![row(a, "buyer", post::DELIVERED), row(b, "seller", post::DELIVERED), row(c, "judge", post::FAILED)] };
-        let aim = Aim::Rows(vec![(b.into(), "seller".into()), (c.into(), "judge".into())]);
+        let aim = Aim::Rows(vec![row(b, "seller", post::FAILED), row(c, "judge", post::FAILED)]);
         let said = answer_of(post::Sent::Done(out), &aim);
         assert_eq!(said.as_ref().err().map(|s| s.0.as_str()), Some(post::E_UNSENT), "one of the two sent to this time took nothing: refused: {said:?}");
         assert!(said.err().is_some_and(|s| s.1.contains("1 of the 2")), "counted over the rows sent to this time");

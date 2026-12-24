@@ -188,6 +188,32 @@ pub fn check_tracks(data: &Path, verifier: &str, line: &crate::publish::Line, ch
     check_tracks_where(data, verifier, line, chain, registry, now, &|_| true)
 }
 
+pub fn check_tracks_over(data: &Path, verifier: &str, w: &crate::publish::Wire, now: u64) -> Result<usize, String> {
+    let set = crate::endpoints::home_chains(data, verifier).unwrap_or_default();
+    let first = w.chain_id;
+    if set.len() < 2 {
+        return check_tracks(data, verifier, &crate::publish::Line::Wire(w), first, &w.registry, now);
+    }
+    let lines: Vec<(u64, crate::publish::Wire)> = set.iter().map(|c| (*c, if *c == first { w.clone() } else { crate::endpoints::read_line(data, verifier, *c) })).collect();
+    let (d, a, others) = (data.to_path_buf(), verifier.to_string(), set);
+    let got = crate::endpoints::together(lines, move |c, wl: crate::publish::Wire| {
+        let keep = |n: &Note| {
+            let at = case_chain_of(n);
+            at == c || (c == first && !others.contains(&at))
+        };
+        check_tracks_where(&d, &a, &crate::publish::Line::Wire(&wl), c, &wl.registry, now, &keep)
+    });
+    let mut n = 0;
+    let mut said = None;
+    for (c, g) in got {
+        match g {
+            crate::endpoints::Got::Read(k) => n += k,
+            other => said = said.or(crate::endpoints::said_of(&other).map(|w| crate::lang::with_detail(&w, c))),
+        }
+    }
+    said.map_or(Ok(n), Err)
+}
+
 pub fn case_chain_of(n: &Note) -> u64 {
     match n.case.get(galeed_cli::names::B_CHAIN_ID) {
         Some(Value::Int(c)) => *c,
@@ -208,10 +234,11 @@ pub fn check_tracks_where(data: &Path, verifier: &str, line: &crate::publish::Li
     judges.sort();
     judges.dedup();
     galeed_scan::scan::expect(&judges);
+    let set = crate::endpoints::home_chains(data, verifier).unwrap_or_default();
     for j in &judges {
         let notes: Vec<&Note> = open.iter().filter(|n| crate::amanah::canon_addr(&n.judge) == *j).collect();
         let cases: Vec<&Value> = notes.iter().map(|n| &n.case).collect();
-        for (n, got) in notes.iter().zip(crate::doorcheck::tracks_of(line, chain, registry, j, &cases)) {
+        for (n, got) in notes.iter().zip(crate::doorcheck::tracks_of(line, chain, registry, j, &cases, &set)) {
             let track = match got {
                 Ok(None) => Track::Personal,
                 Ok(Some(g)) => Track::Guild(g),

@@ -195,7 +195,7 @@ impl Win {
         }
         self.shortcuts(ctx, now);
         self.chrome(ui, now);
-        crate::window::desk_window::sync_nav(&mut self.shell.desk, &mut self.ux.nav);
+        crate::window::desk_window::synced(self, now);
         self.paths_ask(ctx);
         self.tell_faults(now);
         self.toasts.set_labels(t(Key::ToastDetail), t(Key::ToastHideDetail), t(Key::ToastClose));

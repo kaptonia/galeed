@@ -315,6 +315,7 @@ fn signing_writes_ledger(s: &Signing) -> bool {
         | Signing::AdvanceSeat { .. }
         | Signing::SetPayout { .. }
         | Signing::Withdraw { .. }
+        | Signing::SplitRelease { .. }
         | Signing::SignNote { .. }
         | Signing::RosterPublish { .. }
         | Signing::RosterStatus { .. }
@@ -379,7 +380,7 @@ fn holder_said(holder: Option<String>) -> Option<String> {
 
 
 pub fn pen_held(why: &'static str, a: &Action) -> Option<Refusal> {
-    if !a.writes_home() || (a.takes_pen() && why != crate::state::GREY_OTHER_WINDOW) {
+    if !a.writes_home() || (a.takes_pen() && ![crate::state::GREY_OTHER_WINDOW, crate::state::GREY_PEN_LOOKING].contains(&why)) {
         return None;
     }
     Some(Refusal::named(why.to_string()))
@@ -405,11 +406,6 @@ fn apply_one(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, a: Action) ->
         };
         if !queued || s.worker.busy() {
             return Applied::Idle;
-        }
-    }
-    if let Action::Sign { what, .. } = &a {
-        if let Some(why) = what.paused() {
-            return refuse(s, Refusal::named(why.to_string()));
         }
     }
     if !a.reads_only() {
@@ -1156,9 +1152,10 @@ pub mod drafts {
         Ok(())
     }
 
-    pub fn judge_save(data: &Path, addr: &str, v: &Value) -> Result<(), String> {
+    pub fn judge_save(data: &Path, addr: &str, v: &Value) -> Result<Vec<(String, bool)>, String> {
         form(v)?;
-        keep_judge(data, addr, &Terms::of(v))
+        let by = Terms::of(v).by_acceptance();
+        keep_judge(data, addr, &by.draft).map(|()| by.set)
     }
 
     pub fn judge_card_read(data: &Path, addr: &str) -> Card {

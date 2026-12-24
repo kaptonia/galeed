@@ -28,11 +28,11 @@ fn each_refusal_of_a_guild_read_has_its_own_words_and_only_the_pointer_ones_say_
     for (f, want) in &cases {
         assert_eq!(guild_miss(f), *want, "{}", galeed::json::canonical_text(f));
     }
-    assert_eq!(miss_words(GuildMiss::Pointer, "x"), (t(Key::GuildUnread).to_string(), t(Key::GuildUnreadNext)));
-    assert_eq!(miss_words(GuildMiss::NoRoster, "x"), (t(Key::GuildNoRoster).to_string(), t(Key::GuildReadAfterPublish)), "下一步句照实情:等发布,不叫改所填");
-    assert_eq!(miss_words(GuildMiss::NoCovenant, "x"), (t(Key::GuildNoCovenant).to_string(), t(Key::GuildReadAfterPublish)));
+    assert_eq!(miss_unread(GuildMiss::Pointer, "x").words(), (t(Key::GuildUnread).to_string(), t(Key::GuildUnreadNext)));
+    assert_eq!(miss_unread(GuildMiss::NoRoster, "x").words(), (t(Key::GuildNoRoster).to_string(), t(Key::GuildReadAfterPublish)), "下一步句照实情:等发布,不叫改所填");
+    assert_eq!(miss_unread(GuildMiss::NoCovenant, "x").words(), (t(Key::GuildNoCovenant).to_string(), t(Key::GuildReadAfterPublish)));
     assert_ne!(t(Key::GuildReadAfterPublish), t(Key::FaultNextInput));
-    let other = miss_words(GuildMiss::Other, "roster-unresolved:error=E_RETIRED");
+    let other = miss_unread(GuildMiss::Other, "roster-unresolved:error=E_RETIRED").words();
     assert!(other.0 != t(Key::GuildUnread) && other.1.is_empty(), "其余各用自己的读败句:{other:?}");
     assert!(!t(Key::GuildNoRoster).is_empty() && !t(Key::GuildNoCovenant).is_empty());
     crate::lang::set(crate::lang::Lang::En);

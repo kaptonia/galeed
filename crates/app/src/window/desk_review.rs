@@ -51,7 +51,7 @@ fn admission_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     crate::window::desk::common::section(ui, "", "", |ui| galeed_ui::card::card(ui, |ui| {
         super::studio::row_field(ui, t(Key::ReviewCandidateAddr), &mut s.admission.candidate);
         if let Some(why) = s.admission.says.as_ref().filter(|w| w.as_str() != admission::FOREIGN) {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         }
         if busy {
             ui.add_space(6.0);
@@ -80,8 +80,8 @@ fn admission_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
                     _ => "0".to_string(),
                 };
                 let _ = fm.info(ui, t(Key::ReviewLineageFinal), galeed_ui::card::Show::Short(&final_addr));
-                fm.row(ui, t(Key::ReviewLineageTrail), "", galeed_ui::card::Value::Text(&n(key::TRAIL)));
-                fm.row(ui, t(Key::ReviewLineageAttempts), "", galeed_ui::card::Value::Text(&n(key::ATTEMPTS)));
+                let _ = fm.info(ui, t(Key::ReviewLineageTrail), galeed_ui::card::Show::Text(&n(key::TRAIL)));
+                let _ = fm.info(ui, t(Key::ReviewLineageAttempts), galeed_ui::card::Show::Text(&n(key::ATTEMPTS)));
                 let code = if c.code_now.iter().any(|(_, h)| *h == Some(true)) {
                     Key::ReviewCodeHas
                 } else if c.code_now.iter().any(|(_, h)| h.is_none()) {
@@ -89,9 +89,9 @@ fn admission_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
                 } else {
                     Key::ReviewCodeNone
                 };
-                fm.row(ui, t(Key::ReviewCode), "", galeed_ui::card::Value::Text(t(code)));
+                let _ = fm.info(ui, t(Key::ReviewCode), galeed_ui::card::Show::Text(t(code)));
             }
-            fm.row(ui, t(Key::ReviewLineageRegistry), "", galeed_ui::card::Value::Text(t(if foreign { Key::ReviewLineageMismatch } else { Key::ReviewLineageMatch })));
+            let _ = fm.info(ui, t(Key::ReviewLineageRegistry), galeed_ui::card::Show::Text(t(if foreign { Key::ReviewLineageMismatch } else { Key::ReviewLineageMatch })));
             let words = crate::guildaudit::said_of(&wire, &final_addr, &audit, c.ledger.as_ref().map(|(e, _)| e.len()));
             let open = matches!(audit, crate::guildaudit::Open::Unaudited | crate::guildaudit::Open::Failed(_) | crate::guildaudit::Open::Before(_)) || behind;
             if open {
@@ -101,7 +101,7 @@ fn admission_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
                     }
                 });
             } else {
-                fm.row(ui, t(Key::AuditSection), "", galeed_ui::card::Value::Text(&words));
+                let _ = fm.info(ui, t(Key::AuditSection), galeed_ui::card::Show::Text(&words));
             }
         });
     });
@@ -222,9 +222,9 @@ pub fn report_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         crate::window::desk::common::section(ui, t(Key::Address), "", |ui| {
             galeed_ui::card::form(ui, |ui, fm| {
                 let _ = fm.info(ui, t(Key::ReviewLineageFinal), galeed_ui::card::Show::Short(&fin));
-                fm.row(ui, t(Key::ReviewLineageTrail), "", galeed_ui::card::Value::Text(&n(key::TRAIL)));
-                fm.row(ui, t(Key::ReviewLineageAttempts), "", galeed_ui::card::Value::Text(&n(key::ATTEMPTS)));
-                fm.row(ui, t(Key::ReviewCode), "", galeed_ui::card::Value::Text(t(code)));
+                let _ = fm.info(ui, t(Key::ReviewLineageTrail), galeed_ui::card::Show::Text(&n(key::TRAIL)));
+                let _ = fm.info(ui, t(Key::ReviewLineageAttempts), galeed_ui::card::Show::Text(&n(key::ATTEMPTS)));
+                let _ = fm.info(ui, t(Key::ReviewCode), galeed_ui::card::Show::Text(t(code)));
             });
         });
         if let Some(seen) = crate::admission::seen(&c) {
@@ -250,11 +250,11 @@ pub fn report_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         let word = Key::of_board_label(str_of(r, key::LABEL)).map_or("—", t);
         crate::window::desk::common::section(ui, t(Key::NavLogView), "", |ui| {
             galeed_ui::card::form(ui, |ui, fm| {
-                fm.row(ui, t(Key::ReviewLedgerEntries), "", galeed_ui::card::Value::Text(&entries.len().to_string()));
-                fm.row(ui, t(Key::ReviewPullDocs), "", galeed_ui::card::Value::Text(&c.docs.len().to_string()));
-                fm.row(ui, t(Key::PageAudit), "", galeed_ui::card::Value::Text(word));
-                fm.row(ui, t(Key::ReviewAuditDiffs), "", galeed_ui::card::Value::Text(&fill1(Key::ReviewAuditDiffsN, &diffs.len().to_string())));
-                fm.row(ui, t(Key::ReviewLapses), "", galeed_ui::card::Value::Text(&lapses));
+                let _ = fm.info(ui, t(Key::ReviewLedgerEntries), galeed_ui::card::Show::Text(&entries.len().to_string()));
+                let _ = fm.info(ui, t(Key::ReviewPullDocs), galeed_ui::card::Show::Text(&c.docs.len().to_string()));
+                let _ = fm.info(ui, t(Key::PageAudit), galeed_ui::card::Show::Text(word));
+                let _ = fm.info(ui, t(Key::ReviewAuditDiffs), galeed_ui::card::Show::Text(&fill1(Key::ReviewAuditDiffsN, &diffs.len().to_string())));
+                let _ = fm.info(ui, t(Key::ReviewLapses), galeed_ui::card::Show::Text(&lapses));
             });
         });
         let void = admission::void_rows(r, &c.code_now);
@@ -343,9 +343,9 @@ pub fn judgment_page(ui: &mut egui::Ui, s: &mut Shell, which: &str) {
         _ => Vec::new(),
     };
     galeed_ui::card::form(ui, |ui, fm| {
-        fm.row(ui, t(Key::RailVerdicts), "", galeed_ui::card::Value::Text(&rung));
+        let _ = fm.info(ui, t(Key::RailVerdicts), galeed_ui::card::Show::Text(&rung));
         for (k, v) in &split {
-            fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+            let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
         }
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);

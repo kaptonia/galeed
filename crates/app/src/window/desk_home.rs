@@ -1,5 +1,6 @@
 use galeed_ui::palette::{c, C};
 use crate::lang::{t, Key};
+use crate::stage::Shelf;
 use crate::state::Shell;
 use crate::ledger::Lamp;
 use galeed_ui::own::table::{Cell, Col};
@@ -40,6 +41,7 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
     let mut go: Option<Page> = None;
+    let mut shelf: Option<Shelf> = None;
     galeed_ui::card::grid2(ui, "home.58", 2, |ui, i| match i {
         0 => {
         let (state, big, sub) = match (read, to_rule) {
@@ -52,10 +54,15 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         }
         }
         _ => {
+        let confirming;
         let (state, big, sub) = match on_chain {
             crate::ledger::OnChain::All => (galeed_ui::own::statecard::CardState::Done, fill1(Key::U3EntriesCount, "0"), t(Key::HomeJudgeAnchored)),
             crate::ledger::OnChain::Unchecked => (galeed_ui::own::statecard::CardState::Pending, "—".to_string(), t(Key::HomeChainUnchecked)),
             crate::ledger::OnChain::Waiting(n) => (galeed_ui::own::statecard::CardState::Pending, fill1(Key::U3EntriesCount, &n.to_string()), ""),
+            crate::ledger::OnChain::Confirming(n) => {
+                confirming = crate::window::desk::ledger::confirming_words(n);
+                (galeed_ui::own::statecard::CardState::Pending, fill1(Key::U3EntriesCount, "0"), confirming.as_str())
+            }
         };
         if galeed_ui::own::statecard::statecard(ui, "home.judge.unanchored", state, t(Key::ItemUnanchored), &big, sub) {
             go = Some(Page::Ledger);
@@ -65,13 +72,24 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let names = crate::window::desk::cases::CaseNames::of(s, &labels);
-    let in_flight: Vec<(usize, String, String)> = s.seats.iter().enumerate().filter(|(_, x)| x.state_name == galeed_venue::seat::STATES[0] || x.disputed()).map(|(i, x)| (i, names.at(i), x.state_name.clone())).collect();
+    let on = |shelf: Shelf| (0..s.seats.len()).filter(|i| s.stage_at(*i).shelf() == shelf).collect::<Vec<usize>>();
+    let (in_hand, offers) = (on(Shelf::InHand), on(Shelf::Offers));
+    let first = if in_hand.is_empty() && !offers.is_empty() { Shelf::Offers } else { Shelf::InHand };
+    let (tile, count) = if first == Shelf::Offers { (Key::WatchGroupOffers, offers.len()) } else { (Key::HomeJudgeInFlight, in_hand.len()) };
+    let offers_said = format!("{} {}", t(Key::WatchGroupOffers), offers.len());
+    let cases_title = match (in_hand.len(), offers.len()) {
+        (0, n) if n > 0 => offers_said,
+        (n, 0) => fill1(Key::HomeJudgeCases, &n.to_string()),
+        (n, _) => format!("{} · {offers_said}", fill1(Key::HomeJudgeCases, &n.to_string())),
+    };
+    let open: Vec<usize> = in_hand.into_iter().chain(offers).collect();
     let dash = || "—".to_string();
     let withdrawable = s.wallet_rows.iter().filter(|r| r.can_withdraw()).count();
     let quotes = s.quotes_in_force().map_or_else(dash, |n| n.to_string());
     galeed_ui::card::grid3(ui, "home.82", 3, |ui, i| match i {
         0 => {
-        if galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(Key::HomeJudgeInFlight), figure: &if read { in_flight.len().to_string() } else { dash() }, mark: None, figure_colour: None, sub: "", mono_figure: false, clickable: true }).clicked() {
+        if galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(tile), figure: &if read { count.to_string() } else { dash() }, mark: None, figure_colour: None, sub: "", mono_figure: false, clickable: true }).clicked() {
+            shelf = Some(first);
             go = Some(Page::Cases);
         }
         }
@@ -87,23 +105,26 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         }
         }
     });
+    if let Some(i) = shelf.and_then(|f| Shelf::ALL.iter().position(|x| *x == f)) {
+        s.cases_filter = i;
+    }
     if let Some(g) = go {
         s.go(g);
         return;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::DispatchDeadlineAt)), Col::new(t(Key::ColAmount)), Col::new(t(Key::ColStage))];
-    let table_rows: Vec<Vec<Cell>> = in_flight.iter().map(|(i, who, _)| {
+    let table_rows: Vec<Vec<Cell>> = open.iter().map(|i| {
         let x = &s.seats[*i];
         let deadline = if x.window_end == 0 { "—".to_string() } else { s.time_text(x.window_end) };
         let amount = { let a = crate::window::desk::cases::amount_line(s, s.seat_items.get(*i).map_or(0, |it| it.chain_id), x); Cell::Money(a.shown, a.whole) };
-        let mark = if x.disputed() { galeed_ui::mark::Mark::Warn } else { galeed_ui::mark::Mark::Ok };
-        vec![Cell::Text(who.clone()), Cell::Mono(deadline), amount, crate::window::desk::common::pill(mark, crate::window::desk::cases::state_word(x, s.now_on(s.seat_items.get(*i).map_or(0, |it| it.chain_id)))), Cell::Empty]
+        let (tone, state) = crate::window::desk::cases::state_said(x, s.stage_at(*i));
+        vec![Cell::Text(names.at(*i)), Cell::Mono(deadline), amount, Cell::Pill(tone, state), Cell::Empty]
     }).collect();
     let empty = if read { t(Key::HomeJudgeCasesNone) } else { t(Key::U4ChainUnread) };
-    let hit = crate::window::desk::common::section(ui, &fill1(Key::HomeJudgeCases, &(in_flight.len()).to_string()), "", |ui| galeed_ui::own::table::stacked(ui, "home.cases", &cols, &table_rows, true, true, empty));
+    let hit = crate::window::desk::common::section(ui, &cases_title, "", |ui| galeed_ui::own::table::stacked(ui, "home.cases", &cols, &table_rows, true, true, empty));
     if let Some(k) = hit {
-        crate::window::desk::cases::open_case(s, in_flight[k].0);
+        crate::window::desk::cases::open_case(s, open[k]);
         return;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -113,16 +134,17 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
             Lamp::Warn => galeed_ui::mark::Mark::Warn,
             _ => galeed_ui::mark::Mark::Todo,
         };
-        vec![Cell::Seq(r.seq), Cell::Tag(crate::window::desk::ledger::kind_line(&r.kind)), Cell::Text(crate::window::desk::ledger::summary_line(r)), Cell::Lamp(mark, crate::window::desk::ledger::lamp_word(r.lamp).to_string())]
+        vec![Cell::Seq(r.seq), Cell::Tag(crate::window::desk::ledger::kind_line(&r.kind)), Cell::Text(crate::window::desk::ledger::summary_line(r)), Cell::Lamp(mark, crate::window::desk::ledger::lamp_of(r).to_string())]
     }).collect();
     let rcols = [Col::new(""), Col::new(""), Col::new(""), Col::new("")];
     let foot = match on_chain {
         crate::ledger::OnChain::All => t(Key::HomeJudgeAnchored).to_string(),
         crate::ledger::OnChain::Unchecked => t(Key::HomeChainUnchecked).to_string(),
         crate::ledger::OnChain::Waiting(n) => fill1(Key::HomeJudgeRecentUnanchored, &n.to_string()),
+        crate::ledger::OnChain::Confirming(n) => crate::window::desk::ledger::confirming_words(n),
     };
-    let open = crate::window::desk::common::section(ui, t(Key::HomeJudgeRecent), &foot, |ui| galeed_ui::own::table::stacked(ui, "home.recent", &rcols, &recent, false, true, t(Key::LedgerEmpty)));
-    if let Some(k) = open {
+    let entry = crate::window::desk::common::section(ui, t(Key::HomeJudgeRecent), &foot, |ui| galeed_ui::own::table::stacked(ui, "home.recent", &rcols, &recent, false, true, t(Key::LedgerEmpty)));
+    if let Some(k) = entry {
         let id = rows[k].entry_id.clone();
         s.go(Page::Ledger);
         s.push(crate::desk_nav::Frame::LedgerRow(id));
@@ -142,7 +164,7 @@ fn home(ui: &mut egui::Ui, s: &mut Shell) {
                     galeed_ui::paint::text(ui, &(crate::window::desk::rail::identity_name(s, Some(addr))), galeed_ui::tokens::Type::Body, c(C::Ink));
                 });
                 galeed_ui::fold::fold(ui, "home.key.details", t(Key::ToastDetail), |ui| {
-                    galeed_ui::kv::kv(ui, &[(t(Key::IdAddress), galeed_ui::kv::Val::mono(addr))]);
+                    crate::window::desk::kv(ui, &[(t(Key::IdAddress), galeed_ui::kv::Val::mono(addr))]);
                 });
             }
             None => {
@@ -151,6 +173,6 @@ fn home(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }));
     if let Some(why) = s.machine.is_empty().then(crate::pen::machine_unsaved).flatten() {
-        super::fault(ui, t(Key::HomeMachineUnsaved), "", &why);
+        super::fault(ui, super::Unread::headed(Key::HomeMachineUnsaved, &crate::actions::Refusal::named(why)));
     }
 }

@@ -10,7 +10,7 @@ pub const READS: [&str; 53] = [
     n::A_GUILD_CARD_DRAFT_READ,
 ];
 
-pub const LOOK: [(&str, &str); 96] = [
+pub const LOOK: [(&str, &str); 97] = [
     (n::V_ANCHOR, n::A_ANCHOR_RESUME),
     (n::V_ANCHOR_PENDING, n::A_ANCHOR_RESUME),
     (n::A_ANCHOR_RESUME, n::A_ANCHOR_RESUME),
@@ -54,6 +54,7 @@ pub const LOOK: [(&str, &str); 96] = [
     (n::V_VENUE_ADVANCE, n::A_CASES),
     (n::V_VENUE_WITHDRAW, n::A_WALLET),
     (n::V_VENUE_PAYOUT, n::A_WALLET),
+    (n::V_SPLIT_RELEASE, n::A_WALLET),
     (n::A_PAPERS_REPORT_COMMIT, n::A_SUBMISSIONS),
     (n::V_RESEND, n::A_STUCK),
     (n::A_CHAIN_BRIDGE, n::A_CHAIN_BRIDGE_LIST),

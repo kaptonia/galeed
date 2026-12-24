@@ -1,0 +1,27 @@
+[package]
+name = "galeed-read"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "The galeed.payout/1 reading library for a web page: it names what to fetch, takes the answers back, and gives the same verdicts as the desktop. It opens no connection itself."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "read-lib"
+path = "src/bin/read-lib.rs"
+
+[dependencies]
+galeed = { path = "../galeed" }
+galeed-anchor = { path = "../galeed-anchor" }
+galeed-payout = { path = "../galeed-payout" }
+galeed-roster = { path = "../galeed-roster" }
+galeed-venue = { path = "../galeed-venue" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+galeed-pack = { path = "../galeed-pack" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", default-features = false, features = ["custom"] }

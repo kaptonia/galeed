@@ -8,6 +8,8 @@ members = [
   "crates/galeed-papers",
   "crates/galeed-evidence",
   "crates/galeed-roster",
+  "crates/galeed-payout",
+  "crates/galeed-read",
   "crates/galeed-store",
   "crates/galeed-anchor",
   "crates/galeed-scan",

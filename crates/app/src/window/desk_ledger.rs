@@ -41,6 +41,7 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
             crate::ledger::OnChain::All => t(Key::LedgerHealthAllAnchored).to_string(),
             crate::ledger::OnChain::Unchecked => t(Key::HomeChainUnchecked).to_string(),
             crate::ledger::OnChain::Waiting(n) => fill1(Key::HomeJudgeRecentUnanchored, &n.to_string()),
+            crate::ledger::OnChain::Confirming(n) => confirming_words(n),
         };
         let small = format!("{} · {}", fill1(Key::LedgerCount, &(rows.len()).to_string()), on_chain);
         galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(Key::AuditState), figure: t(big), mark: Some(m), figure_colour: None, sub: &small, mono_figure: false, clickable: false }).clicked();
@@ -64,7 +65,7 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
     let audit_line = match s.audit.says.as_ref().filter(|_| !running) {
         Some(why) => {
             let words = audit_words(why);
-            super::fault(ui, &words, "", why);
+            super::fault(ui, audit_unread(why));
             crate::lang::with_detail(t(Key::AuditSays), words)
         }
         None if running => format!("{} · {}", t(Key::AuditTitle), t(Key::AuditRunning)),
@@ -81,6 +82,7 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
             crate::ledger::OnChain::All => (Mark::Ok, t(Key::LedgerHealthAllAnchored).to_string()),
             crate::ledger::OnChain::Unchecked => (Mark::Todo, t(Key::HomeChainUnchecked).to_string()),
             crate::ledger::OnChain::Waiting(n) => (Mark::Warn, fill1(Key::HomeJudgeRecentUnanchored, &n.to_string())),
+            crate::ledger::OnChain::Confirming(n) => (Mark::Todo, confirming_words(n)),
         },
         (audit_mark, audit_line),
         if behind == 0 { (Mark::Ok, t(Key::LedgerCheckIndex).to_string()) } else { (Mark::Warn, fill1(Key::PrecedentBehind, &(behind).to_string())) },
@@ -460,12 +462,32 @@ pub(crate) fn entry_text(ui: &mut egui::Ui, s: &Shell, id: &str, gone: bool) {
     });
 }
 
+pub(crate) fn named_line(r: &crate::ledger::Row) -> String {
+    let said = if r.kind == galeed_payout::KIND { summary_line(r) } else { kind_line(&r.kind) };
+    format!("#{} · {said}", r.seq)
+}
+
 pub(crate) fn kind_line(kind: &str) -> String {
     kind_word(kind).map_or_else(|| kind.to_string(), str::to_string)
 }
 
+pub(crate) fn kind_said(r: &crate::ledgerx::Row) -> &'static str {
+    match r.kind {
+        galeed::tokens::EntryType::Other => kind_word(&r.facts.raw_type).unwrap_or(t(Key::KindOther)),
+        k => t(crate::window::shared::user_kind_key(k)),
+    }
+}
+
 pub(crate) fn kind_word(kind: &str) -> Option<&'static str> {
     crate::ledger::kinds().contains(&kind).then(|| crate::window::desk::member(crate::lang::Key::of_ledger_kind(kind)))
+}
+
+pub(crate) fn confirming_words(n: usize) -> String {
+    format!("{} {n}", t(Key::LampIncluded))
+}
+
+pub(crate) fn lamp_of(r: &crate::ledger::Row) -> &'static str {
+    if r.confirming() { t(Key::LampIncluded) } else { lamp_word(r.lamp) }
 }
 
 pub(crate) fn lamp_word(lamp: Lamp) -> &'static str {
@@ -477,7 +499,12 @@ pub(crate) fn lamp_word(lamp: Lamp) -> &'static str {
 }
 
 fn kv(ui: &mut egui::Ui, key: &str, value: &str) {
-    galeed_ui::kv::kv(ui, &[(key, galeed_ui::kv::Val::mono(value))]);
+    crate::window::desk::kv(ui, &[(key, galeed_ui::kv::Val::mono(value))]);
+}
+
+pub(crate) fn audit_unread(why: &str) -> super::Unread {
+    let named = crate::actions::Refusal::named(why.to_string());
+    Key::of_said(why).map_or_else(|| super::Unread::of(&named), |own| super::Unread::headed(own, &named))
 }
 
 pub(crate) fn audit_words(why: &str) -> String {
@@ -491,6 +518,10 @@ pub(crate) fn audit_words(why: &str) -> String {
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_ledger_bindings_tests.rs"]
 mod bindings_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_ledger_payout_tests.rs"]
+mod payout_tests;
 
 #[cfg(test)]
 mod kit_tests {

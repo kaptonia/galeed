@@ -25,6 +25,9 @@ pub struct Fact {
     pub seat: u64,
     pub state_name: String,
     pub accepted: u64,
+    pub window_end: u64,
+    pub offered: bool,
+    pub lapsed: bool,
     pub amount: Raw,
     pub token: String,
     pub block: Option<u64>,
@@ -43,10 +46,21 @@ pub struct Fees {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
+    Offered,
     InFlight,
     Disputed,
     Ruled,
     Ended,
+}
+
+impl Fact {
+    pub fn class(&self) -> Class {
+        match (self.offered, self.lapsed) {
+            (true, true) => Class::Ended,
+            (true, false) => Class::Offered,
+            (false, _) => class_of(&self.state_name),
+        }
+    }
 }
 
 pub fn class_of(state_name: &str) -> Class {
@@ -65,12 +79,40 @@ pub fn class_of(state_name: &str) -> Class {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     pub seated: usize,
+    pub offered: usize,
     pub in_flight: usize,
     pub disputed: usize,
     pub ruled: usize,
     pub ended: usize,
+    pub cases: Cases,
     pub money: Vec<(u64, String, u128, u128)>,
     pub fees_unread: usize,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cases {
+    pub all: usize,
+    pub offered: usize,
+    pub in_flight: usize,
+    pub disputed: usize,
+    pub ruled: usize,
+    pub ended: usize,
+}
+
+impl Cases {
+    fn of(last: &std::collections::HashMap<(u64, String, String), &Fact>) -> Cases {
+        let mut c = Cases { all: last.len(), ..Cases::default() };
+        for f in last.values() {
+            match f.class() {
+                Class::Offered => c.offered += 1,
+                Class::InFlight => c.in_flight += 1,
+                Class::Disputed => c.disputed += 1,
+                Class::Ruled => c.ruled += 1,
+                Class::Ended => c.ended += 1,
+            }
+        }
+        c
+    }
 }
 
 impl Tally {
@@ -108,10 +150,16 @@ impl Period {
 
 pub fn tally<'a>(facts: impl IntoIterator<Item = &'a Fact>) -> Tally {
     let mut t = Tally::default();
+    let mut last: std::collections::HashMap<(u64, String, String), &Fact> = std::collections::HashMap::new();
     for f in facts {
         t.seated += 1;
+        let kept = last.entry((f.chain, f.venue.to_ascii_lowercase(), f.case_id.to_ascii_lowercase())).or_insert(f);
+        if f.seat > kept.seat {
+            *kept = f;
+        }
+        t.offered += usize::from(f.offered);
         match class_of(&f.state_name) {
-            Class::InFlight => t.in_flight += 1,
+            Class::InFlight | Class::Offered => t.in_flight += 1,
             Class::Disputed => t.disputed += 1,
             Class::Ended => t.ended += 1,
             Class::Ruled => t.ruled += 1,
@@ -131,6 +179,7 @@ pub fn tally<'a>(facts: impl IntoIterator<Item = &'a Fact>) -> Tally {
         cell.2 = cell.2.saturating_add(fees.standby.unwrap_or(0));
         cell.3 = cell.3.saturating_add(fees.litigation.unwrap_or(0));
     }
+    t.cases = Cases::of(&last);
     t
 }
 
@@ -155,13 +204,14 @@ pub fn guild_seats<'a>(seats: &'a [(Item, Seat)], versions: &[galeed_cli::v3::Ve
         .collect()
 }
 
-pub fn facts_on(chains: &[u64], pool: &galeed_cli::v7::Pool, member: &str, entries: &[Vec<u8>], seats: &[(Item, Seat)]) -> Vec<Fact> {
+pub fn facts_on(chains: &[u64], pool: &galeed_cli::v7::Pool, member: &str, entries: &[Vec<u8>], seats: &[(Item, Seat)], now: Option<u64>) -> Vec<Fact> {
     let versions = galeed_cli::v7::versions_of(entries);
     guild_seats(seats, &versions, pool, chains)
         .into_iter()
         .map(|(item, seat, pointer)| {
             let venue = seat.venue_at(item).to_ascii_lowercase();
             let fees = Some(credited(seat));
+            let stage = crate::stage::Stage::of(seat, crate::chaintime::ChainNow::at(now.unwrap_or(0)));
             Fact {
                 member: member.to_ascii_lowercase(),
                 chain: item.chain_id,
@@ -170,6 +220,9 @@ pub fn facts_on(chains: &[u64], pool: &galeed_cli::v7::Pool, member: &str, entri
                 seat: seat.seat,
                 state_name: seat.state_name.clone(),
                 accepted: seat.accepted,
+                window_end: seat.window_end,
+                offered: stage.offered(),
+                lapsed: now.is_some() && stage.past(),
                 amount: seat.amount.clone(),
                 token: seat.token.to_ascii_lowercase(),
                 block: seat.block,
@@ -185,7 +238,8 @@ pub fn read_guild(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Win
     let Some((acct, wire, pointer, guild)) = guild_inputs(s) else { return };
     let data = s.data.clone();
     crate::desk_action::read(s, ctx, pressed, crate::desk_task::Read::GuildFigures, move || {
-        let got = guild_now(&data, &acct, &wire, &pointer, &guild);
+        let others = crate::quality::other_lines(&data, &acct, wire.chain_id);
+        let got = guild_now(&data, &acct, &wire, &pointer, &guild, &others);
         Box::new(move |s: &mut crate::state::Shell| land_guild(s, acct, got))
     });
 }
@@ -205,21 +259,21 @@ pub struct GuildReading {
     pub known: crate::blocktime::Known,
 }
 
-pub fn guild_now(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, guild: &str) -> GuildReading {
+pub fn guild_now(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, guild: &str, others: &[crate::publish::Wire]) -> GuildReading {
     let members = crate::publish::net_with_wire(wire).and_then(|(net, eps)| {
         let logs = galeed_cli::v4::roster_logs(&net, &eps, wire.chain_id, &wire.registry.trim().to_lowercase(), guild, eps.start(wire.chain_id)).map_err(|f| crate::publish::says_of(&f))?;
         galeed_cli::v4::member_set(&logs, wire.chain_id, guild)
     });
     match members {
-        Ok((who, _)) => guild_now_of(data, acct, wire, pointer, &who),
+        Ok((who, _)) => guild_now_of(data, acct, wire, pointer, &who, others),
         Err(why) => GuildReading { who: Vec::new(), profiles: Vec::new(), got: Err(why), known: Default::default() },
     }
 }
 
-pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, who: &[String]) -> GuildReading {
+pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, who: &[String], others: &[crate::publish::Wire]) -> GuildReading {
     let chain = wire.chain_id;
     let chains = crate::panel::guild_chains(data, acct, chain);
-    let (profiles, pool) = crate::quality::profiles_held(wire, pointer, who, &chains);
+    let (profiles, pool) = crate::quality::profiles_held(wire, pointer, who, &chains, others);
     let got = pool.map(|pool| {
         let mut facts = Vec::new();
         let mut unread = Vec::new();
@@ -234,14 +288,20 @@ pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::W
                 unread.push(p.listed.clone());
             }
             match &p.case.ledger {
-                Some((entries, _)) => facts.extend(facts_on(&chains, &pool, &p.listed, entries, &p.seats)),
+                Some((entries, _)) => facts.extend(facts_on(&chains, &pool, &p.listed, entries, &p.seats, p.now)),
                 None => {}
             }
         }
         (facts, unread)
     });
-    let blocks: Vec<u64> = got.as_ref().map(|(f, _)| f.iter().filter_map(|x| x.block).collect()).unwrap_or_default();
-    let known = crate::blocktime::settle_wire(data, acct, wire, &blocks);
+    let blocks = |c: u64| -> Vec<u64> { got.as_ref().map(|(f, _)| f.iter().filter(|x| x.chain == c).filter_map(|x| x.block).collect()).unwrap_or_default() };
+    let mut known = crate::blocktime::settle_wire(data, acct, wire, &blocks(chain));
+    for w in others {
+        let there = blocks(w.chain_id);
+        if !there.is_empty() {
+            known.merge(crate::blocktime::settle_wire(data, acct, w, &there));
+        }
+    }
     GuildReading { who: who.to_vec(), profiles, got, known }
 }
 
@@ -294,18 +354,25 @@ pub fn judge_inputs(s: &crate::state::Shell) -> Result<Option<JudgeInputs>, Stri
 }
 
 pub fn judge_now(data: &std::path::Path, acct: &str, me: &str, wire: &crate::publish::Wire, entries: &[Vec<u8>], pointers: &[String], seats: &[(Item, Seat)]) -> (Result<Vec<Fact>, String>, crate::blocktime::Known) {
-    let chain = wire.chain_id;
-    let got = crate::publish::Line::Wire(wire).open(chain).and_then(|(net, eps)| {
-        let mut facts = Vec::new();
-        let copies = crate::quality::copies_of(entries);
-        for pointer in pointers {
-            let pool = galeed_cli::v7::Pool::read_held(&net, &eps, chain, &wire.registry, pointer, &copies).map_err(|face| crate::publish::says_of(&face))?;
-            facts.extend(facts_on(&[chain], &pool, me, entries, seats).into_iter().filter(|f| f.pointer == *pointer));
+    let set = crate::panel::guild_chains(data, acct, wire.chain_id);
+    let copies = crate::quality::copies_of(entries);
+    let of = |pointer: &String| -> Result<Vec<Fact>, String> {
+        let w = crate::publish::guild_wire(data, acct, pointer, wire);
+        let (net, eps) = crate::publish::Line::Wire(&w).open(w.chain_id)?;
+        let pool = galeed_cli::v7::Pool::read_held(&net, &eps, w.chain_id, &w.registry, pointer, &copies).map_err(|face| crate::publish::says_of(&face))?;
+        let now = crate::chaintime::ChainNow::reach(&net.wire, &eps, w.chain_id).0.map(crate::chaintime::ChainNow::secs);
+        Ok(facts_on(&set, &pool, me, entries, seats, now).into_iter().filter(|f| f.pointer == *pointer).collect())
+    };
+    let got: Result<Vec<Vec<Fact>>, String> = pointers.iter().map(of).collect();
+    let got = got.map(|all| all.into_iter().flatten().collect::<Vec<Fact>>());
+    let mut known = crate::blocktime::known(data, acct);
+    for c in &set {
+        let blocks: Vec<u64> = got.as_ref().map(|f| f.iter().filter(|x| x.chain == *c).filter_map(|x| x.block).collect()).unwrap_or_default();
+        if !blocks.is_empty() {
+            let w = if *c == wire.chain_id { wire.clone() } else { crate::endpoints::read_line(data, acct, *c) };
+            known.merge(crate::blocktime::settle_wire(data, acct, &w, &blocks));
         }
-        Ok(facts)
-    });
-    let blocks: Vec<u64> = got.as_ref().map(|f| f.iter().filter_map(|x| x.block).collect()).unwrap_or_default();
-    let known = crate::blocktime::settle_wire(data, acct, wire, &blocks);
+    }
     (got, known)
 }
 
@@ -331,7 +398,7 @@ pub fn moment(s: &crate::state::Shell, chain: u64, f: &Fact) -> Option<u64> {
 pub fn of_period<'a>(s: &crate::state::Shell, facts: &'a [Fact], period: usize) -> Vec<&'a Fact> {
     let now = crate::deskcore::now();
     let start = Period::ALL.get(period).copied().unwrap_or(Period::All).start(s.zone(), now);
-    facts.iter().filter(|f| in_period(moment(s, s.wire.chain_id, f), start)).collect()
+    facts.iter().filter(|f| in_period(moment(s, f.chain, f), start)).collect()
 }
 
 pub fn tally_members(t: &Tally) -> Vec<(&'static str, galeed::json::Value)> {
@@ -354,6 +421,7 @@ pub fn tally_members(t: &Tally) -> Vec<(&'static str, galeed::json::Value)> {
         (n::K_ENDED, count(t.ended)),
         (n::K_FEES_UNREAD, count(t.fees_unread)),
         (n::K_IN_FLIGHT, count(t.in_flight)),
+        (n::K_OFFERED, count(t.offered)),
         (n::K_MONEY, Value::Arr(money)),
         (n::K_RULED, count(t.ruled)),
         (n::K_SEATED, count(t.seated)),
@@ -407,7 +475,7 @@ pub fn member_face(member: &str, facts: &[&Fact]) -> galeed::json::Value {
 pub fn command_line(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, who: &[String], from: Option<u64>, to: Option<u64>) -> Result<Vec<(&'static str, galeed::json::Value)>, String> {
     use galeed::json::Value;
     use galeed_cli::names as n;
-    let r = guild_now_of(data, acct, wire, pointer, who);
+    let r = guild_now_of(data, acct, wire, pointer, who, &[]);
     let (facts, unread) = r.got?;
     let chain = wire.chain_id;
     let moment = |f: &Fact| f.block.and_then(|b| r.known.of(chain, b)).map(|m| m.secs);
@@ -458,6 +526,15 @@ mod tests {
     }
 
     #[test]
+    fn a_case_drawn_again_is_one_case_and_stands_where_its_last_seat_does() {
+        let read = |s, l| Some(Fees { standby: Some(s), litigation: Some(l), unread: false, sourcing: None });
+        let seat = |case: &str, venue: &str, seat: u64, state: &str, fees| Fact { case_id: case.into(), venue: venue.into(), seat, ..fact(state, "0xa", fees) };
+        let t = tally(&[seat("0xc1", "0xv", 1, "ruled", read(5, 2)), seat("0xC1", "0xV", 0, "resigned", read(1, 0)), seat("0xc1", "0xw", 0, "disputed", read(0, 0))]);
+        assert_eq!(t.cases, Cases { all: 2, disputed: 1, ruled: 1, ..Cases::default() }, "victim: a guild told it has three cases where it has two; a case at another venue is its own");
+        assert_eq!((t.seated, t.ended, t.standby()), (3, 1, vec![(0, "0xa".to_string(), Raw::units(6))]), "seats and fees go on by the seat");
+    }
+
+    #[test]
     fn every_seat_counts_its_two_credited_fields_whatever_its_state() {
         let read = |s, l| Some(Fees { standby: Some(s), litigation: Some(l), unread: false, sourcing: None });
         let facts = vec![
@@ -499,6 +576,14 @@ mod tests {
         assert!(in_span(Some(5), Some(5), Some(5)));
         assert!(!in_span(Some(4), Some(5), None));
         assert!(!in_span(Some(6), None, Some(5)));
+    }
+
+    #[test]
+    fn an_offer_nobody_took_up_is_not_in_hand_and_one_past_its_time_is_over() {
+        let seat = |case: &str, state: &str, offered: bool, lapsed: bool| Fact { case_id: case.into(), offered, lapsed, ..fact(state, "0xa", None) };
+        let t = tally(&[seat("0xc1", "seated", true, false), seat("0xc2", "seated", true, true), seat("0xc3", "seated", false, false), seat("0xc4", "seated", false, true)]);
+        assert_eq!(t.cases, Cases { all: 4, offered: 1, in_flight: 2, ended: 1, ..Cases::default() }, "victim: a guild told a case is in hand that no judge has taken up, while its own list says it is an offer");
+        assert_eq!((t.offered, t.in_flight, t.ended), (2, 4, 0), "by the seat, the law's own states: in flight whoever took it up or not, and how many of them nobody did");
     }
 
     #[test]

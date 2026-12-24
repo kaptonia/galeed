@@ -314,7 +314,7 @@ pub struct Shell {
     pub peeks: Vec<(crate::peekx::Ask, crate::peekx::Got)>,
     pub keeps: Vec<Keep>,
     pub keep_inline: bool,
-    pub chain_check: Option<crate::chainpages::Judged<(crate::own::Contract, crate::chainx::Checked)>>,
+    pub chain_check: Option<crate::chainpages::Judged<(crate::own::Contract, crate::own::Check)>>,
     pub chain_saved: Option<Result<(), crate::fault::Fault>>,
     pub chain_reads: Vec<(u64, crate::own::Verdicts)>,
     pub chain_gas: crate::chainpages::GasReads,

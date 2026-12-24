@@ -87,7 +87,7 @@ pub fn complaints_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let rows = match complaints::book(&s.data, guild) {
         Ok(r) => r,
         Err(e) => {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", &e);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
             return;
         }
     };
@@ -103,7 +103,7 @@ pub fn complaints_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         match preview.as_ref().map(|(_, f)| f) {
             Some(Ok(f)) => {
                 for (k, v) in preview_rows(f) {
-                    fm.row(ui, &k, "", galeed_ui::card::Value::Text(&v));
+                    let _ = fm.info(ui, &k, galeed_ui::card::Show::Text(&v));
                 }
             }
             Some(Err(why)) => fm.note(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone()))),
@@ -151,8 +151,40 @@ pub fn disposition_words(d: &str) -> String {
     t(state_key(d)).to_string()
 }
 
+pub(crate) fn fill_blocks(s: &mut Shell, c: &Complaint, tied: Option<&crate::gcases::Row>, chain: u64) {
+    if s.complaints.filled.0 != c.id {
+        s.complaints.filled = (c.id.clone(), c.presented);
+        (s.complaints.from, s.complaints.to) = (String::new(), String::new());
+    }
+    if s.complaints.filled.1 {
+        return;
+    }
+    if !s.complaints.from.is_empty() || !s.complaints.to.is_empty() {
+        s.complaints.filled.1 = true;
+        return;
+    }
+    let Some(block) = tied.and_then(|r| r.seat.block) else { return };
+    let id = c.id.clone();
+    let guild = s.account().unwrap_or_default();
+    let w = if chain == s.first_chain() { s.line_first() } else { crate::endpoints::read_line(&s.data, &guild, chain) };
+    let started = crate::desk_action::read(s, None, false, READ_COMPARE, move || {
+        let head = crate::publish::Line::Wire(&w).open(chain).ok().and_then(|(net, eps)| galeed_chain::consensus::head_block(&net.wire, &eps, chain).ok()).map(|(h, _)| h);
+        Box::new(move |s: &mut Shell| {
+            if s.complaints.filled.0 == id && s.complaints.to.is_empty() {
+                s.complaints.to = head.map(|h| h.to_string()).unwrap_or_default();
+            }
+        })
+    });
+    if started {
+        s.complaints.from = block.to_string();
+        s.complaints.filled.1 = true;
+    }
+}
+
 fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
     let tied = (!c.case.is_empty()).then(|| crate::gcases::rows(&s.quality.profiles).into_iter().find(|r| r.seat.case_id.eq_ignore_ascii_case(&c.case))).flatten();
+    let on = tied.as_ref().map_or_else(|| s.first_chain(), |r| r.item.chain_id);
+    fill_blocks(s, c, tied.as_ref(), on);
     let mut open_case: Option<String> = None;
     let mut compare = false;
     let mut dispose = false;
@@ -213,7 +245,9 @@ fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
         if c.presented {
             raw.push((t(Key::ComplaintsCheck).to_string(), canon_json(&c.check)));
         } else {
-            raw.push((t(Key::ComplaintsLedgerCompare).to_string(), canon_json(&c.ledger)));
+            if c.ledger != Value::Null {
+                raw.push((t(Key::ComplaintsLedgerCompare).to_string(), canon_json(&c.ledger)));
+            }
         }
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         if !c.presented {
@@ -270,7 +304,7 @@ fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
                 let prof = s.quality.profiles.iter().find(|x| x.of_record(&c.judge)).cloned();
                 match prof {
                     Some(prof) => {
-                        let w = s.line_first();
+                        let w = if on == s.first_chain() { s.line_first() } else { crate::endpoints::read_line(&s.data, guild, on) };
                         let (guild, id) = (guild.to_string(), c.id.clone());
                         crate::desk_action::read(s, Some(ui.ctx()), true, READ_COMPARE, move || {
                             let got = crate::publish::Line::Wire(&w).open(w.chain_id).map(|(net, eps)| complaints::ledger_compare_on(&net, &eps, w.chain_id, &prof, period));

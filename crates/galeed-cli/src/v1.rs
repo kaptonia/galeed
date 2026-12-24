@@ -511,6 +511,10 @@ fn subject_held(s: &str, in_ledger: impl FnOnce(&str) -> bool) -> bool {
 }
 
 
+pub fn plain_annotation(body: &Value) -> bool {
+    body.as_obj().is_some_and(|m| m.iter().all(|(k, _)| k == n::B_SUBJECT || k == n::B_NOTE_MD))
+}
+
 pub fn annotation_body(note: String, subject: Option<String>) -> Value {
     let mut m = vec![(n::B_NOTE_MD.to_string(), Value::Str(note))];
     if let Some(s) = subject {

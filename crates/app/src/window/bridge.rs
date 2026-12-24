@@ -54,7 +54,7 @@ impl Win {
         if self.shell.desk.account().is_none() {
             return;
         }
-        match bridge::reread(self.bridge_shown(), self.shell.desk.reading_now(Read::Bridge), crate::window::desk::now()) {
+        match bridge::reread(self.bridge_shown(), self.shell.desk.reading_now(Read::Bridge), crate::window::desk::now(), &self.shell.desk.chains_now()) {
             bridge::Reread::Now => self.bridge_read(ctx),
             bridge::Reread::In(secs) => ctx.request_repaint_after(std::time::Duration::from_secs(secs)),
             bridge::Reread::No => {}

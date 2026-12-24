@@ -39,6 +39,31 @@ pub fn num_box(ui: &mut egui::Ui, rect: egui::Rect, salt: &str, text: &mut Strin
     resp
 }
 
+const SAID_TITLE: f32 = 21.0;
+const SAID_GAP: f32 = 1.0;
+const SAID_LEAD: f32 = 30.0;
+
+pub fn said(ui: &mut egui::Ui, f: &mut crate::card::Form, lead: Option<crate::mark::Mark>, title: &str, words: &str) {
+    let inset = if lead.is_some() { SAID_LEAD } else { 0.0 };
+    f.free(ui, |ui| {
+        let room = (ui.available_width() - inset).max(40.0);
+        let head = crate::paint::wrapped(ui, title, crate::card::title_font(), c(C::Ink), SAID_TITLE, room);
+        let body = (!words.is_empty()).then(|| crate::paint::wrapped(ui, words, Type::Small.font(), c(C::Ink2), Type::Small.line(), room));
+        let head_h = head.size().y;
+        let h = head_h + body.as_ref().map_or(0.0, |g| SAID_GAP + g.size().y);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h.max(ui.min_size().y)), egui::Sense::hover());
+        let top = rect.center().y - h / 2.0;
+        if let Some(m) = lead {
+            crate::mark::paint_mark(ui.ctx(), ui.painter(), egui::pos2(rect.left() + 9.0, rect.center().y), m, crate::tokens::MARK);
+        }
+        let x = rect.left() + inset;
+        ui.painter().galley(egui::pos2(x, top), head, c(C::Ink));
+        if let Some(g) = body {
+            ui.painter().galley(egui::pos2(x, top + head_h + SAID_GAP), g, c(C::Ink2));
+        }
+    });
+}
+
 pub const REASON_GAP: f32 = 8.0;
 
 pub fn reason(ui: &mut egui::Ui, from: f32, at: egui::Rect, words: &str, boxed: &egui::Response) {

@@ -97,13 +97,13 @@ pub struct Income {
 
 impl Income {
     pub fn cases(&self) -> usize {
-        self.tally.seated
+        self.tally.cases.all
     }
     pub fn settled(&self) -> usize {
-        self.tally.ruled + self.tally.ended
+        self.tally.cases.ruled + self.tally.cases.ended
     }
     pub fn in_flight(&self) -> usize {
-        self.tally.in_flight + self.tally.disputed
+        self.tally.cases.in_flight + self.tally.cases.disputed
     }
 }
 
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn the_income_rows_count_only_the_cases_that_came_through_that_guild() {
         let fees = |s, l| Some(crate::gstats::Fees { standby: Some(s), litigation: Some(l), unread: false, sourcing: None });
-        let fact = |state: &str, pointer: &str, f| crate::gstats::Fact { state_name: state.into(), token: "0xtok".into(), pointer: pointer.into(), amount: crate::money::Raw::units(5_000), fees: f, ..crate::gstats::Fact::default() };
+        let fact = |state: &str, pointer: &str, f| crate::gstats::Fact { case_id: state.into(), state_name: state.into(), token: "0xtok".into(), pointer: pointer.into(), amount: crate::money::Raw::units(5_000), fees: f, ..crate::gstats::Fact::default() };
         let g = "galeed:guild:1:0xaa";
         let facts = vec![fact(galeed_venue::seat::STATES[0], g, None), fact(galeed_venue::seat::STATES[2], g, fees(100, 900)), fact(galeed_venue::seat::STATES[0], galeed_cli::names::TRACK_PERSONAL, None)];
         let rows = income(&facts);

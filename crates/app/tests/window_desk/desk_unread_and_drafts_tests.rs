@@ -62,6 +62,7 @@ fn a_guild_with_no_roster_published_is_told_so_without_an_error() {
 #[test]
 fn home_names_each_network_missed_until_it_is_made_up() {
     let (_turn, mut s, me) = seat(0x7a, 0);
+    let _held = crate::kept::holding();
     s.page = crate::state::Page::Home;
     crate::owed::settle(&s.data, &me, Thing::Amanah.word(), "0xe1", &[(10, Some("x".into()))]).unwrap();
     crate::owed::settle(&s.data, &me, Thing::Doc.word(), "", &[(10, Some("x".into()))]).unwrap();
@@ -170,4 +171,25 @@ fn a_key_change_still_owed_on_a_network_offers_only_to_finish_it() {
     let owed = draw(&mut s);
     assert!(owed.iter().any(|x| x == t(Key::RotateFinish)) && owed.iter().any(|x| x == t(Key::CfBack)), "{owed:?}");
     assert!(!form(&owed) && !owed.iter().any(|x| x == t(Key::SettingsRotateGo)), "victim: a judge whose last change is still short of a network, asked to pick another key: {owed:?}");
+}
+
+#[test]
+fn a_key_awaiting_its_successor_works_as_before_and_one_that_was_succeeded_signs_nothing_and_says_so() {
+    let (_turn, mut s, me) = seat(0xb7, 1);
+    let next = "0x00000000000000000000000000000000000000c3";
+    let short = crate::window::desk::rail::short(next);
+    let (awaits, retired) = (crate::lang::fill1(Key::TenurePendingTo, &short), crate::lang::fill1(Key::IdRetiredTo, &short));
+    let shows = |s: &mut Shell, what: &str| painted(|ui| banners(ui, s)).iter().any(|w| w == what);
+    let before = s.grey();
+    assert!(!shows(&mut s, &awaits) && before != Some(crate::state::GREY_RETIRED));
+    s.awaits = Some((me.clone(), next.into()));
+    assert!(shows(&mut s, &awaits) && s.grey() == before, "victim: one who declared a key change and is not told it is still to be taken up");
+    s.awaits = Some((next.into(), me.clone()));
+    assert!(!shows(&mut s, &crate::lang::fill1(Key::TenurePendingTo, &crate::window::desk::rail::short(&me))), "another key's");
+    s.awaits = None;
+    let household = crate::account::root_of(&s.data, &me);
+    crate::moves::settle_landed(&s.data, &household, &me, next).expect("taken up");
+    s.vault = crate::state::KeyTable::read();
+    assert_eq!((s.office(), s.grey()), (crate::moves::Office::Retired(next.into()), Some(crate::state::GREY_RETIRED)));
+    assert!(shows(&mut s, &retired), "victim: one whose keys all look pressable and answer each with a refusal: {:?}", painted(|ui| banners(ui, &mut s)));
 }

@@ -289,7 +289,7 @@ fn body(ui: &mut egui::Ui, s: &mut Shell) {
             }
         }
         if let Some(why) = s.door.said {
-            super::fault(ui, &with_detail(t(Key::DoorSaid), crate::window::desk::member(crate::lang::Key::of_door_why(&(why)))), "", why);
+            super::fault(ui, super::Unread::detailed(Key::DoorSaid, crate::window::desk::member(crate::lang::Key::of_door_why(&(why))), &crate::actions::Refusal::named(why.to_string())));
         }
     }));
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -315,10 +315,10 @@ fn body(ui: &mut egui::Ui, s: &mut Shell) {
         let unread = s.door.kits_bad().then(|| super::said(super::R_UNREADABLE));
         crate::window::desk::common::field_said(ui, t(Key::DoorKits), None, unread.as_deref().map(|w| (w, true)), |ui| {
             let (hit, who) = super::path_row(ui, "", &s.door.kits, t(Key::PickFolder), t(Key::PickNone));
-            if !s.door.kits.trim().is_empty() && crate::window::desk::keys::key(ui, t(Key::PickClear), galeed_ui::button::Role::Secondary, true).clicked() {
+            if hit == Some(super::PathHit::Clear) {
                 s.door.set_kits(String::new());
             }
-            if let Some(got) = crate::window::desk::common::pick_at(ui.ctx(), who, hit.then_some(crate::platform::Pick::Folder)) {
+            if let Some(got) = crate::window::desk::common::pick_at(ui.ctx(), who, (hit == Some(super::PathHit::Pick)).then_some(crate::platform::Pick::Folder)) {
                 s.door.set_kits(got);
             }
         });
@@ -367,13 +367,11 @@ fn body(ui: &mut egui::Ui, s: &mut Shell) {
         })
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let w = ui.available_width();
-    ui.allocate_ui_with_layout(egui::vec2(w, galeed_ui::tokens::KEY_H), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = galeed_ui::tokens::KEY_GAP;
+    galeed_ui::sheet::page_keys_here(ui, |ui| {
         if crate::window::desk::keys::key(ui, t(Key::DoorCheck), galeed_ui::button::Role::Primary, !s.door.payload.trim().is_empty()).clicked() {
             submit(ui.ctx(), s);
         }
-        if crate::window::desk::keys::key(ui, t(Key::OldDataBack), galeed_ui::button::Role::Secondary, true).clicked() {
+        if galeed_ui::sheet::leave(ui, t(Key::OldDataBack), true).clicked() {
             s.door = Form::default();
         }
     });
@@ -385,14 +383,23 @@ fn body(ui: &mut egui::Ui, s: &mut Shell) {
     }
     if let Some(c) = s.door.checked.clone() {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
-        result(ui, &c);
+        let drawn = ui.scope(|ui| result(ui, &c)).response;
+        if !ui.ctx().data(|d| d.get_temp::<bool>(shown_id())).unwrap_or(false) {
+            ui.ctx().data_mut(|d| d.insert_temp(shown_id(), true));
+            drawn.scroll_to_me(Some(egui::Align::Min));
+        }
     } else if s.door.sent.is_some() && s.worker.reading() {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         checking(ui, doorcheck::progress());
     }
 }
 
+fn shown_id() -> egui::Id {
+    egui::Id::new("door.result.shown")
+}
+
 fn checking(ui: &mut egui::Ui, told: Option<bool>) {
+    ui.ctx().data_mut(|d| d.insert_temp(shown_id(), false));
     crate::window::desk::common::section(ui, t(Key::DoorResult), "", |ui| galeed_ui::card::card(ui, |ui| {
         let head = |name: &str| crate::window::desk::member(crate::lang::Key::of_door_check(&(name)));
         galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Work, &format!("{} · {}", head("ledger"), t(Key::StructureChecking)));
@@ -406,16 +413,16 @@ fn checking(ui: &mut egui::Ui, told: Option<bool>) {
 fn result(ui: &mut egui::Ui, c: &Checked) {
     crate::window::desk::common::section(ui, t(Key::DoorResult), "", |ui| galeed_ui::card::card(ui, |ui| {
         if let Some(why) = &c.record_fail {
-            super::fault(ui, &super::said(why), "", why);
+            super::fault(ui, super::Unread::said(&crate::actions::Refusal::named(why.to_string())));
             return;
         }
         if let Some(face) = &c.payload_fail {
             let token = face.get("token").map(|v| token_text(Some(v))).unwrap_or_default();
-            super::fault(ui, &with_detail(t(Key::DoorPayloadBad), super::check_token_words(&token)), "", &token);
+            super::fault(ui, super::Unread::detailed(Key::DoorPayloadBad, super::check_token_words(&token), &crate::actions::Refusal::named(token)));
             return;
         }
         if c.one_witness {
-            super::fault(ui, t(Key::DoorOneWitness), t(Key::DoorCheckAgain), galeed_cli::exit::R_ONE_WITNESS);
+            super::fault(ui, super::Unread::headed(Key::DoorOneWitness, &crate::actions::Refusal::named(galeed_cli::exit::R_ONE_WITNESS.to_string())).next(Some(Key::DoorCheckAgain)));
             return;
         }
         if let Some(why) = c.undecided() {
@@ -459,20 +466,20 @@ fn result(ui: &mut egui::Ui, c: &Checked) {
             Some(Value::Str(x)) => x.clone(),
             Some(other) => galeed::json::canonical_text(other),
         };
-        galeed_ui::kv::kv(ui, &[(t(Key::DoorScope), galeed_ui::kv::Val::text(&c.scope_md))]);
+        crate::window::desk::kv(ui, &[(t(Key::DoorScope), galeed_ui::kv::Val::text(&c.scope_md))]);
         galeed_ui::fold::fold(ui, "door.result.raw", t(Key::ToastDetail), |ui| {
             for name in CHECKS {
                 let one = r.get("checks").and_then(|x| x.get(name));
                 let state = one.and_then(|x| x.get("state")).and_then(Value::as_str).unwrap_or_default();
-                galeed_ui::kv::kv(ui, &[(crate::window::desk::member(crate::lang::Key::of_door_check(&(name))), galeed_ui::kv::Val::mono(&format!("{state} {}", token_text(one.and_then(|x| x.get("token"))))))]);
+                crate::window::desk::kv(ui, &[(crate::window::desk::member(crate::lang::Key::of_door_check(&(name))), galeed_ui::kv::Val::mono(&format!("{state} {}", token_text(one.and_then(|x| x.get("token"))))))]);
             }
-            galeed_ui::kv::kv(ui, &[(t(Key::DoorRoot), galeed_ui::kv::Val::mono(&echo(r.get("root"))))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DoorBasis), galeed_ui::kv::Val::mono(&echo(r.get("basis"))))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DoorBenchRead), galeed_ui::kv::Val::mono(&echo(r.get("bench"))))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::DoorCurrentRead), galeed_ui::kv::Val::mono(&echo(r.get(galeed_cli::names::K_CURRENT))))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&echo(Some(&c.case))))]);
+            crate::window::desk::kv(ui, &[(t(Key::DoorRoot), galeed_ui::kv::Val::mono(&echo(r.get("root"))))]);
+            crate::window::desk::kv(ui, &[(t(Key::DoorBasis), galeed_ui::kv::Val::mono(&echo(r.get("basis"))))]);
+            crate::window::desk::kv(ui, &[(t(Key::DoorBenchRead), galeed_ui::kv::Val::mono(&echo(r.get("bench"))))]);
+            crate::window::desk::kv(ui, &[(t(Key::DoorCurrentRead), galeed_ui::kv::Val::mono(&echo(r.get(galeed_cli::names::K_CURRENT))))]);
+            crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::mono(&echo(Some(&c.case))))]);
             if let Some(root) = notes.get(doorcheck::key::ROOT).and_then(Value::as_str) {
-                galeed_ui::kv::kv(ui, &[(t(Key::DoorRootResolved), galeed_ui::kv::Val::mono(root))]);
+                crate::window::desk::kv(ui, &[(t(Key::DoorRootResolved), galeed_ui::kv::Val::mono(root))]);
             }
         });
     }));

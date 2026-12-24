@@ -53,7 +53,7 @@ fn the_seven_lists_each_filter_by_their_own_on_chain_moments() {
 }
 
 fn ledger_row() -> crate::ledger::Row {
-    crate::ledger::Row { entry_id: String::new(), kind: String::new(), seq: 0, prev: None, lamp: crate::ledger::Lamp::Off, bytes: Vec::new(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
+    crate::ledger::Row { entry_id: String::new(), kind: String::new(), seq: 0, prev: None, lamp: crate::ledger::Lamp::Off, bytes: Vec::new(), anchor_tx: None, anchor_chain: None, included: false, proven: false, at: None }
 }
 
 #[test]

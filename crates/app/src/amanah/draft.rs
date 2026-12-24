@@ -105,6 +105,12 @@ pub struct Draft {
     pub one_fee_table: bool,
 }
 
+#[must_use]
+pub struct ByAcceptance {
+    pub draft: Draft,
+    pub set: Vec<(String, bool)>,
+}
+
 impl Draft {
     pub fn item_of_quote(&self, key: &str) -> Option<&Item> {
         let mut parts = key.split(KEY_SEP);
@@ -113,14 +119,16 @@ impl Draft {
         self.items.iter().find(|it| it.chain_id == chain && canon_addr(it.key_part()) == part)
     }
 
-    pub fn by_acceptance(mut self) -> Draft {
+    pub fn by_acceptance(mut self) -> ByAcceptance {
         let wants: Vec<Option<bool>> = self.quotes.iter().map(|q| self.item_of_quote(&q.key).map(|it| it.acceptance.mode == galeed_cli::names::MODE_VENUE)).collect();
+        let mut set = Vec::new();
         for (q, want) in self.quotes.iter_mut().zip(wants) {
             if let Some(on) = want.filter(|on| q.accepts().is_some_and(|c| c != *on)) {
                 q.set_accepts(on);
+                set.push((q.key.clone(), on));
             }
         }
-        self
+        ByAcceptance { draft: self, set }
     }
 
     pub fn path(data: &Path, addr: &str) -> Option<PathBuf> {
@@ -132,11 +140,15 @@ impl Draft {
     }
 
     pub fn look(data: &Path, addr: &str) -> Result<Draft, Unread> {
+        Draft::look_by(data, addr).map(|b| b.draft)
+    }
+
+    pub fn look_by(data: &Path, addr: &str) -> Result<ByAcceptance, Unread> {
         let path = Draft::path(data, addr).ok_or(Unread::NoHome)?;
         let home_here = path.parent().and_then(Path::parent).is_some_and(Path::is_dir);
         let raw = match galeed_store::local::read_opt(&path) {
             Ok(Some(r)) => r,
-            Ok(None) => return Ok(Draft::defaulted(Draft::default(), data, addr)),
+            Ok(None) => return Ok(ByAcceptance { draft: Draft::defaulted(Draft::default(), data, addr), set: Vec::new() }),
             Err(_) if !home_here => return Err(Unread::NoHome),
             Err(_) => return Err(Unread::Unreadable),
         };
@@ -144,7 +156,8 @@ impl Draft {
         if v.get(galeed_store::places::KEY_FORMAT_VERSION) != Some(&Value::Int(FORMAT_VERSION)) {
             return Err(Unread::Format);
         }
-        Ok(Draft::defaulted(Draft::of(&v).by_acceptance(), data, addr))
+        let by = Draft::of(&v).by_acceptance();
+        Ok(ByAcceptance { draft: Draft::defaulted(by.draft, data, addr), set: by.set })
     }
 
     fn defaulted(mut d: Draft, data: &Path, addr: &str) -> Draft {
@@ -155,7 +168,7 @@ impl Draft {
     }
 
     pub fn same_stored(&self, other: &Draft) -> bool {
-        self == other || self.clone().by_acceptance().value() == other.clone().by_acceptance().value()
+        self == other || self.clone().by_acceptance().draft.value() == other.clone().by_acceptance().draft.value()
     }
 
     pub fn same_said(&self, other: &Draft, templates: &[Clause]) -> bool {
@@ -170,7 +183,7 @@ impl Draft {
         if let Some(parent) = path.parent() {
             galeed_store::local::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        galeed_store::local::write(&path, &json::canonical(&self.clone().by_acceptance().value()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
+        galeed_store::local::write(&path, &json::canonical(&self.clone().by_acceptance().draft.value()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
     }
 
     pub fn settle_amounts(&mut self, decimals: &mut dyn FnMut(u64, &str) -> Result<u8, &'static str>) -> Result<(), (&'static str, crate::lang::Key)> {
@@ -260,7 +273,7 @@ impl Draft {
             m.push((member::STANDARDS.to_string(), Value::Arr(standards.iter().map(|i| i.value()).collect())));
         }
         if !self.quotes.is_empty() {
-            m.push((member::QUOTES.to_string(), Value::Obj(quote_rows(&self.clone().by_acceptance().quotes))));
+            m.push((member::QUOTES.to_string(), Value::Obj(quote_rows(&self.clone().by_acceptance().draft.quotes))));
         }
         if !self.bench.trim().is_empty() {
             m.push((member::BENCH.to_string(), Value::Str(self.bench.clone())));
@@ -346,7 +359,7 @@ pub fn accept_apart(body: &Value, type_of: &dyn Fn(&str) -> Option<String>) -> b
     };
     let items: Vec<Item> = list(member::VENUES, false).into_iter().chain(list(member::STANDARDS, true)).collect();
     let written = Draft { items, quotes, ..Draft::default() };
-    written.clone().by_acceptance() != written
+    !written.by_acceptance().set.is_empty()
 }
 
 pub(super) fn quote_draft_value(q: &Quote) -> Value {

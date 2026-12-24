@@ -132,7 +132,7 @@ impl Draft {
     }
 
     fn stored(&self) -> Value {
-        Draft { carried: self.out_carried(), terms_draft: self.terms_draft.clone().by_acceptance(), ..self.clone() }.value()
+        Draft { carried: self.out_carried(), terms_draft: self.terms_draft.clone().by_acceptance().draft, ..self.clone() }.value()
     }
 
     pub fn same_stored(&self, other: &Draft) -> bool {
@@ -257,7 +257,8 @@ impl Draft {
         let d = &mut self.terms_draft;
         d.version = c.version;
         d.text_md = c.text_md.clone();
-        let standard: Vec<amanah::Item> = d.items.iter().filter(|i| i.standard).cloned().collect();
+        let quotes = c.quotes.clone().unwrap_or(Value::Obj(Vec::new()));
+        let standard = standards_of(&quotes, &d.items);
         d.items = c
             .venues
             .iter()
@@ -265,11 +266,34 @@ impl Draft {
             .map(|v| amanah::Item { chain_id: v.chain_id, contract: v.contract.clone(), code_hash: v.code_hash.clone(), ..amanah::Item::default() })
             .chain(standard)
             .collect();
-        let quotes = c.quotes.clone().unwrap_or(Value::Obj(Vec::new()));
-        let read = amanah::quotes_of(&quotes, &d.quotes);
-        self.carried_quotes = obj_of(Some(&quotes)).into_iter().filter(|(k, _)| !read.iter().any(|q| q.key == *k)).collect();
-        d.quotes = read;
+        self.carried_quotes = obj_of(Some(&quotes));
+        d.quotes = amanah::quotes_of(&quotes, &d.quotes);
+        self.type_quotes();
         self.covenant_carried = c.unknown_fields.iter().filter_map(|k| c.raw.get(k).map(|v| (k.clone(), v.clone()))).collect();
+    }
+
+    pub fn type_quotes(&mut self) {
+        let d = &mut self.terms_draft;
+        let mut left = Vec::new();
+        for (key, v) in std::mem::take(&mut self.carried_quotes) {
+            if d.quotes.iter().any(|q| q.key == key) {
+                continue;
+            }
+            let read = quote_type_of(&key, &d.quotes).and_then(|ty| {
+                let one = amanah::quotes_typed(&Value::Obj(vec![(key.clone(), v.clone())]), &ty).pop()?;
+                let same = one.encode().ok().map(|b| galeed::hexform::encode(&b)) == v.as_str().map(str::to_ascii_lowercase);
+                same.then_some(one)
+            });
+            match read {
+                Some(q) => {
+                    let bare = venue_part(&q.key).to_string();
+                    d.quotes.retain(|x| !(x.key.eq_ignore_ascii_case(&bare) && crate::deskcore::studio::is_blank(x)));
+                    d.quotes.push(q);
+                }
+                None => left.push((key, v)),
+            }
+        }
+        self.carried_quotes = left;
     }
 
     pub fn doc(&self, guild: &str, chain: u64, issued: u64) -> Value {
@@ -1276,6 +1300,40 @@ pub fn adopt_latest(data: &Path, guild: &str, w: &crate::publish::Wire) -> Resul
     Ok(draft.judges.len())
 }
 
+fn venue_part(key: &str) -> &str {
+    key.match_indices(amanah::KEY_SEP).nth(1).map_or(key, |(i, _)| &key[..i])
+}
+
+fn quote_type_of(key: &str, typed: &[amanah::Quote]) -> Option<String> {
+    let at = venue_part(key);
+    let part = at.split(amanah::KEY_SEP).nth(1)?;
+    typed
+        .iter()
+        .find(|q| venue_part(&q.key).eq_ignore_ascii_case(at) && !q.type_string.is_empty())
+        .map(|q| q.type_string.clone())
+        .or_else(|| amanah::kinds::by_code(part).map(|p| p.quote_type.clone()))
+}
+
+fn standards_of(quotes: &Value, held: &[amanah::Item]) -> Vec<amanah::Item> {
+    let mut out: Vec<amanah::Item> = Vec::new();
+    for (key, _) in obj_of(Some(quotes)) {
+        let Ok(ro::QuoteKey { chain, item: ro::QuoteItem::Standard(hash), .. }) = ro::quote_key(&key) else { continue };
+        let same = |i: &amanah::Item| i.standard && i.chain_id == chain && i.code_hash.eq_ignore_ascii_case(&hash);
+        if out.iter().any(same) {
+            continue;
+        }
+        out.push(held.iter().find(|i| same(i)).cloned().unwrap_or_else(|| amanah::Item {
+            chain_id: chain,
+            from_block: amanah::kinds::by_code(&hash).and_then(|p| p.on(chain)).map_or(0, |(_, first)| first),
+            views: amanah::kinds::by_code(&hash).and_then(|p| amanah::kinds::all().into_iter().find(|k| k.name == p.kind)).map(|k| k.views).unwrap_or_default(),
+            code_hash: hash.clone(),
+            standard: true,
+            ..amanah::Item::default()
+        }));
+    }
+    out
+}
+
 pub fn adopt_into(draft: &mut Draft, logs: &ro::Logs, chain: u64, at: &str) -> Result<(), &'static str> {
     let covenant = covenant_standing(logs, chain, at);
     match (latest_roster(logs, at), &covenant) {
@@ -1762,6 +1820,30 @@ pub(crate) mod tests {
         assert!(wrong.covenant_bytes(g, 31337, 1).is_ok(), "已有的格不被携带项盖过");
     }
 
+    #[test]
+    fn a_covenant_taken_into_an_empty_draft_lists_the_standard_venues_and_quotes_it_was_published_with() {
+        let g = "0x1eff47bc3a10a45d4b230b5d10e37751fe6aa718";
+        let p = amanah::kinds::presets().iter().find(|p| p.standard && p.on(1).is_some()).expect("a standard on the first chain");
+        let hash = p.on(1).expect("its code").0.to_string();
+        let mut q = amanah::Quote::blank(&amanah::quote_key(1, &hash, Some("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48")), &p.quote_type);
+        q.set(&[amanah::field::TOKEN], "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48");
+        let other = format!("1:0x{}", "7c".repeat(32));
+        let mut rows = vec![(q.key.clone(), Value::Str(galeed::hexform::encode(&q.encode().expect("encodes")))), (other.clone(), Value::Str("0x01".into()))];
+        rows.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+        let bytes = v4::covenant_doc(g, 1, 1_790_000_000, 2, "terms", vec![], Some(Value::Obj(rows))).unwrap();
+        let ro::Doc::Covenant(c) = ro::decode(&ro::Publication::of(g, 7, 0, &bytes)).unwrap() else { panic!("a covenant") };
+        let mut d = Draft::default();
+        d.adopt_covenant(&c);
+        let mut items: Vec<(bool, u64, String)> = d.terms_draft.items.iter().map(|i| (i.standard, i.chain_id, i.code_hash.clone())).collect();
+        items.sort();
+        let mut want = vec![(true, 1, hash), (true, 1, format!("0x{}", "7c".repeat(32)))];
+        want.sort();
+        assert_eq!(items, want, "victim: a guild on a new computer that reads its own covenant as having no venue and no quote");
+        assert_eq!(d.terms_draft.quotes.iter().map(|x| (x.key.clone(), x.cells.clone())).collect::<Vec<_>>(), vec![(q.key.clone(), q.cells.clone())], "a type known here reads whole");
+        assert_eq!(d.carried_quotes.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), vec![other], "one whose type is not known is kept as it is");
+        assert_eq!(d.covenant_bytes(g, 1, 1_790_000_000).unwrap(), bytes, "published again byte for byte");
+    }
+
     pub(crate) const K1: &str = "0x1111111111111111111111111111111111111111";
     pub(crate) const K2: &str = "0x2222222222222222222222222222222222222222";
 
@@ -1831,8 +1913,7 @@ pub(crate) mod tests {
     fn the_history_lists_roster_candidates_alone() {
         let g = "0x3333333333333333333333333333333333333333";
         let roster = format!(r#"{{"chainId":31337,"guild":"{g}","issued":1,"judges":[],"kind":"galeed.roster/1"}}"#);
-        let terms = galeed_cli::v4::referral::Terms { chain_id: 31337, broker: "0x1111111111111111111111111111111111111111".into(), bps: 1250, from: 1, until: 2, client_days: 90, payout: "0x2222222222222222222222222222222222222222".into(), replaces: None, consent_tx: None };
-        let declared = galeed_cli::v4::referral::declaration_doc(g, 2, &terms, None).unwrap();
+        let declared = galeed_payout::doc::document_bytes(Some(&galeed_payout::doc::Issue { guild: g.into(), issued: 2 }), &galeed_payout::doc::Body::Referral(galeed_payout::doc::Referral { chain_id: 31337, broker: "0x1111111111111111111111111111111111111111".into(), from: 1, until: 2, schedule: vec![galeed_payout::doc::Segment { bps: 1250, days: Some(90) }], to: galeed_payout::doc::ReferralTo::Split { guild: None }, replaces: None, note_md: None })).unwrap();
         let card = format!(r#"{{"guild":"{g}","kind":"galeed.guildcard/1"}}"#);
         let unknown = format!(r#"{{"guild":"{g}","kind":"example.other/1"}}"#);
         let logs = ro::Logs {

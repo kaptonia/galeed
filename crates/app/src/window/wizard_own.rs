@@ -58,6 +58,9 @@ impl Win {
                         let hit = ui.interact(resp.rect, egui::Id::new(("wiz-seat", role.as_str())), egui::Sense::click());
                         if hit.clicked() {
                             self.shell.settings.role = role;
+                            if let Some(from) = self.ux.wiz_from.as_mut().filter(|_| self.shell.identities.as_ref().is_none_or(|r| r.rows.is_empty())) {
+                                from.0 = role;
+                            }
                         }
                         let _ = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
                     }
@@ -188,7 +191,7 @@ impl Win {
                 }
                 let role = self.shell.settings.role;
                 let way = self.ledger_way();
-                let fresh = matches!(way, LedgerWay::Fresh { .. });
+                let fresh = matches!(way, LedgerWay::Fresh { .. }) || (matches!(way, LedgerWay::Taken) && role != crate::roles::Role::Judge);
                 let asking = self.shell.tasks.in_flight(crate::task::Kind::Genesis);
                 if page::Guide::key(ui, t(crate::nav::Step::Genesis.title_for(role)), self.shell.home.is_some() && fresh && !asking).clicked() {
                     self.ux.confirm_genesis = true;

@@ -8,7 +8,7 @@ pub const PROGRAM: &str = n::BINARY;
 
 pub const WRITE: [&str; 3] = [n::O_LEDGER, n::O_ROOT, n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 248] = [
+const NEEDS: [(&str, &[Need]); 249] = [
     (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
     (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
@@ -192,14 +192,15 @@ const NEEDS: [(&str, &[Need]); 248] = [
     (n::V_VENUE_ACCEPT, &[Need::Flag(n::O_DATA), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_CASE), Need::Flag(n::O_SEAT)]),
     (n::V_VENUE_PAYOUT, &[Need::Flag(n::O_DATA), Need::Flag(n::O_PAYOUT)]),
     (n::V_VENUE_WITHDRAW, &[Need::Flag(n::O_DATA), Need::Flag(n::O_TOKEN)]),
+    (n::V_SPLIT_RELEASE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_SPLIT), Need::Flag(n::O_TOKEN)]),
     (n::V_VENUE_RESIGN, &[Need::Flag(n::O_DATA), Need::Flag(n::O_CATEGORY), Need::Flag(n::O_STATEMENT), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_CASE), Need::Flag(n::O_SEAT)]),
     (n::V_VENUE_RULE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_RUNG), Need::Flag(n::O_VERDICT), Need::Flag(n::O_CONTRACT), Need::Flag(n::O_CASE), Need::Flag(n::O_SEAT)]),
     (n::V_JUDGE_SUCCEED, &[Need::OneOf(&[n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST]), Need::Flag(n::O_DATA), Need::Flag(n::O_REASON), Need::Flag(n::O_STATEMENT)]),
     (n::V_RESEND, &[Need::Flag(n::O_DATA), Need::Flag(n::O_TX), Need::Flag(n::O_CAP)]),
     (n::V_GUILD_JOIN, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD)]),
     (n::V_GUILD_LEAVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_GUILD)]),
-    (n::V_REFERRAL_DECLARE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BROKER), Need::Flag(n::O_SHARE_BPS), Need::Flag(n::O_PAYOUT), Need::Flag(n::O_FROM), Need::Flag(n::O_UNTIL), Need::Flag(n::O_CLIENT_DAYS)]),
-    (n::V_REFERRAL_PUBLISH, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BROKER), Need::Flag(n::O_SHARE_BPS), Need::Flag(n::O_PAYOUT), Need::Flag(n::O_FROM), Need::Flag(n::O_UNTIL), Need::Flag(n::O_CLIENT_DAYS)]),
+    (n::V_REFERRAL_DECLARE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BROKER), Need::Flag(n::O_SEGMENT), Need::OneOf(&[n::O_SPLIT, n::O_PAYOUT]), Need::Flag(n::O_FROM), Need::Flag(n::O_UNTIL)]),
+    (n::V_REFERRAL_PUBLISH, &[Need::Flag(n::O_DATA), Need::Flag(n::O_BROKER), Need::Flag(n::O_SEGMENT), Need::OneOf(&[n::O_SPLIT, n::O_PAYOUT]), Need::Flag(n::O_FROM), Need::Flag(n::O_UNTIL)]),
     (n::V_REFERRAL_CLIENT_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_DECLARATION), Need::Flag(n::O_CLIENT)]),
     (n::V_REFERRAL_LIST, &[Need::AnyOf(&[n::O_DATA, n::O_ISSUER])]),
     (n::V_PAYOUT_CASES, &[Need::Flag(n::O_DATA)]),
@@ -418,7 +419,7 @@ pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 196] = [
+pub(crate) const ALL_FLAGS: [&str; 197] = [
     n::O_QUERY,
     n::O_AMOUNT,
     n::O_TO_CHAIN,
@@ -443,15 +444,16 @@ pub(crate) const ALL_FLAGS: [&str; 196] = [
     n::O_IDENTITY,
     n::O_ROLE,
     n::O_DUES_BPS,
+    n::O_SPLIT,
     n::O_STOP,
     n::O_AUTO_REGISTER,
     n::O_BROKER,
-    n::O_SHARE_BPS,
+    n::O_SEGMENT,
+    n::O_GUILD_BPS,
+    n::O_GUILD_PAYEE,
     n::O_UNTIL,
-    n::O_CLIENT_DAYS,
     n::O_CLIENT,
     n::O_REPLACES,
-    n::O_CONSENT_TX,
     n::O_ISSUER,
     n::O_CAP,
     n::O_RULES,

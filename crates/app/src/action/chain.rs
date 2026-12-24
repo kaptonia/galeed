@@ -127,7 +127,7 @@ pub(super) fn read_chains(shell: &mut Shell) -> Result<Spawned, Fault> {
 fn verdicts_of(got: &galeed_chain::endpoints::Got<crate::own::Verdicts, ()>) -> crate::own::Verdicts {
     match got {
         galeed_chain::endpoints::Got::Read(v) => v.clone(),
-        _ => crate::own::Contract::ALL.into_iter().map(|k| (k, crate::chainx::Checked::Down(Vec::new()))).collect(),
+        _ => crate::own::Contract::ALL.into_iter().map(|k| (k, crate::own::Check::Read(crate::chainx::Checked::Down(Vec::new())))).collect(),
     }
 }
 

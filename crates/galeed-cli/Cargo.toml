@@ -10,6 +10,7 @@ galeed = { path = "../galeed" }
 galeed-papers = { path = "../galeed-papers" }
 galeed-evidence = { path = "../galeed-evidence" }
 galeed-roster = { path = "../galeed-roster" }
+galeed-payout = { path = "../galeed-payout" }
 galeed-store = { path = "../galeed-store" }
 galeed-glue = { path = "../galeed-glue" }
 galeed-anchor = { path = "../galeed-anchor" }

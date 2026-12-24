@@ -67,7 +67,7 @@ fn each_node_of_the_table_is_named_by_network_check_and_by_audit() {
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, _kf, me, d, _, mut raw) = begun("t44");
+    let (root, _kf, me, d, _, mut raw) = begun("t43");
     let heard = Arc::new(Heard::default());
     let (a, b, tls, limited, other) = (node("a", Kind::Whole, heard.clone()), node("b", Kind::Whole, heard.clone()), broken_tls(&heard), node("limited", Kind::Limited, heard.clone()), node("other", Kind::OtherChain, heard.clone()));
     let (c, _, out) = run(&root, &["endpoints-set", "--data", &d, "--root", &me, "--chain", "11155111", "--rpc", &a, "--rpc", &b, "--rpc", &tls, "--rpc", &limited, "--rpc", &other]);
@@ -102,7 +102,7 @@ fn each_node_of_the_table_is_named_by_network_check_and_by_audit() {
     raw.push_str(&out);
     assert_ne!(c, 0, "a table of one node of another chain reads nothing: {out}");
     assert_eq!(rows(&v).iter().map(|(e, ch, cmp, _)| (e.clone(), ch.clone(), *cmp)).collect::<Vec<_>>(), vec![(host(&other), Value::Int(1), false)], "and the refusal says the node answered another chain: {out}");
-    walk("t177-t44", &raw);
+    walk("t176-t43", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -126,7 +126,7 @@ fn a_node_that_reads_no_logs_beside_one_that_does_leaves_the_audit_agreed_and_a_
     let (c, v, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &b, "--chain", "11155111", "--rpc", &whole, "--rpc", &gone]);
     raw.push_str(&out);
     assert_eq!((c, v.get("sourcing").and_then(Value::as_str)), (0, Some("single-source")), "a node cut off leaves one node: single-source as before: {out}");
-    walk("t177-qi2", &raw);
+    walk("t176-qi2", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -135,7 +135,7 @@ fn a_working_folder_that_keeps_its_chain_and_nodes_is_read_by_the_keyless_verbs_
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, _kf, me, d, id, mut raw) = begun("t45");
+    let (root, _kf, me, d, id, mut raw) = begun("t44");
     let heard = Arc::new(Heard::default());
     let (a, b) = (node("a", Kind::Whole, heard.clone()), node("b", Kind::Whole, heard.clone()));
     let bare = root.join("bare-bundle");
@@ -164,13 +164,13 @@ fn a_working_folder_that_keeps_its_chain_and_nodes_is_read_by_the_keyless_verbs_
     let (c, _, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &b]);
     raw.push_str(&out);
     assert_eq!(c, 0, "audit reads the kept nodes without --rpc: {out}");
-    walk("t177-t45", &raw);
+    walk("t176-t44", &raw);
     let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
 fn a_log_index_node_given_without_its_chain_is_told_the_shape_wanted() {
-    let root = std::env::temp_dir().join(format!("galeed-t46-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("galeed-t45-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let (c, _, out) = run(&root, &["audit", "--data", &root.to_string_lossy(), "--root", "0x1111111111111111111111111111111111111111", "--rpc", "http://127.0.0.1:9/", "--log-index", "https://logs.example/"]);
@@ -184,7 +184,7 @@ fn a_log_index_node_given_without_its_chain_is_told_the_shape_wanted() {
 
 #[test]
 fn a_sealed_home_takes_no_log_index_node_on_its_command_line_its_settings_say_them() {
-    let root = std::env::temp_dir().join(format!("galeed-t47-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("galeed-t46-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let home = root.join("kept");
     let label = galeed_seal::envelope::label_path(&home);
@@ -202,7 +202,7 @@ fn a_node_that_never_answers_does_not_hold_the_first_command_for_the_transports_
     if !galeed_cli::chain::FIXED {
         return;
     }
-    let (root, _kf, me, _d, _, _) = begun("t90");
+    let (root, _kf, me, _d, _, _) = begun("t89");
     let good = node("good", Kind::Whole, Arc::new(Heard::default()));
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let hung = format!("http://{}/", l.local_addr().expect("addr"));

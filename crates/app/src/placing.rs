@@ -94,9 +94,30 @@ pub fn turn_rulings_on_home(home: &crate::home::Home, on: bool) -> Result<(crate
     Ok((s, q))
 }
 
-pub fn of_entry(bytes: &[u8], set: &[u64], alone: &[u64]) -> Vec<u64> {
+fn named_chain(e: &galeed::entry::Entry, pile: &[Vec<u8>]) -> Option<u64> {
+    use galeed_payout::doc::{read_body, Body};
+    let of = |e: &galeed::entry::Entry| (e.entry_type == galeed_payout::KIND).then(|| read_body(&e.body).ok()).flatten();
+    match of(e)? {
+        Body::Referral(r) => Some(r.chain_id),
+        Body::Client(c) => match of(&galeed::entry::check(bytes_of(pile, &c.declaration)?).ok()?)? {
+            Body::Referral(r) => Some(r.chain_id),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+
+pub fn chain_named(bytes: &[u8], pile: &[Vec<u8>]) -> Option<u64> {
+    named_chain(&galeed::entry::check(bytes).ok()?, pile)
+}
+
+pub fn of_entry(bytes: &[u8], pile: &[Vec<u8>], set: &[u64], alone: &[u64]) -> Vec<u64> {
     match galeed::entry::check(bytes) {
-        Ok(e) => lanes(where_of(e.kind, &e.entry_type), case_of(&e), set, alone),
+        Ok(e) => match named_chain(&e, pile) {
+            Some(c) => set.iter().copied().filter(|x| *x == c).collect(),
+            None => lanes(where_of(e.kind, &e.entry_type), case_of(&e), set, alone),
+        },
         Err(_) => set.first().copied().into_iter().collect(),
     }
 }
@@ -114,7 +135,8 @@ pub fn push(q: &mut crate::queue::Queue, id: &str, pile: &[Vec<u8>], set: &[u64]
     use crate::queue::Pushed;
     let on = match bytes_of(pile, id) {
         Some(b) if case_off_home(b, alone).is_some_and(|c| !set.contains(&c)) => return Pushed::Anchored,
-        Some(b) => of_entry(b, set, alone),
+        Some(b) if chain_named(b, pile).is_some_and(|c| !set.contains(&c)) => return Pushed::Anchored,
+        Some(b) => of_entry(b, pile, set, alone),
         None => set.first().copied().into_iter().collect(),
     };
     if on.is_empty() {
@@ -141,7 +163,7 @@ pub fn pass(q: &mut crate::queue::Queue, pile: &[Vec<u8>], set: &[u64], alone: &
     let mut added = 0;
     for id in ids {
         let Some(b) = bytes_of(pile, &id) else { continue };
-        for c in of_entry(b, set, alone) {
+        for c in of_entry(b, pile, set, alone) {
             if q.push_on(&id, c, at).landed() {
                 added += 1;
             }
@@ -187,7 +209,7 @@ pub fn caught_up(home: &crate::home::Home, read: &[u64], at: u64, published: &[S
             }
             let lanes = match (places.get(&id).and_then(|p| p.carried_on), bytes_of(&pile, &id)) {
                 (Some(c), _) => vec![c],
-                (None, Some(b)) => of_entry(b, read, &alone),
+                (None, Some(b)) => of_entry(b, &pile, read, &alone),
                 (None, None) => Vec::new(),
             };
             for c in lanes {
@@ -271,7 +293,7 @@ fn landed_on(q: &mut crate::queue::Queue, pile: &[Vec<u8>], set: &[u64], alone: 
         if let Some(c) = anchored {
             out += q.anchored_out_on(std::slice::from_ref(&id), c);
         }
-        for c in of_entry(b, set, alone).into_iter().filter(|c| *c != covered) {
+        for c in of_entry(b, pile, set, alone).into_iter().filter(|c| *c != covered) {
             let _ = q.push_on(&id, c, at);
         }
     }
@@ -402,7 +424,7 @@ pub fn named_on(root: Option<&std::path::Path>, chain: u64, f: crate::fault::Fau
     use crate::lang::{both_of, fill1, t, Key};
     let Some(home) = many_chains(root) else { return f };
     let kept = crate::settings::Settings::read(&home).ok();
-    let at = crate::own::chain_name(kept.as_ref().and_then(|s| s.chain(chain)).and_then(|c| c.name.as_deref()), chain).unwrap_or_else(|| chain.to_string());
+    let at = crate::own::chain_in(kept.as_ref(), chain);
     if f.which() == Some(crate::fault::Known::InsufficientFunds) {
         let tail = format!("{} chain={chain}", f.tail());
         return f.retold(tail).said_as(Some(both_of(|| fill1(Key::FundsShortOn, &at))));
@@ -440,7 +462,7 @@ mod tests {
         for k in [EntryType::Genesis, EntryType::Annotation, EntryType::Keybinding] {
             assert_eq!(on(k, k.as_str(), Some(ADDED)), vec![FIRST], "{k:?}:只首链,带案的注记在内");
         }
-        assert_eq!(on(EntryType::Other, "galeed.referral/1", None), vec![FIRST], "推介声明与客户注记、入会与退会:首链");
+        assert_eq!(on(EntryType::Other, "example.other/1", None), vec![FIRST], "不认得的种类:首链");
         for k in [EntryType::Amanah, EntryType::Succession, EntryType::Migration] {
             assert_eq!(on(k, k.as_str(), None), vec![FIRST, ADDED], "{k:?}:链集合每条链");
         }
@@ -532,11 +554,11 @@ mod tests {
         let c20 = "0x".to_string() + &"cd".repeat(20);
         let g = entry(galeed::body::GENESIS, 0, None, r#"{"statement_md":"s"}"#);
         let j = entry(galeed::body::JUDGMENT, 1, Some(&g), &format!(r#"{{"amanah":"{h32}","decision":{{}},"subjectRef":{{"chainId":{ADDED},"codeHash":"{h32}","contract":"{c20}","id":"{h32}","kind":"evm"}},"verdict_md":"v"}}"#));
-        assert_eq!(of_entry(&j, &[FIRST, ADDED], &[]), vec![ADDED, FIRST]);
+        assert_eq!(of_entry(&j, &[], &[FIRST, ADDED], &[]), vec![ADDED, FIRST]);
         let set = [FIRST, ADDED];
         let mut q = crate::queue::Queue { chain: FIRST, ..Default::default() };
         let venue_anchored = ADDED;
-        for c in of_entry(&j, &set, &[]).into_iter().filter(|c| *c != venue_anchored) {
+        for c in of_entry(&j, &[], &set, &[]).into_iter().filter(|c| *c != venue_anchored) {
             let _ = q.push_on(&id(&j), c, 1);
         }
         assert_eq!(owed_on(&q), vec![(id(&j), FIRST)], "场所那一笔落地即算案件链有锚,首链另入队一次");
@@ -596,6 +618,24 @@ mod tests {
     }
 
     #[test]
+    fn a_payout_document_goes_to_the_chain_it_names_and_a_client_note_to_its_declarations() {
+        let g = entry(galeed::body::GENESIS, 0, None, r#"{"statement_md":"s"}"#);
+        let decl = |chain: u64| entry(galeed_payout::KIND, 1, Some(&g), &format!(r#"{{"act":"referral","broker":"0x{}","chainId":{chain},"from":1,"payout":"0x{}","schedule":[{{"bps":1000}}],"until":2}}"#, "b1".repeat(20), "c1".repeat(20)));
+        let note = |d: &[u8]| entry(galeed_payout::KIND, 2, Some(d), &format!(r#"{{"act":"client","client":"0x{}","declaration":"{}"}}"#, "e1".repeat(20), id(d)));
+        let set = [FIRST, ADDED];
+        for c in set {
+            let d = decl(c);
+            let x = note(&d);
+            let pile = vec![g.clone(), d.clone(), x.clone()];
+            assert_eq!((of_entry(&d, &pile, &set, &[]), of_entry(&x, &pile, &set, &[])), (vec![c], vec![c]), "victim: a broker whose declaration for the added chain waited in the Home chain's queue, where it counts for nothing");
+        }
+        let away = decl(OTHER);
+        let pile = vec![g.clone(), away.clone()];
+        let mut q = crate::queue::Queue { chain: FIRST, ..Default::default() };
+        assert!(!push(&mut q, &id(&away), &pile, &set, &[], 1).landed() && !q.has(&id(&away)), "a chain this home no longer has: not sent to another in its stead");
+    }
+
+    #[test]
     fn with_the_switch_off_a_verdict_is_owed_on_its_cases_chain_alone_and_nothing_else_moves() {
         let g = entry(galeed::body::GENESIS, 0, None, r#"{"statement_md":"s"}"#);
         let (far, near) = (ruled(&g, Some(ADDED)), ruled(&g, Some(FIRST)));
@@ -606,10 +646,10 @@ mod tests {
         assert!(!rulings_on_home(&s));
         set_rulings_on_home(&mut s, true);
         assert!(rulings_on_home(&s) && s.extra.is_empty(), "on is not written: an older build reads the same settings");
-        assert_eq!((of_entry(&far, &set, &[]), of_entry(&far, &set, &[ADDED])), (vec![ADDED, FIRST], vec![ADDED]), "victim: a judge on several chains who pays twice for each verdict");
-        assert_eq!(of_entry(&near, &set, &[ADDED]), vec![FIRST], "a case on the Home chain");
+        assert_eq!((of_entry(&far, &[], &set, &[]), of_entry(&far, &[], &set, &[ADDED])), (vec![ADDED, FIRST], vec![ADDED]), "victim: a judge on several chains who pays twice for each verdict");
+        assert_eq!(of_entry(&near, &[], &set, &[ADDED]), vec![FIRST], "a case on the Home chain");
         assert_eq!(lanes(Where::CaseAndFirst, None, &set, &[ADDED]), vec![FIRST], "no case chain: the Home chain as before");
-        assert_eq!(of_entry(&far, &[FIRST], &[ADDED]), Vec::<u64>::new(), "the case's chain not read this time: not put on the Home chain in its stead");
+        assert_eq!(of_entry(&far, &[], &[FIRST], &[ADDED]), Vec::<u64>::new(), "the case's chain not read this time: not put on the Home chain in its stead");
         for (t, w) in [(EntryType::Resignation, "resignation"), (EntryType::Other, DISPATCH_TYPE)] {
             assert_eq!(lanes(where_of(t, w), Some(ADDED), &set, &[ADDED]), vec![FIRST, ADDED], "{w}: not this switch's");
         }

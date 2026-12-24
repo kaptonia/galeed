@@ -28,6 +28,7 @@ pub fn of(entry_type: &str, body: &Value) -> Words {
         EntryType::Migration => (said("spec"), said("statement_md")),
         EntryType::Keybinding => (short("recipient"), None),
         EntryType::Other if entry_type == galeed_papers::literals::DISPATCH => (dispatched(body), None),
+        EntryType::Other if entry_type == galeed_payout::KIND => (paid_out(body), said(galeed_payout::doc::m::NOTE_MD)),
         EntryType::Other => (None, None),
     };
     Words { title: title.filter(|x| !x.is_empty()).unwrap_or_else(|| "—".to_string()), text }
@@ -44,6 +45,18 @@ fn dispatched(body: &Value) -> Option<String> {
         Some(case) => Some(format!("{} {case}", t(Key::ColCase))),
         None => at(body, galeed_cli::names::D_NOTE_HASH),
     }
+}
+
+fn paid_out(body: &Value) -> Option<String> {
+    use galeed_payout::doc::{m, Act};
+    let at = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(crate::deskcore::rail::short);
+    let (key, who) = match Act::of_word(body.get(m::ACT)?.as_str()?)? {
+        Act::Referral => (Key::SumReferral, at(body, m::BROKER)),
+        Act::Client => (Key::SumClientNote, at(body, m::CLIENT)),
+        Act::Dues => (Key::SumDues, at(body, m::PAYOUT).or_else(|| at(body.get(m::SPLIT)?, m::PAYEE))),
+        Act::Consent => (Key::SumConsent, at(body, m::BY)),
+    };
+    Some(fill1(key, &who?))
 }
 
 pub fn fixed(kind: EntryType, mark: &str) -> String {
@@ -138,6 +151,11 @@ mod tests {
             (galeed::body::MIGRATION, r#"{"spec":"galeed/2","statement_md":"迁走"}"#.into(), "galeed/2".into(), Some("迁走".into())),
             (galeed_papers::literals::DISPATCH, format!(r#"{{"noteHash":"0x{hash}","subjectRef":{{"id":"0x{}"}}}}"#, "0c".repeat(32)), format!("案件 {}", crate::deskcore::rail::short(&format!("0x{}", "0c".repeat(32)))), None),
             (galeed::body::ANNOTATION, format!(r#"{{"leftGuild":"galeed:guild:1:0x{0}","note_md":""}}"#, "61".repeat(20)), format!("退出行会 {}", crate::deskcore::rail::short(&format!("0x{}", "61".repeat(20)))), None),
+            (galeed_payout::KIND, format!(r#"{{"act":"referral","broker":"0x{0}","note_md":"首年"}}"#, "b1".repeat(20)), format!("分成声明 · 中间人 {}", crate::deskcore::rail::short(&format!("0x{}", "b1".repeat(20)))), Some("首年".into())),
+            (galeed_payout::KIND, format!(r#"{{"act":"client","client":"0x{0}"}}"#, "c2".repeat(20)), format!("添加客户 · {}", crate::deskcore::rail::short(&format!("0x{}", "c2".repeat(20)))), None),
+            (galeed_payout::KIND, format!(r#"{{"act":"dues","split":{{"payee":"0x{0}"}}}}"#, "d3".repeat(20)), format!("会费声明 · {}", crate::deskcore::rail::short(&format!("0x{}", "d3".repeat(20)))), None),
+            (galeed_payout::KIND, format!(r#"{{"act":"consent","by":"0x{0}"}}"#, "e4".repeat(32)), format!("同意更换为 {}", crate::deskcore::rail::short(&format!("0x{}", "e4".repeat(32)))), None),
+            ("galeed.payout/2", r#"{"act":"referral"}"#.into(), "—".into(), None),
             ("someone.else/1", "{}".into(), "—".into(), None),
         ];
         for (kind, j, title, text) in cases {

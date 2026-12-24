@@ -157,6 +157,10 @@ fn a_reading_of_the_chain_is_dropped_once_the_nodes_or_the_source_moved_and_noth
 }
 
 
+fn placed() {
+    let _ = app::places::set(app::places::Places { key_account: app::places::ACCOUNT.to_string(), machine_dir: Some(std::env::temp_dir().join(format!("gl-place-tasks-{}", std::process::id()))), user_home: None });
+}
+
 #[derive(Clone, Default)]
 struct Slow(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
@@ -198,6 +202,7 @@ fn asking(t: &mut Tasks, kind: Kind) -> (std::sync::Arc<std::sync::atomic::Atomi
 
 #[test]
 fn a_reading_nobody_waits_for_any_more_stops_asking_the_nodes() {
+    placed();
     let wait = std::time::Duration::from_secs(30);
     let mut t = Tasks::new();
     let (_, ends) = asking(&mut t, Kind::Audit);
@@ -237,6 +242,7 @@ impl galeed_chain::rpc::Endpoint for Batching {
 
 #[test]
 fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_short() {
+    placed();
     for (kind, lock) in [(Kind::Audit, false), (Kind::Reconcile, true), (Kind::Archive, true)] {
         let mut t = Tasks::new();
         let node = Batching::default();
@@ -268,6 +274,7 @@ fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_sh
 
 #[test]
 fn a_look_that_found_nothing_moved_wakes_no_window_and_every_other_landing_does() {
+    placed();
     let root = std::env::temp_dir().join(format!("gl-still-look-{}", std::process::id()));
     std::fs::create_dir_all(&root).expect("a folder");
     let blank = app::shell::Base { r#gen: 0, entries: None, queue: None, pens: None, rooted: false };

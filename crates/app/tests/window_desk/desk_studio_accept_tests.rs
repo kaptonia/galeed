@@ -161,7 +161,10 @@ fn a_row_with_no_price_is_still_blank_when_the_venue_takes_the_case() {
     let (code, ty) = eravon();
     let mut d = draft(true, galeed_cli::names::MODE_VENUE);
     d.quotes.push(Quote::blank(&amanah::quote_key(SEPOLIA, &code, None), &ty));
-    let mut d = d.by_acceptance();
+    let by = d.by_acceptance();
+    assert_eq!(by.set.len(), 3, "victim: one whose draft is changed and not told which quote: {:?}", by.set);
+    let mut d = by.draft;
+    assert!(d.clone().by_acceptance().set.is_empty(), "alike already: nothing to tell");
     assert_eq!(d.quotes[2].cell(&[field::AUTO_ACCEPT]), Some("true"));
     assert_eq!((blanks_dropped(&mut d), d.quotes.len()), (1, 2), "it goes as soon as a priced row stands, and does not stop the publication");
 }

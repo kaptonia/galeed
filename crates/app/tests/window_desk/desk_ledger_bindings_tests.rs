@@ -4,7 +4,7 @@ use crate::window::desk_frames::rules;
 fn bound(seq: u64, recipient: &str) -> crate::ledger::Row {
     let body = galeed_cli::v1::keybinding_body(recipient, 1_800_000_000 + seq).expect("a binding");
     let v = galeed::json::Value::Obj(vec![(galeed::envelope::KEY_BODY.to_string(), body)]);
-    crate::ledger::Row { entry_id: format!("0x{}", format!("{seq:02x}").repeat(32)), kind: galeed::body::KEYBINDING.into(), seq, prev: None, lamp: Lamp::Off, bytes: galeed::json::canonical(&v).unwrap(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
+    crate::ledger::Row { entry_id: format!("0x{}", format!("{seq:02x}").repeat(32)), kind: galeed::body::KEYBINDING.into(), seq, prev: None, lamp: Lamp::Off, bytes: galeed::json::canonical(&v).unwrap(), anchor_tx: None, anchor_chain: None, included: false, proven: false, at: None }
 }
 
 #[test]

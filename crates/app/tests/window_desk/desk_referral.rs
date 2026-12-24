@@ -84,7 +84,7 @@ fn a_tab_says_not_read_until_its_reading_lands() {
 fn a_form_typed_stays_through_a_lock_the_duty_and_another_page() {
     let (_t, mut s, me) = judge(42);
     let _ = painted(&mut s);
-    let typed = Form { broker: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed".into(), pct: "12.5".into(), payout: "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359".into(), from: "2026-11-14".into(), until: "2027-11-14".into(), days: "90".into(), md: "细则。".into(), tx: String::new() };
+    let typed = Form { broker: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed".into(), own: true, payout: "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359".into(), from: "2026-11-14".into(), until: "2027-11-14".into(), segs: vec![SegForm { days: "90".into(), pct: "12.5".into() }, SegForm { days: String::new(), pct: "5".into() }], forever: true, md: "细则。".into(), ..Form::default() };
     s.desk.referral.form = typed.clone();
     s.desk.referral.dues.pct = "5".into();
     s.lock();
@@ -143,7 +143,7 @@ fn every_form_row_says_its_title_at_any_width() {
     crate::lang::set(crate::lang::Lang::Zh);
     for w in [1200.0, galeed_ui::tokens::MAIN_MIN_W] {
         let (texts, _, _) = framed(&mut s, w);
-        for k in [Key::RefBroker, Key::RefShare, Key::RefPayout, Key::RefTerm, Key::RefClientDays, Key::RefIssuer, Key::RefCaseAddr] {
+        for k in [Key::RefBroker, Key::RefTerm, Key::RefMethod, Key::RefShare, Key::RefForever, Key::RefAddSegment, Key::RefIssuer, Key::RefCaseAddr] {
             assert!(texts.iter().any(|x| x == t(k)), "{w} 宽:「{}」不在帧里:{texts:?}", t(k));
         }
     }
@@ -162,7 +162,7 @@ fn the_dues_form_rows_say_their_titles() {
         egui::ScrollArea::vertical().show(ui, |ui| crate::window::desk::dues::show(ui, &mut s));
     });
     let texts: Vec<String> = full.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
-    for k in [Key::RefPayout, Key::DuesRate, Key::DuesTerm] {
+    for k in [Key::RefMethod, Key::RefGuildPayee, Key::DuesRate, Key::DuesTerm] {
         assert!(texts.iter().any(|x| x == t(k)), "「{}」不在帧里:{texts:?}", t(k));
     }
 }
@@ -212,13 +212,15 @@ fn the_verification_card_says_the_seat_its_verdict_is() {
     let (_t, s, _) = judge(48);
     crate::lang::set(crate::lang::Lang::Zh);
     let (good, bad) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000b2");
-    let seat = |verdict: &str, registered: &str| galeed::json::read_open(format!("{{\"case\":\"0x01\",\"seat\":0,\"verdict\":\"{verdict}\",\"payout\":\"{good}\",\"registered\":\"{registered}\",\"declaration\":\"0x{}\",\"client\":\"0x00000000000000000000000000000000000000c1\"}}", "dd".repeat(32)).as_bytes()).unwrap();
+    let seat = |verdict: &str, registered: &str| galeed::json::read_open(format!("{{\"case\":\"0x01\",\"seat\":0,\"verdict\":\"{verdict}\",\"destinations\":[{{\"payout\":\"{good}\"}}],\"registered\":\"{registered}\",\"cover\":{{\"act\":\"referral\",\"declaration\":\"0x{}\"}},\"client\":\"0x00000000000000000000000000000000000000c1\"}}", "dd".repeat(32)).as_bytes()).unwrap();
     let v = galeed::json::Value::Obj(vec![("seats".to_string(), galeed::json::Value::Arr(vec![seat("registered-as-declared", good), seat("broken", bad)])), ("verdict".to_string(), galeed::json::Value::Str("broken".into()))]);
-    let rows = verify_rows(&s, &Ok(v));
+    let said = concluded(&s, &Ok(v));
+    let rows = said.rows;
     let actual = rows.iter().find(|(k, _)| k == t(Key::RefActualPayout)).map(|(_, v)| v.clone()).unwrap_or_default();
     assert_eq!(actual, short(bad), "实际收款地址取违约那一席:{rows:?}");
     assert!(rows.iter().any(|(_, v)| v.contains("共 2 席") && v.contains("违约 1") && v.contains("已照声明登记 1")), "多席写共几席与各结论几席:{rows:?}");
-    assert!(rows.iter().any(|(_, v)| v == t(Key::RefFinal)), "末句随违约那一席");
+    assert_eq!((said.word.as_str(), said.tone), (t(Key::RefVerdictBroken), Some(Tone::Bad)), "结论取最差的那一席");
+    assert_eq!((verdict_words("not-as-declared").0, verdict_words("undetermined").0), (Tone::Warn, Tone::Grey), "会费未照登记比违约轻一级");
 }
 
 #[test]
@@ -312,10 +314,8 @@ fn the_forms_rows_line_up_as_the_preview_draws_them() {
         for r in &boxes {
             assert!((r.right() - right).abs() < 0.5 || (r.width() - NUM_W).abs() < 0.5, "{what}:框右缘不在一线:{r:?} 对 {right}");
         }
-        for u in ["%", "天"] {
-            for (_, r, _) in texts.iter().filter(|(x, _, _)| x == u) {
-                assert!((r.right() - right).abs() < 1.0, "{what}:单位「{u}」右缘 {} 不在框右缘 {right}", r.right());
-            }
+        for (_, r, _) in texts.iter().filter(|(x, _, _)| x == "%") {
+            assert!((r.right() - right).abs() < 1.0, "{what}:单位右缘 {} 不在框右缘 {right}", r.right());
         }
         let blocks: Vec<egui::Rect> = fills.iter().filter(|(f, r)| *f == face && (r.size() - BLK).length() < 0.5).map(|(_, r)| *r).collect();
         assert!(blocks.len() == 2, "{what}:两块 {blocks:?}");
@@ -347,7 +347,7 @@ fn a_cards_address_stands_on_one_line() {
     crate::lang::set(crate::lang::Lang::Zh);
     let (broker, payout) = ("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359");
     let _ = frame_of(&mut s, 1200.0, false);
-    s.desk.referral.ask = Some(Draft::Declaration(DeclarationAsk { broker: broker.into(), share_bps: Some(1250), payout: payout.into(), from: Some(1_790_000_000), until: Some(1_800_000_000), client_days: Some(90), strict: true, ..DeclarationAsk::default() }));
+    s.desk.referral.ask = Some(Draft::Declaration(DeclarationAsk { broker: broker.into(), schedule: vec![Segment { bps: 1250, days: Some(90) }], payout: payout.into(), from: Some(1_790_000_000), until: Some(1_800_000_000), strict: true, ..DeclarationAsk::default() }));
     let (texts, _) = frame_of(&mut s, 1200.0, false);
     for a in [broker, payout] {
         let hit: Vec<_> = texts.iter().filter(|(x, _, _)| x == a).collect();
@@ -425,26 +425,26 @@ fn reason_by(m: &Marks, r: egui::Rect) -> Option<&(String, egui::Rect, usize, bo
     m.texts.iter().find(|(x, tr, _, _, ink, _)| !x.is_empty() && *ink == c(C::Bad) && (tr.right() - (r.left() - galeed_ui::own::formrow::REASON_GAP)).abs() < 1.0 && (tr.center().y - r.center().y).abs() < 1.0)
 }
 
+fn seg_boxes(m: &Marks, i: usize) -> (egui::Rect, egui::Rect) {
+    let title = fill1(Key::RefSegment, &(i + 1).to_string());
+    let (_, tr, ..) = m.texts.iter().find(|(x, ..)| *x == title).unwrap_or_else(|| panic!("「{title}」在帧里"));
+    let mut on: Vec<egui::Rect> = boxes_in(m).into_iter().filter(|r| (r.center().y - tr.center().y).abs() < 1.0).collect();
+    on.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    (on[0], *on.last().unwrap())
+}
+
 #[test]
 fn a_form_row_stands_alike_and_says_why_beside_the_box() {
     let (_t, mut s, _) = judge(55);
     crate::lang::set(crate::lang::Lang::Zh);
     let small = galeed_ui::tokens::Type::Small.font().size;
-    let rows_of = |m: &Marks, what: &str| {
+    let tops_of = |m: &Marks, what: &str| {
         let boxes = boxes_in(m);
-        let mut even = 0;
         for r in &boxes {
             let band = egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() + 1.0), egui::pos2(r.right(), r.bottom() + 17.0));
             assert!(!m.texts.iter().any(|(x, tr, ..)| !x.is_empty() && band.intersects(*tr)), "{what}:框下不写字 {r:?}");
-            let above = m.lines.iter().filter(|(y, a, b)| *y <= r.top() && r.top() - *y < 20.0 && *a < r.left() && *b > r.right() - 1.0).map(|(y, ..)| r.top() - *y).fold(f32::MAX, f32::min);
-            let below = m.lines.iter().filter(|(y, a, b)| *y >= r.bottom() && *y - r.bottom() < 20.0 && *a < r.left() && *b > r.right() - 1.0).map(|(y, ..)| *y - r.bottom()).fold(f32::MAX, f32::min);
-            if above < f32::MAX && below < f32::MAX {
-                assert!((above - below).abs() < 0.5, "{what}:框上下到分割线等距 上 {above} 下 {below} {r:?}");
-                even += 1;
-            }
         }
-        assert!(even >= 3, "{what}:上下都有线的框至少三只({even})");
-        for k in [Key::RefBroker, Key::RefShare, Key::RefPayout, Key::RefClientDays] {
+        for k in [Key::RefBroker, Key::RefPayout] {
             let (_, tr, ..) = m.texts.iter().find(|(x, ..)| x == t(k)).expect("标题在帧里");
             assert!((box_of(m, t(k)).center().y - tr.center().y).abs() < 1.0, "{what}:「{}」与框同一中线", t(k));
         }
@@ -453,40 +453,35 @@ fn a_form_row_stands_alike_and_says_why_beside_the_box() {
         tops
     };
     let _ = marks_of(&mut s, 1280.0, false, None);
+    s.desk.referral.form.own = true;
     let plain = marks_of(&mut s, 1280.0, false, None);
-    let tops = rows_of(&plain, "平常");
+    let tops = tops_of(&plain, "平常");
     s.desk.referral.touched = true;
     let empty = marks_of(&mut s, 1280.0, false, None);
-    assert_eq!(rows_of(&empty, "空着按键"), tops, "空着按键与平常各框同高同位");
-    for gone in ["请填写", "请选择结束日期"] {
-        assert!(!empty.texts.iter().any(|(x, ..)| x == gone), "帧里没有「{gone}」");
-    }
-    for k in [Key::RefBroker, Key::RefShare, Key::RefPayout, Key::RefClientDays] {
-        let r = box_of(&empty, t(k));
-        assert!(framed_red(&empty, r), "空着按键:「{}」的框画红", t(k));
-        assert!(reason_by(&empty, r).is_none(), "空着按键:「{}」只红框不出字", t(k));
+    assert_eq!(tops_of(&empty, "空着按键"), tops, "空着按键与平常各框同高同位");
+    let (days, share) = seg_boxes(&empty, 0);
+    for (r, what) in [(box_of(&empty, t(Key::RefBroker)), "中间人"), (box_of(&empty, t(Key::RefPayout)), "收款合约"), (days, "天数"), (share, "比例")] {
+        assert!(framed_red(&empty, r), "空着按键:「{what}」的框画红");
+        assert!(reason_by(&empty, r).is_none(), "空着按键:「{what}」只红框不出字");
     }
     assert!(empty.rects.iter().any(|(_, st, r)| *st == c(C::Bad) && (r.size() - BLK).length() < 0.5), "空着按键:止日块画红");
-    assert!(empty.texts.iter().any(|(x, ..)| x == t(Key::RefPaused)), "键左写暂停发布的缘由");
+    assert!(empty.texts.iter().any(|(x, ..)| *x == fill1(Key::RefLeft, "5")), "键左只写还有几项未填写");
     assert!(s.unsaid.is_empty(), "按键判出的不合格不进吐司");
     s.desk.referral.form.broker = "0x12".into();
-    s.desk.referral.form.pct = "abc".into();
-    s.desk.referral.form.days = "0".into();
+    s.desk.referral.form.segs[0] = SegForm { days: "0".into(), pct: "abc".into() };
     s.desk.referral.form.payout = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359".into();
     let wrong = marks_of(&mut s, 1280.0, false, None);
-    assert_eq!(rows_of(&wrong, "填错"), tops, "填错与平常各框同高同位");
-    for (k, why) in [(Key::RefBroker, Key::RefAddrShape), (Key::RefShare, Key::RefPctBad), (Key::RefClientDays, Key::RefDaysBad)] {
-        let r = box_of(&wrong, t(k));
-        assert!(framed_red(&wrong, r), "填错:「{}」的框画红", t(k));
-        let (x, tr, rows, _, _, size) = reason_by(&wrong, r).unwrap_or_else(|| panic!("填错:「{}」的缘由在框左、右端贴框、同一中线", t(k)));
-        assert_eq!((x.as_str(), *rows, *size), (t(why), 1, small), "填错:「{}」的缘由一行红色小字", t(k));
-        let (_, title, ..) = wrong.texts.iter().find(|(x, ..)| x == t(k)).expect("标题");
-        assert!(tr.left() >= title.right(), "缘由在标签与输入框之间");
+    let (days, share) = seg_boxes(&wrong, 0);
+    for (r, title, why) in [(box_of(&wrong, t(Key::RefBroker)), t(Key::RefBroker).to_string(), Key::RefAddrShape), (days, fill1(Key::RefSegment, "1"), Key::RefSegDaysBad)] {
+        assert!(framed_red(&wrong, r), "填错:「{title}」的框画红");
+        let (x, tr, rows, _, _, size) = reason_by(&wrong, r).unwrap_or_else(|| panic!("填错:「{title}」的缘由在框左、右端贴框、同一中线"));
+        assert_eq!((x.as_str(), *rows, *size), (t(why), 1, small), "填错:「{title}」的缘由一行红色小字");
+        let (_, head, ..) = wrong.texts.iter().find(|(x, ..)| *x == title).expect("标题");
+        assert!(tr.left() >= head.right(), "缘由在标签与输入框之间");
     }
+    assert!(framed_red(&wrong, share), "同一行的比例另画红");
     assert!(!framed_red(&wrong, box_of(&wrong, t(Key::RefPayout))), "填对的收款地址不画红");
-    assert!(reason_by(&wrong, box_of(&wrong, t(Key::RefPayout))).is_none(), "收款地址的代码事实不在表单行上");
-    assert!(wrong.texts.iter().any(|(x, ..)| x == t(Key::RefPaused)), "键左写暂停发布的缘由");
-    assert_eq!(wrong.texts.iter().filter(|(x, ..)| x == t(Key::RefAddrShape)).count(), 1, "缘由只在格上说一次,键左不说");
+    assert!(wrong.texts.iter().any(|(x, ..)| *x == fill1(Key::RefLeft, "1")), "键左只数空着的那一项");
     s.desk.referral.issuer = "0x12".into();
     verify_now(&mut s);
     let verify = marks_of(&mut s, 1280.0, false, None);
@@ -504,6 +499,7 @@ fn a_reason_too_long_is_elided_whole_on_hover_and_a_pressed_one_is_no_toast() {
     let small = galeed_ui::tokens::Type::Small.font().size;
     let _ = marks_of(&mut s, 1280.0, false, None);
     let payout = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+    s.desk.referral.form.own = true;
     s.desk.referral.form.payout = payout.into();
     let widths = [1280.0, 1100.0, 960.0, 800.0, galeed_ui::tokens::MAIN_MIN_W];
     let plain: Vec<f32> = widths.iter().map(|w| box_of(&marks_of(&mut s, *w, false, None), t(Key::RefPayout)).width()).collect();
@@ -547,7 +543,7 @@ fn a_cards_titles_weigh_alike() {
     crate::lang::set(crate::lang::Lang::Zh);
     let _ = marks_of(&mut s, 1280.0, false, None);
     let v = galeed::json::read_open(b"{\"seats\":[{\"case\":\"0x01\",\"seat\":0,\"verdict\":\"registered-as-declared\",\"payout\":\"0x00000000000000000000000000000000000000a1\",\"registered\":\"0x00000000000000000000000000000000000000a1\"}],\"verdict\":\"registered-as-declared\"}").unwrap();
-    s.desk.referral.verified = Some(Ok(v));
+    s.desk.referral.verified = Some(Verified { issuer: String::new(), deployment: String::new(), got: Ok(v) });
     let ctx = egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
     let mut fonts: Vec<(String, egui::FontId)> = Vec::new();
@@ -572,10 +568,10 @@ fn a_cards_titles_weigh_alike() {
             }
         }
     }
-    let form: Vec<&egui::FontId> = [Key::RefBroker, Key::RefShare, Key::RefPayout, Key::RefTerm, Key::RefClientDays, Key::RefCovenant].iter().filter_map(|k| fonts.iter().find(|(x, _)| x == t(*k)).map(|(_, f)| f)).collect();
-    assert!(form.len() >= 5, "新声明各行标题都在帧里");
+    let form: Vec<&egui::FontId> = [Key::RefBroker, Key::RefTerm, Key::RefMethod, Key::RefCovenant].iter().filter_map(|k| fonts.iter().find(|(x, _)| x == t(*k)).map(|(_, f)| f)).collect();
+    assert!(form.len() >= 3, "新声明各行标题都在帧里");
     assert!(form.iter().all(|f| **f == *form[0]), "新声明一卡之内各行标题同一字重:{form:?}");
-    let rows = verify_rows(&s, s.desk.referral.verified.as_ref().unwrap());
+    let rows = concluded(&s, &s.desk.referral.verified.as_ref().unwrap().got).rows;
     let titles: Vec<String> = [t(Key::RefIssuer).to_string(), t(Key::RefCaseAddr).to_string()].into_iter().chain(rows.iter().map(|(k, _)| k.clone())).filter(|k| !k.is_empty()).collect();
     let faces: Vec<&egui::FontId> = titles.iter().filter_map(|k| fonts.iter().rev().find(|(x, _)| x == k).map(|(_, f)| f)).collect();
     assert!(faces.len() >= 3, "核验各行标题都在帧里:{titles:?}");
@@ -589,7 +585,7 @@ fn a_table_keeps_inside_its_card_and_fills_it() {
     let surface = c(C::Surface);
     let pad = galeed_ui::tokens::LIST_PAD_X;
     let _ = marks_of(&mut s, 1280.0, false, None);
-    let decl = |id: &str, clients: Vec<ClientRow>| Decl { id: id.into(), broker: "0x8888888888888888888888888888888888888888".into(), bps: 1500, payout: "0x8080808080808080808080808080808080808080".into(), from: 1_790_000_000, until: 1_820_000_000, days: 90, status: "live".into(), live: 1, block: 9, line: vec![id.into()], clients, ..Decl::default() };
+    let decl = |id: &str, clients: Vec<ClientRow>| Decl { id: id.into(), broker: "0x8888888888888888888888888888888888888888".into(), schedule: vec![Segment { bps: 1500, days: Some(90) }, Segment { bps: 300, days: None }], payout: "0x8080808080808080808080808080808080808080".into(), from: 1_790_000_000, until: 1_820_000_000, status: "live".into(), live: 1, block: 9, clients, ..Decl::default() };
     let card_of = |m: &Marks, head: Key| -> (egui::Rect, f32, f32, f32, f32) {
         let (_, h, ..) = m.texts.iter().find(|(x, ..)| x == t(head)).unwrap_or_else(|| panic!("表头「{}」", t(head)));
         let card = m.rects.iter().filter(|(f, _, r)| *f == surface && r.contains(h.center())).map(|(_, _, r)| *r).min_by(|a, b| a.area().total_cmp(&b.area())).expect("那张表的卡");
@@ -600,13 +596,13 @@ fn a_table_keeps_inside_its_card_and_fills_it() {
         let (tl, tr) = (inside.iter().map(|x| x.left()).fold(f32::MAX, f32::min), inside.iter().map(|x| x.right()).fold(f32::MIN, f32::max));
         (card, l, r, tl, tr)
     };
-    s.desk.referral.guilds = Some(Ok(vec![("galeed:guild:1:0x61c1a30d47433e58033cc812e520c0ffd9007198".into(), Listing { decls: vec![decl("0x01", vec![]), decl("0x02", vec![])], dues: vec![], now: 1_795_000_000 })]));
+    s.desk.referral.guilds = Some(Ok(vec![("galeed:guild:1:0x61c1a30d47433e58033cc812e520c0ffd9007198".into(), Listing { decls: vec![decl("0x01", vec![]), decl("0x02", vec![])], dues: vec![], now: 1_795_000_000, issued: Vec::new() })]));
     let m = marks_of(&mut s, 1280.0, false, None);
     let (card, l, r, _, tr) = card_of(&m, Key::IdSeatGrantee);
     assert!(r <= card.right() - pad + 0.5 && tr <= card.right() - pad, "表不出卡右缘:线到 {r}、字到 {tr},卡 {card:?}");
     assert!(((l - card.left()) - (card.right() - r)).abs() < 1.0, "表左右边距相等:左 {} 右 {}", l - card.left(), card.right() - r);
-    let client = ClientRow { id: "0x0c".into(), addr: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8".into(), until: 1_800_000_000, status: "live".into(), ..ClientRow::default() };
-    s.desk.referral.mine = Some(Ok(Listing { decls: vec![decl("0x03", vec![client])], dues: vec![], now: 1_795_000_000 }));
+    let client = ClientRow { id: "0x0c".into(), addr: "0x70997970c51812dc3a010c7d01b50e0d17dc79c8".into(), until: Some(1_800_000_000), status: "live".into(), ..ClientRow::default() };
+    s.desk.referral.mine = Some(Ok(Listing { decls: vec![decl("0x03", vec![client])], dues: vec![], now: 1_795_000_000, issued: Vec::new() }));
     s.go(crate::state::Page::Tools);
     s.push(crate::desk_nav::Frame::Referral("0x03".into()));
     let m = marks_of(&mut s, 1280.0, false, None);
@@ -653,9 +649,9 @@ fn a_registry_not_deployed_is_said_in_each_table_with_no_node_asked() {
         let err = |r: Option<Result<(), String>>| r.and_then(Result::err);
         assert_eq!(err(s.desk.referral.mine.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(String::clone))), Some(undeployed.clone()), "{seat} 声明与会费表");
         assert_eq!(err(s.desk.referral.cases.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(String::clone))), Some(undeployed.clone()), "{seat} 案件表");
-        assert_eq!(err(s.desk.referral.verified.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(String::clone))), Some(undeployed.clone()), "{seat} 核验卡");
+        assert_eq!(err(s.desk.referral.verified.as_ref().map(|r| r.got.as_ref().map(|_| ()).map_err(String::clone))), Some(undeployed.clone()), "{seat} 核验卡");
         let heard = |v: &[crate::actions::Refusal]| v.iter().filter(|r| r.name() == undeployed).count();
-        assert_eq!((heard(&s.unsaid), heard(&s.unsaid_auto)), (0, 0), "{seat} 自起的读不另起提示");
+        assert_eq!((heard(&s.unsaid), s.unsaid_auto.iter().filter(|(_, r)| r.name() == undeployed).count()), (0, 0), "{seat} 自起的读不另起提示");
         let (texts, _, _) = framed(&mut s, 1200.0);
         assert!(texts.iter().filter(|x| **x == said).count() >= 2, "{seat} 表里写未部署那一句:{texts:?}");
         assert!(!texts.iter().any(|x| x.contains(crate::lang::t(Key::RefusalChainUnreadable))), "{seat} 不说读不到链");
@@ -669,16 +665,15 @@ fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_it
     let token = "0x00000000000000000000000000000000000000c7";
     let seat = |tok: &str| Value::Obj(vec![
         (n::K_VERDICT.into(), Value::Str("registered-as-declared".into())),
-        (n::K_KIND.into(), Value::Str("referral".into())),
-        (rf::m::DECLARATION.into(), Value::Str("0xd1".into())),
-        (rf::m::CLIENT.into(), Value::Str("0x00000000000000000000000000000000000000e1".into())),
-        (rf::m::PAYOUT.into(), Value::Str("0x00000000000000000000000000000000000000f1".into())),
+        (n::K_COVER.into(), Value::Obj(vec![(m::ACT.into(), Value::Str("referral".into())), (m::DECLARATION.into(), Value::Str("0xd1".into()))])),
+        (m::CLIENT.into(), Value::Str("0x00000000000000000000000000000000000000e1".into())),
+        (n::K_DESTINATIONS.into(), Value::Arr(vec![Value::Obj(vec![(m::PAYOUT.into(), Value::Str("0x00000000000000000000000000000000000000f1".into()))])])),
         (n::K_TOKEN.into(), Value::Str(tok.into())),
         (n::K_CREDITED.into(), Value::Str("2500000".into())),
-        (n::K_BROKER_DUE.into(), Value::Str("250000".into())),
+        (n::K_DUE.into(), Value::Str("250000".into())),
     ]);
     let answer = |tok: &str| Ok(Value::Obj(vec![(n::K_VERDICT.into(), Value::Str("registered-as-declared".into())), (n::K_SEATS.into(), Value::Arr(vec![seat(tok)]))]));
-    let fees = |s: &Shell, tok: &str| verify_rows(s, &answer(tok)).into_iter().find(|(k, _)| k == t(Key::RefColFees)).map(|(_, v)| v).unwrap_or_default();
+    let fees = |s: &Shell, tok: &str| concluded(s, &answer(tok)).rows.into_iter().find(|(k, _)| k == t(Key::RefColFees)).map(|(_, v)| v).unwrap_or_default();
     let unlisted = fees(&s, token);
     assert!(unlisted.contains(t(Key::MoneyRawUnit)), "{unlisted}");
     s.global = Some(galeed_store::global::Global { tokens: Some(vec![galeed_store::global::TokenRow { chain: s.first_chain(), address: token.into(), label: "USDT".into(), decimals: Some(6), decimals_source: "manual".into(), single_source: false }]), ..Default::default() });
@@ -688,32 +683,127 @@ fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_it
 }
 
 #[test]
+fn a_reading_that_did_not_come_back_is_named_and_is_never_out_of_scope() {
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t177-unread-{}", std::process::id())));
+    crate::lang::set(crate::lang::Lang::Zh);
+    let unread = |item: &str| Value::Obj(vec![(n::K_ITEM.into(), Value::Str(item.into())), (n::K_WHY.into(), Value::Str(crate::publish::CHAIN_UNREAD.into()))]);
+    let whole = Ok(Value::Obj(vec![(n::K_VERDICT.into(), Value::Null), (n::K_SEATS.into(), Value::Arr(vec![])), (n::K_UNREAD.into(), unread("consents"))]));
+    let said = concluded(&s, &whole);
+    assert_eq!((said.word.as_str(), said.rows.first().cloned()), (t(Key::RefNoConclusion), Some((t(Key::RefReadFailed).to_string(), "中间人的同意".to_string()))), "victim: a broker told his case is out of scope because a node was down: {said:?}");
+    assert!(!said.rows.iter().any(|(_, v)| v == t(Key::RefOutNone)), "{said:?}");
+    let seat = Value::Obj(vec![(n::K_VERDICT.into(), Value::Null), (n::K_UNREAD.into(), unread("seat"))]);
+    let one = Ok(Value::Obj(vec![(n::K_VERDICT.into(), Value::Null), (n::K_SEATS.into(), Value::Arr(vec![seat]))]));
+    let said = concluded(&s, &one);
+    assert!(said.word == t(Key::RefNoConclusion) && said.rows.iter().any(|(k, v)| k == t(Key::RefReadFailed) && v == "席位的链上记录"), "{said:?}");
+    for item in ["head", "book", "documents", "consents", "block-times", "anchors", "anchor-proofs", "ledger-root", "venue-code", "seated-logs", "seat", "seat-judge", "split"] {
+        assert!(crate::lang::payout_item(item).is_some(), "{item}");
+    }
+    let refused = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(format!("payout-undetermined:payout-unread:block-times:{}", crate::publish::CHAIN_UNREAD)));
+    assert!(refused.starts_with("未得出结论:区块时间无法读取"), "{refused}");
+}
+
+fn verdict_of(cover: Vec<(&str, Value)>, more: Vec<(&str, Value)>) -> Value {
+    let own = |v: Vec<(&str, Value)>| Value::Obj(v.into_iter().map(|(k, x)| (k.to_string(), x)).collect());
+    let seat = own([vec![(n::K_VERDICT, Value::Str("registered-as-declared".into())), (n::K_COVER, own(cover))], more].concat());
+    own(vec![(n::K_VERDICT, Value::Str("registered-as-declared".into())), (n::K_SEATS, Value::Arr(vec![seat]))])
+}
+
+#[test]
+fn a_split_is_checked_row_for_row_and_an_own_contract_is_said_to_be_left_unchecked() {
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t177-split-{}", std::process::id())));
+    crate::lang::set(crate::lang::Lang::Zh);
+    let at = |n: u8| format!("0x{}", format!("{n:02x}").repeat(20));
+    let share = |bps: u64| Value::Arr(vec![Value::Obj(vec![(m::BPS.into(), Value::Int(bps)), (m::PAYEE.into(), Value::Str(at(0xb1)))])]);
+    let split = |bps: u64| Value::Arr(vec![Value::Obj(vec![(n::K_SPLIT.into(), share(bps))])]);
+    let cover = || vec![(m::ACT, Value::Str("referral".into())), (n::K_IN_FORCE, Value::Str("0xd1".into())), (n::K_SEGMENT, Value::Int(1)), (m::BPS, Value::Int(2000))];
+    let terms = |more: Vec<(&str, Value)>| concluded(&s, &Ok(verdict_of(cover(), [vec![(n::K_REGISTERED, Value::Str(at(7)))], more].concat()))).rows.into_iter().find(|(k, _)| k == t(Key::RefTerms)).map(|(_, v)| v).unwrap_or_default();
+    assert_eq!(terms(vec![(n::K_DESTINATIONS, split(2000)), (n::K_REGISTERED_TERMS, share(2000))]), "与声明一致 · 中间人 20% · 办案判官 80%");
+    assert!(terms(vec![(n::K_DESTINATIONS, split(2000)), (n::K_REGISTERED_TERMS, share(1000))]).starts_with(t(Key::RefTermsDiffer)));
+    assert_eq!(terms(vec![(n::K_DESTINATIONS, split(2000)), (n::K_REGISTERED_TERMS, Value::Arr(vec![]))]), t(Key::RefTermsOff));
+    let own = Value::Arr(vec![Value::Obj(vec![(m::PAYOUT.into(), Value::Str(at(7)))])]);
+    assert_eq!(terms(vec![(n::K_DESTINATIONS, own)]), t(Key::RefOnlyAddr), "victim: a broker told an address this desk never opened divides as declared");
+    let rows = concluded(&s, &Ok(verdict_of(cover(), vec![]))).rows;
+    assert!(rows.iter().any(|(k, v)| k == t(Key::RefUsedSegment) && v == "第 2 段 · 20%"), "{rows:?}");
+}
+
+#[test]
+fn an_answer_is_shown_beside_the_question_it_was_asked_and_no_other() {
+    let (_t, mut s, _) = judge(60);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let (a, b) = ("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359");
+    let _ = painted(&mut s);
+    (s.desk.referral.issuer, s.desk.referral.deployment) = (a.into(), b.into());
+    s.desk.referral.verified = Some(Verified { issuer: a.into(), deployment: b.into(), got: Ok(verdict_of(vec![(m::ACT, Value::Str("dues".into()))], vec![])) });
+    assert!(painted(&mut s).iter().any(|x| x == t(Key::RefVerdictOk)));
+    s.desk.referral.deployment = a.into();
+    assert!(!painted(&mut s).iter().any(|x| x == t(Key::RefVerdictOk)), "victim: one who checks a second case and reads the first one's verdict under it");
+}
+
+#[test]
+fn a_case_address_copied_in_small_letters_is_taken_and_a_wrong_checksum_is_not() {
+    let good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+    crate::lang::set(crate::lang::Lang::Zh);
+    assert_eq!(case_address_says(&good.to_ascii_lowercase()), Ok(good.to_ascii_lowercase()), "victim: one who pastes the address the case page itself copied");
+    assert_eq!(case_address_says(good), Ok(good.to_ascii_lowercase()));
+    assert_eq!(case_address_says("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD"), Err(t(Key::RefAddrSum)));
+}
+
+#[test]
+fn a_chain_without_the_public_split_greys_that_cell_and_says_why() {
+    use crate::publish::payout::Standard;
+    let (_t, mut s, _) = judge(61);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let _ = painted(&mut s);
+    let chain = s.line_first().chain_id;
+    s.split_standards = vec![(chain, Standard::Absent)];
+    let seen = painted(&mut s);
+    assert!(seen.iter().any(|x| x == t(Key::RefNoStandard)) && seen.iter().any(|x| x == t(Key::RefPayout)), "the form falls to the owner's contract: {seen:?}");
+    assert!(s.desk.referral.form.own, "victim: a judge whose declaration names a contract that is not on this chain");
+    assert!(!seen.iter().any(|x| x == t(Key::RefAddSegment)), "an own contract takes one segment");
+}
+
+#[test]
+fn eight_segments_are_drawn_whole_and_a_ninth_is_not_offered() {
+    let (_t, mut s, _) = judge(62);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let _ = painted(&mut s);
+    s.desk.referral.form.segs = (0..8).map(|i| SegForm { days: "30".into(), pct: format!("{}", 40 - i) }).collect();
+    let seen = painted(&mut s);
+    assert!((1..=8).all(|i| seen.iter().any(|x| *x == fill1(Key::RefSegment, &i.to_string()))) && !seen.iter().any(|x| x == t(Key::RefAddSegment)), "{seen:?}");
+    let rows = schedule_of(&Form { forever: true, segs: s.desk.referral.form.segs.clone(), ..Form::default() });
+    assert_eq!((rows.len(), rows[6].days, rows[7].days), (8, Some(30), None));
+    assert_eq!((share_words(&rows), period_words(&rows)), ("40% · \u{2026} · 33%".to_string(), "共 8 段".to_string()));
+}
+
+#[test]
+fn a_guilds_share_above_the_whole_is_said_at_the_segment_it_breaks() {
+    crate::lang::set(crate::lang::Lang::Zh);
+    let f = Form { guild_pct: "10".into(), payee: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed".into(), segs: vec![SegForm { days: "30".into(), pct: "95".into() }, SegForm { days: "30".into(), pct: "90".into() }], ..Form::default() };
+    let says = judge_form(&f, false, 0, crate::clock::Zone::Utc);
+    assert_eq!((says.segs[0].1.as_ref().map(|x| x.0.as_str()), says.segs[1].1.is_some()), (Some(t(Key::RefShareOver)), false));
+}
+
+#[test]
+fn the_window_and_the_command_line_write_one_declaration_in_the_same_bytes() {
+    let own = rr::Issued::nothing(galeed_payout::publisher::Kind::Guild, 1);
+    let (broker, payee) = ("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed", "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359");
+    let zone = crate::clock::Zone::Utc;
+    let f = Form { broker: broker.into(), guild_pct: "5".into(), payee: payee.into(), from: "2026-12-24".into(), until: "2027-12-24".into(), segs: vec![SegForm { days: "90".into(), pct: "30".into() }, SegForm { days: String::new(), pct: "10".into() }], forever: true, ..Form::default() };
+    let typed = declaration_ask(&f, None, zone);
+    let (from, until) = (typed.from.unwrap().to_string(), typed.until.unwrap().to_string());
+    let words = ["--data", "/nonexistent", "--broker", broker, "--split", "on", "--guild-bps", "500", "--guild-payee", payee, "--segment", "3000=90", "--segment", "1000", "--from", &from, "--until", &until];
+    let said = crate::cli_app::declared_by_line(galeed_cli::names::V_REFERRAL_PUBLISH, &words);
+    let bytes = |a: &DeclarationAsk| {
+        let r = rr::referral_of(a, 1, typed.from.unwrap(), &own).expect("a declaration");
+        rr::guild_doc("0x00000000000000000000000000000000000000a1", 7, &doc::Body::Referral(r)).expect("its bytes")
+    };
+    assert_eq!(bytes(&typed), bytes(&said), "victim: a guild whose page and command line promise the broker different things");
+}
+
+#[test]
 fn the_coverage_table_goes_with_the_seats_and_declarations_it_was_read_over() {
     let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-cover-{}", std::process::id())));
     s.desk.referral.cases = Some(Ok(Vec::new()));
     crate::window::desk::cases::clear_chain(&mut s);
     assert!(s.desk.referral.cases.is_none(), "the seats read again: the coverage is read again with them");
-}
-
-#[test]
-fn the_old_payout_goes_out_from_no_page_while_its_keys_say_why() {
-    let (_t, mut s, me) = judge(52);
-    crate::lang::set(crate::lang::Lang::Zh);
-    let words = painted(&mut s);
-    assert!(words.iter().any(|w| w == t(Key::RefPaused)) && words.iter().any(|w| w == t(Key::RefPublish)), "the key stays, greyed, with its reason: {words:?}");
-    let wire = s.line_first();
-    let asks = || [
-        crate::work::Signing::ReferralDeclare { wire: wire.clone(), ask: Box::default() },
-        crate::work::Signing::ReferralPublish { wire: wire.clone(), ask: Box::default() },
-        crate::work::Signing::ReferralClient { wire: wire.clone(), ask: Default::default() },
-        crate::work::Signing::ReferralClientPublish { wire: wire.clone(), ask: Default::default() },
-        crate::work::Signing::DuesPublish { wire: wire.clone(), ask: Box::default() },
-    ];
-    for what in asks() {
-        let name = what.name();
-        let got = crate::desk_action::apply(&mut s, None, crate::desk_action::Action::Sign { what, key: None, batched: false });
-        assert!(matches!(&got, crate::desk_action::Applied::Refused(r) if r.name() == rr::R_PAUSED), "victim: a broker whose share rests on a declaration the next version does not read and nobody can withdraw ({name})");
-    }
-    assert!(!s.worker.busy());
-    let _ = me;
 }

@@ -19,10 +19,12 @@ pub enum Next {
     Retry,
     Other,
     OverAsks,
+    Rewrite,
+    AddFirst,
 }
 
 impl Next {
-    pub const ALL: [Next; 15] = [
+    pub const ALL: [Next; 17] = [
         Next::Network,
         Next::Passcode,
         Next::Recover,
@@ -38,6 +40,8 @@ impl Next {
         Next::Retry,
         Next::Other,
         Next::OverAsks,
+        Next::Rewrite,
+        Next::AddFirst,
     ];
 
     pub const fn key(self) -> Key {
@@ -57,6 +61,8 @@ impl Next {
             Next::Retry => Key::FaultNextRetry,
             Next::Other => Key::FaultNextOther,
             Next::OverAsks => Key::FaultNextOverAsks,
+            Next::Rewrite => Key::FaultNextRewrite,
+            Next::AddFirst => Key::FaultNextAddFirst,
         }
     }
 }
@@ -90,6 +96,7 @@ names! {
     GreyBrokenChain = crate::state::GREY_BROKEN_CHAIN => Other,
     GreyPending = crate::state::GREY_PENDING => Wait,
     GreyHanded = crate::state::GREY_HANDED => Wait,
+    GreyPenLooking = crate::state::GREY_PEN_LOOKING => Wait,
     GreyPenUnread = crate::state::GREY_PEN_UNREAD => File,
     GreyOtherWindow = crate::state::GREY_OTHER_WINDOW => Wait,
     GreyNoPen = crate::state::GREY_NO_PEN => Wait,
@@ -479,7 +486,7 @@ names! {
     ReaderUnsaved = crate::governing::R_UNSAVED => File,
     MsgNotSetUp = galeed_casepost::post::E_NOT_SET_UP => Settings,
     MsgOff = galeed_casepost::post::E_OFF => Settings,
-    MsgNotCurrent = galeed_casepost::post::E_NOT_CURRENT => Seat,
+    MsgNotCurrent = galeed_casepost::post::E_NOT_CURRENT => Rewrite,
     MsgClosed = galeed_casepost::post::E_CLOSED => Input,
     MsgEmpty = galeed_casepost::post::E_EMPTY => Input,
     MsgUnsent = galeed_casepost::post::E_UNSENT => Retry,
@@ -489,7 +496,7 @@ names! {
     MsgNotMine = galeed_casepost::post::E_NOT_MINE => Input,
     MsgStationHave = galeed_casepost::post::E_STATION_HAVE => Input,
     MsgStationNotIn = galeed_casepost::post::E_STATION_NOT_IN => Input,
-    MsgStationLast = galeed_casepost::post::E_STATION_LAST => Input,
+    MsgStationLast = galeed_casepost::post::E_STATION_LAST => AddFirst,
     MsgChainUnread = galeed_casepost::post::E_CHAIN_UNREAD => Network,
     MsgStore = galeed_casepost::post::E_STORE => Disk,
     MsgKey = galeed_casepost::refuse::KEY => Other,
@@ -503,7 +510,7 @@ names! {
     MsgFileName = galeed_casepost::refuse::FILE_NAME => File,
     MsgPartiesShort = galeed_casepost::refuse::PARTIES_SHORT => Other,
     MsgLineAlone = galeed_casepost::refuse::LINE_ALONE => Input,
-    MsgNotMember = galeed_casepost::refuse::NOT_MEMBER => Input,
+    MsgNotMember = galeed_casepost::refuse::NOT_MEMBER => Other,
     MsgRelayDown = galeed_casepost::refuse::RELAY_DOWN => Network,
     MsgRelayRefused = galeed_casepost::refuse::RELAY_REFUSED => Network,
     MsgAuthRefused = galeed_casepost::refuse::AUTH_REFUSED => Network,
@@ -518,7 +525,6 @@ names! {
     EvNotInStore = crate::exhibits::E_NOT_IN_STORE => Input,
     EvNotChecked = crate::exhibits::E_NOT_CHECKED => Input,
     EvSealed = crate::exhibits::E_SEALED => Input,
-    PayoutPaused = crate::publish::referral::R_PAUSED => Input,
     EvExists = crate::exhibits::E_EXISTS => Input,
     EvUnsaved = crate::exhibits::E_UNSAVED => Disk,
     EvNoFiles = crate::exhibits::E_NO_FILES => Input,
@@ -544,6 +550,8 @@ names! {
     RosterUnresolved = galeed_cli::names::R_ROSTER_UNRESOLVED => Input,
     RosterUnread = galeed_cli::names::R_ROSTER_UNREAD => Reread,
     NoRoster = crate::panel::R_NO_ROSTER => Other,
+    RosterNone = "E_NO_DOCUMENT" => Other,
+    RosterRetired = "E_RETIRED" => Other,
     SeatFinal = galeed_cli::names::R_FINAL => Input,
     SeatNotDisputed = galeed_cli::names::R_NOT_DISPUTED => Reread,
     SeatPastWindow = galeed_cli::names::D_PAST_WINDOW => Reread,
@@ -561,13 +569,25 @@ names! {
     PayoutDeclared = galeed_cli::names::R_PAYOUT_DECLARED => Input,
     PayoutMixed = galeed_cli::names::R_PAYOUT_MIXED => Input,
     PayoutUndetermined = galeed_cli::names::R_PAYOUT_UNDETERMINED => Network,
+    PayoutUnread = galeed_cli::names::R_PAYOUT_UNREAD => Network,
+    CovenantNotHere = galeed_cli::names::R_COVENANT_NOT_HERE => Input,
+    CovenantUnknown = galeed_cli::names::R_COVENANT_UNKNOWN => Reread,
+    NoSeatFound = galeed_cli::names::R_NO_SEAT_FOUND => Reread,
+    SplitAbsent = galeed_cli::names::R_SPLIT_ABSENT => Other,
+    SplitCode = galeed_cli::names::R_SPLIT_CODE => Other,
+    SplitTerms = galeed_cli::names::R_SPLIT_TERMS => Other,
+    SplitUnopened = galeed_cli::names::R_SPLIT_UNOPENED => Wait,
+    NotASplit = galeed_cli::names::R_NOT_A_SPLIT => Input,
+    NothingToSplit = galeed_cli::names::R_NOTHING_TO_SPLIT => Input,
+    KeyPublished = galeed_cli::names::R_KEY_PUBLISHED => Input,
+    ReferralEarly = galeed_cli::names::R_REFERRAL_EARLY => Input,
+    ReferralAwaiting = galeed_cli::names::R_REFERRAL_AWAITING => Wait,
+    ReferralVoid = galeed_cli::names::R_REFERRAL_VOID => Input,
+    CovenantNoVenue = galeed_cli::names::R_COVENANT_NO_VENUE => Input,
     ReferralCompany = galeed_cli::names::R_REFERRAL_COMPANY => Input,
-    ReferralConsentTx = galeed_cli::names::R_REFERRAL_CONSENT_TX => Input,
     ReferralExpired = galeed_cli::names::R_REFERRAL_EXPIRED => Input,
     ReferralIncomplete = galeed_cli::names::R_REFERRAL_INCOMPLETE => Input,
-    ReferralOverlap = galeed_cli::names::R_REFERRAL_OVERLAP => Input,
     ReferralReplaced = galeed_cli::names::R_REFERRAL_REPLACED => Input,
-    ReferralTerm = galeed_cli::names::R_REFERRAL_TERM => Input,
     ReferralUnknown = galeed_cli::names::R_REFERRAL_UNKNOWN => Input,
     ReferralUnread = galeed_cli::names::R_REFERRAL_UNREAD => Input,
     ReportKitGone = crate::deskcore::desk::KIT_GONE => Input,
@@ -816,8 +836,10 @@ impl Fault {
     }
 }
 
-pub const STATES: [&str; 6] = [
+pub const STATES: [&str; 8] = [
     crate::panel::R_NO_ROSTER,
+    "E_NO_DOCUMENT",
+    "E_RETIRED",
     crate::served::R_INVITER_UNPUBLISHED,
     crate::deskcore::cases::NOT_PUBLISHED,
     crate::deskcore::cases::NO_VENUES,

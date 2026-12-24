@@ -97,6 +97,7 @@ pub fn load_others(s: &mut Shell, at: &str, case: &str, pressed: bool) {
         let got = crate::publish::submissions_all(&wire, &crate::publish::CommittedAsk::of(&seat, &item)).map(|read| {
             let mut list = read.rows;
             for c in &mut list {
+                c.chain = wire.chain_id;
                 crate::verdict::backfill(&data, &addr, c);
             }
             let blocks: Vec<u64> = list.iter().map(|c| c.block).collect();
@@ -158,7 +159,7 @@ pub(crate) fn submissions_on(data: &std::path::Path, addr: &str, rows: &[crate::
         let ready: Vec<(crate::publish::CommittedAsk, verdict::Submitters)> = plan.iter().filter(|p| p.4.is_none()).map(|(_, ask, _, set, _)| (ask.clone(), set.clone())).collect();
         crate::publish::submissions_ahead(&wire, &ready);
         for (seat, ask, at, set, why) in plan {
-            let mut cc = verdict::CaseCommitted { at: at.clone(), case_id: seat.case_id.clone(), set: set.clone(), ..verdict::CaseCommitted::default() };
+            let mut cc = verdict::CaseCommitted { chain: wire.chain_id, at: at.clone(), case_id: seat.case_id.clone(), set: set.clone(), ..verdict::CaseCommitted::default() };
             if let Some(why) = why {
                 said = Some(why);
                 cc.says = Some(galeed_cli::names::R_READ.into());
@@ -174,6 +175,7 @@ pub(crate) fn submissions_on(data: &std::path::Path, addr: &str, rows: &[crate::
                 Ok(got) => {
                     let mut list = got.rows;
                     for c in &mut list {
+                        c.chain = wire.chain_id;
                         crate::verdict::backfill(&data, &addr, c);
                     }
                     submissions.extend(list);

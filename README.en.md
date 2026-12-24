@@ -22,7 +22,7 @@ The 0.1.4 packages ([release page](https://github.com/kaptonia/galeed/releases/t
 | Linux (x86_64, glibc 2.31 or later) | [`galeed-desk_0.1.4_amd64.deb`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-desk_0.1.4_amd64.deb) · [`AppImage`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/GALEED-0.1.4-x86_64.AppImage) |
 | Source | [`galeed-0.1.4-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/galeed-0.1.4-src.tar.gz) |
 
-Latest preview release: [`0.1.4.2`](https://github.com/kaptonia/galeed/releases/tag/v0.1.4.2) (not anchored).
+Latest preview release: [`0.1.4.3`](https://github.com/kaptonia/galeed/releases/tag/v0.1.4.3) (not anchored).
 
 After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.4/SHA256SUMS.txt), then install as described under "Install" below.
 
@@ -83,7 +83,7 @@ macOS 11 or later is required. The command line is at `Galeed.app/Contents/MacOS
 
 **Linux.** On x86_64, use the `.deb` or the AppImage. The `.deb` is for Debian, Ubuntu and their derivatives: `sudo apt install ./galeed-desk_0.1.4_amd64.deb` installs the window program `galeed-desk` (also in the applications menu) and the command line `galeed` in `/usr/bin`, so `galeed` works in a terminal right after installing. The AppImage needs no installation: after `chmod +x GALEED-0.1.4-x86_64.AppImage`, run it and it opens the window program; the command line inside is not exposed, and "Enable the galeed command" and "Connect an AI app" are not available in an AppImage, so install the `.deb` for the command line; on a system without FUSE, run it with `--appimage-extract-and-run`. Both need glibc 2.31 or later (Ubuntu 20.04, Debian 11 and later); the packages are not signed, so check them with `sha256sum <file>` first. File dialogs go through the desktop portal, so install `xdg-desktop-portal` and a backend such as `xdg-desktop-portal-gtk` (the `.deb` recommends both); without a portal, drag files into the window instead. Only on GNOME with XWayland turned off do drops not reach the window; use the file dialog there. Local data is in `~/.galeed-desk.d/`.
 
-Linux can also use Nix (from 0.1.4.2 on; x86_64 and aarch64, with flakes enabled), which builds from source: `nix profile install github:kaptonia/galeed/v0.1.4.2` installs the window program `galeed-desk` and the command line `galeed`; `nix run github:kaptonia/galeed/v0.1.4.2` opens the window without installing.
+Linux can also use Nix (from 0.1.4.2 on; x86_64 and aarch64, with flakes enabled), which builds from source: `nix profile install github:kaptonia/galeed/v0.1.4.3` installs the window program `galeed-desk` and the command line `galeed`; `nix run github:kaptonia/galeed/v0.1.4.3` opens the window without installing.
 
 **Windows.** On x86_64 Windows 10 or 11, use the installer `GALEED-0.1.4-windows-x86_64.msi` or `GALEED-0.1.4-windows-x86_64.zip`; check the SHA-256 first in PowerShell with `Get-FileHash <file> -Algorithm SHA256`. The programs and the installer are not signed: on first start Windows says "Windows protected your PC"; click "More info", then "Run anyway". On Windows 11 with Smart App Control on, unsigned programs are blocked outright and cannot be allowed one by one; turn Smart App Control off first in Windows Security › App & browser control › Smart App Control settings. The installer: double-click it and install for all users (into `Program Files\Galeed`, with administrator rights) or for yourself only; the Start menu then has "Galeed". On its "附加任务" (Additional Tasks) page, "添加到 PATH" (Add to PATH) and "创建桌面快捷方式" (Create a desktop shortcut) are both checked by default. With Add to PATH, terminals opened afterwards run `galeed` by name and "Enable the galeed command" in the app shows "Provided by the installed package"; without it, the switch says the command is not on PATH and running the installer again adds it. To upgrade, install the new version; a lower version does not install over a higher one. Uninstall it in Settings › Apps. The zip: unpack it into any folder and double-click `galeed-desk.exe`; the command line is `galeed.exe` in the same folder (it runs in a terminal; double-clicked, it prints its usage and closes at once); no runtime to add. To upgrade, replace the folder with the new version's. It adds no Start menu entry or desktop shortcut. To type `galeed` in any terminal, turn on "Enable the galeed command" in the app's Settings > Command line and AI control, which adds the command line's folder to this user's `PATH` (no administrator rights needed). Local data is in `%LOCALAPPDATA%\galeed-desk\`; uninstalling or deleting the unpacked folder does not delete it.
 
@@ -155,6 +155,8 @@ The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<
 | `crates/galeed` | The core of the `galeed/1` ledger law: entries, canonical bytes, signatures, audit, and the family literals |
 | `crates/galeed-papers` | `galeed.papers/1`: dispatch notes, exit passes, reports, refusal records and the door's verdict |
 | `crates/galeed-roster` | `galeed.roster/1`: rosters, succession and the succession book, judge documents and guild covenants, guild pointers and quotes |
+| `crates/galeed-payout` | `galeed.payout/1`: referral declarations, client notes, dues declarations and a broker's consent, how a declaration is replaced, where a seat's fees go and the verdict on it |
+| `crates/galeed-read` | The payout verification library for a web page: it opens no connection, names what to fetch for the page to fetch, and verifies with the same code as the desktop |
 | `crates/galeed-venue` | The single adapter for `galeed.venue/1`: a venue's views and calls, standard-item discovery, deployments recognized by codeHash |
 | `crates/galeed-evidence` | `courtevidence/2`: evidence manifests and their digest (either spec literal), the post-quantum hybrid receiving key, choosing the receiving key, age encryption |
 | `crates/galeed-face` | The identity face: names, face shapes and key consent (built on the bundled ZIKARON core) |
@@ -177,7 +179,7 @@ The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<
 | `crates/app` | The desktop app `app` and the command-line program `galeed`: the three seats' pages, the key store and local data, settings |
 | `vendor/zikaron-crates` | A frozen snapshot of the ZIKARON core crate the identity face builds on |
 | `base/docs/` | The law texts the product implements |
-| `base/galeed-core/contracts/src/` | Solidity source of the registry contract `GaleedRegistry` and the succession book `GaleedSuccessionBook` |
+| `base/galeed-core/contracts/src/` | Solidity source of the registry contract `GaleedRegistry`, the succession book `GaleedSuccessionBook` and the public split contract `GaleedSplit` |
 | `packaging/` | macOS and Linux packaging scripts and icons |
 | `docs/manual/` | The user manual, in Chinese and English, each in a part shared with the family and this desk's own part |
 | `FAMILY.md`, `family-components.json` | Components shared with the sibling apps ZIKARON and ERAVON, and their versions |
@@ -194,6 +196,7 @@ No build depends on `base/` by path.
 | `galeed.papers/1` (dispatch notes, exit passes, reports, refusal records, and the door's verdict) | `base/docs/galeed-papers-v1.md` |
 | `galeed.roster/1`, `galeed.guildcard/1`, `galeed.judge/1`, `galeed.guildamanah/1` and the succession book (the registry law: rosters, cards, judge documents, guild covenants, succession) | `base/docs/galeed-roster-v1.md` |
 | `galeed.venue/1` (the venue interface) | `base/docs/galeed-venue-v1.md` |
+| `galeed.payout/1` (the payout law: a broker's share and a guild's dues declared and checked, and the public split contract) | `base/docs/galeed-payout-v1.md` |
 | `courtevidence/1`, `courtevidence/2` (evidence manifests and receiving keys) | `base/docs/courtevidence-v1.md`, `base/docs/courtevidence-v2.md` |
 
 ## License

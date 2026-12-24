@@ -6,10 +6,10 @@
   {
    "id": "transport",
    "nameZh": "传输件",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     {
@@ -628,10 +628,10 @@
   {
    "id": "node-answer",
    "nameZh": "读节点应答与拒因表",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     {
@@ -1525,10 +1525,10 @@
   {
    "id": "log-scan",
    "nameZh": "扫日志",
-   "familyVersion": 25,
+   "familyVersion": 26,
    "origin": {
     "by": "ZIKARON",
-    "previous": 24
+    "previous": 25
    },
    "home": [
     {
@@ -2023,10 +2023,10 @@
   {
    "id": "tx-send",
    "nameZh": "发送、nonce、收据、费率与 gas",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
-    "previous": 31
+    "previous": 32
    },
    "home": [
     {
@@ -2989,10 +2989,10 @@
   {
    "id": "node-agreement",
    "nameZh": "多节点一致与链头",
-   "familyVersion": 27,
+   "familyVersion": 28,
    "origin": {
     "by": "ZIKARON",
-    "previous": 26
+    "previous": 27
    },
    "home": [
     {
@@ -3048,6 +3048,9 @@
     },
     {
      "path": "crates/galeed-chain/tests/asking.rs"
+    },
+    {
+     "path": "crates/galeed-chain/tests/both_down.rs"
     },
     {
      "path": "crates/galeed-chain/tests/fact_tables.rs"
@@ -3702,6 +3705,10 @@
      "name": "once_one_has_answered_the_rest_are_waited_on_twice_its_time_at_least_three_seconds"
     },
     {
+     "path": "crates/galeed-chain/tests/both_down.rs",
+     "name": "a_chain_whose_two_nodes_both_fail_is_still_asked_for_what_was_not_asked_before"
+    },
+    {
      "path": "crates/galeed-chain/tests/fact_tables.rs",
      "name": "tables_given_once_are_what_every_answer_is_compared_by_and_one_left_empty_is_this_products_own"
     },
@@ -3894,10 +3901,10 @@
   {
    "id": "os-platform",
    "nameZh": "平台件",
-   "familyVersion": 13,
+   "familyVersion": 14,
    "origin": {
     "by": "ZIKARON",
-    "previous": 12
+    "previous": 13
    },
    "home": [
     {
@@ -4256,10 +4263,10 @@
   {
    "id": "durable-write",
    "nameZh": "落盘与读不懂的档",
-   "familyVersion": 22,
+   "familyVersion": 23,
    "origin": {
     "by": "ZIKARON",
-    "previous": 21
+    "previous": 22
    },
    "home": [
     {
@@ -4954,10 +4961,10 @@
   {
    "id": "single-writer",
    "nameZh": "单写者锁与跨机写者标",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 24
    },
    "home": [
     {
@@ -5488,10 +5495,10 @@
   {
    "id": "local-seal",
    "nameZh": "本机封存档",
-   "familyVersion": 14,
+   "familyVersion": 15,
    "origin": {
     "by": "ZIKARON",
-    "previous": 13
+    "previous": 14
    },
    "home": [
     {
@@ -5708,10 +5715,10 @@
   {
    "id": "passcode-gate",
    "nameZh": "口令门协议",
-   "familyVersion": 18,
+   "familyVersion": 19,
    "origin": {
     "by": "ZIKARON",
-    "previous": 17
+    "previous": 18
    },
    "home": [
     {
@@ -5974,10 +5981,10 @@
   {
    "id": "key-file",
    "nameZh": "密钥文件",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     {
@@ -6180,10 +6187,10 @@
   {
    "id": "machine-backup",
    "nameZh": "整机备份",
-   "familyVersion": 19,
+   "familyVersion": 20,
    "origin": {
     "by": "ZIKARON",
-    "previous": 18
+    "previous": 19
    },
    "home": [
     {
@@ -6500,10 +6507,10 @@
   {
    "id": "ui-kit",
    "nameZh": "界面件库与窗壳",
-   "familyVersion": 32,
+   "familyVersion": 33,
    "origin": {
     "by": "ZIKARON",
-    "previous": 30
+    "previous": 32
    },
    "home": [
     {
@@ -7941,10 +7948,10 @@
   {
    "id": "bilingual-table",
    "nameZh": "两语文案表与检查",
-   "familyVersion": 24,
+   "familyVersion": 25,
    "origin": {
     "by": "ZIKARON",
-    "previous": 23
+    "previous": 24
    },
    "home": [
     {
@@ -8045,10 +8052,10 @@
   {
    "id": "app-skeleton",
    "nameZh": "应用骨架",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 26
    },
    "home": [
     {
@@ -8571,10 +8578,10 @@
   {
    "id": "cli-skeleton",
    "nameZh": "命令行骨架与契约自答",
-   "familyVersion": 26,
+   "familyVersion": 27,
    "origin": {
     "by": "ZIKARON",
-    "previous": 25
+    "previous": 26
    },
    "home": [
     {
@@ -8977,10 +8984,10 @@
   {
    "id": "packaging-release",
    "nameZh": "打包与发布",
-   "familyVersion": 10,
+   "familyVersion": 11,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 10
    },
    "home": [
     {
@@ -9382,10 +9389,10 @@
   {
    "id": "ci-toolchain",
    "nameZh": "CI 与工具链",
-   "familyVersion": 9,
+   "familyVersion": 10,
    "origin": {
     "by": "ZIKARON",
-    "previous": 8
+    "previous": 9
    },
    "home": [
     {
@@ -9459,10 +9466,10 @@
   {
    "id": "family-literals",
    "nameZh": "家族字面登记",
-   "familyVersion": 11,
+   "familyVersion": 12,
    "origin": {
     "by": "ZIKARON",
-    "previous": 10
+    "previous": 11
    },
    "home": [
     {
@@ -9505,10 +9512,10 @@
   {
    "id": "structure-pins",
    "nameZh": "结构测试钉与秘密落盘检查",
-   "familyVersion": 21,
+   "familyVersion": 22,
    "origin": {
     "by": "ZIKARON",
-    "previous": 20
+    "previous": 21
    },
    "home": [
     {
@@ -10029,10 +10036,10 @@
   {
    "id": "cli-desktop",
    "nameZh": "命令行经桌面同源",
-   "familyVersion": 31,
+   "familyVersion": 32,
    "origin": {
     "by": "ZIKARON",
-    "previous": 30
+    "previous": 31
    },
    "home": [
     {
@@ -10870,7 +10877,7 @@
    "familyVersion": 4,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     {
@@ -10925,10 +10932,10 @@
   {
    "id": "sealed-layer",
    "nameZh": "封存层(桌面与命令行同一实现)",
-   "familyVersion": 15,
+   "familyVersion": 16,
    "origin": {
     "by": "ZIKARON",
-    "previous": 14
+    "previous": 15
    },
    "home": [
     {
@@ -11204,7 +11211,7 @@
    "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     {
@@ -11437,7 +11444,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -11504,7 +11511,7 @@
    "familyVersion": 7,
    "origin": {
     "by": "ZIKARON",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     {
@@ -11524,7 +11531,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -11568,10 +11575,10 @@
   {
    "id": "page-reads",
    "nameZh": "窗的读页与画帧",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -11673,7 +11680,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -11756,10 +11763,10 @@
   {
    "id": "first-run",
    "nameZh": "首启向导",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     {
@@ -11794,10 +11801,10 @@
   {
    "id": "deploy-table",
    "nameZh": "部署表",
-   "familyVersion": 4,
+   "familyVersion": 5,
    "origin": {
     "by": "ZIKARON",
-    "previous": 3
+    "previous": 4
    },
    "home": [
     {
@@ -11930,10 +11937,10 @@
   {
    "id": "chain-pages",
    "nameZh": "网络页、添加网络与向导选网络",
-   "familyVersion": 8,
+   "familyVersion": 9,
    "origin": {
     "by": "ZIKARON",
-    "previous": 4
+    "previous": 8
    },
    "home": [
     {
@@ -12006,7 +12013,7 @@
    "familyVersion": 2,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -12053,10 +12060,10 @@
   {
    "id": "record-anchor",
    "nameZh": "核验记录包",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -12418,10 +12425,10 @@
   {
    "id": "update-check",
    "nameZh": "检查与下载更新",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ZIKARON",
-    "previous": 1
+    "previous": 2
    },
    "home": [
     {
@@ -13440,6 +13447,7 @@
      "crates/app/src/served.rs",
      "crates/app/src/sift.rs",
      "crates/app/src/silence.rs",
+     "crates/app/src/stage.rs",
      "crates/app/src/state.rs",
      "crates/app/src/succeedx.rs",
      "crates/app/src/tenure.rs",
@@ -13478,6 +13486,7 @@
    },
    {
     "paths": [
+     "crates/galeed-cli/src/addressing.rs",
      "crates/galeed-cli/src/app_own.rs",
      "crates/galeed-cli/src/basisgen.rs",
      "crates/galeed-cli/src/bundle.rs",
@@ -13489,6 +13498,7 @@
      "crates/galeed-cli/src/exit.rs",
      "crates/galeed-cli/src/handoff_own.rs",
      "crates/galeed-cli/src/keysource.rs",
+     "crates/galeed-cli/src/landings.rs",
      "crates/galeed-cli/src/ledger.rs",
      "crates/galeed-cli/src/logs.rs",
      "crates/galeed-cli/src/names.rs",

@@ -108,6 +108,7 @@ galeed-evidence = { path = "../galeed-evidence" }
 galeed-venue = { path = "../galeed-venue" }
 galeed-papers = { path = "../galeed-papers" }
 galeed-roster = { path = "../galeed-roster" }
+galeed-payout = { path = "../galeed-payout" }
 galeed-casepost = { path = "../galeed-casepost" }
 egui = { version = "0.34", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
@@ -148,6 +149,7 @@ gate-backup-readback = []
 [dev-dependencies]
 app = { path = ".", features = ["no-public-nodes", "tests-name-a-place"] }
 galeed-casepost = { path = "../galeed-casepost", features = ["testing"] }
+galeed-read = { path = "../galeed-read" }
 
 [build-dependencies]
 galeed-pack = { path = "../galeed-pack" }

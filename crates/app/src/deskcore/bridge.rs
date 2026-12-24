@@ -5,8 +5,7 @@ use galeed_ethbridge::judge::State;
 use galeed_ethbridge::steps::State as Back;
 
 pub fn chain_name(s: &crate::settings::Settings, chain: u64) -> String {
-    let name = s.chain(chain).and_then(|c| c.name.clone()).or_else(|| crate::own::chain_named(chain));
-    name.unwrap_or_else(|| fill1(Key::ChainNumbered, &chain.to_string()))
+    crate::own::chain_in(Some(s), chain)
 }
 
 fn state_said(s: &crate::settings::Settings, r: &Row) -> String {

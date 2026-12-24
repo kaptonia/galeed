@@ -141,8 +141,8 @@ fn exit_sheet(ctx: &egui::Context, s: &mut Shell) {
     let mut hit = None;
     super::sheet(ctx, "seats.exit", crate::window::desk::dims::SHEET_WIDTHS[1], |ui| {
         super::sheet_title(ui, t(if refuse { Key::CasesDetailRefuse } else { Key::OffersResign }));
-        galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&case))]);
-        galeed_ui::kv::kv(ui, &[(t(Key::ResignVenueForm), galeed_ui::kv::Val::text(form))]);
+        crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&case))]);
+        crate::window::desk::kv(ui, &[(t(Key::ResignVenueForm), galeed_ui::kv::Val::text(form))]);
         if let Some(m) = missed(tried, &missing, &[seat_desk::MISS_SUBJECT, seat_desk::MISS_AMANAH, seat_desk::MISS_VENUE_FORM]) {
             crate::window::desk::common::fault_line(ui, &m);
         }
@@ -168,8 +168,8 @@ fn exit_sheet(ctx: &egui::Context, s: &mut Shell) {
         });
         ui.add_space(galeed_ui::tokens::S3);
         galeed_ui::fold::fold(ui, "seats.exit.details", t(Key::ToastDetail), |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::ResignCaseId), galeed_ui::kv::Val::mono(&s.resign.case_id))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::VerdictFrozenVersion), galeed_ui::kv::Val::mono(&s.resign.amanah))]);
+            crate::window::desk::kv(ui, &[(t(Key::ResignCaseId), galeed_ui::kv::Val::mono(&s.resign.case_id))]);
+            crate::window::desk::kv(ui, &[(t(Key::VerdictFrozenVersion), galeed_ui::kv::Val::mono(&s.resign.amanah))]);
         });
         hit = super::two(ui, t(Key::CfBack), t(Key::ResignSend), !busy);
     });
@@ -293,7 +293,7 @@ pub(crate) fn open_batch(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
-fn advance_line(ctx: &egui::Context, s: &mut Shell, st: &Stampable, x: &crate::watch::Seat) -> String {
+pub(crate) fn advance_line(ctx: &egui::Context, s: &mut Shell, st: &Stampable, x: &crate::watch::Seat) -> String {
     let clock = t(if x.accepted == 0 { Key::StudioFieldOfferWindow } else { Key::CasesDetailWindow });
     let got = crate::outcome::want(s, Some(ctx), &st.contract, &x.case_id, x.seat, crate::outcome::Ask::Advance, false);
     let coins = s.tokens_on(s.case_chain(&x.case_id, &st.contract));
@@ -335,8 +335,8 @@ pub(crate) fn stamp_read_card(ui: &mut egui::Ui, s: &Shell) {
     let Some((before, after)) = &s.stamp_read else { return };
     crate::window::desk::common::section(ui, t(Key::WalletSent), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
-            galeed_ui::kv::kv(ui, &[(t(Key::StampBefore), galeed_ui::kv::Val::text(&crate::window::desk::cases::state_word_of(before)))]);
-            galeed_ui::kv::kv(ui, &[(t(Key::StampAfter), galeed_ui::kv::Val::text(&crate::window::desk::cases::state_word_of(after)))]);
+            crate::window::desk::kv(ui, &[(t(Key::StampBefore), galeed_ui::kv::Val::text(&crate::window::desk::cases::state_word_of(before)))]);
+            crate::window::desk::kv(ui, &[(t(Key::StampAfter), galeed_ui::kv::Val::text(&crate::window::desk::cases::state_word_of(after)))]);
         });
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -409,7 +409,7 @@ pub(crate) fn note_sheet(ctx: &egui::Context, s: &mut Shell) {
     let mut hit = None;
     super::sheet(ctx, "seats.note", crate::window::desk::dims::SHEET_WIDTHS[1], |ui| {
         super::sheet_title(ui, t(Key::ExitNote));
-        galeed_ui::kv::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&name))]);
+        crate::window::desk::kv(ui, &[(t(Key::ColCase), galeed_ui::kv::Val::text(&name))]);
         ui.add_space(galeed_ui::tokens::S3);
         galeed_ui::input::area_hint(ui, &mut s.exit_note, 3, t(Key::ExitNoteHint));
         if ids.is_empty() {

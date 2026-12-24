@@ -150,11 +150,11 @@ fn an_index_that_catches_up_while_waited_for_is_read_and_its_head_is_asked_each_
 
 #[test]
 fn a_window_wholly_past_the_index_head_is_waited_for_and_read_once_the_index_reaches_it() {
-    let r = read("t58-caught", Plan { behind_asks: 2, behind: 100, head: 250, limit: None, logs_at: Vec::new(), cap: None }, 150, 200);
+    let r = read("t57-caught", Plan { behind_asks: 2, behind: 100, head: 250, limit: None, logs_at: Vec::new(), cap: None }, 150, 200);
     assert!(r.got.is_ok(), "victim: a guild drawing a few blocks after its last scan, refused at once because the index is a block or two behind: {:?}", r.got.as_ref().err());
     assert!(r.heads > 2, "the head asked again while waiting: {}", r.heads);
     assert_eq!(r.node_logs, 0, "no node is asked a question with no address");
-    let r = read("t58-never", Plan { behind_asks: usize::MAX, behind: 100, head: 100, limit: None, logs_at: Vec::new(), cap: None }, 150, 200);
+    let r = read("t57-never", Plan { behind_asks: usize::MAX, behind: 100, head: 100, limit: None, logs_at: Vec::new(), cap: None }, 150, 200);
     let said = format!("{:?}", r.got.as_ref().err().expect("still behind when the wait runs out: unread"));
     assert!(said.contains("BEHIND 100"), "named behind at the head it last gave: {said}");
     assert!(r.heads > 1, "asked more than once before giving up: {}", r.heads);
@@ -163,9 +163,9 @@ fn a_window_wholly_past_the_index_head_is_waited_for_and_read_once_the_index_rea
 #[test]
 fn a_range_the_index_refuses_as_too_wide_is_asked_whole_once_and_unread_naming_its_words() {
     let at = vec![1, 150_000, 500_000];
-    let whole = read("t57-whole", Plan { behind_asks: 0, behind: 0, head: 500_000, limit: None, logs_at: at.clone(), cap: None }, 1, 500_000);
+    let whole = read("t56-whole", Plan { behind_asks: 0, behind: 0, head: 500_000, limit: None, logs_at: at.clone(), cap: None }, 1, 500_000);
     assert_eq!(blocks(&whole), at, "an index that takes the whole range reads it whole");
-    let wide = read("t57-wide", Plan { behind_asks: 0, behind: 0, head: 500_000, limit: Some(200_000), logs_at: at, cap: None }, 1, 500_000);
+    let wide = read("t56-wide", Plan { behind_asks: 0, behind: 0, head: 500_000, limit: Some(200_000), logs_at: at, cap: None }, 1, 500_000);
     let said = format!("{:?}", wide.got.as_ref().err().expect("a read naming no address that the index refuses is unread"));
     assert!(said.contains("at most 200000 blocks"), "the index named with its own words, the events it lacks left for the index service to add: {said}");
     assert_eq!(wide.index_logs, vec![(1, 500_000)], "the index is asked the whole range once and never in pieces");

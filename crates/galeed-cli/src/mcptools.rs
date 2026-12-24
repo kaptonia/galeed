@@ -189,7 +189,7 @@ const PATHS: [(&str, &str); 135] = [
 
 static SENDS_ALL: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| SENDS.iter().chain(crate::names::SIGNED_OUT.iter()).copied().collect());
 
-const SENDS: [&str; 44] = [
+const SENDS: [&str; 45] = [
     "anchor",
     "clear-delegation",
     "router-deploy",
@@ -206,6 +206,7 @@ const SENDS: [&str; 44] = [
     "venue-accept",
     "venue-payout",
     "venue-withdraw",
+    "split-release",
     "venue-resign",
     "venue-rule",
     "guild-join",
@@ -298,6 +299,7 @@ fn told(tool: &str) -> &'static str {
         "venue-accept" => ("在场所接下一个案件席位", "Accept a case seat at a venue"),
         "venue-payout" => ("设定在场所的收款地址", "Set the payout address at a venue"),
         "venue-withdraw" => ("从场所提款", "Withdraw from a venue"),
+        "split-release" => ("把分账合约里的余额付给各方", "Pay out a split contract's balance"),
         "venue-resign" => ("在场所辞任一个席位", "Resign a seat at a venue"),
         "venue-rule" => ("在场所签出裁决", "Rule a case at a venue"),
         "guild-join" => ("申请加入行会", "Ask to join a guild"),

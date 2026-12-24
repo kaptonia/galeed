@@ -1,4 +1,5 @@
 use super::*;
+use galeed_ui::own::formrow;
 
 pub(super) fn task_key(k: crate::task::Kind) -> Key {
     use crate::task::Kind;
@@ -100,9 +101,8 @@ impl Win {
         self.carry_sheet(ctx, now);
         self.bridge_sheet(ctx, now);
         self.consent_sheet(ctx, now);
-        if let Some(evidence) = self.shell.desk.take_status_said() {
-            self.shell.status = Some((Key::StatusNet, evidence));
-        }
+        let status = self.shell.status.take();
+        self.shell.status = self.shell.desk.net_turn(status);
         if let Some(wait) = self.shell.desk.toast.hand(&mut self.toasts, now) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait.max(0.02)));
         }
@@ -111,7 +111,7 @@ impl Win {
             Some(p) => self.go(crate::window::desk_window::place_of(p), now),
             None => {}
         }
-        crate::window::desk_window::sync_nav(&mut self.shell.desk, &mut self.ux.nav);
+        crate::window::desk_window::synced(self, now);
     }
 
     pub(super) fn own_update_go(&mut self, p: super::update::Press, now: f64, quiet: bool) {
@@ -130,6 +130,21 @@ impl Win {
         } else {
             let _ = self.act(a, now);
         }
+    }
+
+    pub(super) fn own_bar(&mut self, ui: &mut egui::Ui, now: f64) -> bool {
+        use crate::shell::Banner;
+        let which = self.shell.banner();
+        if self.shell.desk.vault.is_none() || matches!(which, Banner::Handed(_) | Banner::HandedOff | Banner::Broken) {
+            return false;
+        }
+        let pen = crate::window::desk::pen_bar(ui, &mut self.shell.desk);
+        let judge = crate::window::desk::signs_entries(self.shell.settings.role);
+        let data = self.route() == crate::nav::Route::Section(crate::nav::Section::Data);
+        if judge && self.shell.desk.unfetched && !data && crate::window::desk::fetch_bar(ui, &self.shell.desk) {
+            self.go(Place::Settings(crate::nav::Section::Data), now);
+        }
+        pen || which == Banner::None || (judge && matches!(which, Banner::Unfetched(_)))
     }
 
     pub(super) fn own_working(&self) -> Vec<(String, Option<crate::task::Kind>)> {
@@ -536,17 +551,23 @@ impl Win {
     }
 
     pub(super) fn own_chain_online(&self, chain: u64) -> Option<(String, PillTone, bool)> {
+        if self.own_chain_nodes(chain).is_empty() && self.shell.settings.chain(chain).is_some() {
+            return Some((t(Key::NoEndpointYet).to_string(), PillTone::Bad, false));
+        }
         if self.shell.settings.chain_id() != Some(chain) {
             use crate::chainx::Checked;
+            use crate::own::Check;
             let (_, v) = self.shell.chain_reads.iter().find(|(c, _)| *c == chain)?;
             let (_, reg) = v.iter().find(|(k, _)| *k == crate::own::Contract::Registry)?;
             let up = crate::own::online(v);
             let (words, tone) = match reg {
-                Checked::Pass(1) => (t(Key::SetSingleSource).to_string(), PillTone::Warn),
-                Checked::Pass(n) => (fill1(Key::SetAgreed, &n.to_string()), PillTone::Ok),
-                Checked::Down(_) | Checked::OtherChain(_) => (t(Key::BadgeDown).to_string(), PillTone::Bad),
-                Checked::NoContract => (t(Key::CheckNoContract).to_string(), PillTone::Bad),
-                Checked::NotPinned => (t(Key::CheckNotPinned).to_string(), PillTone::Bad),
+                Check::NoAddress => (t(Key::CheckNoAddress).to_string(), PillTone::Bad),
+                Check::NoNodes => (t(Key::NoEndpointYet).to_string(), PillTone::Bad),
+                Check::Read(Checked::Pass(1)) => (t(Key::SetSingleSource).to_string(), PillTone::Warn),
+                Check::Read(Checked::Pass(n)) => (fill1(Key::SetAgreed, &n.to_string()), PillTone::Ok),
+                Check::Read(Checked::Down(_) | Checked::OtherChain(_)) => (t(Key::BadgeDown).to_string(), PillTone::Bad),
+                Check::Read(Checked::NoContract) => (t(Key::CheckNoContract).to_string(), PillTone::Bad),
+                Check::Read(Checked::NotPinned) => (t(Key::CheckNotPinned).to_string(), PillTone::Bad),
             };
             return Some((words, tone, up));
         }
@@ -927,7 +948,7 @@ impl Win {
         if let Some(c) = self.shell.desk.carry.as_mut() {
             c.running = started;
             if started {
-                for (_, state) in c.legs.iter_mut().filter(|(_, x)| matches!(x, crate::align::LegState::Failed(_))) {
+                for (_, state) in c.legs.iter_mut().filter(|(_, x)| matches!(x, crate::align::LegState::Failed(_) | crate::align::LegState::Unread(_))) {
                     *state = crate::align::LegState::Todo;
                 }
             }
@@ -1062,10 +1083,11 @@ impl Win {
                             let (mark, sub) = match state {
                                 crate::align::LegState::Done => (Mark::Ok, t(Key::Done).to_string()),
                                 crate::align::LegState::Failed(w) => (Mark::Bad, fill1(Key::CarryLegStopped, &why_said(w))),
+                                crate::align::LegState::Unread(w) => (Mark::Warn, fill1(Key::CarryLegUnread, &why_said(w))),
                                 crate::align::LegState::Todo if running && Some(i) == now_at => (Mark::Work, t(Key::GuildColInFlight).to_string()),
                                 crate::align::LegState::Todo => (Mark::Todo, String::new()),
                             };
-                            f.row_with(ui, Some(mark), t(leg_label(*leg)), &sub, card::Value::None, |_| ());
+                            formrow::said(ui, f, Some(mark), t(leg_label(*leg)), &sub);
                         }
                     });
                     if unfinished && !running {
@@ -1109,13 +1131,20 @@ impl Win {
                         if !p.left.is_empty() {
                             card::form(ui, |ui, f| {
                                 let shown: Vec<String> = p.left.iter().map(|a| need.as_ref().and_then(|n| n.name_of(a)).map_or_else(|| crate::ledgerx::short(a), str::to_string)).collect();
-                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryLeft, &p.left.len().to_string()), &crate::lang_own::fill_named(Key::CarryLeftSays, &[&name, &shown.join(", ")], &[0]), card::Value::None, |_| ());
+                                formrow::said(ui, f, Some(Mark::Warn), &fill1(Key::CarryLeft, &p.left.len().to_string()), &crate::lang_own::fill_named(Key::CarryLeftSays, &[&name, &shown.join(", ")], &[0]));
+                            });
+                        }
+                        if !p.earlier.is_empty() {
+                            card::form(ui, |ui, f| {
+                                for (title, words) in earlier_rows(&p.earlier, &me.shell.desk.tokens_on(cy.record.chain_id), cy.record.chain_id, &name) {
+                                    formrow::said(ui, f, Some(Mark::Warn), &title, &words);
+                                }
                             });
                         }
                         if !p.quotes_left.is_empty() {
                             card::form(ui, |ui, f| {
                                 let shown: Vec<String> = p.quotes_left.iter().map(|q| crate::tokens::label_in(&me.shell.desk.tokens_on(q.chain), &q.token).unwrap_or_else(|| crate::ledgerx::short(&q.token))).collect();
-                                f.row_with(ui, Some(Mark::Warn), &fill1(Key::CarryQuotesLeft, &p.quotes_left.len().to_string()), &crate::lang_own::fill_named(Key::CarryQuotesLeftSays, &[&name, &shown.join(", ")], &[0]), card::Value::None, |_| ());
+                                formrow::said(ui, f, Some(Mark::Warn), &fill1(Key::CarryQuotesLeft, &p.quotes_left.len().to_string()), &crate::lang_own::fill_named(Key::CarryQuotesLeftSays, &[&name, &shown.join(", ")], &[0]));
                             });
                         }
                     }
@@ -1128,7 +1157,7 @@ impl Win {
                                 Some((p, r)) => Self::pre_said(pre, r, p, &name, cy.record.chain_id),
                                 None => (Mark::Busy, String::new()),
                             };
-                            f.row_with(ui, Some(mark), head, &sub, card::Value::None, |_| ());
+                            formrow::said(ui, f, Some(mark), head, &sub);
                         }
                     });
                 }
@@ -1270,7 +1299,7 @@ impl Win {
                                 },
                                 crate::align::Have::In => (Mark::Ok, String::new()),
                             };
-                            f.row_with(ui, Some(mark), &head, &sub, card::Value::None, |_| ());
+                            formrow::said(ui, f, Some(mark), &head, &sub);
                         }
                     }
                 }
@@ -1334,6 +1363,35 @@ impl Win {
             self.carry_open(ui.ctx(), half);
         }
     }
+}
+
+pub fn earlier_rows(all: &[crate::moves::Earlier], coins: &crate::tokens::Coins, chain: u64, name: &str) -> Vec<(String, String)> {
+    let kept: Vec<String> = all.iter().filter(|e| e.kept()).map(|e| earlier_words(e, coins, chain)).collect();
+    let unread: Vec<String> = all.iter().filter(|e| !e.unread.is_empty()).map(|e| unread_words(e, coins, chain)).collect();
+    let row = |head: Key, says: Key, words: &[String]| (!words.is_empty()).then(|| (fill1(head, &words.len().to_string()), crate::lang_own::fill_named(says, &[name, &words.join("; ")], &[0])));
+    [row(Key::CarryEarlier, Key::CarryEarlierSays, &kept), row(Key::CarryEarlierUnread, Key::CarryEarlierUnreadSays, &unread)].into_iter().flatten().collect()
+}
+
+fn unread_words(e: &crate::moves::Earlier, coins: &crate::tokens::Coins, chain: u64) -> String {
+    let what = |k: &crate::moves::What| match k {
+        crate::moves::What::Record => t(Key::CarryEarlierRecord).to_string(),
+        crate::moves::What::Balance(token) if token == crate::moves::NATIVE => fill1(Key::CarryEarlierBalance, gas_unit(Some(chain)).unwrap_or("gas")),
+        crate::moves::What::Balance(token) => fill1(Key::CarryEarlierBalance, &crate::tokens::label_in(coins, token).unwrap_or_else(|| crate::ledgerx::short(token))),
+    };
+    let mut whys: Vec<String> = e.unread.iter().map(|(_, why)| why_said(why)).collect();
+    whys.dedup();
+    crate::lang::with_detail(&format!("{} ({})", crate::ledgerx::short(&e.key), e.unread.iter().map(|(k, _)| what(k)).collect::<Vec<_>>().join(", ")), whys.join("; "))
+}
+
+pub fn earlier_words(e: &crate::moves::Earlier, coins: &crate::tokens::Coins, chain: u64) -> String {
+    let short = crate::ledgerx::short(&e.key);
+    let held = e.holds.iter().map(|(token, amount)| match amount.parse::<u128>() {
+        Ok(wei) if token == crate::moves::NATIVE => crate::own::gas_said(Some(chain), &crate::window::common::eth_cap(wei)),
+        Ok(units) => crate::money::show(coins, token, &crate::money::Raw::units(units)),
+        Err(_) => amount.clone(),
+    });
+    let words: Vec<String> = e.entered.then(|| t(Key::CarryEarlierRecord).to_string()).into_iter().chain(held).collect();
+    format!("{short} ({})", words.join(", "))
 }
 
 #[cfg(test)]
@@ -1518,4 +1576,19 @@ pub fn probe_add_network(ctx: &egui::Context, shell: Shell, cells: Vec<String>, 
         said.push(words(&drawn));
     }
     (win.shell, said)
+}
+
+#[cfg(test)]
+mod earlier_key_tests {
+    use crate::moves::{Earlier, What, NATIVE};
+
+    #[test]
+    fn what_an_old_key_holds_and_what_did_not_read_are_two_lines_and_neither_hides_the_other() {
+        let e = Earlier { holds: vec![(NATIVE.to_string(), "7".to_string())], unread: vec![(What::Record, "net.timeout".into())], ..Earlier::default() };
+        let rows = super::earlier_rows(std::slice::from_ref(&e), &crate::tokens::Coins::default(), 10, "OP Mainnet");
+        assert_eq!(rows.len(), 2, "victim: a judge told only that something was not read, while the old key's money was: {rows:?}");
+        assert!(rows[1].1.contains(crate::lang::t(crate::lang::Key::CarryEarlierRecord)), "{rows:?}");
+        let whole = Earlier { unread: Vec::new(), ..e };
+        assert_eq!(super::earlier_rows(&[whole], &crate::tokens::Coins::default(), 10, "OP Mainnet").len(), 1);
+    }
 }

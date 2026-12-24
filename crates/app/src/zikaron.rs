@@ -80,7 +80,7 @@ pub fn find(home: &Path, settings_dir: Option<&str>) -> Found {
 
 pub use galeed_cli::zikaron::{Landing, Mark, Read, Verification};
 
-pub const NAMED_CHAINS: [u64; 5] = [1, 8453, 42161, 10, 11155111];
+pub const NAMED_CHAINS: [u64; 7] = [1, 8453, 42161, 10, 11155111, 11155420, 84532];
 
 pub fn chain_name(chain: u64) -> Option<&'static str> {
     crate::lang::Key::of_chain_name(&chain.to_string()).map(crate::lang::t)

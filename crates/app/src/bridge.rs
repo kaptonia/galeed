@@ -719,6 +719,9 @@ fn priced(on: &On, call: abi::Call, me: &[u8; 20], amount: Amount) -> Result<(u1
         Amount::Wei(0) => Err(R_ZERO.to_string()),
         Amount::Wei(value) => {
             let held = on.held(&me_hex).map_err(|(n, d)| crate::lang::with_detail(&n, d))?;
+            if held <= value {
+                return Err(crate::lang::with_detail(R_SHORT, format!("{held}<{}", value.saturating_add(1))));
+            }
             let (_, fees) = on.net.plan_fees_valued(&on.eps, on.chain, me, &to, value, &call.data, &mut weakest).map_err(said)?;
             let need = fees.cap_wei().saturating_add(value);
             if held < need {
@@ -1289,6 +1292,7 @@ pub struct Shown {
     pub rows: Result<Vec<Row>, String>,
     pub gates: Vec<(u64, Gate)>,
     pub at: u64,
+    pub chains: Vec<u64>,
 }
 
 pub const REREAD_SECS: u64 = 30;
@@ -1300,11 +1304,14 @@ pub enum Reread {
     No,
 }
 
-pub fn reread(shown: Option<&Shown>, reading: bool, now: u64) -> Reread {
+pub fn reread(shown: Option<&Shown>, reading: bool, now: u64, chains: &[u64]) -> Reread {
     if reading {
         return Reread::No;
     }
     let Some(s) = shown else { return Reread::Now };
+    if s.chains != chains {
+        return Reread::Now;
+    }
     if s.rows.as_ref().is_ok_and(|r| r.is_empty()) {
         return Reread::No;
     }
@@ -1353,7 +1360,7 @@ pub fn seen(data: &Path, account: &str, now: u64) -> Shown {
         })
         .filter(|(_, g)| *g != Gate::NoLane)
         .collect();
-    Shown { account: account.to_ascii_lowercase(), rows, gates, at: now }
+    Shown { account: account.to_ascii_lowercase(), rows, gates, at: now, chains: home }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1392,7 +1399,7 @@ mod tests {
     use super::*;
 
     fn shown_at(rows: Result<Vec<Row>, String>, at: u64) -> Shown {
-        Shown { account: "0xaa".to_string(), rows, gates: Vec::new(), at }
+        Shown { account: "0xaa".to_string(), rows, gates: Vec::new(), at, chains: vec![1] }
     }
 
     fn in_flight() -> Vec<Row> {
@@ -1402,31 +1409,32 @@ mod tests {
     #[test]
     fn an_in_flight_deposit_is_judged_again_once_the_interval_has_passed_and_not_before() {
         let s = shown_at(Ok(in_flight()), 1000);
-        assert_eq!(reread(Some(&s), false, 1000 + REREAD_SECS), Reread::Now);
-        assert_eq!(reread(Some(&s), false, 1000 + REREAD_SECS + 500), Reread::Now);
-        assert_eq!(reread(Some(&s), false, 1000 + 10), Reread::In(REREAD_SECS - 10), "victim: a user watching an arrived deposit that never leaves the list");
-        assert_eq!(reread(Some(&s), false, 1000), Reread::In(REREAD_SECS));
+        assert_eq!(reread(Some(&s), false, 1000 + REREAD_SECS, &[1]), Reread::Now);
+        assert_eq!(reread(Some(&s), false, 1000 + REREAD_SECS + 500, &[1]), Reread::Now);
+        assert_eq!(reread(Some(&s), false, 1000 + 10, &[1]), Reread::In(REREAD_SECS - 10), "victim: a user watching an arrived deposit that never leaves the list");
+        assert_eq!(reread(Some(&s), false, 1000, &[1]), Reread::In(REREAD_SECS));
     }
 
     #[test]
     fn with_no_deposit_in_flight_nothing_is_read_on_a_timer() {
         let s = shown_at(Ok(Vec::new()), 1000);
-        assert_eq!(reread(Some(&s), false, 1000 + 10 * REREAD_SECS), Reread::No);
+        assert_eq!(reread(Some(&s), false, 1000 + 10 * REREAD_SECS, &[1]), Reread::No);
+        assert_eq!(reread(Some(&s), false, 1001, &[1, 10]), Reread::Now, "victim: one who just added the chain and is still told it is not among theirs");
     }
 
     #[test]
     fn a_read_still_running_is_not_started_again() {
         let s = shown_at(Ok(in_flight()), 1000);
-        assert_eq!(reread(Some(&s), true, 1000 + REREAD_SECS), Reread::No);
-        assert_eq!(reread(None, true, 1000), Reread::No);
+        assert_eq!(reread(Some(&s), true, 1000 + REREAD_SECS, &[1]), Reread::No);
+        assert_eq!(reread(None, true, 1000, &[1]), Reread::No);
     }
 
     #[test]
     fn nothing_read_yet_reads_now_and_a_failed_read_is_tried_again_on_the_timer() {
-        assert_eq!(reread(None, false, 1000), Reread::Now);
+        assert_eq!(reread(None, false, 1000, &[1]), Reread::Now);
         let s = shown_at(Err("unread".to_string()), 1000);
-        assert_eq!(reread(Some(&s), false, 1000 + 5), Reread::In(REREAD_SECS - 5));
-        assert_eq!(reread(Some(&s), false, 1000 + REREAD_SECS), Reread::Now);
+        assert_eq!(reread(Some(&s), false, 1000 + 5, &[1]), Reread::In(REREAD_SECS - 5));
+        assert_eq!(reread(Some(&s), false, 1000 + REREAD_SECS, &[1]), Reread::Now);
     }
 
     #[test]

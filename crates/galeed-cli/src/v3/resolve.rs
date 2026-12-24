@@ -128,6 +128,15 @@ pub fn resolve<'a>(word: &str, versions: &'a [Version], offered: &std::collectio
     guild_copy_named(&w, versions)
 }
 
+fn placed<'a>(frozen: Frozen<'a>, versions: &'a [Version], quoted: impl Fn(&Version) -> bool) -> Result<Frozen<'a>, ()> {
+    let Frozen::Pool(v) = frozen else { return Ok(frozen) };
+    let same: Vec<&Version> = versions.iter().filter(|x| x.track == v.track && x.text_sha256 == v.text_sha256).collect();
+    if same.len() < 2 {
+        return Ok(frozen);
+    }
+    same.into_iter().rev().find(|x| quoted(x)).map(Frozen::Pool).ok_or(())
+}
+
 fn guild_copy_named<'a>(w: &str, versions: &'a [Version]) -> Frozen<'a> {
     versions.iter().find(|v| v.track != n::TRACK_PERSONAL && v.entry_id == w).map_or(Frozen::Unknown, Frozen::GuildCopy)
 }
@@ -200,6 +209,8 @@ pub(crate) fn amanah_resolve(o: &Opts) -> Verb {
     let offers = provided(&published, &judge, &lineage, &handed, &docs);
     let frozen = resolve(&seat.value.amanah_hash, &versions, &offers);
     let zero = hexform::encode(&[0u8; 32]);
+    let mut unplaced = false;
+    let mut frozen = frozen;
     let quote = match (frozen, seat.value.quote_hash == zero) {
         (Frozen::Named(v) | Frozen::NotOffered(v) | Frozen::Pool(v), false) => {
             let code = match deployment::recognise(&net.wire, &eps, chain, &contract, &zero) {
@@ -207,19 +218,23 @@ pub(crate) fn amanah_resolve(o: &Opts) -> Verb {
                 r @ deployment::Recognised::Unavailable { .. } => return Ok(cmd::refused(unrecognised(&r), vec![(n::K_CONTRACT, cmd::s(&contract)), (n::K_RECOGNISED, r.face())])),
                 _ => zero.clone(),
             };
+            let quoted = |s: &Version| quote_bytes(s, chain, &contract, &code, Some(&seat.value.token)).is_some_and(|b| keccak_hex(&b) == lower(&seat.value.quote_hash));
+            match placed(frozen, &versions, quoted) {
+                Ok(at) => frozen = at,
+                Err(()) => unplaced = true,
+            }
             let source = match frozen {
-                Frozen::Pool(v) => covenant_quotes(&published, chain, &v.track).map(|q| Version { quotes: q, ..v.clone() }),
+                Frozen::Pool(p) if quoted(p) => Some(p.clone()),
+                Frozen::Pool(_) => covenant_quotes(&published, chain, &v.track).map(|q| Version { quotes: q, ..v.clone() }),
                 _ => Some(v.clone()),
             };
-            match source {
-                Some(s) => Value::Bool(quote_bytes(&s, chain, &contract, &code, Some(&seat.value.token)).is_some_and(|b| keccak_hex(&b) == lower(&seat.value.quote_hash))),
-                None => Value::Null,
-            }
+            source.map_or(Value::Null, |s| Value::Bool(quoted(&s)))
         }
         _ => Value::Null,
     };
     let hit_face = match frozen {
         Frozen::Unknown | Frozen::GuildCopy(_) => Value::Null,
+        _ if unplaced => Value::Null,
         f => {
             let v = f.version().expect("a resolved word has its version");
             let by = if matches!(f, Frozen::Pool(_)) { n::HIT_TEXT } else { n::HIT_ENTRY_ID };
@@ -238,6 +253,9 @@ pub(crate) fn amanah_resolve(o: &Opts) -> Verb {
     }
     if matches!(frozen, Frozen::GuildCopy(_)) {
         face.push((n::K_WHY, cmd::s(n::R_GUILD_COPY)));
+    }
+    if unplaced {
+        face.push((n::K_WHY, cmd::s(n::D_VERSION_UNPLACED)));
     }
     Ok(cmd::obj(face))
 }
@@ -263,6 +281,17 @@ mod resolve_tests {
         assert!(matches!(resolve(&e1, &versions, &Default::default()), Frozen::NotOffered(_)), "无文书提供即 version-not-offered");
         assert!(matches!(resolve(&versions[1].text_sha256, &versions, &offered), Frozen::Pool(_)));
         assert!(matches!(resolve(&pool_id, &versions, &offered), Frozen::GuildCopy(_)), "池抄本的 entry_id 不是命名席的词:具名为行会轨抄本");
+    }
+
+    #[test]
+    fn of_guild_versions_with_one_text_the_frozen_quote_says_which() {
+        let g = "galeed:guild:31337:0x00000000000000000000000000000000000000b2";
+        let versions = vec![version("0xe1", g, "a"), version("0xe2", g, "a"), version("0xe3", g, "b")];
+        let word = versions[0].text_sha256.clone();
+        let at = |quoted: &str| placed(resolve(&word, &versions, &Default::default()), &versions, |v| v.entry_id == quoted).map(|f| f.version().map(|v| v.entry_id.clone()));
+        assert_eq!((at("0xe1"), at("0xe2")), (Ok(Some("0xe1".into())), Ok(Some("0xe2".into()))), "victim: a judge told a case fixed to the second version rests on the first");
+        assert_eq!(at("0xe3"), Err(()), "neither fits: said so");
+        assert!(matches!(placed(resolve(&versions[2].text_sha256, &versions, &Default::default()), &versions, |_| false), Ok(Frozen::Pool(_))), "one version with that text is the one, whatever its quotes");
     }
 
     #[test]

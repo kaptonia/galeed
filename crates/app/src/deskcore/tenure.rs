@@ -26,17 +26,6 @@ pub fn read_watch(s: &mut Shell, guild: &str, draft: &roster::Draft, pressed: bo
     });
 }
 
-pub(crate) fn read_own(s: &mut Shell, at: &str, pressed: bool) {
-    let (w, at) = (s.line_first(), at.to_string());
-    crate::desk_action::read(s, None, pressed, crate::desk_task::Read::OwnRecord, move || {
-        let got = crate::roster::record_of(&w, &at);
-        Box::new(move |s: &mut Shell| match got {
-            Ok(l) => s.tenure.own = Some(l),
-            Err(e) => s.fail(crate::actions::Refusal::named(e)),
-        })
-    });
-}
-
 pub(crate) const READ_SUCCESSIONS: crate::desk_task::Read = crate::desk_task::Read::Successions;
 
 pub fn watch_remove_now(s: &mut Shell, guild: &str, draft: &mut roster::Draft, listed: String) {

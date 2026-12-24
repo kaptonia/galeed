@@ -141,7 +141,6 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
     }
     if d.seat != seat {
         d.seat = seat;
-        d.read_opened();
         d.refresh();
         d.seat_key = None;
     }
@@ -168,11 +167,11 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
         if d.vault.is_some() {
             d.reread();
         }
-        d.read_opened();
     }
     note_landed(shell);
     hand_over(shell);
     mark_followed(shell);
+    shell.desk.read_opened();
     tail_owed(shell);
 }
 
@@ -272,6 +271,7 @@ pub(crate) fn lock_landed(shell: &mut crate::shell::Shell, w: crate::desk_watch:
     };
     let pen_holds = (mode, holder.clone(), trouble.clone()) == w.pen_as;
     shell.desk.pen_mode = mode;
+    shell.desk.pen_seen = shell.lock.is_some();
     shell.desk.pen_holder = holder;
     shell.desk.pen_trouble = trouble;
     shell.desk.pen_mark = w.mark;
@@ -336,16 +336,16 @@ pub(crate) fn mark_followed(shell: &mut crate::shell::Shell) {
         return;
     }
     shell.desk.marks_seen = now;
-    if let Some(home) = shell.home.as_ref() {
-        let was = shell.unfetched.is_some();
-        shell.unfetched = match crate::restorex::read(home) {
-            Ok(s) => s,
-            Err(_) => Some(crate::restorex::State::Unfetched),
-        };
-        if !was && shell.unfetched == Some(crate::restorex::State::Unfetched) {
-            shell.tail_asked = None;
-        }
+    let was = shell.unfetched.is_some();
+    ask_unfetched(shell);
+    if !was && shell.unfetched == Some(crate::restorex::State::Unfetched) {
+        shell.tail_asked = None;
     }
+}
+
+fn ask_unfetched(shell: &mut crate::shell::Shell) {
+    let Some(home) = shell.home.as_ref() else { return };
+    shell.unfetched = crate::restorex::standing(home).unwrap_or(Some(crate::restorex::State::Unfetched));
 }
 
 pub(crate) fn hand_over(shell: &mut crate::shell::Shell) {
@@ -355,6 +355,8 @@ pub(crate) fn hand_over(shell: &mut crate::shell::Shell) {
     let sending = crate::onchain::sending(shell);
     if !mine.is_empty() {
         shell.book_changed();
+        shell.count_here();
+        ask_unfetched(shell);
         shell.stale_rows();
         for (id, imported) in mine {
             if imported || shell.queue.has(&id) || shell.queue.anchored_here(&id) {

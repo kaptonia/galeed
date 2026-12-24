@@ -37,8 +37,32 @@ pub fn rows(ui: &mut egui::Ui, s: &mut Shell, at: crate::nav::Section) {
     match at {
         S::Keys => keys_rows(ui, s),
         S::Data => data_rows(ui, s),
+        S::Network => split_rows(ui, s),
         _ => {}
     }
+}
+
+pub fn standard_words(x: Option<&crate::publish::payout::Standard>) -> &'static str {
+    use crate::publish::payout::Standard;
+    t(match x {
+        None => Key::PeekReading,
+        Some(Standard::Here) => Key::NetSplitHere,
+        Some(Standard::Absent) => Key::NetSplitAbsent,
+        Some(Standard::Other(_)) => Key::NetSplitOther,
+        Some(Standard::Unread(_)) => Key::NetSplitUnread,
+    })
+}
+
+fn split_rows(ui: &mut egui::Ui, s: &mut Shell) {
+    let account = s.account().unwrap_or_default();
+    let all = crate::window::desk::referral::standards(s);
+    crate::window::desk::common::section(ui, t(Key::RefSplitWord), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            for (chain, x) in &all {
+                let _ = fm.info(ui, &crate::own::chain_word(&s.data, &account, *chain), galeed_ui::card::Show::Text(standard_words(x.as_ref())));
+            }
+        });
+    });
 }
 
 pub fn go(s: &mut Shell, at: crate::nav::Section) {
@@ -71,7 +95,7 @@ fn guild_card(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(guild) = s.account() else { return };
     let o = match crate::guildaudit::options(&s.data, &guild) {
         Ok(o) => o,
-        Err(why) => return super::fault(ui, &super::said(&why), "", &why),
+        Err(why) => return super::fault(ui, super::Unread::said(&crate::actions::Refusal::named(why.to_string()))),
     };
     let mut set: Option<crate::guildaudit::Options> = None;
     galeed_ui::card::form(ui, |ui, f| {
@@ -86,10 +110,10 @@ fn guild_card(ui: &mut egui::Ui, s: &mut Shell) {
         let unread = (!kits.is_empty() && crate::doorcheck::kits_unread(&kits)).then(|| super::said(super::R_UNREADABLE));
         crate::window::desk::common::field_said(ui, t(Key::DoorKits), None, unread.as_deref().map(|w| (w, true)), |ui| {
             let (hit, who) = super::path_row(ui, "", &kits, t(Key::PickFolder), t(Key::PickNone));
-            if !kits.is_empty() && crate::window::desk::keys::key(ui, t(Key::PickClear), galeed_ui::button::Role::Secondary, true).clicked() {
+            if hit == Some(super::PathHit::Clear) {
                 set = Some(crate::guildaudit::Options { kits: None, ..o.clone() });
             }
-            if let Some(got) = crate::window::desk::common::pick_at(ui.ctx(), who, hit.then_some(crate::platform::Pick::Folder)) {
+            if let Some(got) = crate::window::desk::common::pick_at(ui.ctx(), who, (hit == Some(super::PathHit::Pick)).then_some(crate::platform::Pick::Folder)) {
                 set = Some(crate::guildaudit::Options { kits: Some(got), ..o.clone() });
             }
         });
@@ -168,7 +192,7 @@ fn tokens_card(ui: &mut egui::Ui, s: &mut Shell) {
     let set = token_set(s);
     fill_pending(ui, s, &set);
     if let Some(why) = s.tokens_unread.clone() {
-        super::fault(ui, &super::said(&why), "", &why);
+        super::fault(ui, super::Unread::said(&crate::actions::Refusal::named(why.to_string())));
     }
     let mut open: Option<(u64, String)> = None;
     let mut adding: Option<u64> = None;
@@ -294,6 +318,7 @@ pub fn reading_words(read: &crate::tokens::Reading) -> String {
         }
         crate::tokens::Reading::NoCode => t(Key::CheckNoContract).to_string(),
         crate::tokens::Reading::NoDecimals => t(Key::SettingsTokensNoDecimals).to_string(),
+        crate::tokens::Reading::OneNode => super::said(crate::publish::SINGLE_SOURCE),
         crate::tokens::Reading::Unreachable => super::said(galeed_cli::names::R_TOKEN_DECIMALS_UNREAD),
     }
 }
@@ -502,9 +527,7 @@ pub fn backup_rows(ui: &mut egui::Ui, f: &mut galeed_ui::card::Form, s: &mut She
         if f.go_sub(ui, &t(key), sub).clicked() {
             s.refusal = None;
             s.archive_sheet = Some(i);
-            if i == 4 {
-                s.archive_path.clear();
-            }
+            s.archive_path.clear();
             s.archive_found = None;
         }
     }
@@ -705,8 +728,8 @@ fn restore_lines(ui: &mut egui::Ui, r: &crate::archive::Restored) {
                     galeed_ui::paint::text(ui, &t(Key::RestoreUnread), galeed_ui::tokens::Type::Small, c(C::Ink3));
                 }
                 Step::No(why) if why != NOT_RUN => {
-                    let head = crate::lang::with_detail(t(key), super::refusal_sentence(&actions::Refusal::named(why.clone())));
-                    super::fault(ui, &head, "", why);
+                    let why = actions::Refusal::named(why.clone());
+                    super::fault(ui, super::Unread::detailed(key, super::refusal_sentence(&why), &why));
                 }
                 Step::No(_) => {}
                 Step::Ok => {}
@@ -714,7 +737,7 @@ fn restore_lines(ui: &mut egui::Ui, r: &crate::archive::Restored) {
         });
     }
     if !r.missing.is_empty() {
-        super::fault(ui, t(Key::RestoreMissing), "", &r.missing.join(" "));
+        super::fault(ui, super::Unread::headed(Key::RestoreMissing, &actions::Refusal::named(r.missing.join(" "))));
     }
     galeed_ui::paint::text(ui, &(t(if r.complete() { Key::RestoreComplete } else { Key::RestoreIncomplete })), galeed_ui::tokens::Type::Body, if r.complete() { c(C::Ok) } else { c(C::Ink2) });
 }

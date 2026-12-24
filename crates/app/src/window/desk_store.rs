@@ -116,16 +116,16 @@ const NAV_ROOM: f32 = 15.0;
 
 pub const GROUPS: [(&str, Key); 3] = [(ex::CLASS_PARTY, Key::ColParties), (ex::CLASS_VERIFIER, Key::IdSeatVerifier), (ex::CLASS_SEAT, Key::VerdictBySelf)];
 
-pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
+pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, _parties: &str) {
     let Some(me) = crate::window::desk::chat::owner(s) else {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(cp::NOT_JUDGE.to_string())), "", cp::NOT_JUDGE);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(cp::NOT_JUDGE.to_string())));
         return;
     };
     load(s, h, &me);
     let rows = match &s.post.store {
         Some((k, _, Err(e))) if *k == h.key => {
             let e = e.clone();
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", &e);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
             return;
         }
         _ => shown(s, &h.key),
@@ -134,6 +134,9 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
         galeed_ui::card::form(ui, |ui, f| f.note(ui, t(Key::PeekReading)));
         return;
     };
+    if cp::last_round().is_some_and(|r| cp::all_down(&r)) {
+        super::fault(ui, super::Unread::headed(Key::MsgRelaysDown, &crate::actions::Refusal::named(galeed_casepost::refuse::RELAY_DOWN.to_string())));
+    }
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let any_landed = rows.iter().any(ex::Row::savable);
     let busy = crate::window::desk::chat::busy(s);
@@ -141,7 +144,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| crate::window::desk::keys::key(ui, t(Key::StoreSaveAll), galeed_ui::button::Role::Secondary, any_landed && !busy).clicked()).inner
     });
     if save_all {
-        open_save(s, &h.key, None, parties);
+        open_save(s, &h.key, None);
     }
     let mut add: Option<bool> = None;
     let mut save: Option<String> = None;
@@ -205,7 +208,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, parties: &str) {
         });
     }
     if let Some(m) = save {
-        open_save(s, &h.key, Some(&m), parties);
+        open_save(s, &h.key, Some(&m));
     }
     if let Some((retry, m)) = again {
         if let Ok(c) = cp::case_ref(h.chain, &h.venue, &h.case) {
@@ -244,8 +247,10 @@ pub fn parties_of(s: &Shell, h: &Here) -> String {
     s.seats.iter().position(|x| x.case_id.eq_ignore_ascii_case(&h.case) && x.seat == h.seat).map(|i| crate::window::desk::cases::case_name(s, &labels, i)).unwrap_or_default()
 }
 
-pub fn open_save(s: &mut Shell, key: &str, manifest: Option<&str>, parties: &str) {
-    let dir = ex::save_dir(&s.data, parties).display().to_string();
+const SAVED_IN: &str = "savedIn";
+
+pub fn open_save(s: &mut Shell, key: &str, manifest: Option<&str>) {
+    let dir = ex::save_dir(&s.data).display().to_string();
     s.post.saving = Some(cp::Saving { key: key.to_string(), manifest: manifest.map(str::to_string), dir, picking: false });
 }
 
@@ -305,11 +310,15 @@ fn save_sheet(ui: &mut egui::Ui, s: &mut Shell, h: &Here, me: &str) {
         s.post.saving = None;
         let Ok(c) = cp::case_ref(h.chain, &h.venue, &h.case) else { return };
         let (data, me, dir, manifest, parties) = (s.data.clone(), me.to_string(), std::path::PathBuf::from(sv.dir.trim()), sv.manifest.clone(), parties_of(s, h));
-        crate::window::desk::chat::spawn(s, move || ex::save_into(&data, &me, &c, manifest.as_deref(), &dir, Some(&parties)), |s, v| {
+        crate::window::desk::chat::spawn(s, move || ex::save_into(&data, &me, &c, manifest.as_deref(), &dir, Some(&parties)).map(|v| galeed_cli::cmd::with(v, SAVED_IN, galeed_cli::cmd::s(&ex::save_place(&dir, Some(&parties)).display().to_string()))), |s, v| {
             let failed: Vec<String> = v.get("rows").and_then(Value::as_arr).map(|a| a.iter().filter(|x| x.get("ok") != Some(&Value::Bool(true))).filter_map(|x| x.get("token").and_then(Value::as_str).map(str::to_string)).collect()).unwrap_or_default();
             match failed.first() {
                 Some(why) => s.fail(crate::actions::Refusal::named(why.clone())),
-                None => done(s, t(Key::SettingSaved)),
+                None => {
+                    s.post.local += 1;
+                    let at = v.get(SAVED_IN).and_then(Value::as_str).unwrap_or_default();
+                    s.toast.say_landed(t(Key::SettingSaved), &[std::path::PathBuf::from(at)]);
+                }
             }
         });
         return;

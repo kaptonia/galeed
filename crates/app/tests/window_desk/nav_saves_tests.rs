@@ -106,7 +106,7 @@ fn the_wallet_page_shows_its_gas_card_on_entry_on_each_branch() {
         let (_turn, mut s) = judge_shell(0x47 + cases_read as u8 * 2 + landed as u8);
         s.cases_read = cases_read;
         s.wallet_landed = landed;
-        s.wallet_chain_at = s.chain_now;
+        s.wallet_chain_at = s.read_at();
         s.wallet_gas = vec![(1, "chain".to_string(), Ok(7))];
         s.page_entered(crate::state::Page::Wallet);
         s.enter_reads(crate::state::Page::Wallet);

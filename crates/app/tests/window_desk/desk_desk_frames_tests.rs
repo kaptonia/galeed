@@ -113,7 +113,7 @@ fn a_job_that_wrote_shows_on_the_next_frame() {
     t += 0.02;
     let _ = frame(&mut p, &ctx, t, Vec::new());
     assert!(has(&mut p, "窗内"), "本窗的键存了规程,下一帧即见");
-    let outside = std::env::temp_dir().join(format!("t125-door-{}", std::process::id()));
+    let outside = std::env::temp_dir().join(format!("t124-door-{}", std::process::id()));
     std::fs::create_dir_all(&outside).unwrap();
     let draft = outside.join("door-protocol.json");
     std::fs::write(&draft, "{\"items\":[],\"name\":\"经门\",\"scene\":\"\",\"text_md\":\"\"}").unwrap();
@@ -166,7 +166,7 @@ fn twice_the_rows_the_same_frame() {
         assert_eq!(read, 0, "{rows} 行:带输入的帧一本账也不读");
         let face = format!("{{\"rows\":{rows},\"inboxBytes\":{bytes},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T161_OUT") {
+        if let Ok(out) = std::env::var("T160_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("frames-{rows}.json")), &face);
         }
         if rows == 50 {
@@ -195,7 +195,7 @@ fn the_books_held_are_this_seats_now() {
 #[test]
 #[ignore]
 fn entering_a_page_measured() {
-    if std::env::var("T161_OUT").is_err() {
+    if std::env::var("T160_OUT").is_err() {
         return;
     }
     let (_turn, d, me, mut p, ctx, mut t) = verifier_window(50, 47_000);
@@ -211,7 +211,7 @@ fn entering_a_page_measured() {
     }
     let face = format!("{{\"rows\":50,\"inboxBytes\":{bytes},\"enterMs\":{ms:?}}}");
     eprintln!("### {face}");
-    if let Ok(out) = std::env::var("T161_OUT") {
+    if let Ok(out) = std::env::var("T160_OUT") {
         let _ = std::fs::write(std::path::Path::new(&out).join("enter.json"), &face);
     }
 }
@@ -333,7 +333,7 @@ fn the_checks_held_are_the_checks_worked_out_now() {
 #[test]
 #[ignore]
 fn audited_frames_measured() {
-    if std::env::var("T162_OUT").is_err() {
+    if std::env::var("T161_OUT").is_err() {
         return;
     }
     for rows in [20u8, 40] {
@@ -353,7 +353,7 @@ fn audited_frames_measured() {
         let (read, ms) = moving(&mut p, &ctx, &mut t);
         let face = format!("{{\"rows\":{rows},\"entriesEach\":80,\"inboxBytes\":{bytes},\"setupMs\":{setup:.1},\"frames\":{},\"booksRead\":{read},\"msMean\":{:.3},\"msMax\":{:.3},\"enterMs\":{enter:?}}}", ms.len(), mean(&ms), ms.iter().cloned().fold(0.0, f64::max));
         eprintln!("### {face}");
-        if let Ok(out) = std::env::var("T162_OUT") {
+        if let Ok(out) = std::env::var("T161_OUT") {
             let _ = std::fs::write(std::path::Path::new(&out).join(format!("audited-{rows}.json")), &face);
         }
         drop(p);
@@ -754,7 +754,7 @@ fn a_dispatch_brought_in_on_the_window_asks_for_the_key_in_force_behind_it() {
     let registry = crate::key::Address(galeed_cli::chain::registry_bytes());
     w.p.shell().commit_settings(|s| s.put_write(galeed_cli::chain::first().id, registry, 0, vec![node])).expect("the seat's network");
     let judge = galeed::cryptox::Privkey::from_bytes(&[0x76u8; 32]).unwrap();
-    let at = d.join("t64-note.json");
+    let at = d.join("t63-note.json");
     std::fs::write(&at, note(&judge, &me, 7, 100)).expect("the note is on disk");
     w.go(crate::state::Page::Tasks);
     w.p.shell().desk.desk.import_note = at.display().to_string();

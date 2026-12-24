@@ -13,9 +13,9 @@ pub enum Lamp {
 pub const NOTES_DIR: &str = galeed_store::places::fixed::NOTES;
 pub const KITS_DIR: &str = galeed_store::places::fixed::KITS;
 
-pub fn kinds() -> [&'static str; 9] {
+pub fn kinds() -> [&'static str; 10] {
     let [a, b, c, d, e, f, g, h] = galeed::body::KNOWN_TYPES;
-    [a, b, c, d, e, f, g, h, galeed_papers::literals::DISPATCH]
+    [a, b, c, d, e, f, g, h, galeed_papers::literals::DISPATCH, galeed_payout::KIND]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +28,7 @@ pub struct Row {
     pub bytes: Vec<u8>,
     pub anchor_tx: Option<String>,
     pub anchor_chain: Option<u64>,
+    pub included: bool,
     pub proven: bool,
     pub at: Option<u64>,
 }
@@ -61,6 +62,11 @@ pub fn anchored_on(data: &Path, addr: &str, entry_id: &str) -> Option<u64> {
 pub const REFUSED_KEY: &str = "ledger.refused";
 
 impl Read {
+    #[cfg(test)]
+    pub(crate) fn of(rows: Vec<Row>) -> Read {
+        Read { rows, ..Read::default() }
+    }
+
     pub fn rows(&self) -> Result<&[Row], String> {
         match &self.refused {
             Some(why) => Err(why.clone()),
@@ -111,6 +117,7 @@ pub fn read(data: &Path, addr: &str) -> Read {
                 bytes: bytes.clone(),
                 anchor_tx: None,
                 anchor_chain: None,
+                included: sent.iter().any(|(h, _, _)| *h == entry_id),
                 proven,
                 at,
             });
@@ -133,6 +140,7 @@ pub fn read(data: &Path, addr: &str) -> Read {
             bytes: bytes.clone(),
             anchor_tx: sent.iter().find(|(h, _, _)| *h == entry_id).and_then(|(_, tx, _)| tx.clone()),
             anchor_chain: sent.iter().find(|(h, _, _)| *h == entry_id).and_then(|(_, _, c)| *c),
+            included: sent.iter().any(|(h, _, _)| *h == entry_id),
             proven,
             at,
         });
@@ -161,15 +169,28 @@ pub enum OnChain {
     All,
     Unchecked,
     Waiting(usize),
+    Confirming(usize),
+}
+
+impl Row {
+    pub fn waits(&self) -> bool {
+        self.lamp != Lamp::Ok && !self.included
+    }
+
+    pub fn confirming(&self) -> bool {
+        self.lamp != Lamp::Ok && self.included
+    }
 }
 
 pub fn on_chain(rows: &[Row], audited: bool) -> OnChain {
-    let waiting = rows.iter().filter(|r| r.lamp != Lamp::Ok).count();
-    match (waiting, audited) {
-        (0, true) => OnChain::All,
-        (0, false) if !rows.is_empty() => OnChain::All,
-        (_, false) => OnChain::Unchecked,
-        (n, true) => OnChain::Waiting(n),
+    let waiting = rows.iter().filter(|r| r.waits()).count();
+    let confirming = rows.iter().filter(|r| r.confirming()).count();
+    match (waiting, confirming, audited) {
+        (0, 0, true) => OnChain::All,
+        (0, 0, false) if !rows.is_empty() => OnChain::All,
+        (0, n, _) if n > 0 => OnChain::Confirming(n),
+        (_, _, false) => OnChain::Unchecked,
+        (n, _, true) => OnChain::Waiting(n),
     }
 }
 
@@ -300,6 +321,7 @@ mod tests {
             bytes: Vec::new(),
             anchor_tx: None,
             anchor_chain: None,
+            included: false,
             proven: false,
             at: None,
         }
@@ -324,11 +346,11 @@ mod tests {
     }
 
     #[test]
-    fn the_nine_kinds_come_from_the_registries_not_from_here() {
+    fn the_kinds_come_from_the_registries_not_from_here() {
         let all = kinds();
-        assert_eq!(all.len(), 9);
+        assert_eq!(all.len(), 10);
         assert_eq!(&all[..8], &galeed::body::KNOWN_TYPES);
-        assert_eq!(all[8], galeed_papers::literals::DISPATCH);
+        assert_eq!(all[8..], [galeed_papers::literals::DISPATCH, galeed_payout::KIND]);
     }
 }
 
@@ -357,7 +379,7 @@ mod on_chain_tests {
     use super::*;
 
     fn row(lamp: Lamp) -> Row {
-        Row { entry_id: "0x01".into(), kind: String::new(), seq: 0, prev: None, lamp, bytes: Vec::new(), anchor_tx: None, anchor_chain: None, proven: false, at: None }
+        Row { entry_id: "0x01".into(), kind: String::new(), seq: 0, prev: None, lamp, bytes: Vec::new(), anchor_tx: None, anchor_chain: None, included: false, proven: false, at: None }
     }
 
     #[test]
@@ -368,5 +390,8 @@ mod on_chain_tests {
         assert_eq!(on_chain(&[row(Lamp::Ok), row(Lamp::Warn)], true), OnChain::Waiting(1));
         assert_eq!(on_chain(&[row(Lamp::Ok)], false), OnChain::All, "proven by its kit");
         assert_eq!(on_chain(&[], true), OnChain::All);
+        let landed = Row { included: true, ..row(Lamp::Off) };
+        assert_eq!((on_chain(&[landed.clone(), row(Lamp::Ok)], true), on_chain(&[landed.clone()], false)), (OnChain::Confirming(1), OnChain::Confirming(1)), "victim: one told to send again what is in a block already");
+        assert_eq!(on_chain(&[landed, row(Lamp::Off)], true), OnChain::Waiting(1), "only the one not yet in a block waits");
     }
 }

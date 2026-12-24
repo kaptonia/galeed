@@ -96,7 +96,6 @@ const fn read(r: Read) -> Landing {
         | Read::Submissions
         | Read::CommittedAll
         | Read::Successions
-        | Read::OwnRecord
         | Read::SweepFigures
         | Read::SignFigures
         | Read::MovedOn
@@ -123,6 +122,9 @@ const fn read(r: Read) -> Landing {
         | Read::PayoutVerify
         | Read::PayoutCode
         | Read::ReferralEstimate
+        | Read::SplitEstimate
+        | Read::SplitStandard
+        | Read::WalletGoes
         | Read::Outcome
         | Read::PanelPaper
         | Read::PackArrival

@@ -26,7 +26,7 @@ pub fn top(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     let reread = super::head_as(ui, s, &[(t(Key::GuildRefresh), galeed_ui::button::Role::Secondary)]) == Some(0);
     if !s.notify_status.is_empty() {
         let said: Vec<String> = s.notify_status.split(STATUS_JOIN).map(|k| words_of(s, k)).collect();
-        super::fault(ui, &with_detail(t(Key::AlertsStatusError), said.join(STATUS_JOIN)), "", &s.notify_status);
+        super::fault(ui, super::Unread::detailed(Key::AlertsStatusError, said.join(STATUS_JOIN), &crate::actions::Refusal::named(s.notify_status.clone())));
     }
     reread
 }
@@ -151,7 +151,7 @@ fn subject_words(s: &Shell, r: &crate::duty::Row, _labels: &[(String, String)], 
         return String::new();
     }
     if let Some(e) = s.ledger.as_ref().and_then(|l| l.rows().ok()).and_then(|rows| rows.iter().find(|e| e.entry_id == head).cloned()) {
-        return format!("#{} · {}", e.seq, super::ledger::kind_line(&e.kind));
+        return super::ledger::named_line(&e);
     }
     crate::window::desk::rail::short(head)
 }
@@ -223,7 +223,7 @@ fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
                 galeed_ui::paint::text(ui, &last, galeed_ui::tokens::Type::Mono, c(C::Ink2));
             });
             if let Some(why) = says.as_ref() {
-                super::fault(ui, &super::ledger::audit_words(why), "", why);
+                super::fault(ui, super::ledger::audit_unread(why));
             }
             fm.row_with(ui, None, t(Key::AuditState), "", galeed_ui::card::Value::None, |ui| {
                 if let Some(entry) = state.entry() {
@@ -279,6 +279,20 @@ pub(crate) fn waits_on(s: &Shell, id: &str) -> String {
     on.iter().map(|c| crate::window::desk::cases::chain_named(s, *c)).collect::<Vec<_>>().join(t(Key::ListJoin))
 }
 
+pub(crate) fn types_said(s: &Shell, report: &galeed::json::Value) -> Vec<(String, String, String)> {
+    let (ours, theirs) = crate::audit::unknown_types(report);
+    let held = s.ledger.as_ref().and_then(|l| l.rows().ok()).unwrap_or_default();
+    let kind = galeed_payout::KIND;
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for id in crate::audit::entries_of(report, kind).into_iter().filter(|_| ours.iter().any(|(ty, _)| ty == kind)) {
+        let said = held.iter().find(|e| e.entry_id.eq_ignore_ascii_case(id)).map_or_else(|| crate::window::desk::rail::short(id), super::ledger::named_line);
+        out.push((super::ledger::kind_line(kind), said, id.to_string()));
+    }
+    out.extend(ours.iter().filter(|(ty, _)| ty != kind).map(|(ty, n)| (super::ledger::kind_line(ty), n.to_string(), String::new())));
+    out.extend(theirs.iter().map(|(ty, n)| (t(Key::KindOther).to_string(), format!("{ty} · {n}"), String::new())));
+    out
+}
+
 fn details(ui: &mut egui::Ui, s: &mut Shell) {
     let book = s.notified.clone().unwrap_or_default();
     let report = s.audit.report.clone();
@@ -332,9 +346,8 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
                 for h in &crate::audit::unproven(r) {
                     line(fm, ui, t(Key::U3AuUnproven), &short(h), h);
                 }
-                let (ours, theirs) = crate::audit::unknown_types(r);
-                for (ty, n) in ours.iter().chain(theirs.iter()) {
-                    line(fm, ui, t(Key::KindOther), &format!("{ty} · {n}"), "");
+                for (title, note, whole) in types_said(s, r) {
+                    line(fm, ui, &title, &note, &whole);
                 }
             }
         });

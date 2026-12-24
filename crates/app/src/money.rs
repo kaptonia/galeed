@@ -102,7 +102,7 @@ pub fn ask_decimals(data: &Path, addr: &str, chain: u64, token: &str) -> units::
         crate::tokens::Reading::Decimals(d, _) => units::Asked::Decimals(d),
         crate::tokens::Reading::NoDecimals => units::Asked::NoFunction,
         crate::tokens::Reading::NoCode => units::Asked::NoContract,
-        crate::tokens::Reading::Unreachable => units::Asked::Unreached,
+        crate::tokens::Reading::Unreachable | crate::tokens::Reading::OneNode => units::Asked::Unreached,
     }
 }
 

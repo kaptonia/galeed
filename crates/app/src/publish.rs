@@ -8,7 +8,10 @@ use galeed_cli::net::Net;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+pub mod covered;
+pub mod payout;
 pub mod referral;
+pub mod settling;
 
 pub fn key_gate(who: &crate::account::Signer) -> Result<(), Refusal> {
     if who.handed().is_some() {
@@ -366,7 +369,7 @@ impl<'a> Gather<'a> {
             .filter_map(|l| {
                 let (case, by, manifest, block) = galeed_venue::read::committed_row(l)?;
                 let index = l.get(LOG_INDEX).and_then(Value::as_str).and_then(galeed_chain::chaintime::hex_quantity).unwrap_or(u64::MAX);
-                case.eq_ignore_ascii_case(self.case_id).then(|| (crate::verdict::Committed { case_id: case, at: self.contract.to_ascii_lowercase(), manifest, by, block, log_index: index, verifier: None, note_hash: None, produced: false }, index))
+                case.eq_ignore_ascii_case(self.case_id).then(|| (crate::verdict::Committed { chain: 0, case_id: case, at: self.contract.to_ascii_lowercase(), manifest, by, block, log_index: index, verifier: None, note_hash: None, produced: false }, index))
             })
             .collect();
         let mut every: Vec<crate::verdict::Committed> = raw.iter().map(|(c, _)| c.clone()).collect();
@@ -803,7 +806,7 @@ pub fn anchor_with_owed(data: &Path, address: &str, key: &Privkey, w: &Wire, ent
 
 fn anchor_owed(data: &Path, address: &str, key: &Privkey, w: &Wire, entry_id: &str, again: bool) -> (Step, Vec<Value>) {
     let bad = |says: String| (Step { ok: false, says, entry_id: entry_id.to_string() }, Vec::new());
-    let Owed { owed, left_out, gated, itself_held } = match owed_plan_of(data, address, &key.address(), w, Some(entry_id), 0, again) {
+    let Owed { owed, left_out, gated, itself_held } = match owed_plan_of(data, address, &key.address(), w, Some(entry_id), None, again) {
         Ok(p) => p,
         Err(says) => return bad(says),
     };
@@ -898,7 +901,7 @@ pub struct AnchorEstimate {
 
 pub fn anchor_estimate(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, bytes: Vec<u8>) -> Result<AnchorEstimate, String> {
     const NEW: &str = "";
-    let (owed, _) = owed_plan(data, address, sender, w, None, bytes.len())?;
+    let (owed, _) = owed_plan(data, address, sender, w, None, Some(&bytes))?;
     let rows = crate::ledger::read(data, address).rows()?.to_vec();
     let registry = word20(&w.registry).ok_or_else(|| SHAPE.to_string())?;
     let (net, eps) = net_of(w)?;
@@ -915,8 +918,8 @@ pub fn anchor_estimate(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, 
     Ok(out)
 }
 
-fn owed_plan(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_id: Option<&str>, size: usize) -> Result<(Vec<(String, usize)>, Vec<String>), String> {
-    owed_plan_of(data, address, sender, w, entry_id, size, false).map(|p| (p.owed, p.left_out))
+fn owed_plan(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_id: Option<&str>, draft: Option<&[u8]>) -> Result<(Vec<(String, usize)>, Vec<String>), String> {
+    owed_plan_of(data, address, sender, w, entry_id, draft, false).map(|p| (p.owed, p.left_out))
 }
 
 struct Owed {
@@ -926,13 +929,19 @@ struct Owed {
     itself_held: Option<[u8; 32]>,
 }
 
-fn owed_plan_of(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_id: Option<&str>, size: usize, again: bool) -> Result<Owed, String> {
+fn owed_plan_of(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_id: Option<&str>, draft: Option<&[u8]>, again: bool) -> Result<Owed, String> {
     let read = crate::ledger::read(data, address);
     let ledger = read.rows()?;
     let rows: Vec<(u64, String, usize, bool)> = ledger.iter().map(|r| (r.seq, r.entry_id.clone(), r.bytes.len(), r.proven)).collect();
     let items: Vec<Vec<u8>> = ledger.iter().map(|x| x.bytes.clone()).collect();
     let itself: Option<(String, usize)> = entry_id.filter(|_| again).and_then(|id| rows.iter().find(|r| r.1.eq_ignore_ascii_case(id))).map(|r| (r.1.clone(), r.2));
-    let earlier = match entry_id {
+    let itself_row = entry_id.and_then(|id| ledger.iter().find(|r| r.entry_id.eq_ignore_ascii_case(id)));
+    let after_moves = match (itself_row, draft) {
+        (Some(r), _) => rests_on_moves(&r.kind).then_some(r.seq),
+        (None, Some(b)) => json::read_open(b).and_then(|v| v.get(galeed::envelope::KEYS[1]).and_then(Value::as_str).map(rests_on_moves)).unwrap_or(false).then_some(u64::MAX),
+        (None, None) => None,
+    };
+    let mut earlier = match entry_id {
         Some(id) => before(&rows, id),
         None => {
             let mut all: Vec<&(u64, String, usize, bool)> = rows.iter().filter(|r| !r.3).collect();
@@ -940,6 +949,14 @@ fn owed_plan_of(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_i
             all.into_iter().map(|(_, id, n, _)| (id.clone(), *n)).collect()
         }
     };
+    for r in ledger.iter().filter(|r| after_moves.is_some_and(|at| r.seq < at) && hands_on(&r.kind)) {
+        if !earlier.iter().any(|(id, _)| *id == r.entry_id) {
+            earlier.push((r.entry_id.clone(), r.bytes.len()));
+        }
+    }
+    let place = |id: &str| ledger.iter().position(|r| r.entry_id == id);
+    earlier.retain(|(id, _)| place(id).and_then(|i| crate::placing::chain_named(&items[i], &items)).is_none_or(|c| c == w.chain_id));
+    earlier.sort_by_key(|(id, _)| place(id).map(|i| ledger[i].seq));
     let entry_id = entry_id.unwrap_or_default();
     let not_owed = crate::retire::signed_after_hand_off(&items);
     let (Some(registry), Some(hashes)) = (word20(&w.registry), earlier.iter().chain(itself.iter()).map(|(id, _)| word32(id)).collect::<Option<Vec<_>>>()) else {
@@ -977,7 +994,7 @@ fn owed_plan_of(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_i
     if let Some((_, dir)) = ledger_at(data, address).filter(|_| !entry_id.is_empty()) {
         let _ = galeed_cli::v3::dequeue(&dir, &held, None);
     }
-    let size = if entry_id.is_empty() { size } else { rows.iter().find(|(_, id, ..)| id.eq_ignore_ascii_case(entry_id)).map_or(0, |r| r.2) };
+    let size = if entry_id.is_empty() { draft.map_or(0, <[u8]>::len) } else { rows.iter().find(|(_, id, ..)| id.eq_ignore_ascii_case(entry_id)).map_or(0, |r| r.2) };
     let mut owed = owed_first(&earlier, &held, &not_owed);
     let left_out: Vec<String> = earlier.iter().map(|(id, _)| id.clone()).filter(|id| not_owed.iter().any(|x| x.eq_ignore_ascii_case(id)) && !held.iter().any(|h| h.eq_ignore_ascii_case(id))).collect();
     let itself_held = itself.as_ref().and_then(|_| held_at.iter().find(|(h, _)| h.eq_ignore_ascii_case(entry_id)).map(|(_, tx)| *tx));
@@ -986,6 +1003,15 @@ fn owed_plan_of(data: &Path, address: &str, sender: &[u8; 20], w: &Wire, entry_i
     }
     Ok(Owed { owed, left_out, gated: !hashes.is_empty(), itself_held })
 }
+
+fn hands_on(kind: &str) -> bool {
+    [galeed::body::AMANAH, galeed::body::SUCCESSION, galeed::body::MIGRATION].contains(&kind)
+}
+
+fn rests_on_moves(kind: &str) -> bool {
+    kind == galeed_payout::KIND || kind == galeed::body::SUCCESSION
+}
+
 
 fn before(rows: &[(u64, String, usize, bool)], entry_id: &str) -> Vec<(String, usize)> {
     let Some(at) = rows.iter().find(|(_, id, ..)| id.eq_ignore_ascii_case(entry_id)).map(|r| r.0) else { return Vec::new() };
@@ -1965,19 +1991,33 @@ pub fn record_keys_here(data: &Path, account: &str) -> Vec<String> {
     galeed_store::places::ledger_dir(data, account).and_then(|d| galeed_store::local::pile(&d).ok()).map(|p| galeed_cli::ledger::family_of(&p.items)).unwrap_or_default()
 }
 
+#[allow(clippy::too_many_arguments)]
+fn register_target(data: &Path, who: &crate::account::Signer, net: &Net, eps: &galeed_chain::endpoints::Endpoints, w: &Wire, contract: &str, holder: &str, earned: bool) -> Result<payout::Target, String> {
+    let held_here = holder != crate::amanah::canon_addr(who.account()) && crate::ledger::read(data, holder).rows().is_ok();
+    let src = payout::Sources::open(data, who.account(), net, eps, w.chain_id, &w.registry)?;
+    let src = if held_here { src.beside(holder)? } else { src };
+    Ok(src.target(contract, holder, earned))
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Went {
+    pub declared: Option<Value>,
+    pub paid_to: String,
+}
+
 pub fn account_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str) -> Step {
     account_call_declared(data, who, line, chain, contract, what, withdraw, holder).0
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn account_call_declared(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str) -> (Step, Option<Value>) {
-    let mut declared: Option<Value> = None;
-    let step = account_call_on(data, who, line, chain, contract, what, withdraw, holder, &mut declared);
-    (step, declared)
+pub fn account_call_declared(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str) -> (Step, Went) {
+    let mut went = Went::default();
+    let step = account_call_on(data, who, line, chain, contract, what, withdraw, holder, &mut went);
+    (step, went)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str, declared: &mut Option<Value>) -> Step {
+fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str, went: &mut Went) -> Step {
     let bad = |says: String| Step { ok: false, says, entry_id: String::new() };
     let key = match signing_key(data, who) {
         Ok(k) => k,
@@ -2018,13 +2058,14 @@ fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain
         Ok(acc) => (acc.value.0, acc.value.1),
         Err(e) => return bad(says_of(&e.face())),
     };
-    let mut target = |line: &Line| -> Result<Option<String>, String> {
-        let registry = match line {
-            Line::Wire(w) => w.registry.clone(),
-            Line::Flags(_) => crate::endpoints::registry_read(data, who.account()).ok().flatten().map(|(_, r)| r).unwrap_or_default(),
+    let target = |line: &Line| -> Result<Option<payout::Goes>, String> {
+        let w = match line {
+            Line::Wire(w) => (*w).clone(),
+            Line::Flags(_) => crate::endpoints::unset(chain).with_registry(&crate::endpoints::registry_read(data, who.account()).ok().flatten().map(|(_, r)| r).unwrap_or_default()),
         };
-        target_to(referral::account_target(data, who.account(), &net, &eps, chain, &registry, &contract, &holder, true), declared)
+        goes_to(register_target(data, who, &net, &eps, &w, &contract, &holder, withdraw)?)
     };
+    let kept = covered::wallet_of(data, who.account());
     let call = if withdraw {
         if claimable.trim_start_matches("0x").trim_start_matches('0').is_empty() {
             return bad(R_NOTHING_CLAIMABLE.to_string());
@@ -2037,10 +2078,18 @@ fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain
                 Err(says) => return bad(says),
             }
         };
-        let payout = match withdraw_payout(data, who, &payout, &signer, to.as_deref()) {
+        let settled = to.map(|g| settle_to(&net, &eps, chain, &key, &g, &kept, None)).transpose();
+        let settled = match settled {
+            Ok(s) => s,
+            Err(says) => return bad(says),
+        };
+        let was = payout;
+        let payout = match withdraw_payout(data, who, &was, &signer, settled.as_ref().map(|s| s.at.as_str())) {
             Ok(p) => p,
             Err(says) => return bad(says),
         };
+        went.paid_to = if payout == [0u8; 20] { was.to_ascii_lowercase() } else { galeed::hexform::encode(&payout) };
+        went.declared = settled.map(|s| s.face);
         galeed_venue::write::Account::Withdraw { token: what_bytes, key: holder_bytes, payout }
     } else {
         if let Err(says) = crate::actions::payout_gate(&what, &signer) {
@@ -2049,12 +2098,8 @@ fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain
         if galeed_cli::v3::already_registered(&payout) {
             return bad(n::D_ALREADY_REGISTERED.to_string());
         }
-        match target(line) {
-            Ok(Some(d)) if !d.eq_ignore_ascii_case(&what) => {
-                let line_of = declared.as_ref().and_then(|v| v.get(n::K_LINE)).and_then(Value::as_str).unwrap_or_default().to_string();
-                return bad(crate::lang::with_detail(n::R_PAYOUT_DECLARED, line_of));
-            }
-            Ok(_) => {}
+        match target(line).and_then(|t| t.map(|g| settle_to(&net, &eps, chain, &key, &g, &kept, Some(&what))).transpose()) {
+            Ok(s) => went.declared = s.map(|s| s.face),
             Err(says) => return bad(says),
         }
         galeed_venue::write::Account::SetPayout { key: holder_bytes, payout: what_bytes }
@@ -2064,16 +2109,42 @@ fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain
     Step { ok, says: if ok { face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string() } else { says_of(&face) }, entry_id: String::new() }
 }
 
-fn target_to(t: galeed_cli::v4::payrule::Target, declared: &mut Option<Value>) -> Result<Option<String>, String> {
-    use galeed_cli::v4::payrule::Target;
+fn goes_to(t: payout::Target) -> Result<Option<payout::Goes>, String> {
+    use payout::Target;
     match t {
         Target::Own => Ok(None),
-        t @ (Target::Declared { .. } | Target::Dues(_)) => Ok(t.payout().map(str::to_string)).inspect(|_| *declared = referral::declared_face(&t)),
-        Target::Undetermined(why) => Err(crate::lang::with_detail(n::R_PAYOUT_UNDETERMINED, why)),
-        Target::Mixed => Err(n::R_PAYOUT_MIXED.to_string()),
+        Target::Declared(g) => Ok(Some(*g)),
+        Target::Undetermined(why) => Err(if why.starts_with(n::R_PAYOUT_UNDETERMINED) { why } else { crate::lang::with_detail(n::R_PAYOUT_UNDETERMINED, why) }),
+        Target::Mixed(a, b) => Err(payout::mixed_said(&a, &b)),
     }
 }
 
+
+struct Settled {
+    at: String,
+    face: Value,
+}
+
+fn settle_to(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &Privkey, g: &payout::Goes, wallet: &str, asked: Option<&str>) -> Result<Settled, String> {
+    use galeed_payout::law::Destination;
+    let signer = galeed::hexform::encode(&key.address());
+    let same = |at: &str| if asked.is_none_or(|a| a.eq_ignore_ascii_case(at)) { Ok(()) } else { Err(crate::lang::with_detail(n::R_PAYOUT_DECLARED, g.cover.named().0)) };
+    match &g.to {
+        Destination::Address(a) => {
+            crate::actions::payout_gate(a, &signer)?;
+            same(a)?;
+            Ok(Settled { at: a.clone(), face: payout::declared_face(g, None, None, None) })
+        }
+        Destination::Table(rows) => {
+            let terms = payout::terms_with(rows, wallet).ok_or_else(|| n::R_NO_PAYOUT.to_string())?;
+            let (rest, at) = (galeed::hexform::encode(&terms.rest()), galeed::hexform::encode(&terms.instance()));
+            crate::actions::payout_gate(&rest, &signer)?;
+            same(&at)?;
+            let opened = payout::opened(net, eps, chain, key, &terms)?;
+            Ok(Settled { face: payout::declared_face(g, Some(&rest), Some(&at), opened.as_deref()), at })
+        }
+    }
+}
 
 pub fn seat_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, case_id: &str, seat: u64, advance: bool) -> (Step, String) {
     let bad = |says: String| (Step { ok: false, says, entry_id: String::new() }, String::new());
@@ -2386,7 +2457,7 @@ pub fn sign_note(data: &Path, who: &crate::account::Signer, d: &crate::dispatchi
         Err(why) => return bad(&why),
     };
     let there = d.chain_id != 0 && d.chain_id != w.chain;
-    let named = |why: &str| if there { crate::lang::with_detail(why, crate::own::chain_word(data, address, d.chain_id)) } else { why.to_string() };
+    let named = |why: &str| if there { crate::lang::with_detail(why, format!("{}={}", n::K_CHAIN, d.chain_id)) } else { why.to_string() };
     let line = if there { crate::endpoints::chain_line(data, address, d.chain_id) } else { None };
     let (opened, registry) = match &line {
         Some(l) => (net_of(l), l.registry.as_str()),
@@ -2577,6 +2648,7 @@ pub fn rotate_judge(data: &Path, who: &crate::account::Signer, new: &crate::move
     let mut face = galeed_cli::v4::move_record(&net, &eps, w.chain_id, &from, Some(&key), &taker.taker());
     if crate::moves::landed(&face) {
         let carried = crate::moves::carry_on(data, address, w.chain_id, &from, &key, &taker.taker());
+        let carried = succession_on_each(data, address, &key, &minted.entry_id, carried);
         if let Err(why) = crate::moves::keep_carry(data, address, &from, &to, &carried) {
             face = galeed_cli::cmd::with(face, galeed::answer::REFUSED, Value::Str(why));
         }
@@ -2595,6 +2667,25 @@ pub fn rotate_judge(data: &Path, who: &crate::account::Signer, new: &crate::move
     crate::desk_trace::mark(galeed::marks::Feature::V3);
     (minted, Some(face))
 }
+
+fn succession_on_each(data: &Path, address: &str, key: &Privkey, entry_id: &str, carried: Vec<(u64, crate::moves::Carried)>) -> Vec<(u64, crate::moves::Carried)> {
+    use crate::moves::Carried;
+    if entry_id.is_empty() {
+        return carried;
+    }
+    let anchored = |c: u64| match crate::endpoints::chain_line(data, address, c) {
+        Some(w) => anchor_pressed(data, address, key, &w, entry_id, true).0,
+        None => Step { ok: false, says: crate::endpoints::R_NO_NODES.to_string(), entry_id: String::new() },
+    };
+    carried
+        .into_iter()
+        .map(|(c, state)| {
+            let step = anchored(c);
+            (c, if step.ok || matches!(state, Carried::Owed(_)) { state } else { Carried::Owed(step.says) })
+        })
+        .collect()
+}
+
 
 fn succession_names(bytes: &[u8], from: &str, to: &str) -> bool {
     galeed::entry::check(bytes).ok().is_some_and(|e| e.author.eq_ignore_ascii_case(from) && e.body.get(n::B_TO).and_then(Value::as_str).is_some_and(|t| t.eq_ignore_ascii_case(to)))
@@ -2798,7 +2889,6 @@ pub struct Found {
     pub rows: Vec<crate::watch::Row>,
     pub unqueried: usize,
     pub not_ours: usize,
-    pub guilds: Vec<(String, Result<(galeed_roster::Logs, std::collections::BTreeMap<(u64, u64), String>), String>)>,
 }
 
 pub fn discover(w: &Wire, judges: &[String], subs: &[crate::watch::Item], b: &Binding, record: Option<&dyn galeed_chain::endpoints::Record>) -> Result<Found, String> {
@@ -2829,7 +2919,7 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
     let w = crate::endpoints::unset(chain_id);
     let (net, eps) = (net, eps.clone());
     let now = now?;
-    let mut out = Found { now, seats: Vec::new(), caps: Vec::new(), rows: Vec::new(), unqueried: 0, not_ours: 0, guilds: Vec::new() };
+    let mut out = Found { now, seats: Vec::new(), caps: Vec::new(), rows: Vec::new(), unqueried: 0, not_ours: 0 };
     let mut covenants: Vec<(String, Result<Option<Value>, String>)> = Vec::new();
     discovery_ahead(net, &eps, w.chain_id, &[(judges, subs)]);
     let addresses: Vec<String> = subs.iter().filter(|i| i.chain_id == w.chain_id && !i.standard).map(|i| i.contract.clone()).collect();
@@ -2917,18 +3007,7 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
                 (Some(p), Some(reg)) => match covenants.iter().find(|(q, _)| *q == p) {
                     Some((_, q)) => q.clone(),
                     None => {
-                        let (got, txs) = galeed_cli::v4::with_txs(|| galeed_cli::v7::Pool::read(net, &eps, w.chain_id, reg, &p));
-                        let at = galeed_roster::pointer(&p).map(|(_, a)| a.to_ascii_lowercase()).unwrap_or_default();
-                        let q = match got {
-                            Ok(pool) => {
-                                out.guilds.push((at, Ok((pool.logs.clone(), txs))));
-                                Ok(pool.quotes)
-                            }
-                            Err(face) => {
-                                out.guilds.push((at, Err(says_of(&face))));
-                                Err(says_of(&face))
-                            }
-                        };
+                        let q = galeed_cli::v7::Pool::read(net, &eps, w.chain_id, reg, &p).map(|pool| pool.quotes).map_err(|face| says_of(&face));
                         covenants.push((p, q.clone()));
                         q
                     }
@@ -3052,7 +3131,7 @@ mod tests {
         };
         let bytes = galeed::hexform::decode(&first).unwrap();
         let from = galeed::entry::check(&bytes).unwrap().author;
-        let row = |seq: u64, proven: bool| crate::ledger::Row { entry_id: format!("0x{seq:064x}"), kind: String::new(), seq, prev: None, lamp: crate::ledger::Lamp::Warn, bytes: bytes.clone(), anchor_tx: None, anchor_chain: None, proven, at: None };
+        let row = |seq: u64, proven: bool| crate::ledger::Row { entry_id: format!("0x{seq:064x}"), kind: String::new(), seq, prev: None, lamp: crate::ledger::Lamp::Warn, bytes: bytes.clone(), anchor_tx: None, anchor_chain: None, included: false, proven, at: None };
         let id = galeed::hexform::encode(&galeed::cryptox::sha256(&bytes));
         let none = std::collections::BTreeSet::new();
         let proven: std::collections::BTreeSet<String> = std::iter::once(id.clone()).collect();

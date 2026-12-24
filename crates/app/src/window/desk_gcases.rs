@@ -4,19 +4,23 @@ use crate::state::Shell;
 use galeed_ui::own::table::{Cell, Col};
 use galeed_ui::palette::Tone;
 
-pub fn state_tone(state_name: &str) -> Tone {
-    let s = galeed_venue::seat::STATES;
-    if state_name == s[1] {
-        Tone::Warn
-    } else if state_name == s[0] || state_name == s[2] {
-        Tone::Ok
-    } else {
-        Tone::Grey
-    }
+pub fn state_said(s: &Shell, chain: u64, seat: &crate::watch::Seat) -> (Tone, String) {
+    let (tone, word) = crate::window::desk::cases::state_said(seat, crate::stage::Stage::of(seat, s.now_on(chain)));
+    (if seat.state_name == galeed_venue::seat::STATES[2] { Tone::Ok } else { tone }, word)
 }
 
-pub fn case_key(venue: &str, case_id: &str, seat: u64) -> String {
-    gcases::key(venue, case_id, seat)
+fn tab_now(s: &Shell, r: &gcases::Row) -> Tab {
+    gcases::tab_at(crate::stage::Stage::of(&r.seat, s.now_on(r.item.chain_id)))
+}
+
+pub fn state_cell(s: &Shell, f: &crate::gstats::Fact) -> Cell {
+    let seat = crate::watch::Seat { accepted: f.accepted, state_name: f.state_name.clone(), window_end: f.window_end, ..crate::watch::Seat::default() };
+    let (tone, word) = state_said(s, f.chain, &seat);
+    Cell::Pill(tone, word)
+}
+
+pub fn case_key(chain: u64, venue: &str, case_id: &str, seat: u64) -> String {
+    gcases::on_chain(&gcases::key(venue, case_id, seat), chain)
 }
 
 pub(super) fn parties_words(s: &Shell, parties: &[String], case_id: &str) -> String {
@@ -39,7 +43,7 @@ fn track_words(t_: Track) -> &'static str {
     }
 }
 
-const TAB_KEYS: [Key; 3] = [Key::GuildColInFlight, Key::ResignVenueFormInDispute, Key::CasesFilterEnded];
+const TAB_KEYS: [Key; 4] = [Key::WatchGroupOffers, Key::GuildColInFlight, Key::ResignVenueFormInDispute, Key::CasesFilterEnded];
 const ENDED_MORE: &str = "gcases.ended";
 const ENDED_FIRST: usize = crate::window::desk::common::PAST_FIRST;
 
@@ -62,11 +66,20 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         crate::gstats::read_guild(s, Some(ui.ctx()), false);
     }
     if let Some(why) = s.figures.says.clone() {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", &why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
-    let unread: Vec<(String, Option<String>)> = s.quality.profiles.iter().filter(|p| !p.whole()).map(|p| (p.listed.clone(), p.says.clone())).collect();
+    let unread: Vec<(String, Option<String>)> = s
+        .quality
+        .profiles
+        .iter()
+        .flat_map(|p| {
+            let who = super::gstats::member_name(s, &p.listed);
+            let first = (p.unqueried > 0 || p.says.is_some()).then(|| (who.clone(), p.says.clone()));
+            first.into_iter().chain(p.off.iter().map(|(c, why)| (format!("{who} · {}", crate::window::desk::cases::chain_named(s, *c)), Some(why.clone()))).collect::<Vec<_>>())
+        })
+        .collect();
     for (who, why) in &unread {
-        let said = fill1(Key::GcasesUnread, &super::gstats::member_name(s, who));
+        let said = fill1(Key::GcasesUnread, who);
         let said = why.as_ref().map_or_else(|| said.clone(), |w| crate::lang::with_detail(&said, super::refusal_sentence(&crate::actions::Refusal::named(w.clone()))));
         galeed_ui::paint::text(ui, &said, galeed_ui::tokens::Type::Small, galeed_ui::palette::c(galeed_ui::palette::C::Warn));
     }
@@ -88,31 +101,34 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         }
     }
     let book = crate::complaints::book(&s.data, &acct).unwrap_or_default();
-    let counts: Vec<Option<usize>> = gcases::TABS.iter().map(|tab| Some(rows.iter().filter(|r| gcases::tab_of(&r.seat.state_name) == *tab).count())).collect();
+    let numbers = gcases::TABS.map(|tab| rows.iter().filter(|r| tab_now(s, r) == tab).count());
+    let counts = numbers.map(Some);
     let labels: Vec<&str> = TAB_KEYS.iter().map(|k| t(*k)).collect();
-    let mut at = s.gcases.tab.min(TAB_KEYS.len() - 1);
-    crate::window::desk::common::tabs(ui, "gcases.tabs", &labels, &counts, &mut at);
-    s.gcases.tab = at;
+    let mut at = s.gcases.tab.unwrap_or_else(|| gcases::first_tab(&numbers)).min(TAB_KEYS.len() - 1);
+    if crate::window::desk::common::tabs(ui, "gcases.tabs", &labels, &counts, &mut at).is_some() {
+        s.gcases.tab = Some(at);
+    }
     let tab = gcases::TABS[at];
-    let mut mine: Vec<gcases::Row> = rows.into_iter().filter(|r| gcases::tab_of(&r.seat.state_name) == tab).collect();
+    let names = crate::window::desk::cases::CaseNames::of_members(s, &rows);
+    let mut mine: Vec<(usize, gcases::Row)> = rows.into_iter().enumerate().filter(|(_, r)| tab_now(s, r) == tab).collect();
     let total = mine.len();
     if tab == Tab::Ended {
         mine.truncate(galeed_ui::own::more::shown(ui, ENDED_MORE, total, ENDED_FIRST));
     }
     let cols = [Col::new(t(Key::ColParties)), Col::new(t(Key::IdSeatAuthor)), Col::new(t(Key::GcasesColTrack)), Col::new(t(Key::ColAmount)), Col::new(t(Key::ColState)), Col::new("")];
     let row_of = |i: usize| {
-        let r = &mine[i];
+        let (at, r) = &mine[i];
         let complaints = gcases::complaints_on(&book, &r.seat.case_id).len();
         let tag = if complaints > 0 { Cell::Tag(fill1(Key::GcasesComplaints, &complaints.to_string())) } else { Cell::Empty };
         let a = crate::window::desk::cases::amount_line(s, r.item.chain_id, &r.seat);
-        vec![Cell::Text(parties_words(s, &r.seat.parties, &r.seat.case_id)), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), Cell::Pill(state_tone(&r.seat.state_name), crate::window::desk::cases::state_word(&r.seat, s.chain_now)), tag]
+        vec![Cell::Text(names.at(*at)), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), { let (tone, word) = state_said(s, r.item.chain_id, &r.seat); Cell::Pill(tone, word) }, tag]
     };
     let empty = t(if s.quality.profiles.is_empty() || !unread.is_empty() { Key::U4ChainUnread } else { Key::CasesTableNone });
     let generation = crate::window::desk::common::gen_of(s, (at, mine.len(), book.len()));
     let picked = crate::window::desk::common::rows(ui, "gcases.table", &cols, true, true, empty, generation, mine.len(), row_of).row;
     if let Some(k) = picked {
         s.gcases.committed = None;
-        s.push(crate::desk_nav::Frame::GuildCase(mine[k].key()));
+        s.push(crate::desk_nav::Frame::GuildCase(mine[k].1.key()));
         return;
     }
     if tab == Tab::Ended {
@@ -122,24 +138,27 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 }
 
 fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
-    let Some(r) = gcases::rows(&s.quality.profiles).into_iter().find(|r| r.key() == key) else { return crate::window::desk::gone(ui) };
+    let rows = gcases::rows(&s.quality.profiles);
+    let Some(i) = rows.iter().position(|r| r.is(key)) else { return crate::window::desk::gone(ui) };
+    let title = crate::window::desk::cases::CaseNames::of_members(s, &rows).at(i);
+    let r = &rows[i];
     let venue = r.venue();
-    let title = parties_words(s, &r.seat.parties, &r.seat.case_id);
-    galeed_ui::card::hero(ui, &title, &super::gstats::member_name(s, &r.member), false, &[galeed_ui::card::HeroPill { words: crate::window::desk::cases::state_word(&r.seat, s.chain_now).to_string(), tone: state_tone(&r.seat.state_name), live: false }]);
+    let (tone, words) = state_said(s, r.item.chain_id, &r.seat);
+    galeed_ui::card::hero(ui, &title, &super::gstats::member_name(s, &r.member), false, &[galeed_ui::card::HeroPill { words, tone, live: false }]);
     let amount = crate::window::desk::cases::amount_line(s, r.item.chain_id, &r.seat).whole;
     let seated = super::chain_at(s.zone(), super::block_at(s, r.item.chain_id, r.seat.block));
     let deadline = if r.seat.window_end == 0 { "—".to_string() } else { s.time_text(r.seat.window_end) };
     let judge = super::gstats::member_name(s, &r.member);
     crate::window::desk::common::section(ui, t(Key::ColCase), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            fm.row(ui, t(Key::IdSeatAuthor), "", galeed_ui::card::Value::Text(&judge));
+            let _ = fm.info(ui, t(Key::IdSeatAuthor), galeed_ui::card::Show::Text(&judge));
             let item_key = if r.item.standard { &r.item.code_hash } else { &r.item.contract };
             let named = crate::window::desk::cases::venue_named(s, r.item.chain_id, item_key).unwrap_or_else(|| crate::window::desk::rail::short(&venue));
-            fm.row(ui, t(Key::PrecedentVenue), "", galeed_ui::card::Value::Text(&named));
-            fm.row(ui, t(Key::GcasesColTrack), "", galeed_ui::card::Value::Text(track_words(r.track)));
-            fm.row(ui, t(Key::ColAmount), "", galeed_ui::card::Value::Text(&amount));
-            fm.row(ui, t(Key::GcasesSeatedAt), "", galeed_ui::card::Value::Text(&seated));
-            fm.row(ui, t(Key::DispatchDeadlineAt), "", galeed_ui::card::Value::Text(&deadline));
+            let _ = fm.info(ui, t(Key::PrecedentVenue), galeed_ui::card::Show::Text(&named));
+            let _ = fm.info(ui, t(Key::GcasesColTrack), galeed_ui::card::Show::Text(track_words(r.track)));
+            let _ = fm.info(ui, t(Key::ColAmount), galeed_ui::card::Show::Text(&amount));
+            let _ = fm.info(ui, t(Key::GcasesSeatedAt), galeed_ui::card::Show::Text(&seated));
+            let _ = fm.info(ui, t(Key::DispatchDeadlineAt), galeed_ui::card::Show::Text(&deadline));
         });
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -157,9 +176,9 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         };
         crate::window::desk::common::section(ui, t(Key::GcasesDispute), "", |ui| {
             galeed_ui::card::form(ui, |ui, fm| {
-                fm.row(ui, t(Key::GcasesDisputeFrom), "", galeed_ui::card::Value::Text(&from));
+                let _ = fm.info(ui, t(Key::GcasesDisputeFrom), galeed_ui::card::Show::Text(&from));
                 for (k, v) in &committed {
-                    fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+                    let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
                 }
             });
         });
@@ -177,9 +196,9 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         };
         crate::window::desk::common::section(ui, t(Key::RailVerdicts), "", |ui| {
             galeed_ui::card::form(ui, |ui, fm| {
-                fm.row(ui, t(Key::GcasesRung), "", galeed_ui::card::Value::Text(&rung));
+                let _ = fm.info(ui, t(Key::GcasesRung), galeed_ui::card::Show::Text(&rung));
                 for (k, v) in &split {
-                    fm.row(ui, k, "", galeed_ui::card::Value::Text(v));
+                    let _ = fm.info(ui, k, galeed_ui::card::Show::Text(v));
                 }
                 match &judgment {
                     Some(_) => open_judgment = fm.go(ui, t(Key::VerdictPaper), "", true, "").clicked(),

@@ -329,7 +329,7 @@ fn the_confirm_sheet_counts_what_stays_behind_from_the_plan_and_says_nothing_whe
     let left = vec![format!("0x{}", "a1".repeat(20)), format!("0x{}", "a2".repeat(20))];
     let token = format!("0x{}", "c1".repeat(20));
     let quotes_left = vec![amanah::LeftQuote { chain: OP_SEPOLIA, key: format!("{SEPOLIA}:{}:{token}", left[0]), token: token.clone() }];
-    let plan = |left: Vec<String>, quotes_left: Vec<amanah::LeftQuote>| crate::align::Plan { pre: Vec::new(), nodes: 1, gas: None, fees: Vec::new(), left, quotes_left, given: Given::default(), fresh: Vec::new(), refused: None };
+    let plan = |left: Vec<String>, quotes_left: Vec<amanah::LeftQuote>| crate::align::Plan { pre: Vec::new(), nodes: 1, gas: None, fees: Vec::new(), left, quotes_left, earlier: Vec::new(), given: Given::default(), fresh: Vec::new(), refused: None };
     let mut c = crate::align::Carry::new(record, crate::roles::Role::Judge);
     c.asked = true;
     c.plan = Some(plan(left.clone(), quotes_left.clone()));

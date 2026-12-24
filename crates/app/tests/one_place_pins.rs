@@ -43,11 +43,11 @@ fn a_quotes_auto_accept_follows_the_venues_acceptance_mode_by_the_part_its_key_i
         let upper = |x: &str| x.to_ascii_uppercase().replace("0X", "0x");
         let mut item = Item { chain_id: 1, contract: upper(venue), code_hash: upper(&code), standard, ..Item::default() };
         item.acceptance.mode = galeed_cli::names::MODE_VENUE.to_string();
-        let mut d = Draft { items: vec![item], quotes: vec![q], ..Draft::default() }.by_acceptance();
+        let mut d = Draft { items: vec![item], quotes: vec![q], ..Draft::default() }.by_acceptance().draft;
         assert_eq!(d.quotes[0].cell(&[AUTO_ACCEPT]), Some("true"), "standard {standard}: the venue accepts by itself");
-        assert_eq!(d.clone().by_acceptance(), d, "nothing to write twice");
+        assert_eq!(d.clone().by_acceptance().draft, d, "nothing to write twice");
         d.items[0].acceptance.mode = galeed_cli::names::MODE_DESK.to_string();
-        assert_eq!(d.by_acceptance().quotes[0].cell(&[AUTO_ACCEPT]), Some("false"));
+        assert_eq!(d.by_acceptance().draft.quotes[0].cell(&[AUTO_ACCEPT]), Some("false"));
     }
 }
 

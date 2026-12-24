@@ -1,4 +1,5 @@
 use crate::notify::{Go, Note};
+use crate::stage::Stage;
 use crate::state::Shell;
 use galeed::json::Value;
 
@@ -216,6 +217,9 @@ pub fn rows(s: &Shell, chain: Option<u64>, wall: u64) -> Vec<Row> {
 
 fn rows_now(s: &Shell, chain: Option<u64>, wall: u64) -> Vec<Row> {
     let Some(me) = s.account() else { return Vec::new() };
+    if matches!(s.office(), crate::moves::Office::Retired(_)) {
+        return Vec::new();
+    }
     let mut out = match s.seat {
         x if x == crate::state::SEATS[0] => judge(s, &me, wall),
         x if x == crate::state::SEATS[1] => guild(s, &me, chain),
@@ -243,7 +247,7 @@ fn note_case(doc: &Value) -> Option<(String, Option<u64>)> {
 fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
     let mut out = Vec::new();
     let rows: Vec<crate::ledger::Row> = s.ledger.as_ref().and_then(|r| r.rows().ok().map(<[_]>::to_vec)).unwrap_or_default();
-    for r in rows.iter().filter(|r| r.lamp != crate::ledger::Lamp::Ok) {
+    for r in rows.iter().filter(|r| r.waits()) {
         out.push(Row::new(Item::Unanchored, &r.entry_id, None, 1, source::LEDGER, &r.kind));
     }
     for r in rows.iter().filter(|r| r.kind == galeed_papers::literals::DISPATCH) {
@@ -254,9 +258,13 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
             Some(Value::Int(x)) => Some(*x),
             _ => None,
         });
+        let of = doc.as_ref().and_then(note_case);
+        if of.as_ref().is_some_and(|(id, _)| s.case_ended(id)) {
+            continue;
+        }
         if let Some(d) = deadline {
             let row = Row::new(Item::DispatchDeadline, note, Some(d), 0, source::NOTE, String::new());
-            out.push(match doc.as_ref().and_then(note_case) {
+            out.push(match of {
                 Some((id, seat)) => row.on_case(&id, seat),
                 None => row,
             });
@@ -264,19 +272,18 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
     }
     for (i, x) in s.seats.iter().enumerate() {
         let who = join(&[&x.case_id, &x.seat.to_string()]);
-        let seated = x.state_name == galeed_venue::seat::STATES[0];
         let window = (x.window_end != 0).then_some(x.window_end);
         let chain = s.seat_items.get(i).map_or(0, |it| it.chain_id);
-        if crate::seat_desk::past_window(x.window_end, s.now_on(chain)) {
-        } else if seated && x.accepted == 0 {
+        let stage = s.stage_at(i);
+        if stage == Stage::Offer {
             out.push(Row::new(Item::Offer, &who, window, 0, source::SEAT_OF, x.state_name.clone()).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
-        } else if x.disputed() || seated {
-            let kind = if x.disputed() { "ruling" } else { "moves-clock" };
+        } else if matches!(stage, Stage::InHand | Stage::Disputed) {
+            let kind = if stage == Stage::Disputed { "ruling" } else { "moves-clock" };
             if let Some(w) = window {
                 out.push(Row::new(Item::Window, &who, Some(w), 0, source::SEAT_OF, kind).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
             }
         }
-        let cap = s.amount_cap.get(i).cloned().flatten();
+        let cap = s.amount_cap.get(i).cloned().flatten().filter(|_| !stage.ended() && stage != Stage::OfferPast);
         if crate::watch::over_cap(&x.amount, cap.as_deref()) {
             out.push(Row::new(Item::OverCap, &who, None, 0, source::SEAT_OF, String::new()).with_amount(chain, &x.token, x.amount.clone()).on_case(&x.case_id, Some(x.seat)));
         }
@@ -323,7 +330,7 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
             }
         }
     }
-    for c in &s.submissions {
+    for c in s.submissions.iter().filter(|c| !s.case_ended(&c.case_id)) {
         let subject = join(&[&c.case_id, &c.manifest]);
         let key = crate::notify::COMMITTED_PREFIX.to_string() + &subject;
         out.push(Row::new(Item::Submission, subject, None, 0, source::CHAIN, c.by.clone()).keyed(key));
@@ -380,6 +387,14 @@ fn guild(s: &Shell, me: &str, chain: Option<u64>) -> Vec<Row> {
         }
     }
     out
+}
+
+pub fn tasks_left(s: &Shell) -> usize {
+    let Some(me) = s.account().filter(|_| s.seat == crate::state::SEATS[2]) else { return 0 };
+    crate::kept::held("duty.tasks-left", &me, || {
+        let signed: Vec<String> = crate::reports::signed(&s.data, &me).map(|v| v.into_iter().map(|(n, _, _)| n).collect()).unwrap_or_default();
+        crate::inbox::open_notes(&s.data, &me).unwrap_or_default().iter().filter(|n| !signed.contains(&n.hash)).count()
+    })
 }
 
 fn verifier(s: &Shell, me: &str) -> Vec<Row> {

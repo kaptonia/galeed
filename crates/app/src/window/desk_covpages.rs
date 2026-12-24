@@ -74,7 +74,7 @@ pub fn lines_section(ui: &mut egui::Ui, title: Key, none: Key, lines: &[(String,
                 fm.row(ui, t(none), "", galeed_ui::card::Value::None);
             }
             for (name, line) in lines {
-                fm.row(ui, name, "", galeed_ui::card::Value::Text(line));
+                let _ = fm.info(ui, name, galeed_ui::card::Show::Text(line));
             }
         });
     });
@@ -244,9 +244,11 @@ pub fn case_locked(ui: &mut egui::Ui, s: &mut Shell, case_key: &str) {
     let Some(i) = case_at(s, case_key) else { return crate::window::desk::gone(ui) };
     let Some(hit) = s.resolved.get(i).and_then(|r| r.hit.clone()) else { return crate::window::desk::gone(ui) };
     let Some(v) = version_of(s, &hit.entry_id) else { return crate::window::desk::gone(ui) };
-    galeed_ui::card::hero(ui, t(Key::VerdictFrozenVersion), &fill1(Key::GuildVersion, &(v.version as usize).to_string()), false, &[]);
+    galeed_ui::card::hero(ui, t(Key::VerdictFrozenVersion), &crate::resolve::version_words(hit.version), false, &[]);
     text_section(ui, &v.body);
-    venues_section(ui, &crate::window::desk::cases::party_labels(s).unwrap_or_default(), &v.body, &v.track, s.seat_items.get(i));
+    if hit.version != crate::resolve::UNPLACED {
+        venues_section(ui, &crate::window::desk::cases::party_labels(s).unwrap_or_default(), &v.body, &v.track, s.seat_items.get(i));
+    }
     let (_, bytes) = case_quote_of(s, i);
     let agrees = s.resolved.get(i).map(|r| &r.quote);
     let state = match agrees {

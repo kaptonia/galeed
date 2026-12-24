@@ -1,4 +1,5 @@
 use super::*;
+use galeed_payout::reads;
 
 pub fn registry_logs(net: &Net, eps: &Endpoints, chain: u64, registry: &str, who: &[String], from: u64) -> Result<(ro::Logs, &'static str), Value> {
     registry_logs_of(net, eps, chain, registry, who, from, true)
@@ -32,7 +33,7 @@ fn registry_logs_group(net: &Net, eps: &Endpoints, chain: u64, registry: &str, w
     let is = |l: &Value, sig: &str| l.get("topics").is_some_and(|t| matches!(t, Value::Arr(a) if a.first().and_then(Value::as_str).is_some_and(|t0| t0.eq_ignore_ascii_case(&galeed::hexform::encode(&rabi_topic0(sig))))));
     TXS.with(|t| {
         if let Some(t) = t.borrow_mut().as_mut() {
-            t.extend(super::referral::registry_txs(&got.value.ours));
+            t.extend(registry_txs(&got.value.ours));
         }
     });
     for (w, topic) in who.iter().zip(&topics) {
@@ -45,6 +46,16 @@ fn registry_logs_group(net: &Net, eps: &Endpoints, chain: u64, registry: &str, w
         }
     }
     Ok((logs, got.sourcing))
+}
+
+pub fn registry_txs(logs: &[Value]) -> std::collections::BTreeMap<(u64, u64), String> {
+    logs.iter()
+        .filter_map(|l| {
+            let pos = log_position(l)?;
+            let tx = l.get("transactionHash").and_then(Value::as_str).filter(|t| hexform::is_hex32(&lower(t)))?;
+            Some((pos, lower(tx)))
+        })
+        .collect()
 }
 
 thread_local! {
@@ -150,30 +161,13 @@ pub(crate) fn fetch(o: &Opts) -> Verb {
 }
 
 pub fn log_position(l: &Value) -> Option<(u64, u64)> {
-    Some((hex_quantity(str_at(l, n::L_BLOCK_NUMBER)?)?, hex_quantity(str_at(l, n::L_LOG_INDEX)?)?))
+    reads::position(l)
 }
 
 pub(super) fn publication_of(l: &Value, emitter: &str) -> Option<ro::Publication> {
-    let (block_number, log_index) = log_position(l)?;
-    let data = deployment::code_bytes(str_at(l, n::K_DATA)?)?;
-    let document = one_bytes(&data)?;
-    let Some(Value::Arr(topics)) = l.get("topics") else { return None };
-    let word = topics.get(2)?.as_str().map(str::to_ascii_lowercase).filter(|w| hexform::is_hex32(w))?;
-    Some(ro::Publication { emitter: emitter.to_string(), block_number, log_index, document, word })
+    reads::publication(l).map(|p| ro::Publication { emitter: emitter.to_string(), ..p })
 }
 
-
-fn one_bytes(data: &[u8]) -> Option<Vec<u8>> {
-    let word = |i: usize| data.get(i * 32..(i + 1) * 32);
-    let small = |w: &[u8]| -> Option<usize> { w[..24].iter().all(|b| *b == 0).then(|| usize::try_from(u64::from_be_bytes(w[24..].try_into().ok()?)).ok()).flatten() };
-    if small(word(0)?)? != 32 {
-        return None;
-    }
-    let len = small(word(1)?)?;
-    let end = 64usize.checked_add(len)?;
-    let body = data.get(64..end)?;
-    (data.len() == 64 + len.div_ceil(32) * 32 && data[end..].iter().all(|b| *b == 0)).then(|| body.to_vec())
-}
 
 pub(super) fn status_of(l: &Value, emitter: &str) -> Option<ro::Status> {
     let (block_number, log_index) = log_position(l)?;

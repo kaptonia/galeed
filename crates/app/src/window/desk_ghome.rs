@@ -15,7 +15,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(guild) = s.account() else { return };
     let read = silence::options(&s.data, &guild).and_then(|o| silence::all(crate::quality::in_roster_order(&s.quality.profiles, s.roster.draft.as_ref()), o).map_err(str::to_string));
     if let Err(why) = &read {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.to_string())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.to_string())));
     }
     let (state, big, line) = match (&read, crate::quality::now_of(&s.quality.profiles)) {
         (Err(_), _) | (Ok(_), None) => (galeed_ui::own::statecard::CardState::Pending, "—".to_string(), t(Key::SetNotRead).to_string()),
@@ -27,7 +27,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         crate::gstats::read_guild(s, Some(ui.ctx()), false);
     }
     let facts: Option<Vec<crate::gstats::Fact>> = s.figures.of(&guild).map(<[crate::gstats::Fact]>::to_vec);
-    let month = facts.as_ref().map(|f| crate::gstats::tally(crate::gstats::of_period(s, f, 0)).ruled);
+    let month = facts.as_ref().map(|f| crate::gstats::tally(crate::gstats::of_period(s, f, 0)).cases.ruled);
     let mut go: Option<crate::state::Page> = None;
     let main_id = egui::Id::new("ghome.main");
     let (card_at, main_h) = ui.ctx().data(|d| d.get_temp::<(f32, f32)>(main_id)).unwrap_or((0.0, 0.0));
@@ -75,7 +75,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let name = labels.iter().find(|(k, _)| k.eq_ignore_ascii_case(&addr)).map_or_else(|| crate::window::desk::rail::short(&addr), |(_, l)| l.clone());
         let tl = facts.as_ref().map(|f| crate::gstats::tally(f.iter().filter(|x| x.member.eq_ignore_ascii_case(&addr))));
         let n = |x: Option<usize>| x.map_or_else(|| Cell::Note("—".to_string()), |v| Cell::Mono(v.to_string()));
-        vec![Cell::Text(name), n(tl.as_ref().map(|t| t.seated)), n(tl.as_ref().map(|t| t.ruled))]
+        vec![Cell::Text(name), n(tl.as_ref().map(|t| t.cases.all)), n(tl.as_ref().map(|t| t.cases.ruled))]
     };
     let head = fill1(Key::GuildJudges, &(draft.judges.len()).to_string());
     let generation = crate::window::desk::common::gen_of(s, (&guild, draft.judges.len()));
@@ -92,7 +92,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let mut to_book = false;
     crate::window::desk::common::section(ui, t(Key::GhomeRecent), "", |ui| match &book {
         Err(e) => {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(e.clone())), "", e);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
             false
         }
         Ok(b) => {
@@ -168,18 +168,18 @@ pub fn silence_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
             fm.row_with(ui, Some(crate::window::desk::common::mark_of(Lamp::Warn)), &crate::window::desk::rail::short(&w.judge), &crate::window::desk::rail::short(&w.case), galeed_ui::card::Value::Text(&days), |_| {});
         }
         if let Some(why) = &unread {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         } else if crate::quality::now_of(&s.quality.profiles).is_none() {
             fm.free(ui, |ui| crate::window::desk::note_cell(ui, &[(t(Key::SetNotRead), C::Ink3)]));
         }
         for why in s.silence.says.iter() {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         }
         if let Some(last) = &s.silence.last {
             let _ = fm.info(ui, t(Key::SilenceLast), galeed_ui::card::Show::Mono(&format!("{} · {}", last.sent, last.duplicates)));
         }
         if !s.notify_status.is_empty() {
-            super::fault(ui, &crate::lang::with_detail(t(Key::AlertsStatusError), status_words(&s.notify_status)), "", &s.notify_status);
+            super::fault(ui, super::Unread::detailed(Key::AlertsStatusError, status_words(&s.notify_status), &crate::actions::Refusal::named(s.notify_status.clone())));
         }
         if !rows.is_empty() {
             crate::window::common::details_row(ui, fm, "silence.details", &raw);
@@ -211,11 +211,11 @@ pub fn options_sheet(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     let mut close = false;
     crate::window::desk::sheets::sheet_area(ctx, "ghome.silence.options", 520.0, |ui| {
         galeed_ui::sheet::title(ui, t(Key::SilenceOptions), "");
-        if silence_options_card(ui, s, guild) {
-            close = true;
-        }
-        if crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true)]).is_some() {
-            close = true;
+        silence_options_card(ui, s, guild);
+        match crate::window::desk::sheets::sheet_keys(ui, &[(galeed_ui::button::Role::Secondary, t(Key::CfBack), true), (galeed_ui::button::Role::Primary, t(Key::ReadNetSave), true)]) {
+            Some(1) => close = save_silence_options(s, guild),
+            Some(_) => close = true,
+            None => {}
         }
     });
     if close || crate::window::desk::sheets::sheet_esc(ctx, "ghome.silence.options") {
@@ -223,43 +223,38 @@ pub fn options_sheet(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     }
 }
 
-fn silence_options_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) -> bool {
-    let mut saved = false;
+fn silence_options_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let read = silence::options(&s.data, guild);
     let shown = |f: fn(&silence::Options) -> u64| read.as_ref().map_or_else(|_| t(Key::SetNotRead).to_string(), |o| f(o).to_string());
-    let mut save = false;
     if let Err(why) = &read {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     if let Some(why) = &s.silence.says {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
     let (days_now, near_now) = (shown(|o| o.days), shown(|o| o.near_days));
-    crate::window::desk::common::section(ui, t(Key::SilenceOptions), "", |ui| galeed_ui::card::form(ui, |ui, fm| {
-        fm.row_with(ui, None, t(Key::SilenceOptionsDays), &days_now, galeed_ui::card::Value::None, |ui| {
+    let kept = |typed: &str, now: &str| if typed.trim().is_empty() || typed.trim() == now { String::new() } else { now.to_string() };
+    let (days_kept, near_kept) = (kept(&s.silence.days, &days_now), kept(&s.silence.near_days, &near_now));
+    galeed_ui::card::form(ui, |ui, fm| {
+        fm.row_with(ui, None, t(Key::SilenceOptionsDays), &days_kept, galeed_ui::card::Value::None, |ui| {
             galeed_ui::own::trail::field(ui, &mut s.silence.days, &days_now, galeed_ui::fields::Look { mono: true, ..Default::default() });
         });
-        fm.row_with(ui, None, t(Key::SilenceOptionsNear), &near_now, galeed_ui::card::Value::None, |ui| {
+        fm.row_with(ui, None, t(Key::SilenceOptionsNear), &near_kept, galeed_ui::card::Value::None, |ui| {
             galeed_ui::own::trail::field(ui, &mut s.silence.near_days, &near_now, galeed_ui::fields::Look { mono: true, ..Default::default() });
         });
-    }));
-    if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::key(ui, t(Key::ReadNetSave), galeed_ui::button::Role::Secondary, true).clicked()) {
-        save = true;
-    }
-    if save {
-        let n = |x: &str, d: u64| crate::window::desk::common::days_typed(x, d).map_err(|f| crate::actions::Refusal::of(&f).name());
-        let got = read.and_then(|o| {
-            let options = silence::Options { days: n(&s.silence.days, o.days)?, near_days: n(&s.silence.near_days, o.near_days)? };
-            crate::desk_action::set_silence_options(s, guild.to_string(), options)
-        });
-        match got {
-            Ok(()) => {
-                s.silence.says = None;
-                s.toast.say(t(Key::SettingSaved));
-                saved = true;
-            }
-            Err(e) => s.silence.says = Some(e),
-        }
+    });
+}
+
+fn save_silence_options(s: &mut Shell, guild: &str) -> bool {
+    let n = |x: &str, d: u64| crate::window::desk::common::days_typed(x, d).map_err(|f| crate::actions::Refusal::of(&f).name());
+    let got = silence::options(&s.data, guild).and_then(|o| {
+        let options = silence::Options { days: n(&s.silence.days, o.days)?, near_days: n(&s.silence.near_days, o.near_days)? };
+        crate::desk_action::set_silence_options(s, guild.to_string(), options)
+    });
+    let saved = got.is_ok();
+    s.silence.says = got.err();
+    if saved {
+        s.toast.say(t(Key::SettingSaved));
     }
     saved
 }
@@ -276,20 +271,20 @@ pub(crate) fn report_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         }
         if let Some((_, file)) = &s.seatreport.saved {
             let name = galeed_ui::width::file_name(file);
-            galeed_ui::kv::kv(ui, &[(t(Key::U3File), galeed_ui::kv::Val::text(&name))]);
+            crate::window::desk::kv(ui, &[(t(Key::U3File), galeed_ui::kv::Val::text(&name))]);
         }
         if let Some(why) = &s.seatreport.says {
-            super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", why);
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
         }
         let raw = super::roster::receipt_raw(s, crate::work::SignedKind::ReportSend);
         if s.seatreport.saved.is_some() || !raw.is_empty() {
             galeed_ui::fold::fold(ui, "seatreport.details", t(Key::ToastDetail), |ui| {
                 if let Some((hash, file)) = &s.seatreport.saved {
-                    galeed_ui::kv::kv(ui, &[(t(Key::SeatreportHash), galeed_ui::kv::Val::mono(hash))]);
-                    galeed_ui::kv::kv(ui, &[(t(Key::U3File), galeed_ui::kv::Val::mono(file))]);
+                    crate::window::desk::kv(ui, &[(t(Key::SeatreportHash), galeed_ui::kv::Val::mono(hash))]);
+                    crate::window::desk::kv(ui, &[(t(Key::U3File), galeed_ui::kv::Val::mono(file))]);
                 }
                 for (k, v) in &raw {
-                    galeed_ui::kv::kv(ui, &[(k, galeed_ui::kv::Val::mono(v))]);
+                    crate::window::desk::kv(ui, &[(k, galeed_ui::kv::Val::mono(v))]);
                 }
             });
         }

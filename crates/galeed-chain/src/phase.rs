@@ -116,8 +116,76 @@ pub fn note_landed(chain_id: u64, places: &[String], block: u64) {
 }
 
 pub fn floor(chain_id: u64, places: &[String]) -> Option<u64> {
-    let f = FLOOR.lock().unwrap_or_else(|e| e.into_inner());
-    places.iter().filter_map(|p| f.get(&(chain_id, p.clone())).copied()).max()
+    let here = {
+        let f = FLOOR.lock().unwrap_or_else(|e| e.into_inner());
+        places.iter().filter_map(|p| f.get(&(chain_id, p.clone())).copied()).max()
+    };
+    here.max(kept_floor(chain_id, places))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Landing {
+    pub chain: u64,
+    pub node: String,
+    pub block: u64,
+    pub at: u64,
+}
+
+#[derive(Clone, Copy)]
+pub struct Heights {
+    pub path: fn() -> Option<std::path::PathBuf>,
+    pub read: fn() -> Vec<Landing>,
+    pub keep: fn(&[Landing]),
+}
+
+type Stamp = Option<(u64, std::time::SystemTime)>;
+
+static HEIGHTS: std::sync::Mutex<Option<Heights>> = std::sync::Mutex::new(None);
+static SEEN: std::sync::Mutex<Option<(std::path::PathBuf, Stamp, Vec<Landing>)>> = std::sync::Mutex::new(None);
+
+pub const HEIGHT_KEPT_SECS: u64 = 180;
+
+pub fn keep_heights(h: Option<Heights>) {
+    *HEIGHTS.lock().unwrap_or_else(|e| e.into_inner()) = h;
+}
+
+fn heights() -> Option<Heights> {
+    *HEIGHTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn wall() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+fn node_tag(place: &str) -> String {
+    galeed::hexform::encode(&galeed::cryptox::sha256(place.as_bytes())[..8])
+}
+
+pub fn still_new(rows: Vec<Landing>) -> Vec<Landing> {
+    let now = wall();
+    rows.into_iter().filter(|r| r.at <= now && now - r.at <= HEIGHT_KEPT_SECS).collect()
+}
+
+pub fn keep_landed(chain: u64, places: &[String], block: u64) {
+    let Some(h) = heights() else { return };
+    let at = wall();
+    let rows: Vec<Landing> = places.iter().map(|p| Landing { chain, node: node_tag(p), block, at }).collect();
+    (h.keep)(&rows);
+}
+
+fn kept_floor(chain: u64, places: &[String]) -> Option<u64> {
+    let h = heights()?;
+    let path = (h.path)()?;
+    let stamp: Stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.len(), m.modified().ok()?)));
+    stamp?;
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    if seen.as_ref().is_none_or(|(p, s, _)| *p != path || *s != stamp) {
+        *seen = Some((path, stamp, (h.read)()));
+    }
+    let rows = seen.as_ref().map(|(_, _, r)| still_new(r.clone())).unwrap_or_default();
+    drop(seen);
+    let tags: Vec<String> = places.iter().map(|p| node_tag(p)).collect();
+    rows.iter().filter(|r| r.chain == chain && tags.contains(&r.node)).map(|r| r.block).max()
 }
 
 pub fn landed_at(chain_id: u64) -> Option<u64> {
@@ -295,5 +363,38 @@ mod tests {
         }
         let _again = open();
         assert_eq!(landed_at(1), None, "新的一趟不钉");
+    }
+}
+
+#[cfg(test)]
+mod height_tests {
+    use super::*;
+
+    fn path() -> Option<std::path::PathBuf> {
+        Some(std::env::temp_dir().join(format!("galeed-heights-{}", std::process::id())))
+    }
+
+    fn read() -> Vec<Landing> {
+        let text = path().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
+        text.lines().filter_map(|l| { let mut x = l.split(' '); Some(Landing { chain: x.next()?.parse().ok()?, node: x.next()?.into(), block: x.next()?.parse().ok()?, at: x.next()?.parse().ok()? }) }).collect()
+    }
+
+    fn keep(rows: &[Landing]) {
+        let text: String = rows.iter().map(|r| format!("{} {} {} {}\n", r.chain, r.node, r.block, r.at)).collect();
+        std::fs::write(path().unwrap(), text).unwrap();
+    }
+
+    #[test]
+    fn a_landing_kept_by_another_process_is_the_height_to_read_at_until_it_is_old() {
+        let places = vec!["node-a".to_string(), "node-b".to_string()];
+        keep_heights(Some(Heights { path, read, keep }));
+        assert_eq!(floor(424_811, &places), None);
+        keep_landed(424_811, &places[..1], 77);
+        assert_eq!(FLOOR.lock().unwrap().get(&(424_811, "node-a".into())), None, "known only from what was kept");
+        assert_eq!((floor(424_811, &places), floor(424_812, &places), floor(424_811, &["node-c".to_string()])), (Some(77), None, None), "victim: one whose payee was just registered and whose withdrawal is refused as not registered");
+        keep(&[Landing { chain: 424_811, node: node_tag("node-a"), block: 7_777, at: wall() - HEIGHT_KEPT_SECS - 5 }]);
+        assert_eq!(floor(424_811, &places), None, "an old one is not waited for");
+        keep_heights(None);
+        let _ = std::fs::remove_file(path().unwrap());
     }
 }

@@ -79,9 +79,9 @@ pub fn card(ui: &mut egui::Ui, s: &mut Shell, roster: Option<&mut crate::roster:
             galeed_ui::card::card(ui, |ui| {
                 galeed_ui::fold::fold(ui, "subs.details", t(Key::ToastDetail), |ui| {
                     for r in &rows {
-                        galeed_ui::kv::kv(ui, &[(t(Key::IdSeatVerifier), galeed_ui::kv::Val::mono(&r.addr))]);
+                        crate::window::desk::kv(ui, &[(t(Key::IdSeatVerifier), galeed_ui::kv::Val::mono(&r.addr))]);
                         if let Some(x) = &r.read {
-                            galeed_ui::kv::kv(ui, &[(t(Key::SubsColRead), galeed_ui::kv::Val::mono(&galeed::json::canonical_text(&x.said.face())))]);
+                            crate::window::desk::kv(ui, &[(t(Key::SubsColRead), galeed_ui::kv::Val::mono(&galeed::json::canonical_text(&x.said.face())))]);
                         }
                     }
                 });

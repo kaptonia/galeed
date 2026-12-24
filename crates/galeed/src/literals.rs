@@ -60,6 +60,13 @@ pub const DATA_REGISTRY_CODE_HASH: &str = "registryCodeHash";
 pub const DATA_BOOK_CODE_HASH: &str = "bookCodeHash";
 pub const DATA_ROUTER_CODE_HASH: &str = "routerCodeHash";
 pub const DATA_ROUTER_INIT_HASH: &str = "routerInitHash";
+pub const DATA_SPLIT_STANDARD: &str = "splitStandard";
+pub const DATA_SPLIT_CODE_HASH: &str = "splitCodeHash";
+pub const DATA_SPLIT_CREATION_HASH: &str = "splitCreationHash";
+pub const DATA_SPLIT_INSTANCE_CODE_HASH: &str = "splitInstanceCodeHash";
+
+pub const SPLIT_STANDARD: &str = "0xefcbf02574be70dbe44d03bcb68317589a48b7bf";
+pub const SPLIT_CODE_HASH: &str = "0xca4ff74f4caca2c377ee1e6122ae83940a87ee31f5447aa1f3c0675ec32b456c";
 
 pub fn succession_book(chain: u64) -> Option<String> {
     let reg = registry()?;

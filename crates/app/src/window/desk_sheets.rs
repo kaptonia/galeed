@@ -89,6 +89,10 @@ enum FootNote {
     Stages(Vec<Stage>),
 }
 
+fn widest(ctx: &egui::Context, width: f32) -> f32 {
+    (ctx.content_rect().width() - 32.0).min(WIDE).max(width)
+}
+
 fn fit_width(ctx: &egui::Context, key: egui::Id, width: f32) -> f32 {
     width.max(ctx.data(|d| d.get_temp::<f32>(key.with("content-w"))).unwrap_or(0.0))
 }
@@ -97,7 +101,7 @@ fn fit_after(ui: &egui::Ui, key: egui::Id, width: f32, room: f32) {
     let wide_id = key.with("content-w");
     let wide = ui.ctx().data(|d| d.get_temp::<f32>(wide_id)).unwrap_or(0.0);
     let over = ui.min_rect().width() - room;
-    let cap = (ui.ctx().content_rect().width() - 32.0).max(width);
+    let cap = widest(ui.ctx(), width);
     let wants = if over > 0.5 { (width.max(wide) + over).min(cap) } else { wide };
     if (wants - wide).abs() > 0.5 {
         ui.ctx().data_mut(|d| d.insert_temp(wide_id, wants));
@@ -114,7 +118,7 @@ fn fit_whole(ctx: &egui::Context, key: egui::Id, width: f32, used: f32, cut: boo
     if ctx.data(|d| d.get_temp::<f32>(wide_id)).unwrap_or(0.0).max(width) != used {
         return;
     }
-    let cap = (ctx.content_rect().width() - 32.0).max(width);
+    let cap = widest(ctx, width);
     let seek: Option<(f32, f32)> = ctx.data(|d| d.get_temp(seek_id));
     let bounds = match (cut, seek) {
         (true, s) if used < cap - 0.5 => Some((used, s.map_or(cap, |(_, hi)| hi.max(used)))),
@@ -401,7 +405,7 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
                 aligned_rows(ui, cf.rows);
             } else if !cf.rows.is_empty() {
                 let rows: Vec<(&str, kv::Val)> = cf.rows.iter().map(|(k, v)| (k.as_str(), kv::Val::text(v.clone()))).collect();
-                kv::kv(ui, &rows);
+                crate::window::desk::kv(ui, &rows);
             }
             if let Some((hint, text)) = cf.input {
                 super::field(ui, &mut text.borrow_mut(), hint);
@@ -419,7 +423,7 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
             if !cf.raw.is_empty() {
                 galeed_ui::fold::fold(ui, &format!("{}.details", cf.id), cf.details, |ui| {
                     let rows: Vec<(&str, kv::Val)> = cf.raw.iter().map(|(k, v)| (k.as_str(), kv::Val::mono(v.clone()))).collect();
-                    kv::kv(ui, &rows);
+                    crate::window::desk::kv(ui, &rows);
                 });
             }
             fit_after(ui, key, if cf.aligned { STANDARD } else { NARROW }, room);

@@ -313,10 +313,6 @@ pub fn over_cap(amount: &crate::money::Raw, cap: Option<&str>) -> bool {
     c != [0u8; 32] && a > c
 }
 
-pub fn in_flight_for(seats: &[Seat]) -> usize {
-    seats.iter().filter(|s| s.state_name == galeed_venue::seat::STATES[0] || s.disputed()).count()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,13 +493,6 @@ mod tests {
         assert!(over_cap(&crate::money::Raw::of(&format!("0x{}", "f".repeat(64))), Some("340282366920938463463374607431768211455")), "标的 2^256 − 1、上限 2^128 − 1:超");
         assert!(!over_cap(&crate::money::Raw::of("0x0000000000000000000000000000000100000000000000000000000000000000"), Some("340282366920938463463374607431768211456")), "两侧 2^128:等即不超");
         assert!(over_cap(&crate::money::Raw::of("0x0000000000000000000000000000000100000000000000000000000000000001"), Some("340282366920938463463374607431768211456")), "上限 2^128、标的再大一:超");
-    }
-
-    #[test]
-    fn in_flight_counts_seated_and_disputed_only() {
-        let s = |name: &str| Seat { state_name: name.into(), ..Seat::default() };
-        let all: Vec<Seat> = galeed_venue::seat::STATES.iter().map(|n| s(n)).collect();
-        assert_eq!(in_flight_for(&all), 2, "六态里只有 seated 与 disputed 在飞");
     }
 
     #[test]

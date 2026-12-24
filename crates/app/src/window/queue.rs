@@ -208,5 +208,5 @@ impl Win {
 }
 
 fn queued_face(x: &crate::ledgerx::Row) -> (&'static str, String) {
-    (t(user_kind_key(x.kind)), x.summary.clone())
+    (super::desk::ledger::kind_said(x), x.summary.clone())
 }

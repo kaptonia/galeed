@@ -10,7 +10,7 @@ pub type Row = (&'static str, Verb, bool);
 use galeed_cli::names as n;
 use Verb::{ClientOnly, Cli, Itself};
 
-pub const CLIENT_ONLY: [&str; 56] = [
+pub const CLIENT_ONLY: [&str; 59] = [
     "Show",
     "Quit",
     "NewIdentity",
@@ -46,6 +46,9 @@ pub const CLIENT_ONLY: [&str; 56] = [
     "Read.InboxScan",
     "Read.PayoutCode",
     "Read.ReferralEstimate",
+    "Read.SplitEstimate",
+    "Read.SplitStandard",
+    "Read.WalletGoes",
     "Read.EngageEstimate",
     "Read.DropKind",
     "Read.Watch",
@@ -162,7 +165,7 @@ pub const FAMILY: [Row; 90] = [
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 200] = [
+pub const DESK: [Row; 203] = [
     ("Read.CasePost", Cli(n::A_MSG_LIST), false),
     ("Read.CasePostSend", Cli(n::A_MSG_SEND), false),
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
@@ -201,6 +204,7 @@ pub const DESK: [Row; 200] = [
     ("Sign.WriteSuccession", Cli(n::V_SUCCESSION), false),
     ("Sign.SetPayout", Cli(n::V_VENUE_PAYOUT), true),
     ("Sign.Withdraw", Cli(n::V_VENUE_WITHDRAW), true),
+    ("Sign.SplitRelease", Cli(n::V_SPLIT_RELEASE), true),
     ("Sign.SignNote", Cli(n::P_NOTE_SIGN), false),
     ("Sign.DispatchEntry", Cli(n::V_DISPATCH), false),
     ("Sign.JoinGuild", Cli(n::V_GUILD_JOIN), true),
@@ -250,7 +254,6 @@ pub const DESK: [Row; 200] = [
     ("Read.Submissions", Cli(n::A_SUBMISSIONS), false),
     ("Read.CommittedAll", Cli(n::A_SUBMISSIONS), false),
     ("Read.Successions", Cli(n::A_SUCCESSIONS), false),
-    ("Read.OwnRecord", Cli(n::R_SUCCEED_VERB), false),
     ("Read.MovedOn", Cli(n::A_SUCCESSIONS), false),
     ("Read.Admission", Cli(n::A_ADMISSION), false),
     ("Read.SubsChain", Cli(n::A_SUBSCRIPTIONS), false),
@@ -305,6 +308,9 @@ pub const DESK: [Row; 200] = [
     ("Read.PayoutVerify", Cli(n::V_PAYOUT_VERIFY), false),
     ("Read.PayoutCode", ClientOnly, false),
     ("Read.ReferralEstimate", ClientOnly, false),
+    ("Read.SplitEstimate", ClientOnly, false),
+    ("Read.SplitStandard", ClientOnly, false),
+    ("Read.WalletGoes", ClientOnly, false),
     ("Read.EngageEstimate", ClientOnly, false),
     ("Read.DropKind", ClientOnly, false),
     ("Read.Watch", ClientOnly, false),

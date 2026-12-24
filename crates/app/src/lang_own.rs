@@ -130,6 +130,17 @@ pub fn who_named(name: &str) -> String {
     format!("{WHO_NAMED}{}", WHO_HELD.iter().fold(name.to_string(), |n, (mark, held)| n.replace(mark, held)))
 }
 
+pub fn at_chain(chain: u64, host: impl std::fmt::Display) -> String {
+    format!("{chain}{AT_CHAIN}{host}")
+}
+
+pub fn chain_of_place(place: &str) -> Option<(u64, &str)> {
+    let (chain, host) = place.split_once(AT_CHAIN)?;
+    Some((chain.parse().ok()?, host))
+}
+
+const AT_CHAIN: &str = " \u{b7} ";
+
 pub fn who_of_detail(detail: &str) -> Option<Vec<(Who, String)>> {
     let who = |e: &str| match e.strip_prefix(WHO_NAMED) {
         Some(name) => Some(Who::Named(WHO_HELD.iter().fold(name.to_string(), |n, (mark, held)| n.replace(held, mark)))),
@@ -164,10 +175,6 @@ impl Key {
 
     pub fn of_chain_name(name: &str) -> Option<Key> {
         CHAIN_NAME.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
-    }
-
-    pub fn of_desk_done(name: &str) -> Option<Key> {
-        DESK_DONE.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
     }
 
     pub fn of_duty_item(name: &str) -> Option<Key> {
@@ -381,7 +388,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 563] = [
+const REFUSAL: [(&str, Key); 577] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -489,6 +496,7 @@ const REFUSAL: [(&str, Key); 563] = [
     ("grey.broken-chain", Key::RefusalGreyBrokenChain),
     (crate::state::GREY_PENDING, Key::GreyPending),
     (crate::state::GREY_HANDED, Key::GreyHanded),
+    (crate::state::GREY_PEN_LOOKING, Key::GreyPenLooking),
     (crate::state::GREY_PEN_UNREAD, Key::GreyPenUnread),
     (crate::state::GREY_OTHER_WINDOW, Key::BannerPenOtherWindow),
     (crate::state::GREY_NO_PEN, Key::BannerPenElsewhere),
@@ -739,7 +747,6 @@ const REFUSAL: [(&str, Key); 563] = [
     (crate::exhibits::E_NOT_IN_STORE, Key::RefusalEvNotInStore),
     (crate::exhibits::E_NOT_CHECKED, Key::RefusalEvNotChecked),
     (crate::exhibits::E_SEALED, Key::RefusalEvSealed),
-    (crate::publish::referral::R_PAUSED, Key::RefPaused),
     (crate::exhibits::E_EXISTS, Key::RefusalEvExists),
     (crate::exhibits::E_UNSAVED, Key::RefusalEvUnsaved),
     (crate::exhibits::E_NO_FILES, Key::RefusalEvNoFiles),
@@ -767,6 +774,8 @@ const REFUSAL: [(&str, Key); 563] = [
     ("roster-unresolved", Key::RefusalRosterUnresolved),
     ("roster-unread", Key::RefusalRosterUnread),
     (crate::panel::R_NO_ROSTER, Key::GuildNoRoster),
+    ("E_NO_DOCUMENT", Key::GuildNoRoster),
+    ("E_RETIRED", Key::GuildRetired),
     ("run", Key::RefusalRun),
     ("send", Key::RefusalSend),
     ("service-readback", Key::RefusalServiceReadback),
@@ -936,34 +945,57 @@ const REFUSAL: [(&str, Key); 563] = [
     ("payout-declared", Key::RefusalPayoutDeclared),
     ("payout-mixed", Key::RefusalPayoutMixed),
     ("payout-undetermined", Key::RefusalPayoutUndetermined),
+    ("payout-unread", Key::RefWhyUnread),
+    ("covenant-not-on-chain", Key::RefusalCovenantNotHere),
+    ("covenant-names-no-venue", Key::RefusalCovenantNoVenue),
+    ("covenant-not-in-ledger", Key::RefusalCovenantUnknown),
+    ("no-seat-found", Key::RefusalNoSeatFound),
+    ("split-absent", Key::RefusalSplitAbsent),
+    ("split-other-code", Key::RefusalSplitCode),
+    ("split-other-terms", Key::RefusalSplitTerms),
+    ("split-not-opened", Key::RefusalSplitUnopened),
+    ("not-a-split", Key::RefusalNotASplit),
+    ("nothing-to-split", Key::RefusalNothingToSplit),
+    ("key-published-of-its-own", Key::RefusalKeyPublished),
     ("referral-company", Key::RefusalReferralCompany),
-    ("referral-consent-tx", Key::RefusalReferralConsentTx),
     ("referral-expired", Key::RefusalReferralExpired),
+    ("referral-not-standing", Key::RefusalReferralVoid),
+    ("referral-awaiting-consent", Key::RefusalReferralAwaiting),
+    ("referral-not-started", Key::RefusalReferralEarly),
     ("referral-incomplete", Key::RefusalReferralIncomplete),
-    ("referral-overlap", Key::RefusalReferralOverlap),
     ("referral-replaced", Key::RefusalReferralReplaced),
-    ("referral-term", Key::RefusalReferralTerm),
     ("referral-unknown", Key::RefusalReferralUnknown),
     ("referral-unread", Key::RefusalReferralUnread),
 ];
 
-const CHAIN_NAME: [(&str, Key); 5] = [
+const PAYOUT_ITEM: [(&str, Key); 13] = [
+    ("head", Key::RefItemHead),
+    ("book", Key::RefItemBook),
+    ("documents", Key::RefItemDocuments),
+    ("consents", Key::RefItemConsents),
+    ("block-times", Key::RefItemTimes),
+    ("anchors", Key::RefItemAnchors),
+    ("anchor-proofs", Key::RefItemProofs),
+    ("ledger-root", Key::RefItemRoot),
+    ("venue-code", Key::RefItemVenue),
+    ("seated-logs", Key::RefItemSeats),
+    ("seat", Key::RefItemSeat),
+    ("seat-judge", Key::RefItemJudge),
+    ("split", Key::RefItemSplit),
+];
+
+pub fn payout_item(w: &str) -> Option<Key> {
+    PAYOUT_ITEM.iter().find(|(n, _)| *n == w).map(|(_, k)| *k)
+}
+
+const CHAIN_NAME: [(&str, Key); 7] = [
     ("1", Key::DeployMainnet),
     ("10", Key::ChainOpMainnet),
     ("11155111", Key::ChainName11155111),
+    ("11155420", Key::ChainName11155420),
     ("42161", Key::ChainArbitrumOne),
     ("8453", Key::ChainName8453),
-];
-
-const DESK_DONE: [(&str, Key); 8] = [
-    ("abandon", Key::DeskDoneAbandon),
-    ("chain-add", Key::CarryLanded),
-    ("chain-align", Key::AlignSent),
-    ("gate", Key::DeskDoneGate),
-    ("pass", Key::DeskDonePass),
-    ("refusal", Key::DeskDoneRefusal),
-    ("report-commit", Key::DeskDoneReportCommit),
-    ("sign", Key::DeskDoneSign),
+    ("84532", Key::ChainName84532),
 ];
 
 const DUTY_ITEM: [(&str, Key); 27] = [
@@ -1063,10 +1095,11 @@ const TENURE_STATE: [(&str, Key); 3] = [
     ("removed", Key::TenureStateRemoved),
 ];
 
-const LEDGER_KIND: [(&str, Key); 9] = [
+const LEDGER_KIND: [(&str, Key); 10] = [
     ("amanah", Key::GuildTabTerms),
     ("annotation", Key::KindAnnotation),
     ("galeed.dispatch/1", Key::LedgerKindGaleedDispatch1),
+    ("galeed.payout/1", Key::LedgerKindGaleedPayout1),
     ("genesis", Key::LedgerKindGenesis),
     ("judgment", Key::VerdictPaper),
     ("keybinding", Key::LedgerKindKeybinding),
@@ -1427,7 +1460,7 @@ const SETTINGS_HOME: [(&str, Key); 9] = [
     ("zikaron", Key::SettingsHomeZikaron),
 ];
 
-const SAID: [(&str, Key); 148] = [
+const SAID: [(&str, Key); 149] = [
     (crate::deskcore::tools::SECTIONS[1], Key::ArchiveTitle),
     (crate::audit::BROKE, Key::AuditBroke),
     (crate::deskcore::BROKEN_BAR, Key::AuditBrokenBar),
@@ -1468,6 +1501,7 @@ const SAID: [(&str, Key); 148] = [
     (crate::state::GREY_OTHER_WINDOW, Key::BannerPenOtherWindow),
     (crate::state::GREY_PENDING, Key::GreyPending),
     (crate::state::GREY_HANDED, Key::GreyHanded),
+    (crate::state::GREY_PEN_LOOKING, Key::GreyPenLooking),
     (crate::state::GREY_PEN_UNREAD, Key::GreyPenUnread),
     (crate::state::GREY_RETIRED, Key::GreyRetired),
     (crate::ledger::REFUSED_KEY, Key::LedgerRefused),
@@ -1578,10 +1612,9 @@ const SAID: [(&str, Key); 148] = [
     (crate::amanah::ERR_QUOTE_CLOCK, Key::StudioQuoteClockUnset),
 ];
 
-pub const FAMILIES: [(&str, &[(&str, Key)], fn(&str) -> Option<Key>); 53] = [
+pub const FAMILIES: [(&str, &[(&str, Key)], fn(&str) -> Option<Key>); 52] = [
     ("refusal.", &REFUSAL, Key::of_refusal),
     ("chain.name.", &CHAIN_NAME, Key::of_chain_name),
-    ("desk.done:", &DESK_DONE, Key::of_desk_done),
     ("duty.item:", &DUTY_ITEM, Key::of_duty_item),
     ("duty.act:", &DUTY_ACT, Key::of_duty_act),
     ("duty.src:", &DUTY_SRC, Key::of_duty_src),

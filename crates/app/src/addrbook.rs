@@ -61,7 +61,7 @@ impl Book {
 
 pub fn checksum(a: &str) -> Option<String> {
     let a = a.trim();
-    galeed_addrbook::shape_ok(a).then(|| galeed_cli::v4::referral::checksum(&a[2..].to_ascii_lowercase()))
+    galeed_addrbook::shape_ok(a).then(|| galeed_cli::addressing::checksum(&a[2..].to_ascii_lowercase()))
 }
 
 pub fn refusal(bad: &Bad) -> String {

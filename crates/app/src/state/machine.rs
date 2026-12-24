@@ -95,13 +95,13 @@ impl Shell {
         if crate::audit::writes_locked(self.audit.report.as_ref()) {
             return Some(GREY_BROKEN_CHAIN);
         }
-        let (Some(key), Some(_)) = (self.key(), self.account()) else {
+        let (Some(_), Some(_)) = (self.key(), self.account()) else {
             return Some(GREY_NO_KEY);
         };
         if !self.exit_state().behind.is_empty() {
             return Some(GREY_BEHIND_CHAIN);
         }
-        if self.vault.as_ref().is_some_and(|v| v.retired(key)) {
+        if matches!(self.office(), crate::moves::Office::Retired(_)) {
             return Some(GREY_RETIRED);
         }
         self.pen_grey()
@@ -114,6 +114,7 @@ impl Shell {
             _ if self.pen_handed => Some(GREY_HANDED),
             _ if crate::pen::is_pending(&self.data, &current) => Some(GREY_PENDING),
             crate::pen::Mode::Writer => None,
+            crate::pen::Mode::Reader if !self.pen_seen => Some(GREY_PEN_LOOKING),
             crate::pen::Mode::Reader => Some(GREY_OTHER_WINDOW),
             crate::pen::Mode::OtherMachine => Some(GREY_NO_PEN),
         }
@@ -154,7 +155,7 @@ impl Shell {
         let data = self.data.clone();
         let still = crate::wallet::polled(&self.wallet_rows);
         let settled: Vec<crate::wallet::Row> = self.wallet_rows.iter().filter(|r| !still.contains(r)).cloned().collect();
-        let read_against = self.chain_now;
+        let read_against = self.read_at();
         let signing = self.wallet_reg.now.as_ref().map(|(k, _)| k.clone());
         if pressed {
             self.wallet_reg.tried.clear();
@@ -164,7 +165,6 @@ impl Shell {
             for (seat, item) in seats.iter().zip(&items) {
                 crate::money::learn(&data, &addr, item.chain_id, &seat.token);
             }
-            let may = crate::publish::referral::may_be_covered(&data, &addr);
             let mut says = None;
             let mut rows = Vec::new();
             let accounts = crate::wallet::accounts(&seats, &items, &me);
@@ -187,17 +187,22 @@ impl Shell {
                 let these: Vec<(String, String, String)> = accounts.iter().filter(|a| a.item.chain_id == *c).filter(|a| unsettled.iter().any(|(at, h, t)| *at == a.at && *h == a.holder && *t == a.token)).map(|a| (a.at.clone(), a.holder.clone(), a.token.clone())).collect();
                 crate::publish::accounts_ahead(&line_of(*c), &these);
             }
+            let taken: Vec<(u64, String, u64)> = seats.iter().zip(&items).filter(|(x, _)| crate::stage::taken_on(x.accepted)).map(|(x, i)| (i.chain_id, x.case_id.to_ascii_lowercase(), x.seat)).collect();
             for crate::wallet::Account { item, at, token, holder, seats: list } in accounts {
                 let wire = line_of(item.chain_id);
-                let shown = list.iter().find(|(_, _, st)| !galeed_venue::seat::is_final(st)).or(list.first()).cloned().unwrap_or_default();
+                let held: Vec<(String, u64)> = list.iter().filter(|(c, n, _)| taken.iter().any(|(on, x, k)| *on == item.chain_id && k == n && x.eq_ignore_ascii_case(c))).map(|(c, n, _)| (c.clone(), *n)).collect();
+                let mine = |c: &str, n: u64| held.iter().any(|(x, k)| *k == n && x == c);
+                let shown = list.iter().find(|(c, n, st)| mine(c, *n) && !galeed_venue::seat::is_final(st)).or(list.iter().find(|(c, n, _)| mine(c, *n))).or(list.first()).cloned().unwrap_or_default();
                 if let Some(old) = settled.iter().find(|r| r.chain_id == item.chain_id && r.contract.eq_ignore_ascii_case(&at) && r.token.eq_ignore_ascii_case(&token) && r.holder.eq_ignore_ascii_case(&holder)) {
-                    rows.push(crate::wallet::Row { seats: list.clone(), ..old.clone() });
+                    rows.push(crate::wallet::Row { seats: list.clone(), taken: held, ..old.clone() });
                     continue;
                 }
                 match crate::publish::account_of(&wire, &at, &holder, &token) {
                     Ok((payout, claimable)) => {
                         rows.push(crate::wallet::Row {
-                            cover: crate::publish::referral::cover_of_row(&data, &addr, &wire, &at, &holder, &payout, &may),
+                            cover: None,
+                            taken: held,
+                            seat_covers: Vec::new(),
                             chain_id: item.chain_id,
                             contract: at.clone(),
                             item_key: if item.standard { item.code_hash.clone() } else { item.contract.clone() },
@@ -217,6 +222,20 @@ impl Shell {
                     Err(why) => says = Some(why),
                 }
             }
+            for c in &on {
+                let these: Vec<usize> = rows.iter().enumerate().filter(|(_, r)| r.chain_id == *c && fresh.contains(&crate::wallet::key_of(r))).map(|(i, _)| i).collect();
+                let asks: Vec<crate::publish::covered::RowAsk> = these.iter().map(|i| crate::publish::covered::RowAsk { contract: rows[*i].contract.clone(), holder: rows[*i].holder.clone(), payout: rows[*i].payout.clone(), taken: rows[*i].taken.clone() }).collect();
+                for (i, cover) in these.into_iter().zip(crate::publish::covered::covers_on(&data, &addr, &line_of(*c), &asks)) {
+                    (rows[i].cover, rows[i].seat_covers) = (cover.goes, cover.seats);
+                }
+            }
+            let (mut splits, mut splits_unread) = (Vec::new(), Vec::new());
+            for c in &on {
+                let asks: Vec<(String, String)> = rows.iter().filter(|r| r.chain_id == *c && r.registered()).map(|r| (r.payout.clone(), r.token.clone())).collect();
+                let (got, why) = crate::publish::settling::splits_on(&data, &addr, &line_of(*c), &asks);
+                splits.extend(got);
+                splits_unread.extend(why.map(|w| (*c, w)));
+            }
             let gone = crate::wallet::blank_gone(&blank, &idle, &rows, &fresh);
             Box::new(move |s: &mut Shell| {
                 if s.wallet_run == crate::state::WalletRun::Clearing {
@@ -230,6 +249,10 @@ impl Shell {
                     pushed = crate::wallet::note_read(p, &rows, crate::deskcore::now());
                 });
                 s.wallet_rows = rows;
+                if splits_unread.is_empty() || !splits.is_empty() || s.wallet_splits.is_empty() {
+                    s.wallet_splits = splits;
+                }
+                s.wallet_splits_unread = splits_unread;
                 s.wallet_pushed = pushed;
                 s.wallet_says = says;
                 s.wallet_landed = true;
@@ -248,6 +271,7 @@ impl Shell {
         let first = self.first_chain();
         let set = crate::endpoints::home_chains(&self.data, &addr).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![first]);
         let data = self.data.clone();
+        let read_against = self.read_at();
         if self.wallet_gas.is_empty() {
             self.wallet_gas = set.iter().map(|c| (*c, crate::own::chain_word(&data, &addr, *c), Err(String::new()))).collect();
         }
@@ -279,8 +303,23 @@ impl Shell {
             Box::new(move |s: &mut Shell| {
                 s.wallet_gas = gas;
                 s.sweeps = sweeps;
+                s.gas_at = read_against;
             })
         });
+    }
+
+    pub fn wallet_current(&mut self) {
+        use crate::desk_task::Read;
+        if self.locked() || self.key().is_none() {
+            return;
+        }
+        let now = self.read_at();
+        if !self.reading_now(Read::WalletGas) && (self.wallet_gas.is_empty() || self.gas_at.stale(&now)) {
+            self.gas_read_async(None, false);
+        }
+        if self.cases_read && self.wallet_landed && !self.reading_now(READ_WALLET) && self.wallet_chain_at.stale(&now) {
+            self.wallet_read_async(None, false);
+        }
     }
 
     fn old_keys(&self) -> Vec<(crate::moves::Former, crate::publish::Wire)> {
@@ -363,6 +402,22 @@ impl Shell {
         started
     }
 
+    pub fn keep_settled(&mut self, face: galeed::json::Value) -> Key {
+        let kept = crate::publish::settling::rows_of(&face).iter().any(|(_, _, kept)| kept != "0");
+        let text = |k: &str| face.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().to_ascii_lowercase();
+        self.wallet_settled = Some((format!("{}:{}", text(galeed_cli::names::K_INSTANCE), text(galeed_cli::names::K_TOKEN)), face));
+        if kept { Key::WalletSettledSome } else { Key::WalletSettled }
+    }
+
+    pub fn land_settled(&mut self, doc: &[u8]) -> Key {
+        use galeed_cli::names as n;
+        match galeed::json::read_open(doc).and_then(|d| d.get(crate::publish::settling::K_SETTLED).cloned()) {
+            Some(f) if f.get(n::K_OK) == Some(&galeed::json::Value::Bool(true)) => self.keep_settled(f),
+            Some(_) => Key::WalletSettleLater,
+            None => Key::WalletWithdrawn,
+        }
+    }
+
     pub fn wallet_prefs_change(&mut self, me: &str, edit: impl FnOnce(&mut crate::wallet::Prefs)) {
         let (prefs, wrote) = crate::wallet::change(&self.data, me, edit);
         self.wallet_prefs = prefs;
@@ -415,8 +470,8 @@ mod wallet_read_tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(s.wallet_landed, "the wallet read landed");
-        assert_eq!(s.wallet_chain_at, crate::chaintime::ChainNow::at(100), "记读起点那份,不记落地时那份");
-        assert!(s.wallet_chain_at < s.chain_now, "下次进页即重读");
+        assert_eq!(s.wallet_chain_at.now, crate::chaintime::ChainNow::at(100), "记读起点那份,不记落地时那份");
+        assert!(s.wallet_chain_at.stale(&s.read_at()), "下次进页即重读");
     }
 
     fn landed(s: &mut Shell) {

@@ -21,15 +21,20 @@ pub struct Col<'a> {
     pub title: &'a str,
     pub sort: Option<bool>,
     pub fits: &'a [String],
+    pub pill: bool,
 }
 
 impl<'a> Col<'a> {
     pub const fn new(title: &'a str) -> Col<'a> {
-        Col { title, sort: None, fits: &[] }
+        Col { title, sort: None, fits: &[], pill: false }
+    }
+
+    pub const fn pill(title: &'a str) -> Col<'a> {
+        Col { title, sort: None, fits: &[], pill: true }
     }
 
     pub const fn sortable(title: &'a str, lit: bool) -> Col<'a> {
-        Col { title, sort: Some(lit), fits: &[] }
+        Col { title, sort: Some(lit), fits: &[], pill: false }
     }
 
     pub const fn fitting(self, fits: &'a [String]) -> Col<'a> {
@@ -108,8 +113,9 @@ fn main_of(cols: usize, rows: &[Vec<Cell>]) -> usize {
         .min(cols.saturating_sub(1))
 }
 
-fn sides(cols: usize, main: usize, rows: &[Vec<Cell>], chev: bool) -> Vec<(Side, f32, f32)> {
-    let chips = |i: usize| !rows.is_empty() && rows.iter().all(|r| r.get(i).is_none_or(Cell::chip)) && rows.iter().any(|r| r.get(i).is_some_and(|x| *x != Cell::Empty));
+fn sides(heads: &[Col<'_>], main: usize, rows: &[Vec<Cell>], chev: bool) -> Vec<(Side, f32, f32)> {
+    let cols = heads.len();
+    let chips = |i: usize| if rows.is_empty() { heads[i].pill } else { rows.iter().all(|r| r.get(i).is_none_or(Cell::chip)) && rows.iter().any(|r| r.get(i).is_some_and(|x| *x != Cell::Empty)) };
     (0..cols)
         .map(|i| {
             let first = i == 0;
@@ -144,9 +150,10 @@ fn ink(ui: &Ui, cell: &Cell) -> f32 {
 }
 
 fn need_of(ui: &Ui, cols: &[Col<'_>], rows: &[Vec<Cell>], chev: bool, room: f32) -> Need {
+    even(ui.ctx(), cols, rows);
     let n = cols.len();
     let main = main_of(n, rows);
-    let around = sides(n, main, rows, chev);
+    let around = sides(cols, main, rows, chev);
     let head_w = |i: usize| paint::galley(ui, cols[i].title, Type::Small, Color32::PLACEHOLDER).size().x;
     let body_w = |i: usize| rows.iter().map(|r| r.get(i).map(|x| ink(ui, x)).unwrap_or(0.0)).fold(0.0, f32::max);
     let each = |fold: bool| -> (Vec<f32>, Vec<bool>) {
@@ -281,6 +288,24 @@ pub fn stacked_wide(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>],
     laid(ui, id, cols, rows, head, clickable, empty, true).0
 }
 
+const UNEVEN: &str = "galeed-own-table-uneven";
+
+fn even(ctx: &egui::Context, cols: &[Col<'_>], rows: &[Vec<Cell>]) {
+    if let Some(r) = rows.iter().find(|r| r.len() != cols.len()) {
+        let said = format!("{} heads over {} cells: {}", cols.len(), r.len(), cols.iter().map(|c| c.title).collect::<Vec<_>>().join(" | "));
+        ctx.data_mut(|d| {
+            let all = d.get_temp_mut_or_default::<Vec<String>>(egui::Id::new(UNEVEN));
+            if !all.contains(&said) {
+                all.push(said);
+            }
+        });
+    }
+}
+
+pub fn uneven(ctx: &egui::Context) -> Vec<String> {
+    ctx.data(|d| d.get_temp::<Vec<String>>(egui::Id::new(UNEVEN))).unwrap_or_default()
+}
+
 const KEY_PAD: f32 = 32.0;
 const KEY_H: f32 = 32.0;
 
@@ -299,7 +324,7 @@ fn laid(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool,
         let mut draw = |ui: &mut Ui, inner: f32| {
         let card_x = (ui.max_rect().left() - tokens::LIST_PAD_X, ui.max_rect().right() + tokens::LIST_PAD_X);
         let need = need_of(ui, cols, rows, clickable, inner);
-        let around = sides(cols.len(), need.main, rows, clickable);
+        let around = sides(cols, need.main, rows, clickable);
         let stacked = group(ui, base, inner, &need);
         let (placed, tail) = place(&need, &around, &stacked, inner);
         let folds = placed.iter().any(|p| p.folded);
@@ -642,7 +667,7 @@ mod tests {
     #[test]
     fn columns_after_the_main_one_sit_right_and_chips_centre() {
         let rows = vec![vec![Cell::Seq(1), Cell::Text("x".into()), Cell::Pill(Tone::Ok, "ok".into()), Cell::Mono("t".into())]];
-        let s = sides(4, 1, &rows, true);
+        let s = sides(&[Col::new(""); 4], 1, &rows, true);
         assert_eq!(s.iter().map(|x| x.0).collect::<Vec<_>>(), vec![Side::Left, Side::Left, Side::Centre, Side::Right]);
         assert_eq!((s[2].1, s[2].2), (CHIP_GAP, 0.0), "a chip column: 28 before, nothing after");
         assert_eq!(s[3].1, RIGHT_GAP, "flush right: 16 before");

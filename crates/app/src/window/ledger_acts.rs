@@ -76,6 +76,6 @@ pub(super) fn anchor_rows(ui: &mut egui::Ui, f: &mut card::Form, lamp: crate::le
             crate::placing::Owed::NoNode => crate::fault::refusal_words(crate::fault::Known::NoEndpoint.as_str()),
             crate::placing::Owed::Refused(code) => crate::fault::refusal_words(&code),
         };
-        let _ = f.info(ui, &crate::moves::chain_names(&[chain]), card::Show::Text(&words));
+        let _ = f.info(ui, &shell.desk.chain_words(&[chain]), card::Show::Text(&words));
     }
 }

@@ -90,7 +90,7 @@ fn the_sheet_offers_to_finish_an_earlier_change_on_every_seat_and_only_for_the_k
         let mut w = crate::window::desk_frames::walk::Walk::new(seat);
         let account = w.p.shell().desk.account().expect("an account");
         let owed = |to: &str| crate::moves::keep_carry(&d, &account, "0x00000000000000000000000000000000000000a1", to, &[(10, crate::moves::Carried::Owed("net".into())), (1, crate::moves::Carried::Landed)]).expect("kept");
-        let row = |w: &crate::window::desk_frames::walk::Walk| w.shows(t(Key::RotateLeft)) && w.shows(&crate::moves::chain_names(&[10])) && w.shows(t(Key::RotateFinish));
+        let row = |w: &crate::window::desk_frames::walk::Walk| w.shows(t(Key::RotateLeft)) && w.shows(&crate::own::chains_said(&[10])) && w.shows(t(Key::RotateFinish));
         crate::window::desk::settings::rotate_key(&mut w.p.shell().desk);
         w.idle(4);
         assert!(!w.shows(t(Key::RotateLeft)), "{at}: nothing owed, nothing offered");

@@ -81,6 +81,7 @@ fn may_start(shell: &Shell) -> Result<(), crate::fault::Fault> {
 fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enqueued), crate::fault::Fault> {
     let secret = signing_key(shell, crate::sign::Use::Sign(crate::sign::Face::Entry))?;
     let sealed = crate::entryx::genesis(&secret, statement)?;
+    let root = shell.home.as_ref().map(|h| h.root().to_path_buf()).unwrap_or_default();
     let home = shell.home.as_ref().ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::NoHome, String::new())
     })?;
@@ -89,6 +90,7 @@ fn genesis(shell: &mut Shell, statement: &str) -> Result<(String, Enqueued), cra
     let name = galeed_store::EntryName::parse(bare).ok_or_else(|| {
         crate::fault::Fault::known(crate::fault::Known::Ledger, crate::lang::both_of(|| crate::lang::filln(crate::lang::Key::Tail012, &[&(bare).to_string()])))
     })?;
+    let _ = crate::desk_port::judge_opening(&root);
     ledger
         .append(&name, &sealed.bytes)?;
     shell.book_changed();

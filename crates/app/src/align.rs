@@ -1,7 +1,10 @@
 use crate::lang::Key;
 use crate::publish::{Step, Wire};
 use crate::roles::Role;
+use crate::publish::referral::Issued;
 use galeed::json::Value;
+use galeed_payout::doc::{Body, Client, Dues, Referral};
+use galeed_payout::law;
 use galeed_seal::ground::{Chain, Standing};
 use std::path::{Path, PathBuf};
 
@@ -398,52 +401,120 @@ struct Want {
     covenant: Option<(u64, String)>,
     service: Option<Vec<String>>,
     members: Vec<(String, String)>,
-    referral: Option<(u64, Vec<Noted>)>,
-    declared: Option<Vec<Declared>>,
+    referral: Option<Vec<Said>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Declared {
-    Terms(String, galeed_cli::v4::referral::Terms),
-    Dues(String, galeed_cli::v4::referral::Dues),
+pub struct Said {
+    pub id: String,
+    pub body: Body,
 }
 
-impl Declared {
-    fn id(&self) -> &str {
-        match self {
-            Declared::Terms(id, _) | Declared::Dues(id, _) => id,
-        }
-    }
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct There {
+    pub placed: Vec<Said>,
+    pub minted: Vec<Said>,
+    pub now: u64,
+    pub dues: Option<Dues>,
 }
 
 pub fn carried_on(replaces: Option<&str>) -> bool {
     replaces.map(str::trim).is_none_or(str::is_empty)
 }
 
-pub fn guild_wants(i: &galeed_cli::v4::referral::Issued, first: u64, now: u64) -> Vec<Declared> {
-    let mut out: Vec<Declared> = i.declarations.iter().filter(|p| p.item.chain_id == first && carried_on(p.item.replaces.as_deref()) && p.item.until >= now).map(|p| Declared::Terms(p.id.clone(), p.item.clone())).collect();
-    if let Ok(Some(galeed_cli::v4::referral::Placed { item: Ok(d), id, .. })) = galeed_cli::v4::payrule::dues_current(i, None) {
-        if d.chain_id == first && d.until >= now && d.bps > 0 {
-            out.push(Declared::Dues(id.clone(), d.clone()));
-        }
+fn declared_for(b: &Body, now: u64) -> bool {
+    matches!(b, Body::Referral(r) if carried_on(r.replaces.as_deref()) && r.until >= now)
+}
+
+pub fn wants(i: &Issued, with_clients: bool, now: u64) -> Vec<Said> {
+    let chain = i.publisher.chain;
+    let said = |id: &str, body: Body| Said { id: id.to_string(), body };
+    let mut out: Vec<Said> = i.publisher.declarations.iter().filter(|d| d.doc.chain_id == chain).map(|d| said(&d.id, Body::Referral(d.doc.clone()))).chain(i.unplaced.iter().map(|(id, b)| said(id, b.clone()))).filter(|x| declared_for(&x.body, now)).collect();
+    if with_clients {
+        let noted = i.publisher.notes.iter().filter(|x| i.running(x, now).is_some()).map(|x| said(&x.id, Body::Client(x.doc.clone()))).chain(i.unplaced.iter().map(|(id, b)| said(id, b.clone())));
+        let under: Vec<Said> = noted.filter(|x| matches!(&x.body, Body::Client(c) if out.iter().any(|d| d.id == c.declaration))).collect();
+        out.extend(under);
+    }
+    if let Some((id, d)) = law::dues_current(&i.publisher, None).and_then(|d| Some((&d.id, d.doc.as_ref()?))).filter(|(_, d)| d.chain_id == chain) {
+        out.push(said(id, Body::Dues(d.clone())));
     }
     out
 }
 
-pub fn guild_lack(want: &[Declared], on: &galeed_cli::v4::referral::Issued) -> Vec<String> {
-    let same_dues = |a: &galeed_cli::v4::referral::Dues, b: &galeed_cli::v4::referral::Dues| a.payout.eq_ignore_ascii_case(&b.payout) && a.bps == b.bps && a.from == b.from && a.until == b.until;
+pub fn there(i: &Issued, now: u64) -> There {
+    let placed = |id: &str, body: Body| Said { id: id.to_string(), body };
+    let p = &i.publisher;
+    There {
+        placed: p.declarations.iter().filter(|d| i.lines.stands(&d.id).is_some()).map(|d| placed(&d.id, Body::Referral(d.doc.clone()))).chain(p.notes.iter().filter(|d| i.running(d, now).is_some()).map(|d| placed(&d.id, Body::Client(d.doc.clone())))).chain(p.dues.iter().filter_map(|d| Some(placed(&d.id, Body::Dues(d.doc.clone()?))))).collect(),
+        minted: i.unplaced.iter().map(|(id, b)| placed(id, b.clone())).collect(),
+        now,
+        dues: law::dues_current(p, None).and_then(|d| d.doc.clone()),
+    }
+}
+
+pub fn twin_on(b: &Body, chain: u64, declaration: Option<&str>) -> Body {
+    match b.clone() {
+        Body::Referral(r) => Body::Referral(Referral { chain_id: chain, ..r }),
+        Body::Dues(d) => Body::Dues(Dues { chain_id: chain, ..d }),
+        Body::Client(c) => Body::Client(Client { declaration: declaration.map_or(c.declaration, str::to_string), ..c }),
+        other => other,
+    }
+}
+
+fn alike(a: &Body, b: &Body) -> bool {
+    match (a, b) {
+        (Body::Referral(x), Body::Referral(y)) => Referral { chain_id: 0, note_md: None, ..x.clone() } == Referral { chain_id: 0, note_md: None, ..y.clone() },
+        (Body::Dues(x), Body::Dues(y)) => Dues { chain_id: 0, note_md: None, ..x.clone() } == Dues { chain_id: 0, note_md: None, ..y.clone() },
+        _ => false,
+    }
+}
+
+fn twin_in<'a>(all: &'a [Said], want: &Body) -> Option<&'a Said> {
+    all.iter().find(|x| alike(&x.body, want))
+}
+
+fn note_in<'a>(all: &'a [Said], twin: &str, client: &Client) -> Option<&'a Said> {
+    all.iter().find(|x| matches!(&x.body, Body::Client(c) if c.declaration == twin && c.client == client.client && c.until >= client.until))
+}
+
+pub fn lack(want: &[Said], on: &There) -> Vec<String> {
+    let landed = |id: &str| want.iter().find(|w| w.id == id).and_then(|w| twin_in(&on.placed, &w.body)).map(|t| t.id.clone());
     want.iter()
-        .filter(|w| match w {
-            Declared::Terms(_, t) => !on.declarations.iter().any(|p| same_terms(&p.item, t)),
-            Declared::Dues(_, d) => !on.dues.iter().any(|p| p.item.as_ref().is_ok_and(|x| same_dues(x, d))),
+        .filter_map(|w| match &w.body {
+            Body::Client(c) => match landed(&c.declaration) {
+                Some(t) if note_in(&on.placed, &t, c).is_some() => None,
+                Some(t) => Some(note_in(&on.minted, &t, c).map_or_else(|| w.id.clone(), |n| n.id.clone())),
+                None => Some(w.id.clone()),
+            },
+            Body::Dues(d) if d.until < on.now && on.dues.as_ref().is_none_or(|x| x.until < on.now) => None,
+            b if twin_in(&on.placed, b).is_some() => None,
+            b => Some(twin_in(&on.minted, b).map_or_else(|| w.id.clone(), |t| t.id.clone())),
         })
-        .map(|w| w.id().to_string())
         .collect()
 }
 
-fn guild_issued(seat: &Seat, w: &Wire) -> Result<galeed_cli::v4::referral::Issued, String> {
+fn issued_on(seat: &Seat, w: &Wire) -> Result<Issued, String> {
     let (net, eps) = net_of(w)?;
-    crate::publish::referral::guild_issued_now(&net, &eps, w.chain_id, &w.registry.trim().to_ascii_lowercase(), &seat.me)
+    let registry = w.registry.trim().to_ascii_lowercase();
+    if seat.role == Role::Guild {
+        return crate::publish::referral::guild_issued_now(Some((&seat.data, &seat.account)), &net, &eps, w.chain_id, &registry, &seat.me);
+    }
+    let src = crate::publish::payout::Sources::open(&seat.data, &seat.account, &net, &eps, w.chain_id, &registry)?;
+    crate::publish::referral::own_issued(&src, &seat.data, &seat.account)
+}
+
+fn nothing_reached(seat: &Seat, chain: u64, i: &Issued) -> bool {
+    if seat.role == Role::Guild {
+        return i.publisher.reaches() == Some(false);
+    }
+    crate::publish::referral::version_in_force(&seat.data, &seat.account).is_ok_and(|v| !galeed_payout::publisher::covenant_reaches(&v.body, chain))
+}
+
+fn wanted(seat: &Seat, first: &Wire) -> Result<Vec<Said>, String> {
+    if seat.role == Role::Judge && !seat.ledger().iter().any(|r| r.kind == galeed_payout::KIND) {
+        return Ok(Vec::new());
+    }
+    Ok(wants(&issued_on(seat, first)?, seat.role == Role::Judge, wall_now()))
 }
 
 struct Read {
@@ -453,126 +524,12 @@ struct Read {
     service: Result<Vec<String>, String>,
     members: Vec<(String, Result<String, String>)>,
     referral: Result<Vec<String>, String>,
-    declared: Result<Vec<String>, String>,
 }
 
 impl Read {
     fn failed(e: &str, want: &Want) -> Read {
-        Read { logs: Err(e.to_string()), held: Err(e.to_string()), book: Err(e.to_string()), service: Err(e.to_string()), members: want.members.iter().map(|(m, _)| (m.clone(), Err(e.to_string()))).collect(), referral: Err(e.to_string()), declared: Err(e.to_string()) }
+        Read { logs: Err(e.to_string()), held: Err(e.to_string()), book: Err(e.to_string()), service: Err(e.to_string()), members: want.members.iter().map(|(m, _)| (m.clone(), Err(e.to_string()))).collect(), referral: Err(e.to_string()) }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Note {
-    Declaration(galeed_cli::v4::referral::Terms, String),
-    Client(galeed_cli::v4::referral::Client),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Noted {
-    pub id: String,
-    pub note: Note,
-}
-
-fn lower_id(id: &str) -> String {
-    format!("0x{}", id.trim().trim_start_matches("0x").to_ascii_lowercase())
-}
-
-pub fn referral_notes(rows: &[crate::ledger::Row]) -> Vec<Noted> {
-    use galeed_cli::v4::referral as rf;
-    let mut out: Vec<(u64, Noted)> = Vec::new();
-    for r in rows {
-        let Some(body) = crate::publish::body_of(r, galeed::body::ANNOTATION) else { continue };
-        let note = match rf::judge_note(&body) {
-            Some(Ok(rf::JudgeNote::Declaration(t))) => {
-                let own = body.get(galeed_cli::names::B_NOTE_MD).and_then(Value::as_str).and_then(|w| w.split_once("\n\n")).map(|(_, own)| own.to_string()).unwrap_or_default();
-                Note::Declaration(t, own)
-            }
-            Some(Ok(rf::JudgeNote::Client(c))) => Note::Client(rf::Client { declaration: lower_id(&c.declaration), ..c }),
-            _ => continue,
-        };
-        out.push((r.seq, Noted { id: lower_id(&r.entry_id), note }));
-    }
-    out.sort_by_key(|(seq, _)| *seq);
-    out.into_iter().map(|(_, n)| n).collect()
-}
-
-fn same_terms(a: &galeed_cli::v4::referral::Terms, b: &galeed_cli::v4::referral::Terms) -> bool {
-    a.broker.eq_ignore_ascii_case(&b.broker) && a.bps == b.bps && a.from == b.from && a.until == b.until && a.client_days == b.client_days && a.payout.eq_ignore_ascii_case(&b.payout)
-}
-
-fn terms_of<'a>(notes: &'a [Noted], id: &str) -> Option<&'a galeed_cli::v4::referral::Terms> {
-    notes.iter().find_map(|n| match &n.note {
-        Note::Declaration(t, _) if n.id == id => Some(t),
-        _ => None,
-    })
-}
-
-fn kept_on(notes: &[Noted], first: u64, now: u64) -> (Vec<&Noted>, Vec<&Noted>) {
-    let decls: Vec<&Noted> = notes.iter().filter(|n| matches!(&n.note, Note::Declaration(t, _) if t.chain_id == first && carried_on(t.replaces.as_deref()) && t.until >= now)).collect();
-    let clients: Vec<&Noted> = notes.iter().filter(|n| matches!(&n.note, Note::Client(c) if c.until >= now && decls.iter().any(|d| d.id == c.declaration))).collect();
-    (decls, clients)
-}
-
-pub fn twins_of<'a>(notes: &'a [Noted], original: &str, chain: u64) -> Vec<&'a Noted> {
-    let Some(want) = terms_of(notes, original) else { return Vec::new() };
-    notes.iter().filter(|n| matches!(&n.note, Note::Declaration(t, _) if t.chain_id == chain && t.replaces.is_none() && same_terms(t, want))).collect()
-}
-
-fn client_twins<'a>(notes: &'a [Noted], twin: &str, client: &galeed_cli::v4::referral::Client) -> Vec<&'a Noted> {
-    notes.iter().filter(|n| matches!(&n.note, Note::Client(c) if c.declaration == twin && c.client.eq_ignore_ascii_case(&client.client) && c.until >= client.until)).collect()
-}
-
-pub fn referral_ids_on(notes: &[Noted], first: u64, chain: u64, now: u64) -> Vec<String> {
-    let (decls, clients) = kept_on(notes, first, now);
-    let mut out: Vec<String> = Vec::new();
-    for d in &decls {
-        for t in twins_of(notes, &d.id, chain) {
-            out.push(t.id.clone());
-            for c in &clients {
-                if let Note::Client(k) = &c.note {
-                    if k.declaration == d.id {
-                        out.extend(client_twins(notes, &t.id, k).into_iter().map(|n| n.id.clone()));
-                    }
-                }
-            }
-        }
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-pub fn referral_lack(notes: &[Noted], first: u64, chain: u64, held: &[String], now: u64) -> Vec<String> {
-    let (decls, clients) = kept_on(notes, first, now);
-    let on = |id: &str| held.iter().any(|h| h.eq_ignore_ascii_case(id));
-    let mut lack = Vec::new();
-    let mut twin_of: Vec<(String, Option<String>)> = Vec::new();
-    for d in &decls {
-        let twins = twins_of(notes, &d.id, chain);
-        let landed = twins.iter().find(|t| on(&t.id)).map(|t| t.id.clone());
-        match (twins.first(), &landed) {
-            (None, _) => lack.push(d.id.clone()),
-            (Some(t), None) => lack.push(t.id.clone()),
-            (Some(_), Some(_)) => {}
-        }
-        twin_of.push((d.id.clone(), landed));
-    }
-    for c in &clients {
-        let Note::Client(k) = &c.note else { continue };
-        match twin_of.iter().find(|(d, _)| *d == k.declaration).and_then(|(_, t)| t.clone()) {
-            None => lack.push(c.id.clone()),
-            Some(t) => {
-                let twins = client_twins(notes, &t, k);
-                match (twins.first(), twins.iter().any(|n| on(&n.id))) {
-                    (None, _) => lack.push(c.id.clone()),
-                    (Some(n), false) => lack.push(n.id.clone()),
-                    (Some(_), true) => {}
-                }
-            }
-        }
-    }
-    lack
 }
 
 fn wall_now() -> u64 {
@@ -616,7 +573,7 @@ fn held_on(seat: &Seat, w: &Wire, ids: &[String]) -> Result<Vec<String>, String>
 }
 
 fn read_on(seat: &Seat, w: &Wire, things: &[Thing], want: &Want) -> Read {
-    let mut r = Read { logs: Err(String::new()), held: Ok(Vec::new()), book: Ok(None), service: Ok(Vec::new()), members: Vec::new(), referral: Ok(Vec::new()), declared: Ok(Vec::new()) };
+    let mut r = Read { logs: Err(String::new()), held: Ok(Vec::new()), book: Ok(None), service: Ok(Vec::new()), members: Vec::new(), referral: Ok(Vec::new()) };
     let opened = net_of(w);
     let (net, eps) = match opened {
         Ok(x) => x,
@@ -624,13 +581,8 @@ fn read_on(seat: &Seat, w: &Wire, things: &[Thing], want: &Want) -> Read {
             return Read::failed(&e, want);
         }
     };
-    if let (true, Some(said)) = (things.contains(&Thing::Referral), &want.declared) {
-        r.declared = guild_issued(seat, w).map(|i| guild_lack(said, &i));
-    }
-    if let (true, Some((first, notes))) = (things.contains(&Thing::Referral), &want.referral) {
-        let now = wall_now();
-        let ids = referral_ids_on(notes, *first, w.chain_id, now);
-        r.referral = held_on(seat, w, &ids).map(|held| referral_lack(notes, *first, w.chain_id, &held, now));
+    if let Some(said) = want.referral.as_ref().filter(|w| things.contains(&Thing::Referral) && !w.is_empty()) {
+        r.referral = issued_on(seat, w).map(|i| if nothing_reached(seat, w.chain_id, &i) { Vec::new() } else { lack(said, &there(&i, wall_now())) });
     }
     if things.iter().any(|t| matches!(t, Thing::Doc | Thing::Status | Thing::Card | Thing::Roster | Thing::Covenant)) {
         r.logs = galeed_cli::v4::identity_logs(&net, &eps, w.chain_id, &w.registry.trim().to_ascii_lowercase(), 0, std::slice::from_ref(&seat.me)).map(|(l, _)| l).map_err(|f| crate::roster::reason_of(&f));
@@ -781,19 +733,8 @@ fn judged(thing: Thing, want: &Want, read: &Read, me: &str) -> Option<Have> {
             }
             if lack.is_empty() { Have::In } else { Have::Lack(lack) }
         }
-        Thing::Referral if want.declared.is_some() => {
-            if want.declared.as_ref()?.is_empty() {
-                return None;
-            }
-            match &read.declared {
-                Err(e) => Have::Unread(e.clone()),
-                Ok(lack) if lack.is_empty() => Have::In,
-                Ok(lack) => Have::Lack(lack.clone()),
-            }
-        }
         Thing::Referral => {
-            let (first, notes) = want.referral.as_ref()?;
-            if kept_on(notes, *first, wall_now()).0.is_empty() {
+            if want.referral.as_ref()?.is_empty() {
                 return None;
             }
             match &read.referral {
@@ -833,12 +774,8 @@ fn want_of(seat: &Seat, first: &Wire, things: &[Thing]) -> Result<Want, String> 
         want.doc = doc_bytes(&seat.data, &seat.account).filter(|_| doc_stands(seat, &set)).map(|b| word_of(&b));
         want.doc_owed = doc_due(seat, &set);
     }
-    let guild_said = seat.role == Role::Guild && things.contains(&Thing::Referral);
-    if things.contains(&Thing::Referral) && !guild_said {
-        want.referral = Some((first.chain_id, referral_notes(&rows)));
-    }
-    if guild_said {
-        want.declared = Some(guild_wants(&guild_issued(seat, first)?, first.chain_id, wall_now()));
+    if things.contains(&Thing::Referral) {
+        want.referral = Some(wanted(seat, first)?);
     }
     let shared = things.iter().any(|t| matches!(t, Thing::Status | Thing::Card | Thing::Roster | Thing::Covenant | Thing::Service | Thing::Members));
     if !shared {
@@ -886,7 +823,7 @@ pub fn check_on(seat: &Seat, chains: &[u64], only: &[Thing]) -> Shown {
     let want = match want_of(seat, &first_line, &things) {
         Ok(w) => w,
         Err(e) => {
-            let local: Vec<Thing> = things.iter().copied().filter(|t| matches!(t, Thing::Moves | Thing::Amanah | Thing::Doc | Thing::Rulings) || (*t == Thing::Referral && seat.role != Role::Guild)).collect();
+            let local: Vec<Thing> = things.iter().copied().filter(|t| matches!(t, Thing::Moves | Thing::Amanah | Thing::Doc | Thing::Rulings)).collect();
             let mut s = unread_all(&e);
             if !local.is_empty() {
                 s.rows.retain(|r| !local.contains(&r.thing));
@@ -1055,81 +992,35 @@ pub fn fix_row(seat: &Seat, signer: &crate::account::Signer, row: &Row, now: u64
         }
         Thing::Members => bad(R_NOT_SENT),
         Thing::Referral => match &row.have {
-            Have::Lack(ids) if seat.role == Role::Guild => declared_fix(seat, &key, &w, first_line.as_ref(), ids),
-            Have::Lack(ids) => referral_fix(seat, signer, &key, &w, ids),
+            Have::Lack(ids) => send_lacking(seat, signer, &key, &w, first_line.as_ref(), ids),
             _ => Step { ok: true, says: String::new(), entry_id: String::new() },
         },
     }
 }
 
-enum Asked {
-    Terms(crate::publish::referral::DeclarationAsk),
-    Dues(crate::publish::referral::DuesAsk),
-}
-
-fn asked_of(d: &Declared, issued: &galeed_cli::v4::referral::Issued) -> Asked {
-    use crate::publish::referral::{DeclarationAsk, DuesAsk};
-    let note = |id: &str| issued.notes.iter().find(|(i, _)| i.eq_ignore_ascii_case(id)).map(|(_, n)| n.clone()).unwrap_or_default();
-    match d {
-        Declared::Terms(id, t) => Asked::Terms(DeclarationAsk { broker: t.broker.clone(), share_bps: Some(t.bps), payout: t.payout.clone(), from: Some(t.from), until: Some(t.until), client_days: Some(t.client_days), note_md: note(id), ..DeclarationAsk::default() }),
-        Declared::Dues(id, x) => Asked::Dues(DuesAsk { payout: x.payout.clone(), dues_bps: Some(x.bps), from: Some(x.from), until: Some(x.until), note_md: note(id), ..DuesAsk::default() }),
-    }
-}
-
-fn asked_doc(a: &Asked, at: &str, now: u64, chain: u64) -> Option<Vec<u8>> {
-    use crate::publish::referral as rr;
-    let none = galeed_cli::v4::referral::Issued::default();
-    match a {
-        Asked::Terms(a) => rr::terms_of(a, chain, now, &none).and_then(|t| rr::guild_declaration_doc(at, now, &t, a)).ok(),
-        Asked::Dues(a) => rr::dues_of(a, chain, now, &none).and_then(|d| rr::guild_dues_doc(at, now, &d, a)).ok(),
-    }
-}
-
-fn declared_fix(seat: &Seat, key: &galeed::cryptox::Privkey, w: &Wire, first: Option<&Wire>, ids: &[String]) -> Step {
-    use crate::publish::referral::{guild_declare, guild_dues_declare};
+fn send_lacking(seat: &Seat, signer: &crate::account::Signer, key: &galeed::cryptox::Privkey, w: &Wire, first: Option<&Wire>, ids: &[String]) -> Step {
+    use crate::publish::referral::{guild_send_body, judge_send_body};
     let bad = |says: &str| Step { ok: false, says: says.to_string(), entry_id: String::new() };
-    let Some(f) = first else { return bad(R_NO_NODE) };
-    let issued = match guild_issued(seat, f) {
-        Ok(i) => i,
+    let Some(want) = first.map(|f| wanted(seat, f)) else { return bad(R_NO_NODE) };
+    let want = match want {
+        Ok(x) => x,
         Err(e) => return bad(&e),
     };
     let mut last = Step { ok: true, says: String::new(), entry_id: String::new() };
-    for d in guild_wants(&issued, f.chain_id, wall_now()).iter().filter(|d| ids.iter().any(|i| i.eq_ignore_ascii_case(d.id()))) {
-        let sent = match asked_of(d, &issued) {
-            Asked::Terms(a) => guild_declare(&seat.data, &seat.account, key, w, &a),
-            Asked::Dues(a) => guild_dues_declare(&seat.data, &seat.account, key, w, &a),
-        };
-        if !sent.step.ok {
-            return sent.step;
-        }
-        last = sent.step;
-    }
-    last
-}
-
-fn referral_fix(seat: &Seat, signer: &crate::account::Signer, key: &galeed::cryptox::Privkey, w: &Wire, ids: &[String]) -> Step {
-    use crate::publish::referral::{add_client, declare, ClientAsk, DeclarationAsk};
-    let mut last = Step { ok: true, says: String::new(), entry_id: String::new() };
     for id in ids {
-        let notes = referral_notes(&seat.ledger());
-        let Some(n) = notes.iter().find(|n| n.id == *id) else { continue };
-        let step = match &n.note {
-            Note::Declaration(t, _) if t.chain_id == w.chain_id => crate::publish::anchor(&seat.data, &seat.account, key, w, id).0,
-            Note::Declaration(t, own) => {
-                let ask = DeclarationAsk { broker: t.broker.clone(), share_bps: Some(t.bps), payout: t.payout.clone(), from: Some(t.from), until: Some(t.until), client_days: Some(t.client_days), note_md: own.clone(), ..DeclarationAsk::default() };
-                declare(&seat.data, signer, w, &ask).step
-            }
-            Note::Client(c) if terms_of(&notes, &c.declaration).is_some_and(|t| t.chain_id == w.chain_id) => crate::publish::anchor(&seat.data, &seat.account, key, w, id).0,
-            Note::Client(c) => {
-                let held = |d: &str| held_on(seat, w, &[d.to_string()]).is_ok_and(|h| !h.is_empty());
-                let Some(twin) = twins_of(&notes, &c.declaration, w.chain_id).into_iter().find(|t| held(&t.id)).map(|t| t.id.clone()) else { return Step { ok: false, says: R_NOT_SENT.to_string(), entry_id: String::new() } };
-                let ask = |until: Option<u64>| ClientAsk { declaration: twin.clone(), client: c.client.clone(), until, strict: false };
-                let sent = add_client(&seat.data, signer, w, &ask(Some(c.until)));
-                if !sent.step.ok && sent.step.says.starts_with(galeed_cli::names::R_REFERRAL_TERM) {
-                    add_client(&seat.data, signer, w, &ask(None)).step
-                } else {
-                    sent.step
-                }
+        let step = match want.iter().find(|x| x.id == *id) {
+            None => crate::publish::anchor_with_owed(&seat.data, &seat.account, key, w, id).0,
+            Some(x) => {
+                let twin = match &x.body {
+                    Body::Client(c) => match issued_on(seat, w).map(|i| want.iter().find(|d| d.id == c.declaration).and_then(|d| twin_in(&there(&i, wall_now()).placed, &d.body).map(|t| t.id.clone()))) {
+                        Ok(Some(t)) => Some(t),
+                        Ok(None) => return bad(R_NOT_SENT),
+                        Err(e) => return bad(&e),
+                    },
+                    _ => None,
+                };
+                let body = twin_on(&x.body, w.chain_id, twin.as_deref());
+                if seat.role == Role::Guild { guild_send_body(&seat.data, &seat.account, key, w, &body) } else { judge_send_body(&seat.data, signer, w, &body) }.step
             }
         };
         if !step.ok {
@@ -1268,6 +1159,7 @@ impl Leg {
 pub enum LegState {
     Done,
     Todo,
+    Unread(String),
     Failed(String),
 }
 
@@ -1287,6 +1179,7 @@ pub struct Plan {
     pub fees: Vec<Fee>,
     pub left: Vec<String>,
     pub quotes_left: Vec<crate::amanah::LeftQuote>,
+    pub earlier: Vec<crate::moves::Earlier>,
     pub given: Given,
     pub fresh: Vec<galeed_store::global::TokenRow>,
     pub refused: Option<String>,
@@ -1340,7 +1233,7 @@ impl Carry {
     }
 
     pub fn started(&self) -> bool {
-        self.legs.iter().any(|(_, s)| *s == LegState::Done) || self.legs.iter().any(|(_, s)| matches!(s, LegState::Failed(_)))
+        self.legs.iter().any(|(_, s)| *s != LegState::Todo)
     }
 
     pub fn done(&self) -> bool {
@@ -1353,7 +1246,7 @@ impl Carry {
 
     pub fn stopped(&self) -> Option<(Leg, &str)> {
         self.legs.iter().find_map(|(l, s)| match s {
-            LegState::Failed(w) => Some((*l, w.as_str())),
+            LegState::Failed(w) | LegState::Unread(w) => Some((*l, w.as_str())),
             _ => None,
         })
     }
@@ -1416,7 +1309,7 @@ fn registry_unfound(e: &galeed_venue::deployment::NoFirst, contracts: impl FnOnc
     if !e.absent() {
         return crate::lang::with_detail(R_START_UNFOUND, e.code());
     }
-    contracts_refused(&contracts()).unwrap_or_else(|| crate::lang::with_detail(R_CONTRACTS, crate::own::verdict_word(&crate::chainx::Checked::NoContract).unwrap_or_default()))
+    contracts_refused(&contracts()).unwrap_or_else(|| crate::lang::with_detail(R_CONTRACTS, crate::own::verdict_word(&crate::own::Check::Read(crate::chainx::Checked::NoContract)).unwrap_or_default()))
 }
 
 pub fn precheck(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts>) -> Checked {
@@ -1926,6 +1819,59 @@ fn int_of(v: &Value, k: &str) -> Option<u64> {
     }
 }
 
+fn current_body(seat: &Seat) -> Result<Option<Value>, String> {
+    match seat.role {
+        Role::Guild => Ok(guild_covenant(seat)?.map(|c| covenant_body(&c))),
+        Role::Judge | Role::Verifier => Ok(latest_version(&seat.ledger()).map(|v| v.body)),
+    }
+}
+
+fn guild_covenant(seat: &Seat) -> Result<Option<galeed_roster::Covenant>, String> {
+    let Some(first) = seat.set().first().copied() else { return Ok(None) };
+    let w = seat.line(first).ok_or_else(|| R_NO_NODE.to_string())?;
+    let (net, eps) = net_of(&w)?;
+    let (logs, _) = galeed_cli::v4::identity_logs(&net, &eps, first, &w.registry.trim().to_ascii_lowercase(), 0, std::slice::from_ref(&seat.me)).map_err(|f| crate::roster::reason_of(&f))?;
+    Ok(crate::roster::covenant_in(&logs, first, &seat.me))
+}
+
+fn covenant_body(c: &galeed_roster::Covenant) -> Value {
+    use crate::amanah::member;
+    let quotes = c.quotes.clone().unwrap_or(Value::Obj(Vec::new()));
+    let mut standards: Vec<Value> = Vec::new();
+    for (key, _) in quotes.as_obj().unwrap_or_default() {
+        let Ok(galeed_roster::QuoteKey { chain, item: galeed_roster::QuoteItem::Standard(code), .. }) = galeed_roster::quote_key(key) else { continue };
+        let one = Value::Obj(vec![(member::CHAIN_ID.to_string(), Value::Int(chain)), (member::CODE_HASH.to_string(), Value::Str(code.to_ascii_lowercase()))]);
+        if !standards.contains(&one) {
+            standards.push(one);
+        }
+    }
+    Value::Obj(vec![
+        (member::QUOTES.to_string(), quotes),
+        (member::STANDARDS.to_string(), Value::Arr(standards)),
+        (member::VENUES.to_string(), c.raw.get(galeed_roster::key::VENUES).cloned().unwrap_or(Value::Arr(Vec::new()))),
+        ("version".to_string(), Value::Int(c.version)),
+    ])
+}
+
+fn covenant_moved(c: &galeed_roster::Covenant, body: &Value) -> crate::roster::Draft {
+    let mut draft = crate::roster::Draft::default();
+    draft.adopt_covenant(c);
+    draft.terms_draft.version = int_of(body, "version").unwrap_or(c.version.saturating_add(1));
+    draft.terms_draft.quotes.clear();
+    draft.carried_quotes = body.get(crate::amanah::member::QUOTES).and_then(Value::as_obj).map(<[_]>::to_vec).unwrap_or_default();
+    draft.terms_draft.items = body
+        .get(crate::amanah::member::VENUES)
+        .and_then(Value::as_arr)
+        .into_iter()
+        .flatten()
+        .filter_map(|v| {
+            let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+            Some(crate::amanah::Item { chain_id: int_of(v, crate::amanah::member::CHAIN_ID)?, contract: text(crate::amanah::member::CONTRACT)?, code_hash: text(crate::amanah::member::CODE_HASH)?, ..crate::amanah::Item::default() })
+        })
+        .collect();
+    draft
+}
+
 fn latest_version(rows: &[crate::ledger::Row]) -> Option<crate::amanah::Version> {
     crate::amanah::versions(rows).into_iter().max_by_key(|v| v.seq)
 }
@@ -2009,8 +1955,11 @@ fn given_refused(seat: &Seat, record: &Chain, given: &Given) -> Option<String> {
 }
 
 fn given_refused_on(seat: &Seat, chain: u64, given: &Given, reads: &dyn Reads) -> Option<String> {
-    let latest = latest_version(&seat.ledger())?;
-    carry_venues(&seat.data, reads, &without(&latest.body, chain), chain, given).err()
+    match current_body(seat) {
+        Ok(Some(body)) => carry_venues(&seat.data, reads, &without(&body, chain), chain, given).err(),
+        Ok(None) => None,
+        Err(why) => Some(why),
+    }
 }
 
 fn finish_given(seat: &Seat, chain: u64, given: &Given) -> Result<(), String> {
@@ -2022,8 +1971,8 @@ fn finish_given(seat: &Seat, chain: u64, given: &Given) -> Result<(), String> {
 }
 
 fn finish_given_on(seat: &Seat, chain: u64, given: &Given, reads: &dyn Reads) -> Result<(), String> {
-    if let Some(latest) = latest_version(&seat.ledger()) {
-        let moved = carry_venues(&seat.data, reads, &without(&latest.body, chain), chain, given)?;
+    if let Some(body) = current_body(seat)? {
+        let moved = carry_venues(&seat.data, reads, &without(&body, chain), chain, given)?;
         crate::tokens::register(&seat.data, &moved.fresh)?;
     }
     keep_given(seat, chain, &Given::default())
@@ -2044,8 +1993,13 @@ fn draft_follows(seat: &Seat, reads: &dyn Reads, chain: u64, given: &Given) -> R
     }
 }
 
-fn carries_to(body: &Value, to: u64) -> bool {
-    ITEMS.iter().any(|k| match body.get(k) {
+fn quoted_on(body: &Value, to: u64) -> bool {
+    body.get(crate::amanah::member::QUOTES).and_then(Value::as_obj).unwrap_or_default().iter().any(|(k, _)| k.split(crate::amanah::KEY_SEP).next().and_then(|c| c.parse::<u64>().ok()) == Some(to))
+}
+
+fn carries_to(role: Role, body: &Value, to: u64) -> bool {
+    let lists: &[&str] = if role == Role::Guild { &ITEMS[..1] } else { &ITEMS };
+    (role == Role::Guild && quoted_on(body, to)) || lists.iter().any(|k| match body.get(k) {
         Some(Value::Arr(a)) => a.iter().any(|i| int_of(i, "chainId") == Some(to)),
         _ => false,
     })
@@ -2071,25 +2025,24 @@ fn wants_version(seat: &Seat, w: &Wire, given: &Given) -> Result<Option<Moved>, 
 }
 
 fn version_for(seat: &Seat, reads: &dyn Reads, to: u64, given: &Given) -> Result<Option<Moved>, String> {
-    let Some(latest) = latest_version(&seat.ledger()) else { return Ok(None) };
-    if !carries_to(&latest.body, to) {
-        let moved = carry_venues(&seat.data, reads, &latest.body, to, given)?;
-        return Ok(carries_to(&moved.body, to).then_some(moved));
+    let Some(body) = current_body(seat)? else { return Ok(None) };
+    if !carries_to(seat.role, &body, to) {
+        let moved = carry_venues(&seat.data, reads, &body, to, given)?;
+        return Ok(carries_to(seat.role, &moved.body, to).then_some(moved));
     }
     if given.is_empty() {
         return Ok(None);
     }
-    let moved = carry_venues(&seat.data, reads, &without(&latest.body, to), to, given)?;
-    Ok((carries_to(&moved.body, to) && on_chain(&moved.body, to) != on_chain(&latest.body, to)).then_some(moved))
+    let moved = carry_venues(&seat.data, reads, &without(&body, to), to, given)?;
+    Ok((carries_to(seat.role, &moved.body, to) && on_chain(&moved.body, to) != on_chain(&body, to)).then_some(moved))
 }
 
-pub fn not_carried(seat: &Seat, w: &Wire, given: &Given) -> (Vec<String>, Vec<crate::amanah::LeftQuote>) {
-    match latest_version(&seat.ledger()) {
-        Some(latest) => match carry_venues(&seat.data, &OnWire(w), &latest.body, w.chain_id, given) {
-            Ok(m) => (m.left, m.quotes_left),
-            Err(_) => (Vec::new(), Vec::new()),
-        },
-        None => (Vec::new(), Vec::new()),
+type LeftBehind = (Vec<String>, Vec<crate::amanah::LeftQuote>);
+
+pub fn not_carried(seat: &Seat, w: &Wire, given: &Given) -> Result<LeftBehind, String> {
+    match current_body(seat)? {
+        Some(body) => carry_venues(&seat.data, &OnWire(w), &body, w.chain_id, given).map(|m| (m.left, m.quotes_left)),
+        None => Ok(LeftBehind::default()),
     }
 }
 
@@ -2101,7 +2054,8 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
     let mut fresh_tokens = Vec::new();
     let mut refused = None;
     let given = given.clone();
-    let Some(w) = crate::endpoints::record_line(record) else { return Plan { pre, nodes, gas, fees, left, quotes_left, given, fresh: fresh_tokens, refused } };
+    let Some(w) = crate::endpoints::record_line(record) else { return Plan { pre, nodes, gas, fees, left, quotes_left, earlier: Vec::new(), given, fresh: fresh_tokens, refused } };
+    let earlier = crate::moves::earlier_there(&seat.data, &seat.account, &seat.me, &w);
     let sender = word20(&seat.me).unwrap_or([0u8; 20]);
     let registry = word20(&w.registry).unwrap_or([0u8; 20]);
     let set = seat.set();
@@ -2138,7 +2092,10 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
             if let Some(m) = &fresh {
                 fresh_tokens = m.fresh.clone();
             }
-            (left, quotes_left) = not_carried(seat, &w, &given);
+            match not_carried(seat, &w, &given) {
+                Ok(l) => (left, quotes_left) = l,
+                Err(why) => refused = refused.or(Some(why)),
+            }
             if let Some(v) = &latest {
                 let probe = galeed_anchor::tx::Call::Anchor { registry, entries: vec![bytes_of(&v.entry_id)] };
                 let old: Vec<String> = versions(&rows).into_iter().filter(|id| check.as_ref().is_none_or(|c| c.rows.iter().any(|r| r.thing == Thing::Amanah && matches!(&r.have, Have::Lack(ids) if ids.contains(id))))).collect();
@@ -2166,16 +2123,35 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
             if lacking(Thing::Status) && check.is_some() {
                 fees.push(Fee { chain: record.chain_id, leg: Leg::Status, count: 1, wei: fee_of(&w, &sender, galeed_anchor::tx::Call::SetStatus { active: false, registry }) });
             }
-            let notes = referral_notes(&rows);
-            let owed = referral_lack(&notes, set.first().copied().unwrap_or(0), record.chain_id, &[], wall_now());
+            let owed: Vec<String> = set.first().and_then(|c| seat.line(*c)).and_then(|f| wanted(seat, &f).ok()).map(|want| lack(&want, &There { now: wall_now(), ..There::default() })).unwrap_or_default();
             if !owed.is_empty() {
                 fees.push(Fee { chain: record.chain_id, leg: Leg::Referral, count: owed.len(), wei: anchor_fee(&w, &owed) });
             }
         }
         Role::Guild => {
             let first_logs = set.first().and_then(|c| seat.line(*c)).and_then(|f| net_of(&f).ok().and_then(|(net, eps)| galeed_cli::v4::identity_logs(&net, &eps, f.chain_id, &f.registry.trim().to_ascii_lowercase(), 0, std::slice::from_ref(&seat.me)).ok()).map(|(l, _)| l));
+            let moved = match (wants_version(seat, &w, &given), not_carried(seat, &w, &given)) {
+                (Ok(m), Ok(l)) => {
+                    (left, quotes_left) = l;
+                    m
+                }
+                (Err(why), _) | (_, Err(why)) => {
+                    refused = Some(why);
+                    None
+                }
+            };
+            let again = moved.as_ref().and_then(|m| guild_covenant(seat).ok().flatten().map(|c| (c.guild.clone(), covenant_moved(&c, &m.body))));
+            let doc_on = |c: u64| again.as_ref().and_then(|(g, d)| d.covenant_bytes(g, c, wall_now()).ok());
+            if let Some(m) = &moved {
+                fresh_tokens = m.fresh.clone();
+                for c in &set {
+                    let (Some(on), Some(doc)) = (seat.line(*c), doc_on(*c)) else { continue };
+                    fees.push(Fee { chain: *c, leg: Leg::Covenant, count: 1, wei: fee_of(&on, &sender, galeed_anchor::tx::Call::Publish { registry: word20(&on.registry).unwrap_or(registry), document: doc }) });
+                }
+            }
             for (leg, kind) in [(Leg::Card, galeed_roster::Kind::Guildcard), (Leg::Roster, galeed_roster::Kind::Roster), (Leg::Covenant, galeed_roster::Kind::Guildamanah)] {
                 let Some(doc) = first_logs.as_ref().and_then(|l| l.candidate_of(&seat.me, kind)).map(|p| p.document.clone()) else { continue };
+                let doc = doc_on(record.chain_id).filter(|_| leg == Leg::Covenant).unwrap_or(doc);
                 if leg.thing().is_some_and(lacking) {
                     fees.push(Fee { chain: record.chain_id, leg, count: 1, wei: fee_of(&w, &sender, galeed_anchor::tx::Call::Publish { registry, document: doc }) });
                 }
@@ -2184,16 +2160,16 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
                 fees.push(Fee { chain: record.chain_id, leg: Leg::Status, count: 1, wei: fee_of(&w, &sender, galeed_anchor::tx::Call::SetStatus { active: false, registry }) });
             }
             if lacking(Thing::Referral) {
-                let lack: Option<Vec<String>> = check.as_ref().and_then(|c| c.rows.iter().find(|r| r.thing == Thing::Referral)).and_then(|r| match &r.have {
+                let owed: Option<Vec<String>> = check.as_ref().and_then(|c| c.rows.iter().find(|r| r.thing == Thing::Referral)).and_then(|r| match &r.have {
                     Have::Lack(ids) => Some(ids.clone()),
                     _ => None,
                 });
                 let first = set.first().and_then(|c| seat.line(*c));
-                if let Some(issued) = first.as_ref().and_then(|f| guild_issued(seat, f).ok()) {
+                if let Some(want) = first.as_ref().and_then(|f| wanted(seat, f).ok()) {
                     let now = wall_now();
+                    let ids = owed.unwrap_or_else(|| lack(&want, &There { now, ..There::default() }));
                     let at = crate::roster::on_chain(&seat.data, &seat.account, None).map(|a| crate::roster::written_address(&a)).unwrap_or_else(|_| seat.me.clone());
-                    let first_chain = first.as_ref().map_or(0, |f| f.chain_id);
-                    let docs: Vec<Vec<u8>> = guild_wants(&issued, first_chain, now).iter().filter(|d| lack.as_ref().is_none_or(|ids| ids.iter().any(|i| i.eq_ignore_ascii_case(d.id())))).filter_map(|d| asked_doc(&asked_of(d, &issued), &at, now, record.chain_id)).collect();
+                    let docs: Vec<Vec<u8>> = want.iter().filter(|d| ids.contains(&d.id)).filter_map(|d| crate::publish::referral::guild_doc(&at, now, &twin_on(&d.body, record.chain_id, None)).ok()).collect();
                     if !docs.is_empty() {
                         let wei = docs.iter().try_fold(0u128, |sum, doc| fee_of(&w, &sender, galeed_anchor::tx::Call::Publish { registry, document: doc.clone() }).map(|f| sum.saturating_add(f)));
                         fees.push(Fee { chain: record.chain_id, leg: Leg::Referral, count: docs.len(), wei });
@@ -2208,7 +2184,7 @@ pub fn plan(seat: &Seat, record: &Chain, contracts: Option<&crate::own::Verdicts
             }
         }
     }
-    Plan { pre, nodes, gas, fees, left, quotes_left, given, fresh: fresh_tokens, refused }
+    Plan { pre, nodes, gas, fees, left, quotes_left, earlier, given, fresh: fresh_tokens, refused }
 }
 
 fn pending_check(seat: &Seat, record: &Chain, things: &[Thing]) -> Shown {
@@ -2338,6 +2314,12 @@ fn leg_now(seat: &Seat, record: &Chain, leg: Leg, given: &Given) -> LegState {
             if rows.rows.iter().all(|r| r.have == Have::In) { LegState::Done } else { LegState::Todo }
         }
         other => {
+            if other == Leg::Covenant {
+                let Some(w) = seat.line(chain) else { return LegState::Todo };
+                if !matches!(wants_version(seat, &w, given), Ok(None)) {
+                    return LegState::Todo;
+                }
+            }
             let Some(t) = other.thing() else { return LegState::Done };
             let rows = check_on(seat, &[chain], &[t]);
             if rows.rows.iter().all(|r| r.have == Have::In) { LegState::Done } else { LegState::Todo }
@@ -2420,6 +2402,12 @@ fn run_leg(seat: &Seat, signer: &crate::account::Signer, record: &Chain, leg: Le
             ok
         }
         other => {
+            if other == Leg::Covenant {
+                let s = covenant_leg(seat, signer, chain, now, given);
+                if !s.ok {
+                    return s;
+                }
+            }
             let Some(t) = other.thing() else { return ok };
             for row in check_on(seat, &[chain], &[t]).lacking() {
                 let s = fix_row(seat, signer, row, now);
@@ -2432,6 +2420,34 @@ fn run_leg(seat: &Seat, signer: &crate::account::Signer, record: &Chain, leg: Le
     }
 }
 
+fn covenant_leg(seat: &Seat, signer: &crate::account::Signer, chain: u64, now: u64, given: &Given) -> Step {
+    let bad = |says: &str| Step { ok: false, says: says.to_string(), entry_id: String::new() };
+    let Some(w) = seat.line(chain) else { return bad(R_NO_NODE) };
+    let moved = match wants_version(seat, &w, given) {
+        Ok(Some(m)) => m,
+        Ok(None) => return Step { ok: true, says: String::new(), entry_id: String::new() },
+        Err(why) => return bad(&why),
+    };
+    let draft = match guild_covenant(seat) {
+        Ok(Some(c)) => covenant_moved(&c, &moved.body),
+        Ok(None) => return bad(R_NOT_SENT),
+        Err(why) => return bad(&why),
+    };
+    let key = match key_of(&seat.data, signer) {
+        Ok(k) => k,
+        Err(e) => return bad(&e),
+    };
+    let mut last = Step { ok: true, says: String::new(), entry_id: String::new() };
+    for on in seat.set().into_iter().filter(|c| *c != chain).chain([chain]) {
+        let Some(w) = seat.line(on) else { return bad(R_NO_NODE) };
+        last = sent_step(crate::roster::covenant_publish(&seat.data, &seat.account, &key, &w, &draft, now, crate::company::Ask::Export));
+        if !last.ok {
+            return last;
+        }
+    }
+    last
+}
+
 pub fn carry(seat: &Seat, signer: &crate::account::Signer, record: &Chain, now: u64, given: &Given, tell: &dyn Fn(&[(Leg, LegState)])) -> Vec<(Leg, LegState)> {
     if let Err(e) = keep_watch(seat, record) {
         let out: Vec<(Leg, LegState)> = Leg::of(seat.role).iter().map(|l| (*l, LegState::Failed(e.clone()))).collect();
@@ -2440,26 +2456,34 @@ pub fn carry(seat: &Seat, signer: &crate::account::Signer, record: &Chain, now: 
     }
     let record = pending(seat, record.chain_id).unwrap_or_else(|| record.clone());
     let mut out: Vec<(Leg, LegState)> = Leg::of(seat.role).iter().map(|l| (*l, LegState::Todo)).collect();
-    let mut stopped = None;
     for i in 0..out.len() {
         let leg = out[i].0;
-        out[i].1 = if let Some(why) = &stopped {
-            LegState::Failed(String::clone(why))
-        } else if leg_now(seat, &record, leg, given) == LegState::Done {
+        out[i].1 = if leg_now(seat, &record, leg, given) == LegState::Done {
             LegState::Done
         } else {
             let s = run_leg(seat, signer, &record, leg, now, given);
-            if s.ok && leg_now(seat, &record, leg, given) == LegState::Done {
-                LegState::Done
-            } else {
-                let why = if s.ok { leg_unread(seat, &record, leg).unwrap_or_else(|| R_NOT_SENT.to_string()) } else { s.says };
-                stopped = Some(why.clone());
-                LegState::Failed(why)
-            }
+            if s.ok { leg_after(|| leg_now(seat, &record, leg, given), || leg_unread(seat, &record, leg)) } else { LegState::Failed(s.says) }
         };
         tell(&out);
+        if out[i].1 != LegState::Done {
+            break;
+        }
     }
     out
+}
+
+const READ_AGAIN: [u64; 4] = [1, 2, 4, 8];
+
+fn leg_after(now: impl Fn() -> LegState, unread: impl Fn() -> Option<String>) -> LegState {
+    let mut waits = READ_AGAIN.iter();
+    loop {
+        if now() == LegState::Done {
+            return LegState::Done;
+        }
+        let Some(why) = unread() else { return LegState::Failed(R_NOT_SENT.to_string()) };
+        let Some(secs) = waits.next() else { return LegState::Unread(why) };
+        galeed_chain::action::step_aside(galeed_chain::patience::waited(std::time::Duration::from_secs(*secs)));
+    }
 }
 
 pub fn legs_face(legs: &[(Leg, LegState)]) -> Value {
@@ -2469,9 +2493,10 @@ pub fn legs_face(legs: &[(Leg, LegState)]) -> Value {
                 let mut m = vec![("step".to_string(), Value::Str(l.word().to_string())), ("state".to_string(), Value::Str(match s {
                     LegState::Done => "done",
                     LegState::Todo => "todo",
+                    LegState::Unread(_) => "unread",
                     LegState::Failed(_) => "stopped",
                 }.to_string()))];
-                if let LegState::Failed(w) = s {
+                if let LegState::Failed(w) | LegState::Unread(w) = s {
                     m.push(("why".to_string(), Value::Str(w.clone())));
                 }
                 Value::Obj(m)
@@ -2489,6 +2514,7 @@ pub fn legs_of(v: &Value) -> Vec<(Leg, LegState)> {
                 let state = match x.get("state")?.as_str()? {
                     "done" => LegState::Done,
                     "todo" => LegState::Todo,
+                    "unread" => LegState::Unread(x.get("why").and_then(Value::as_str).unwrap_or_default().to_string()),
                     _ => LegState::Failed(x.get("why").and_then(Value::as_str).unwrap_or_default().to_string()),
                 };
                 Some((leg, state))
@@ -2531,6 +2557,7 @@ pub fn plan_face(p: &Plan) -> Value {
         ("gas".to_string(), p.gas.map_or(Value::Null, |g| Value::Str(g.to_string()))),
         ("notCarried".to_string(), not_carried_face(&p.left)),
         (QUOTES_NOT_CARRIED.to_string(), quotes_left_face(&p.quotes_left)),
+        (EARLIER_KEYS.to_string(), earlier_face(&p.earlier)),
         ("sends".to_string(), Value::Int(count as u64)),
         ("wei".to_string(), Value::Str(wei.to_string())),
         ("unread".to_string(), Value::Int(unread as u64)),
@@ -2540,6 +2567,36 @@ pub fn plan_face(p: &Plan) -> Value {
     .into_iter()
     .chain(p.refused.iter().map(|r| (GIVEN_REFUSED.to_string(), Value::Str(r.clone()))))
     .collect())
+}
+
+pub const EARLIER_KEYS: &str = "earlierKeys";
+pub const KEPT_RECORD: &str = "record";
+pub const KEPT_BALANCE: &str = "balance";
+
+fn earlier_face(all: &[crate::moves::Earlier]) -> Value {
+    let s = |x: &str| Value::Str(x.to_string());
+    Value::Arr(all.iter().map(|e| {
+        let coin = |t: &str| ("token".to_string(), if t.is_empty() { Value::Null } else { s(t) });
+        let holds = e.holds.iter().map(|(t, a)| Value::Obj(vec![("amount".to_string(), s(a)), coin(t)])).collect();
+        let unread = e.unread.iter().map(|(what, why)| {
+            let mut m = match what {
+                crate::moves::What::Record => Vec::new(),
+                crate::moves::What::Balance(t) => vec![coin(t)],
+            };
+            m.extend([("what".to_string(), s(if m.is_empty() { KEPT_RECORD } else { KEPT_BALANCE })), ("why".to_string(), s(why))]);
+            Value::Obj(m)
+        }).collect();
+        let entered = if e.unread_record() { Value::Null } else { Value::Bool(e.entered) };
+        Value::Obj(vec![("entered".to_string(), entered), ("holds".to_string(), Value::Arr(holds)), ("key".to_string(), s(&e.key)), ("unread".to_string(), Value::Arr(unread))])
+    }).collect())
+}
+
+fn earlier_of(v: &Value) -> Option<crate::moves::Earlier> {
+    let text = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).map(str::to_string);
+    let holds = v.get("holds")?.as_arr()?.iter().filter_map(|h| Some((text(h, "token").unwrap_or_default(), text(h, "amount")?))).collect();
+    let kept = |x: &Value| Some((if text(x, "what")? == KEPT_RECORD { crate::moves::What::Record } else { crate::moves::What::Balance(text(x, "token").unwrap_or_default()) }, text(x, "why")?));
+    let unread = v.get("unread").and_then(Value::as_arr).map(|a| a.iter().filter_map(kept).collect()).unwrap_or_default();
+    Some(crate::moves::Earlier { key: text(v, "key")?, entered: v.get("entered") == Some(&Value::Bool(true)), holds, unread })
 }
 
 pub fn not_carried_face(left: &[String]) -> Value {
@@ -2573,11 +2630,12 @@ pub fn plan_of(v: &Value) -> Option<Plan> {
         .collect();
     let left = arr("notCarried").iter().filter_map(|x| x.as_str().map(str::to_string)).collect();
     let quotes_left = arr(QUOTES_NOT_CARRIED).iter().filter_map(|x| Some(crate::amanah::LeftQuote { chain: int_of(x, "chain")?, key: text(x, "key")?, token: text(x, "token")? })).collect();
+    let earlier = arr(EARLIER_KEYS).iter().filter_map(earlier_of).collect();
     v.get("pre")?;
     let nodes = int_of(v, "nodes").unwrap_or(0) as usize;
     let gas = text(v, "gas").and_then(|g| g.parse::<u128>().ok());
     let given = v.get(GIVEN).map(Given::of_face).unwrap_or_default();
-    Some(Plan { pre, nodes, gas, fees, left, quotes_left, given, fresh: fresh_of(v.get(FRESH_TOKENS)), refused: text(v, GIVEN_REFUSED) })
+    Some(Plan { pre, nodes, gas, fees, left, quotes_left, earlier, given, fresh: fresh_of(v.get(FRESH_TOKENS)), refused: text(v, GIVEN_REFUSED) })
 }
 
 pub fn carried_chain(chains: &[Chain], chain: u64) -> Option<&Chain> {
@@ -2673,9 +2731,9 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
         }
         GivenUse::Run { given, check } => (given, check),
     };
-    let given = match (latest_version(&seat.ledger()), crate::endpoints::record_line(&record)) {
-        (Some(latest), Some(w)) => {
-            let (g, m) = found_given(&OnWire(&w), &standard_codes(&latest.body, record.chain_id), record.chain_id, &given);
+    let given = match (current_body(seat).ok().flatten(), crate::endpoints::record_line(&record)) {
+        (Some(body), Some(w)) => {
+            let (g, m) = found_given(&OnWire(&w), &standard_codes(&body, record.chain_id), record.chain_id, &given);
             *missed.borrow_mut() = m;
             g
         }
@@ -2708,7 +2766,7 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
     }
     let legs = carry(seat, signer, &record, now, &given, tell);
     match legs.iter().find_map(|(_, s)| match s {
-        LegState::Failed(w) => Some(w.clone()),
+        LegState::Failed(w) | LegState::Unread(w) => Some(w.clone()),
         _ => None,
     }) {
         Some(why) => (false, why, face(&legs, planned.as_ref())),
@@ -2883,8 +2941,8 @@ mod carry_given_tests {
         use crate::chainx::Checked;
         use crate::own::Contract;
         use galeed_venue::deployment::NoFirst;
-        let none: crate::own::Verdicts = Contract::ALL.iter().map(|k| (*k, if *k == Contract::Registry { Checked::NoContract } else { Checked::Pass(2) })).collect();
-        let passed: crate::own::Verdicts = Contract::ALL.iter().map(|k| (*k, Checked::Pass(2))).collect();
+        let none: crate::own::Verdicts = Contract::ALL.iter().map(|k| (*k, crate::own::Check::Read(if *k == Contract::Registry { Checked::NoContract } else { Checked::Pass(2) }))).collect();
+        let passed: crate::own::Verdicts = Contract::ALL.iter().map(|k| (*k, crate::own::Check::Read(Checked::Pass(2)))).collect();
         for e in [NoFirst::NoCode, NoFirst::OtherCode] {
             assert_eq!(registry_unfound(&e, || none.clone()), contracts_refused(&none).expect("refused"), "victim: a judge adding a chain on the command line with a registry address that has no contract there, told to look at the network: {e:?}");
             let why = registry_unfound(&e, || passed.clone());
@@ -3125,7 +3183,7 @@ mod tests {
         let w = crate::endpoints::record_line(&Chain { nodes: vec!["http://127.0.0.1:1/".into()], ..Chain::new(10, Standing::Watch, [0x11; 20], 0) }).unwrap();
         let moved = carry_venues(&no_table(), &OnWire(&w), &body, 10, &Given::default()).unwrap();
         assert_eq!(moved.left, vec!["0x00000000000000000000000000000000000000000000000000000000000000aa".to_string()]);
-        assert!(!carries_to(&moved.body, 10));
+        assert!(!carries_to(Role::Judge, &moved.body, 10));
     }
 
     #[test]
@@ -3172,6 +3230,7 @@ mod tests {
             fees: vec![Fee { chain: 10, leg: Leg::Moves, count: 2, wei: Ok(40) }, Fee { chain: 1, leg: Leg::Doc, count: 1, wei: Err("cases.chain-unread".into()) }],
             left: vec!["0xcc".into()],
             quotes_left: vec![crate::amanah::LeftQuote { chain: 10, key: "1:0xcc:0xee".into(), token: "0xee".into() }],
+            earlier: vec![crate::moves::Earlier { key: "0xa0".into(), entered: true, holds: vec![(String::new(), "7".into()), ("0xee".into(), "9".into())], unread: vec![(crate::moves::What::Balance("0xef".into()), "cases.chain-unread".into())] }, crate::moves::Earlier { key: "0xa1".into(), unread: vec![(crate::moves::What::Record, "cases.chain-unread".into()), (crate::moves::What::Balance(String::new()), "cases.chain-unread".into())], ..Default::default() }],
             given: Given { from_blocks: vec![("0xc0de".into(), FromBlock::of(7).unwrap())], venues: vec![("0xaa".into(), "0xab".into())], tokens: vec![("0xee".into(), "0xef".into())] },
             fresh: vec![galeed_store::global::TokenRow { chain: 10, address: "0xef".into(), label: "USDC".into(), decimals: Some(6), decimals_source: galeed_store::global::DECIMALS_CHAIN.into(), single_source: false }],
             refused: Some(crate::tokens::R_NO_CODE.into()),
@@ -3185,6 +3244,17 @@ mod tests {
         assert!(!back.ready());
         let legs = vec![(Leg::Moves, LegState::Done), (Leg::Amanah, LegState::Failed("align.no-gas".into())), (Leg::Set, LegState::Todo)];
         assert_eq!(legs_of(&legs_face(&legs)), legs);
+        let sent = vec![(Leg::Moves, LegState::Done), (Leg::Amanah, LegState::Unread("chain-unread".into())), (Leg::Set, LegState::Todo)];
+        assert_eq!(legs_of(&legs_face(&sent)), sent, "sent and not read back is told from not sent");
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let asked = std::cell::Cell::new(0);
+        let after = |done_at: usize, unread: Option<&str>| {
+            asked.set(0);
+            leg_after(|| { asked.set(asked.get() + 1); if asked.get() == done_at { LegState::Done } else { LegState::Todo } }, || unread.map(str::to_string))
+        };
+        assert_eq!((after(3, Some("chain-unread")), asked.get()), (LegState::Done, 3), "victim: one whose network answered a moment late and who is told the step was not sent");
+        assert_eq!((after(99, Some("chain-unread")), asked.get()), (LegState::Unread("chain-unread".into()), READ_AGAIN.len() + 1));
+        assert_eq!((after(99, None), asked.get()), (LegState::Failed(R_NOT_SENT.into()), 1), "read, and not there: not waited for");
     }
 
     #[test]
@@ -3235,50 +3305,91 @@ mod tests {
 #[cfg(test)]
 mod referral_tests {
     use super::*;
-    use galeed_cli::v4::referral::{Client, Terms};
+    use galeed_payout::doc::{DuesTo, ReferralTo, Segment};
 
-    fn decl(id: &str, chain: u64, until: u64) -> Noted {
-        Noted { id: id.into(), note: Note::Declaration(Terms { chain_id: chain, broker: "0xb1".into(), bps: 1000, from: 10, until, client_days: 30, payout: "0xp1".into(), replaces: None, consent_tx: None }, String::new()) }
+    const C1: &str = "0x00000000000000000000000000000000000000c1";
+
+    fn terms(chain: u64) -> Referral {
+        Referral { chain_id: chain, broker: "0x00000000000000000000000000000000000000b1".into(), from: 10, until: 4_000_000_000, schedule: vec![Segment { bps: 1_000, days: Some(30) }, Segment { bps: 100, days: None }], to: ReferralTo::Split { guild: None }, replaces: None, note_md: Some("words".into()) }
     }
 
-    fn client(id: &str, of: &str, until: u64) -> Noted {
-        Noted { id: id.into(), note: Note::Client(Client { declaration: of.into(), client: "0xc1".into(), until }) }
+    fn decl(id: &str, chain: u64) -> Said {
+        Said { id: id.into(), body: Body::Referral(terms(chain)) }
+    }
+
+    fn client(id: &str, of: &str) -> Said {
+        Said { id: id.into(), body: Body::Client(Client { declaration: of.into(), client: C1.into(), until: None }) }
+    }
+
+    fn dues(id: &str, chain: u64) -> Said {
+        Said { id: id.into(), body: Body::Dues(Dues { chain_id: chain, bps: 100, from: 10, until: 4_000_000_000, to: DuesTo::Address(C1.into()), note_md: None }) }
+    }
+
+    fn on(placed: &[Said], minted: &[Said]) -> There {
+        There { placed: placed.to_vec(), minted: minted.to_vec(), now: 1_000, dues: None }
     }
 
     #[test]
     fn each_chain_wants_the_first_chains_declarations_and_client_notes_again_with_its_own_chain_id() {
-        let first = vec![decl("0xd1", 1, 900), client("0xn1", "0xd1", 800)];
-        assert_eq!(referral_lack(&first, 1, 10, &[], 100), vec!["0xd1".to_string(), "0xn1".to_string()], "nothing on 10 yet: the declaration, then its note");
-        let minted = [first.clone(), vec![decl("0xd2", 10, 900)]].concat();
-        assert_eq!(referral_lack(&minted, 1, 10, &[], 100), vec!["0xd2".to_string(), "0xn1".to_string()], "minted on 10 but not anchored there: anchor it");
-        assert_eq!(referral_lack(&minted, 1, 10, &["0xd2".to_string()], 100), vec!["0xn1".to_string()], "anchored on 10: the note is owed");
-        let noted = [minted.clone(), vec![client("0xn2", "0xd2", 801)]].concat();
-        assert_eq!(referral_lack(&noted, 1, 10, &["0xd2".to_string()], 100), vec!["0xn2".to_string()]);
-        assert!(referral_lack(&noted, 1, 10, &["0xd2".to_string(), "0xn2".to_string()], 100).is_empty(), "both on 10: aligned");
-        assert_eq!(referral_ids_on(&noted, 1, 10, 100), vec!["0xd2".to_string(), "0xn2".to_string()], "only the twins on 10 are asked of 10");
+        let want = [decl("0xd1", 1), client("0xn1", "0xd1")];
+        assert_eq!(lack(&want, &There::default()), ["0xd1", "0xn1"], "nothing on 10 yet: the declaration, then its note");
+        let d2 = decl("0xd2", 10);
+        assert_eq!(lack(&want, &on(&[], std::slice::from_ref(&d2))), ["0xd2", "0xn1"], "minted for 10 but no document there: anchor it, never mint a second");
+        assert_eq!(lack(&want, &on(std::slice::from_ref(&d2), &[])), ["0xn1"], "a document on 10: the note is owed");
+        let n2 = client("0xn2", "0xd2");
+        assert_eq!(lack(&want, &on(std::slice::from_ref(&d2), std::slice::from_ref(&n2))), ["0xn2"]);
+        assert!(lack(&want, &on(&[d2, n2], &[])).is_empty(), "both on 10: aligned");
     }
 
     #[test]
-    fn a_lapsed_declaration_a_replacing_one_and_a_twin_with_other_terms_are_not_wanted_or_not_counted() {
-        let lapsed = vec![decl("0xd1", 1, 50), client("0xn1", "0xd1", 40)];
-        assert!(referral_lack(&lapsed, 1, 10, &[], 100).is_empty(), "out of term: not carried");
-        let mut replacing = decl("0xd3", 1, 900);
-        if let Note::Declaration(t, _) = &mut replacing.note {
-            t.replaces = Some("0xd1".into());
-            t.consent_tx = Some("0xtx".into());
+    fn a_twin_with_other_terms_is_not_counted_and_its_words_alone_do_not_make_it_another() {
+        let mut other = terms(10);
+        other.schedule[1].bps = 200;
+        assert_eq!(lack(&[decl("0xd1", 1)], &on(&[Said { id: "0xd2".into(), body: Body::Referral(other) }], &[])), ["0xd1"], "another later segment is another declaration");
+        let words = Referral { note_md: None, ..terms(10) };
+        assert!(lack(&[decl("0xd1", 1)], &on(&[Said { id: "0xd2".into(), body: Body::Referral(words) }], &[])).is_empty());
+    }
+
+    fn issued(chain: u64, decls: Vec<(&str, Referral)>, ended: bool) -> Issued {
+        let mut i = Issued::nothing(galeed_payout::publisher::Kind::Guild, chain);
+        for (at, (id, doc)) in decls.into_iter().enumerate() {
+            i.publisher.declarations.push(galeed_payout::publisher::Placed { id: id.into(), position: (at as u64 + 1, 0, String::new()), time: 20, doc });
         }
-        assert!(referral_lack(&[replacing], 1, 10, &[], 100).is_empty(), "a replacement rests on the broker's consent on its own chain: not copied");
-        let mut other = decl("0xd2", 10, 900);
-        if let Note::Declaration(t, _) = &mut other.note {
-            t.bps = 2000;
-        }
-        assert_eq!(referral_lack(&[decl("0xd1", 1, 900), other], 1, 10, &["0xd2".to_string()], 100), vec!["0xd1".to_string()], "other terms are not its twin");
+        let until = if ended { 500 } else { 4_000_000_000 };
+        i.publisher.dues.push(galeed_payout::publisher::Placed { id: "0xe1".into(), position: (9, 0, String::new()), time: 20, doc: Some(Dues { chain_id: chain, bps: 100, from: 10, until, to: DuesTo::Address(C1.into()), note_md: None }) });
+        Issued::of(i.publisher)
+    }
+
+    #[test]
+    fn what_ended_and_what_rests_on_a_brokers_consent_is_not_carried_to_another_chain() {
+        let replacing = Referral { replaces: Some(format!("0x{}", "d1".repeat(32))), ..terms(1) };
+        let i = issued(1, vec![("0xd1", terms(1)), ("0xd3", replacing), ("0xd4", Referral { until: 500, ..terms(1) })], false);
+        assert_eq!(wants(&i, false, 1_000).iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["0xd1", "0xe1"]);
+        let ended = wants(&issued(1, vec![], true), false, 1_000);
+        assert!(lack(&ended, &on(&[], &[])).is_empty(), "dues that ended are not carried");
+        assert!(lack(&wants(&i, false, 1_000), &on(&[decl("0xd9", 10), dues("0xe9", 10)], &[])).is_empty(), "the same terms on the other chain, its own chain id: in");
+    }
+
+    #[test]
+    fn a_note_that_reaches_further_is_owed_beside_the_one_that_ends_sooner() {
+        let d2 = decl("0xd2", 10);
+        let further = Said { id: "0xn3".into(), body: Body::Client(Client { declaration: "0xd1".into(), client: C1.into(), until: Some(9_000) }) };
+        assert_eq!(lack(&[decl("0xd1", 1), further], &on(&[d2, client("0xn2", "0xd2")], &[])), ["0xn3"], "victim: a broker whose client was kept on for longer on the first chain alone");
+    }
+
+    #[test]
+    fn dues_stopped_on_the_first_chain_are_owed_where_they_still_run_and_nowhere_else() {
+        let stopped = wants(&issued(1, vec![], true), false, 1_000);
+        let still = |until: u64| There { now: 1_000, dues: Some(Dues { chain_id: 10, bps: 100, from: 10, until, to: DuesTo::Address(C1.into()), note_md: None }), ..on(&[dues("0xe9", 10)], &[]) };
+        assert_eq!(lack(&stopped, &still(4_000_000_000)), ["0xe1"], "victim: members who go on paying dues their guild said it stopped, and is told all is even");
+        assert!(lack(&stopped, &still(900)).is_empty());
     }
 
     #[test]
     fn the_judges_set_and_legs_carry_the_referral_step_last() {
         assert_eq!(Thing::of(Role::Judge).last(), Some(&Thing::Referral));
         assert_eq!(Leg::of(Role::Judge).last(), Some(&Leg::Referral));
+        assert!(Thing::of(Role::Guild).contains(&Thing::Referral) && Leg::of(Role::Guild).contains(&Leg::Referral));
         assert_eq!(Thing::of_word("referral"), Some(Thing::Referral));
         assert_eq!(Leg::of_word("referral"), Some(Leg::Referral));
     }
@@ -3403,37 +3514,7 @@ mod carry_other_tests {
 }
 
 #[cfg(test)]
-mod guild_declared_tests {
-    use galeed_cli::v4::referral::{Dues, Issued, Placed, Terms};
-
-    fn placed<T>(item: T, id: &str) -> Placed<T> {
-        Placed { item, id: id.to_string(), block: 5, order: 0, at: None, tx: None }
-    }
-
-    fn terms(chain: u64) -> Terms {
-        Terms { chain_id: chain, broker: "0x00000000000000000000000000000000000000b1".into(), bps: 500, from: 10, until: 4_000_000_000, client_days: 30, payout: "0x00000000000000000000000000000000000000c1".into(), replaces: None, consent_tx: None }
-    }
-
-    fn dues(chain: u64) -> Dues {
-        Dues { chain_id: chain, payout: "0x00000000000000000000000000000000000000c1".into(), bps: 100, from: 10, until: 4_000_000_000 }
-    }
-
-    #[test]
-    fn a_guilds_live_declaration_and_dues_on_the_first_chain_are_owed_on_a_chain_that_lacks_them() {
-        let first = Issued { declarations: vec![placed(terms(1), "0xd1")], dues: vec![placed(Ok(dues(1)), "0xe1")], ..Issued::default() };
-        let want = super::guild_wants(&first, 1, 1_000);
-        assert_eq!(want.len(), 2, "{want:?}");
-        assert_eq!(super::guild_lack(&want, &Issued::default()), vec!["0xd1".to_string(), "0xe1".to_string()], "nothing on the other chain: both owed");
-        let ten = Issued { declarations: vec![placed(terms(10), "0xd9")], dues: vec![placed(Ok(dues(10)), "0xe9")], ..Issued::default() };
-        assert!(super::guild_lack(&want, &ten).is_empty(), "the same terms on the other chain, its own chain id: in");
-        let ended = Issued { declarations: vec![placed(Terms { until: 500, ..terms(1) }, "0xd1")], ..Issued::default() };
-        assert!(super::guild_wants(&ended, 1, 1_000).is_empty(), "an ended declaration is not carried");
-        assert!(super::Thing::of(crate::roles::Role::Guild).contains(&super::Thing::Referral) && super::Leg::of(crate::roles::Role::Guild).contains(&super::Leg::Referral));
-    }
-}
-
-#[cfg(test)]
-mod t25_tests {
+mod t24_tests {
     use super::*;
 
     fn preset_quote(token: &str, unit: &str, feed_token: &str, feed_unit: &str) -> crate::amanah::Quote {
@@ -3597,13 +3678,14 @@ mod carry_resume_tests {
         assert_eq!(face.get(GIVEN), Some(&first.face()), "the resume answers the kept values it used: {face:?}");
         assert_eq!(given_kept(&seat, ADDED), first, "a stopped carry keeps them");
         assert_eq!(crate::tokens::list(&d, ADDED), before, "nothing registered while not done");
-        let legs = Leg::of(Role::Judge).len();
         let reports = heard.into_inner();
-        assert_eq!(reports.len(), legs, "one report after each step");
+        assert!((1..=Leg::of(Role::Judge).len()).contains(&reports.len()), "{reports:?}");
         for (i, r) in reports.iter().enumerate() {
             assert_eq!(r.iter().filter(|(_, s)| *s != LegState::Todo).count(), i + 1, "report {i} has its step and those before it settled: {r:?}");
         }
         assert_eq!(reports.last().map(|r| legs_face(r)), face.get("steps").cloned(), "the last report is the answer's steps");
+        let done = reports.last().map_or(0, |r| r.iter().take_while(|(_, s)| *s == LegState::Done).count());
+        assert_eq!(done + 1, reports.len(), "nothing is sent after the step that stopped: {reports:?}");
         let again = Given { tokens: vec![("0x00000000000000000000000000000000000000e1".into(), "0x00000000000000000000000000000000000000e3".into())], ..Given::default() };
         let (_, _, face) = carry_job(&seat, &signer, &held, 0, Some(&again), false, &|_| {});
         assert_eq!(face.get(GIVEN), Some(&again.face()), "{face:?}");

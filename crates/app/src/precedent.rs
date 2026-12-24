@@ -47,7 +47,7 @@ pub fn indexed(r: &crate::ledger::Row) -> bool {
         return true;
     }
     r.kind == galeed::body::ANNOTATION
-        && json::read_open(&r.bytes).and_then(|v| v.get(galeed::envelope::KEYS[5]).cloned()).is_some_and(|b| galeed_cli::v4::referral::plain_annotation(&b))
+        && json::read_open(&r.bytes).and_then(|v| v.get(galeed::envelope::KEYS[5]).cloned()).is_some_and(|b| galeed_cli::v1::plain_annotation(&b))
 }
 
 pub fn build(rows: &[crate::ledger::Row]) -> Index {
@@ -158,6 +158,7 @@ mod tests {
             bytes,
             anchor_tx: None,
             anchor_chain: None,
+            included: false,
             proven: false,
             at: None,
         }
@@ -189,8 +190,8 @@ mod tests {
             judgment(1, "买方胜诉", "0xcase1", "0xvenueA"),
             row(galeed::body::ANNOTATION, 2, r#"{"note_md":"更正一句","subject":"0x1111111111111111111111111111111111111111111111111111111111111111"}"#),
             row(galeed::body::ANNOTATION, 3, r#"{"leftGuild":"galeed:guild:1:0x2222222222222222222222222222222222222222","note_md":"离会"}"#),
-            row(galeed::body::ANNOTATION, 4, r#"{"note_md":"分成","referral":{"bps":3000}}"#),
-            row(galeed::body::ANNOTATION, 5, r#"{"note_md":"客户","referralClient":{"client":"0x3"}}"#),
+            row(galeed::body::ANNOTATION, 4, r#"{"note_md":"分成","x-share":{"bps":3000}}"#),
+            row(galeed::body::ANNOTATION, 5, r#"{"note_md":"客户","x-client":{"client":"0x3"}}"#),
             row(galeed::body::ANNOTATION, 6, r#"{"note_md":"别家工具","x-other":1}"#),
         ];
         let index = build(&rows);

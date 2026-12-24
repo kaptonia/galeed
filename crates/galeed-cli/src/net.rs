@@ -575,6 +575,7 @@ impl Net {
     }
 
     fn from_rpcs(o: &Opts, rpcs: Vec<String>, says: Says) -> Result<Net, Misuse> {
+        galeed_chain::said::name_errors_by(galeed_venue::errors::name_of);
         if rpcs.is_empty() {
             return Err(Misuse::flag(names::O_RPC, crate::out::Said::Missing));
         }
@@ -617,6 +618,8 @@ impl Net {
                 }
             }
         };
+        let live = !taped(o) && o.get(names::O_REPLAY).is_none() && !galeed_chain::nodes::call_taped() && !galeed_chain::nodes::call_replayed();
+        galeed_chain::phase::keep_heights(live.then(crate::landings::heights));
         let start = match o.get(names::O_START_BLOCK) {
             Some(v) => Some(cmd::int(v)?),
             None => None,
@@ -2114,12 +2117,14 @@ mod tests {
             };
             Ok(wire::parse(said.as_bytes()).unwrap())
         };
-        let (net, _) = net(rule, &["n24-one"]);
-        let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":5,"endpoints":["n24-one"]}]}"#).unwrap();
+        let (net, _) = net(rule, &["n24-one", "n24-two"]);
+        let table = |nodes: &str| Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":5,"endpoints":[{nodes}]}}]}}"#).as_bytes()).unwrap();
+        let (eps, alone) = (table(r#""n24-one","n24-two""#), table(r#""n24-one""#));
         let line = Some((&net, &eps));
         let of = |a: &str| crate::v4::code_of(line, 5, a);
         assert_eq!(of("0x00000000000000000000000000000000000000a1"), crate::v4::CodeState::Code);
         assert_eq!(of("0x00000000000000000000000000000000000000b2"), crate::v4::CodeState::NoCode);
+        assert_eq!(crate::v4::code_of(Some((&net, &alone)), 5, "0x00000000000000000000000000000000000000b2"), crate::v4::CodeState::Unread, "one node alone does not make a no");
         assert_eq!(of("0x00000000000000000000000000000000000000c3"), crate::v4::CodeState::Unread);
         assert_eq!(crate::v4::code_of(None, 5, "0x00000000000000000000000000000000000000a1"), crate::v4::CodeState::NotRead);
     }

@@ -8,7 +8,10 @@ description = "The galeed.venue/1 adapter: the single adapter for the views and 
 
 [dependencies]
 galeed = { path = "../galeed" }
-galeed-chain = { path = "../galeed-chain" }
 galeed-anchor = { path = "../galeed-anchor" }
+alloy-primitives = "1.7.3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+galeed-chain = { path = "../galeed-chain" }
 
 [features]

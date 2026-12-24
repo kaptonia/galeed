@@ -39,7 +39,7 @@ pub fn role_word(role: &str) -> String {
 }
 
 pub fn short(a: &str) -> String {
-    if a.len() > 12 { format!("{}…{}", &a[..6], &a[a.len() - 4..]) } else { a.to_string() }
+    crate::window::desk::rail::short(a)
 }
 
 fn size_text(bytes: u64) -> String {
@@ -133,6 +133,29 @@ fn load(s: &mut Shell, h: &Here, me: &str, line: &str, stamp: u64) {
     }
 }
 
+fn ask_carries(s: &mut Shell, h: &Here, me: &str) {
+    if s.post.carries.as_ref().is_some_and(|(k, _)| *k == h.key) || s.post.carries_loading.as_ref() == Some(&h.key) {
+        return;
+    }
+    let Some(c) = case_of(h) else { return };
+    let (data, me, key) = (s.data.clone(), me.to_string(), h.key.clone());
+    s.post.carries_loading = Some(key.clone());
+    let started = crate::desk_action::read(s, None, false, cp::READ, move || {
+        let got = cp::Ask { data: &data, me: &me, now: crate::deskcore::now(), pulled: cp::pulled_at() }.members(&c).map(|_| ()).map_err(|e| e.0);
+        Box::new(move |s: &mut Shell| {
+            s.post.carries_loading = None;
+            s.post.carries = Some((key, got));
+        })
+    });
+    if !started {
+        s.post.carries_loading = None;
+    }
+}
+
+fn carries(s: &Shell, key: &str) -> Option<Result<(), String>> {
+    s.post.carries.as_ref().filter(|(k, _)| k == key).map(|(_, got)| got.clone())
+}
+
 pub fn stamp(s: &Shell) -> u64 {
     cp::generation() + s.post.local + s.account().map_or(0, |a| crate::dossier::writes(&s.data, &a))
 }
@@ -157,6 +180,7 @@ fn delivery_said(d: &Value) -> Option<cc::Said> {
     let who = role_word(&txt(d, "role"));
     let (words, bad, opens) = match txt(d, "state").as_str() {
         "failed" if txt(d, "why") == galeed_casepost::outbox::WHY_FILES_TOO_LARGE => (fill1(Key::MsgDFilesTooLarge, &who), true, true),
+        "failed" if txt(d, "why") == galeed_casepost::outbox::WHY_NOT_MEMBER => (fill1(Key::MsgDNotMember, &who), true, false),
         "failed" => (fill1(Key::MsgFailed, &fill1(Key::MsgDRelay, &who)), true, true),
         galeed_casepost::post::NOT_CURRENT => (fill1(Key::MsgDNotCurrent, &who), true, false),
         "none" => (fill1(Key::MsgDNone, &who), false, false),
@@ -288,7 +312,7 @@ fn rows_of(s: &Shell, h: &Here, list: &Value) -> Vec<cc::Item> {
 
 pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
     let Some(me) = owner(s) else {
-        super::fault(ui, &super::refusal_sentence(&crate::actions::Refusal::named(cp::NOT_JUDGE.to_string())), "", cp::NOT_JUDGE);
+        super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(cp::NOT_JUDGE.to_string())));
         return;
     };
     let post = settings(s);
@@ -298,23 +322,36 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
     if post.set_up && post.on && !fresh {
         load(s, h, &me, &line, stamp);
     }
+    let live = post.set_up && post.on;
+    if !live {
+        ask_carries(s, h, &me);
+    }
+    let carried = carries(s, &h.key);
     if post.set_up && post.on && cp::last_round().is_some_and(|r| cp::all_down(&r)) {
-        super::fault(ui, t(Key::MsgRelaysDown), "", galeed_casepost::refuse::RELAY_DOWN);
+        super::fault(ui, super::Unread::headed(Key::MsgRelaysDown, &crate::actions::Refusal::named(galeed_casepost::refuse::RELAY_DOWN.to_string())));
     }
     let id = egui::Id::new(("galeed-case-chat", h.key.as_str()));
     let shown = s.post.shown.clone().filter(|x| x.key == h.key);
     let lines_v = shown.as_ref().and_then(|x| x.lines.clone());
+    let shown = shown.filter(|x| x.line == line);
     let list_v = shown.as_ref().and_then(|x| x.list.clone());
     s.post.motion.after(&format!("{}:{}", h.key, line), list_v.as_ref());
     let said = shown.as_ref().and_then(|x| x.said.clone());
-    let block = if !post.set_up {
+    let unheld = |said: &str| {
+        let (title, sub) = unheld_words(said);
+        let sub = sub.map_or_else(|| super::refusal_sentence(&crate::actions::Refusal::named(said.to_string())), |k| t(k).to_string());
+        cc::Block { title: t(title).to_string(), sub, key: None, blue: false, busy: false }
+    };
+    let block = if let (false, Some(Err(said))) = (live, carried.as_ref().filter(|c| c.as_ref().is_err_and(|e| e == cp::NOT_STANDARD))) {
+        Some(unheld(said))
+    } else if !post.set_up && carried.is_none() {
+        Some(cc::Block { title: t(Key::PeekReading).to_string(), sub: String::new(), key: None, blue: false, busy: true })
+    } else if !post.set_up {
         Some(cc::Block { title: t(Key::MsgSetUpTitle).to_string(), sub: t(Key::MsgSetUpSub).to_string(), key: Some(t(if busy(s) { Key::MsgSettingUp } else { Key::MsgSetUpKey }).to_string()), blue: true, busy: busy(s) })
     } else if !post.on {
         Some(cc::Block { title: t(Key::MsgOffTitle).to_string(), sub: String::new(), key: Some(t(Key::MsgToSettings).to_string()), blue: false, busy: false })
     } else if let Some(said) = said.as_deref() {
-        let (title, sub) = unheld_words(said);
-        let sub = sub.map_or_else(|| super::refusal_sentence(&crate::actions::Refusal::named(said.to_string())), |k| t(k).to_string());
-        Some(cc::Block { title: t(title).to_string(), sub, key: None, blue: false, busy: false })
+        Some(unheld(said))
     } else {
         None
     };
@@ -351,7 +388,10 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
     let attached = s.post.attached_shown.clone().map(|(name, bytes)| (name, size_text(bytes)));
     let (hint, attach_tip, send_tip) = (t(Key::MsgHint), t(Key::MsgAttach), t(Key::StampConfirm));
     let mut draft = std::mem::take(&mut s.post.draft);
-    let foot = if !receiving {
+    let gone = lines_v.as_ref().is_some_and(|l| l.get(cp::K_IN_CASE) == Some(&Value::Bool(false)));
+    let foot = if gone {
+        Some(cc::Foot::Bar { says: t(Key::MsgNotInCase).to_string(), warn: true, keys: Vec::new() })
+    } else if !receiving {
         Some(cc::Foot::Bar { says: t(Key::MsgStateClosed).to_string(), warn: true, keys: vec![(t(Key::MsgReopen).to_string(), galeed_ui::button::Role::Secondary, !busy(s))] })
     } else {
         Some(cc::Foot::Compose { draft: &mut draft, hint, attach_tip, send_tip, attached })
@@ -412,8 +452,8 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
             (cc::Hit::EvidenceSave(mid), _) => {
                 let manifest = list_v.as_ref().and_then(|l| arr(l, "messages").iter().find(|m| txt(m, "id") == mid).and_then(|m| m.get("evidence")).map(|e| txt(e, "manifest")));
                 if let Some(m) = manifest {
-                    let parties = crate::window::desk::store::parties_of(s, h);
-                    crate::window::desk::store::open_save(s, &h.key, Some(&m), &parties);
+                    let _parties = crate::window::desk::store::parties_of(s, h);
+                    crate::window::desk::store::open_save(s, &h.key, Some(&m));
                 }
             }
             (cc::Hit::EvidenceOpen(_), _) => s.post.set_tab(&h.key, crate::window::desk::store::tab_at(Key::VerdictTabEvidence)),
@@ -610,13 +650,16 @@ pub fn cached_count(s: &Shell) -> usize {
     s.post.inbox.as_ref().map_or(0, |(_, n, _)| usize::from(*n > 0))
 }
 
-fn open_case(s: &mut Shell, chain: u64, venue: &str, case: &str, line: &str) {
-    let found = (0..s.seats.len()).find(|i| {
+fn seat_on(s: &Shell, chain: u64, venue: &str, case: &str) -> Option<usize> {
+    (0..s.seats.len()).find(|i| {
         let x = &s.seats[*i];
         let p = crate::verdict::Pick::of(x, s.seat_items.get(*i));
         x.case_id.eq_ignore_ascii_case(case) && p.at.eq_ignore_ascii_case(venue) && s.seat_items.get(*i).is_none_or(|it| it.chain_id == chain)
-    });
-    let Some(i) = found else {
+    })
+}
+
+fn open_case(s: &mut Shell, chain: u64, venue: &str, case: &str, line: &str) {
+    let Some(i) = seat_on(s, chain, venue, case) else {
         s.fail(crate::actions::Refusal::named(cp::E_NO_CASE.to_string()));
         return;
     };
@@ -640,6 +683,7 @@ pub fn alerts_group(ui: &mut egui::Ui, s: &mut Shell) -> bool {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         let list = rows.map(|(_, r)| r).unwrap_or_default();
         let mut go: Option<(u64, String, String, String)> = None;
+        let names = crate::window::desk::cases::CaseNames::of(s, &crate::window::desk::cases::party_labels(s).unwrap_or_default());
         crate::window::desk::common::section(ui, t(Key::MsgTab), "", |ui| {
             if list.is_empty() {
                 galeed_ui::states::note_box(ui, t(Key::NoteMsgsNone));
@@ -648,8 +692,9 @@ pub fn alerts_group(ui: &mut egui::Ui, s: &mut Shell) -> bool {
             galeed_ui::card::form(ui, |ui, fm| {
                 for c in &list {
                     let (chain, venue, case, line) = (num(c, "chain"), txt(c, "contract"), txt(c, "case"), txt(c, "line"));
-                    let party_line = s.seats.iter().find(|x| x.case_id.eq_ignore_ascii_case(&case)).map(|x| x.parties.iter().take(2).map(|a| short(a)).collect::<Vec<_>>().join(" × ")).unwrap_or_else(|| short(&case));
-                    let line_name = if line == cp::LINE_ALL { t(Key::MsgLineAll).to_string() } else { role_word(if s.seats.iter().any(|x| x.parties.first().is_some_and(|a| a.eq_ignore_ascii_case(&line))) { "buyer" } else { "seller" }) };
+                    let at = seat_on(s, chain, &venue, &case);
+                    let party_line = at.map_or_else(|| short(&case), |i| names.at(i));
+                    let line_name = if line == cp::LINE_ALL { t(Key::MsgLineAll).to_string() } else { role_word(if at.is_some_and(|i| s.seats[i].parties.first().is_some_and(|a| a.eq_ignore_ascii_case(&line))) { "buyer" } else { "seller" }) };
                     let last = c.get("last").cloned().unwrap_or(Value::Null);
                     let words = if txt(&last, "kind") == "file" { txt(&last, "name") } else { txt(&last, "text") };
                     let unread = num(c, "unread");

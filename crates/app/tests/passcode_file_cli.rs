@@ -12,7 +12,7 @@ fn open_file(at: &Path, text: &str) -> String {
 
 #[test]
 fn a_passcode_file_others_can_read_is_refused_in_a_sentence_that_names_no_key_file() {
-    let root = std::env::temp_dir().join(format!("galeed-t48-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("galeed-t47-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let pass = open_file(&root.join("passcode"), "Zk4q8Lm2");

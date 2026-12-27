@@ -49,10 +49,14 @@ fn an_entry_that_lands_is_played_once_on_the_ledger_and_on_the_pending_page() {
         }
         b.p.show(crate::nav::Place::View(crate::nav::View::Log, tab));
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while b.p.shell().rows.as_ref().is_none_or(|r| r.0.is_empty()) || !b.p.shell().tasks.flying().is_empty() {
-            assert!(std::time::Instant::now() < until, "the ledger is read");
+        let mut still = (0, b.p.shell().rows_gen);
+        while still.0 < 25 {
+            assert!(std::time::Instant::now() < until, "the ledger is read and the disk has nothing more to say");
             b.frames(1);
             std::thread::sleep(std::time::Duration::from_millis(5));
+            let s = b.p.shell();
+            let quiet = s.rows_current() && s.rows.as_ref().is_some_and(|r| !r.0.is_empty()) && s.rows_gen == still.1;
+            still = (if quiet { still.0 + 1 } else { 0 }, s.rows_gen);
         }
         let n = b.p.shell().rows.as_ref().map_or(0, |r| r.0.len());
         b.lamps(Lamp::Submitted);

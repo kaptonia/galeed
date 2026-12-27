@@ -420,7 +420,8 @@ fn a_window_that_reads_writes_once_the_first_is_gone() {
         let steps = std::iter::once((0.1, e)).chain((0..120).map(|_| (0.01, Vec::new()))).collect();
         app::window::probe_shell_input(&ctx, w, app::nav::Place::View(app::nav::View::Log, 0), steps, 1180.0, 800.0).0
     };
-    let by_focus = events(vec![galeed_ui::egui::Event::WindowFocused(true)], by_focus);
+    let mut by_focus = events(vec![galeed_ui::egui::Event::WindowFocused(true)], by_focus);
+    super::look_landed(&mut by_focus, 10.0);
     assert!(writes(&by_focus) && matches!(by_focus.banner(), app::shell::Banner::None), "victim: one who closed the other window as the notice said, and still could not write: {:?}", by_focus.banner());
     assert_eq!(by_focus.queue.items.len(), there + 1, "the home read anew, with what the first wrote since");
     drop(by_focus);

@@ -184,9 +184,46 @@ pub fn load_bearing(nodes: &Nodes, eps: &Endpoints, chain_id: u64, method: &str,
         return r;
     }
     let urls = eps.of(chain_id);
-    let reading = if urls.is_empty() { Reading::Unavailable { errors: vec![ChainError::no_endpoint(chain_id)] } } else { judged(nodes, urls, chain_id, method, params) };
+    let reading = if urls.is_empty() { Reading::Unavailable { errors: vec![ChainError::no_endpoint(chain_id)] } } else { judged(nodes, urls, chain_id, method, params, None) };
+    let reading = match (count_in(&reading), crate::phase::landed_beside(chain_id, method, params)) {
+        (Some(_), Some(landed)) => greater(reading, load_bearing(nodes, eps, chain_id, method, &landed)),
+        _ => reading,
+    };
     crate::phase::keep(nodes, eps, chain_id, method, params, &reading);
     reading
+}
+
+fn count_in(r: &Reading) -> Option<u64> {
+    r.agreed_value().or(r.single_source_value()).and_then(Value::as_str).and_then(crate::chaintime::hex_quantity)
+}
+
+fn greater(waiting: Reading, landed: Reading) -> Reading {
+    let (Some(a), Some(b)) = (count_in(&waiting), count_in(&landed)) else { return landed };
+    let most = Value::Str(format!("0x{:x}", a.max(b)));
+    match (waiting, landed) {
+        (Reading::Agreed { endpoints: a, .. }, Reading::Agreed { endpoints: b, .. }) => Reading::Agreed { value: most, endpoints: a.min(b) },
+        (Reading::SingleSource { endpoint, errors, .. }, _) | (_, Reading::SingleSource { endpoint, errors, .. }) => Reading::SingleSource { value: most, endpoint, errors },
+        (_, other) => other,
+    }
+}
+
+pub fn receipt_logged(nodes: &Nodes, eps: &Endpoints, chain_id: u64, tx: &str, block: u64) -> Reading {
+    galeed::marks::mark(galeed::marks::Feature::A5);
+    let urls = eps.of(chain_id);
+    if urls.is_empty() {
+        return Reading::Unavailable { errors: vec![ChainError::no_endpoint(chain_id)] };
+    }
+    let stood = |u: &&String| {
+        let place = nodes.place(u);
+        nodes.left(u).is_none() && crate::phase::passed_over(&place).is_some() && line_of(&place).is_none_or(|l| l.fits())
+    };
+    let passed: Vec<String> = urls.iter().filter(stood).cloned().collect();
+    judged(nodes, urls, chain_id, RECEIPT_METHOD, &Value::Arr(vec![Value::Str(tx.to_ascii_lowercase())]), Some(&Logged { block, passed }))
+}
+
+struct Logged {
+    block: u64,
+    passed: Vec<String>,
 }
 
 pub const BEHIND_PAUSES: [std::time::Duration; 6] = [
@@ -229,7 +266,50 @@ fn receipts_anew(nodes: &Nodes, params: &Value, answers: &[Answer]) {
     }
 }
 
-fn judged(nodes: &Nodes, urls: &[String], chain_id: u64, method: &str, params: &Value) -> Reading {
+fn aside_alone(answers: &[Answer], aside: &[Answer], method: &str, params: &Value) -> Option<Reading> {
+    if answers.iter().any(|(_, a)| a.is_ok()) || !aside.iter().any(|(_, a)| a.is_ok()) {
+        return None;
+    }
+    let j = crate::judge_own::judge(method, params, aside.to_vec()).ok()?;
+    let endpoint = j.sources.first().cloned().unwrap_or_default();
+    let errors = answers.iter().filter_map(|(u, a)| a.as_ref().err().map(|t| ChainError::of(u, judge::Missing::Trouble(t.clone())))).collect();
+    Some(Reading::SingleSource { value: j.value, endpoint, errors })
+}
+
+fn without_none(answers: Vec<Answer>, block: u64) -> Vec<Answer> {
+    answers
+        .into_iter()
+        .map(|(u, a)| match a {
+            Ok(w) if w.is_null() => {
+                let node = galeed_net::sayable(&u);
+                (u, Err(Trouble::Transport(crate::rpc::Broke::ReceiptNotKept { node, block })))
+            }
+            a => (u, a),
+        })
+        .collect()
+}
+
+fn of_logged(nodes: &Nodes, params: &Value, logged: &Logged, answers: Vec<Answer>, aside: Vec<Answer>) -> Reading {
+    let block = logged.block;
+    let mut answers = without_none(answers, block);
+    let aside = without_none(aside, block);
+    if !answers.iter().chain(&aside).any(|(_, a)| a.is_ok()) {
+        for (u, a) in answers.iter_mut().filter(|(u, _)| logged.passed.contains(u)) {
+            *a = crate::patience::ask(&mut nodes.node(u), RECEIPT_METHOD, params);
+        }
+        answers = without_none(answers, block);
+    }
+    if let Some(r) = aside_alone(&answers, &aside, RECEIPT_METHOD, params) {
+        return r;
+    }
+    match crate::judge_own::judge(RECEIPT_METHOD, params, answers.clone()) {
+        Ok(j) => reading_of(j),
+        Err(NoReading::NoneAnswered(missing)) => Reading::Unavailable { errors: missing.into_iter().map(|(u, m)| ChainError::of(&u, m)).collect() },
+        Err(_) => split(RECEIPT_METHOD, params, answers),
+    }
+}
+
+fn judged(nodes: &Nodes, urls: &[String], chain_id: u64, method: &str, params: &Value, logged: Option<&Logged>) -> Reading {
     let split_pauses = judge::not_yet_pauses();
     let behind_pauses = &split_pauses;
     let mut round = 0usize;
@@ -240,12 +320,8 @@ fn judged(nodes: &Nodes, urls: &[String], chain_id: u64, method: &str, params: &
         for (u, _) in &aside {
             crate::fates::out(&nodes.place(u), &chain_pending());
         }
-        if !aside.is_empty() && !answers.iter().any(|(_, a)| a.is_ok()) && aside.iter().any(|(_, a)| a.is_ok()) {
-            if let Ok(j) = crate::judge_own::judge(method, params, aside.clone()) {
-                let endpoint = j.sources.first().cloned().unwrap_or_default();
-                let errors = answers.iter().filter_map(|(u, a)| a.as_ref().err().map(|t| ChainError::of(u, judge::Missing::Trouble(t.clone())))).collect();
-                return Reading::SingleSource { value: j.value, endpoint, errors };
-            }
+        if let Some(r) = aside_alone(&answers, &aside, method, params).filter(|r| logged.is_none() || r.single_source_value() != Some(&Value::Null)) {
+            return r;
         }
         let mut judged = crate::judge_own::judge(method, params, answers.clone());
         if let Err(NoReading::NotYet { not_yet, .. }) = &judged {
@@ -261,6 +337,17 @@ fn judged(nodes: &Nodes, urls: &[String], chain_id: u64, method: &str, params: &
                     last = true;
                     continue;
                 }
+            }
+        }
+        if let Some(logged) = logged {
+            let none = match &judged {
+                Ok(j) => j.value == Value::Null,
+                Err(NoReading::NotYet { .. }) => round >= split_pauses.len(),
+                Err(NoReading::NoneAnswered(_)) => true,
+                Err(NoReading::Differ(_)) => false,
+            };
+            if none {
+                return of_logged(nodes, params, logged, answers, aside);
             }
         }
         match judged {
@@ -1164,7 +1251,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t156_tests {
+mod t173_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1216,7 +1303,7 @@ mod t156_tests {
         let counted = c_heads.clone();
         let n = Nodes::new(move |name| {
             let (behind, heads) = if name == "c" { (usize::MAX, counted.clone()) } else { (0, Arc::new(AtomicUsize::new(0))) };
-            (format!("t175-two-{name}"), Ok(Box::new(Behind { name: name.to_string(), behind, low: 8, high: 9, heads }) as Box<dyn crate::rpc::Endpoint + Send>))
+            (format!("t192-two-{name}"), Ok(Box::new(Behind { name: name.to_string(), behind, low: 8, high: 9, heads }) as Box<dyn crate::rpc::Endpoint + Send>))
         });
         let three = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b","c"]}]}"#).unwrap();
         let places: Vec<String> = three.of(1).iter().map(|u| n.place(u)).collect();
@@ -1233,7 +1320,7 @@ mod t156_tests {
     fn a_node_a_few_hundred_milliseconds_behind_is_not_slept_two_seconds_for() {
         assert!(BEHIND_PAUSES[0] <= std::time::Duration::from_millis(250), "追头从短拍起:{:?}", BEHIND_PAUSES[0]);
         assert!(BEHIND_PAUSES.iter().sum::<std::time::Duration>() >= std::time::Duration::from_secs(12), "各拍之和仍过一个公共链块时");
-        let (n, b_heads) = nodes("t140-behind", 1, 8, 9);
+        let (n, b_heads) = nodes("t157-behind", 1, 8, 9);
         let places: Vec<String> = eps().of(1).iter().map(|u| n.place(u)).collect();
         crate::phase::note_landed(1, &places, 9);
         let (h, r) = head_block(&n, &eps(), 1).expect("both reach it");
@@ -1250,7 +1337,7 @@ mod t156_tests {
         let got = crate::send::confirm_each(&mut [&mut a, &mut b], &[5u8; 32], std::time::Duration::from_secs(30), &[]);
         assert!(matches!(got, crate::send::Confirm::Included { block_number: 11, .. }), "{got:?}");
         assert_eq!(b_heads.load(Ordering::SeqCst), 0, "头一家给出之后,第二家不先问头,当拍问回执");
-        let (n, read_heads) = nodes("t140-whole", 1, 10, 11);
+        let (n, read_heads) = nodes("t157-whole", 1, 10, 11);
         let places: Vec<String> = eps().of(1).iter().map(|u| n.place(u)).collect();
         crate::phase::note_landed(1, &places, 11);
         let (h, r) = head_block(&n, &eps(), 1).expect("both reach it");
@@ -1333,7 +1420,7 @@ mod t156_tests {
     #[test]
     fn the_chain_step_has_enough_with_two_places_and_keeps_a_late_answer() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, asked) = saying(&[("t126-a", Some(1), 0), ("t126-b", Some(1), 0), ("t126-c", Some(1), 2000)]);
+        let (n, names, asked) = saying(&[("t143-a", Some(1), 0), ("t143-b", Some(1), 0), ("t143-c", Some(1), 2000)]);
         let started = std::time::Instant::now();
         let got = chain_ids_for(&n, &names, Some(1));
         assert!(started.elapsed() < std::time::Duration::from_millis(1500), "the slow node not waited for: {:?}", started.elapsed());
@@ -1341,7 +1428,7 @@ mod t156_tests {
         std::thread::sleep(std::time::Duration::from_millis(2300));
         let again = chain_ids_for(&n, &names, Some(1));
         assert_eq!(again[2].1, Served::Said(1), "the late answer kept as it came");
-        assert_eq!(asked["t126-c"].load(Ordering::SeqCst), 1, "asked once, never again");
+        assert_eq!(asked["t143-c"].load(Ordering::SeqCst), 1, "asked once, never again");
     }
 
     #[test]
@@ -1361,13 +1448,13 @@ mod t156_tests {
     #[test]
     fn a_node_whose_chain_question_never_went_is_asked_it_once_next_time() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, asked) = saying(&[("t129-c", Some(1), 0)]);
+        let (n, names, asked) = saying(&[("t146-c", Some(1), 0)]);
         let line = Line::new(Some(1), RUN.load(Ordering::SeqCst));
         line.set(Asked::Open);
-        LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(n.place("t129-c"), line);
+        LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(n.place("t146-c"), line);
         let got = chain_ids_for(&n, &names, Some(1));
         assert_eq!(got[0].1, Served::Said(1), "{got:?}");
-        assert_eq!(asked["t129-c"].load(Ordering::SeqCst), 1, "asked once, never twice");
+        assert_eq!(asked["t146-c"].load(Ordering::SeqCst), 1, "asked once, never twice");
     }
 
     #[test]
@@ -1426,14 +1513,14 @@ mod t156_tests {
                 "b" => (std::time::Duration::ZERO, "\"0x61\"", Arc::new(AtomicUsize::new(0))),
                 _ => (std::time::Duration::ZERO, "\"0x60\"", Arc::new(AtomicUsize::new(0))),
             };
-            (format!("t128-{name}"), Ok(crate::endpoints::remembering(&format!("t128-{name}"), Box::new(NoBatch(name.to_string(), pause, code, chain)))))
+            (format!("t145-{name}"), Ok(crate::endpoints::remembering(&format!("t145-{name}"), Box::new(NoBatch(name.to_string(), pause, code, chain)))))
         });
         let names: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         let got = chain_ids_for(&n, &names, Some(1));
         assert_eq!(got[2].1, Served::Pending, "the question that never went is no word of the node: {got:?}");
         std::thread::sleep(std::time::Duration::from_millis(800));
         assert_eq!(c_chain.load(Ordering::SeqCst), 0, "the stop kept the single question in");
-        let r = judged(&n, &names, 1, "eth_getCode", &Value::Arr(vec![]));
+        let r = judged(&n, &names, 1, "eth_getCode", &Value::Arr(vec![]), None);
         assert!(matches!(&r, Reading::Agreed { value: Value::Str(v), .. } if v == "0x60"), "a and c alike make the reading: {r:?}");
         assert_eq!(c_chain.load(Ordering::SeqCst), 1, "c asked its chain once, at its next question");
     }
@@ -1442,11 +1529,11 @@ mod t156_tests {
     fn a_node_that_limits_is_asked_once_in_an_action() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let _action = crate::action::open(None);
-        let (n, names, asked) = saying(&[("t127-a", Some(1), 0), ("t127-b", Some(1), 0), ("t127-c", None, 0)]);
+        let (n, names, asked) = saying(&[("t144-a", Some(1), 0), ("t144-b", Some(1), 0), ("t144-c", None, 0)]);
         let got = chain_ids_for(&n, &names, Some(1));
         assert!(matches!(got[2].1, Served::Silent(_) | Served::Pending), "{got:?}");
         let _ = chain_ids_for(&n, &names, Some(1));
-        assert!(asked["t127-c"].load(Ordering::SeqCst) <= 1, "asked once in the action: {}", asked["t127-c"].load(Ordering::SeqCst));
+        assert!(asked["t144-c"].load(Ordering::SeqCst) <= 1, "asked once in the action: {}", asked["t144-c"].load(Ordering::SeqCst));
     }
 
     #[derive(Default)]

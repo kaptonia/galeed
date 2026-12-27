@@ -22,7 +22,7 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
     }
     crate::window::desk::cases::say_chain(ui, s);
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-    let waiting: Vec<(usize, &crate::watch::Seat)> = s.seats.iter().enumerate().filter(|(i, seat)| to_rule(s, *i, seat)).collect();
+    let waiting: Vec<(usize, &crate::watch::Seat)> = s.seats.iter().enumerate().filter(|(i, seat)| awaits_ruling(s, *i, seat)).collect();
     let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::VerdictSubmissions))];
     let names = crate::window::desk::cases::CaseNames::of(s, &labels);
     let row_of = |k: usize| {
@@ -79,12 +79,20 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+pub fn awaits_ruling(s: &Shell, i: usize, seat: &crate::watch::Seat) -> bool {
+    stage_of(s, i, seat).disputed() && to_rule(s, i, seat)
+}
+
+fn stage_of(s: &Shell, i: usize, seat: &crate::watch::Seat) -> crate::stage::Stage {
+    crate::stage::Stage::of(seat, s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id)))
+}
+
 pub fn to_rule(s: &Shell, i: usize, seat: &crate::watch::Seat) -> bool {
     not_to_rule(s, i, seat).is_none()
 }
 
 pub fn not_to_rule(s: &Shell, i: usize, seat: &crate::watch::Seat) -> Option<crate::lang::Key> {
-    crate::resolve::not_to_rule(crate::stage::Stage::of(seat, s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id))), s.resolved.get(i))
+    crate::resolve::not_to_rule(stage_of(s, i, seat), s.resolved.get(i))
 }
 
 fn class_key(c: &verdict::Committed) -> crate::lang::Key {
@@ -558,14 +566,14 @@ fn evidence_row(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, c: &verdict::
 fn amanah_tab(ui: &mut egui::Ui, s: &mut Shell) {
     let open_id = egui::Id::new("verdict.amanah.text");
     let got = picked(s).and_then(|i| s.resolved.get(i));
-    let Some(h) = got.and_then(|r| r.hit.clone()) else {
+    let Some((h, version)) = got.and_then(|r| r.hit.clone().zip(r.version_words())) else {
         let says = got.and_then(|r| r.says()).unwrap_or(crate::resolve::SAYS_NO_HIT);
         super::fault(ui, super::Unread::headed(Key::of_said(says).unwrap_or(Key::ResolveNoHit), &crate::actions::Refusal::named(says.to_string())));
         return;
     };
     let mut open: bool = ui.ctx().data(|d| d.get_temp(open_id)).unwrap_or(false);
     galeed_ui::card::form(ui, |ui, fm| {
-        if fm.go(ui, t(Key::VerdictFrozenVersion), &crate::resolve::version_words(h.version), true, "").clicked() {
+        if fm.go(ui, t(Key::VerdictFrozenVersion), &version, true, "").clicked() {
             open = !open;
         }
         let _ = fm.info(ui, t(Key::DetailPick), galeed_ui::card::Show::Copy(&h.entry_id));
@@ -773,6 +781,7 @@ fn checkout_tab(ui: &mut egui::Ui, s: &mut Shell) {
     let foot = if got.ok() { "" } else { t(Key::VerdictCheckoutBlocked) };
     crate::window::desk::common::section(ui, "", foot, |ui| galeed_ui::card::card(ui, |ui| galeed_ui::states::checks(ui, &rows, false)));
     if s.case_confirm == Some(SIGN_OUT) {
+        let text = to_publish(s);
         let mut body = vec![t(Key::VerdictSignOutSays).to_string()];
         let mut settled = true;
         if let Some((line, done)) = chosen_split(ui, s) {
@@ -780,17 +789,17 @@ fn checkout_tab(ui: &mut egui::Ui, s: &mut Shell) {
             settled = done;
         }
         if !got.warnings.is_empty() {
-            body.push(crate::lang::with_detail(t(Key::VerdictWarnings), got.warnings.iter().map(|w| super::said(w)).collect::<Vec<_>>().join(" · ")));
+            body.push(fill1(Key::VerdictWarnings, &got.warnings.iter().map(|w| verdict::unmet(w).map_or_else(|| super::said(w), |k| t(k).to_string())).collect::<Vec<_>>().join(" · ")));
         }
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
         let seat = picked(s).and_then(|i| Some((i, s.seats.get(i)?)));
         let rows: Vec<(String, String)> = seat.map(|(i, _)| (t(Key::ColCase).to_string(), crate::window::desk::cases::case_name(s, &labels, i))).into_iter().collect();
         let raw: Vec<(String, String)> = seat.map(|(_, x)| (t(Key::ColCase).to_string(), x.case_id.clone())).into_iter().collect();
-        let c = crate::window::desk::sheets::Confirm { id: "verdict.sign-out", title: t(Key::VerdictTabCheckout), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), note: None, cancel: t(Key::CfBack), go: t(Key::VerdictTabCheckout), enabled: got.ok() && settled && !s.worker.busy(), ..Default::default() };
+        let c = crate::window::desk::sheets::Confirm { id: "verdict.sign-out", title: t(Key::VerdictTabCheckout), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), whole: Some((t(Key::VerdictToPublish), &text)), cancel: t(Key::CfBack), go: t(Key::VerdictTabCheckout), enabled: got.ok() && settled && !s.worker.busy(), ..Default::default() };
         match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
             Some(true) => {
                 s.case_confirm = None;
-                sign_out(ui.ctx(), s);
+                sign_out(ui.ctx(), s, text);
             }
             Some(false) => s.case_confirm = None,
             None => {}
@@ -840,7 +849,12 @@ fn seat_at(s: &Shell, c: &verdict::Committed) -> Option<usize> {
     at.or_else(|| s.seats.iter().position(here))
 }
 
-fn sign_out(ctx: &egui::Context, s: &mut Shell) {
+fn to_publish(s: &Shell) -> String {
+    let rows = crate::window::desk::store::shown(s, &store_here(s).key).unwrap_or_default();
+    verdict::named(&s.verdict_md, &crate::exhibits::names_in(&rows))
+}
+
+fn sign_out(ctx: &egui::Context, s: &mut Shell, text: String) {
     let got = checkout_now(s);
     if !got.ok() {
         s.fail(crate::actions::Refusal::named(got.missing.first().unwrap_or(&"checkout").to_string()));
@@ -860,7 +874,7 @@ fn sign_out(ctx: &egui::Context, s: &mut Shell) {
     let case = s.seats[i].case_id.clone();
     let seat = s.seats[i].seat;
     let contract = s.seats[i].venue_at(&item).to_string();
-    let ruling = crate::publish::Ruling { rung: s.verdict_rung, verdict_md: s.verdict_md.clone(), extra: Vec::new(), at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) };
+    let ruling = crate::publish::Ruling { rung: s.verdict_rung, verdict_md: text, settled: true, extra: Vec::new(), at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) };
     let wire = match crate::endpoints::press_line(&s.data, &addr, item.chain_id, "") {
         Ok(w) => w,
         Err(why) => {

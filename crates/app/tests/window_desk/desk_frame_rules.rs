@@ -37,10 +37,6 @@ pub fn over_title(grounds: &[egui::Rect], texts: &Texts, title: &str) -> f32 {
     at.min.y - above
 }
 
-pub fn stations() {
-    galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: vec!["ws://127.0.0.1:1".into()], inbox: vec!["ws://127.0.0.1:1".into()], files: vec!["http://127.0.0.1:2".into()] }));
-}
-
 pub fn leaving_keys_stand_apart_at_the_left(ctx: &egui::Context, out: &egui::FullOutput) -> bool {
     if !galeed_ui::sheet::up(ctx) {
         return false;

@@ -496,7 +496,8 @@ impl Win {
                     };
                     let failed = matches!(m, Some(Mark::Bad));
                     let look = fields::Look { mono: true, bad: bad(i) || failed, read_only: locked, ..Default::default() };
-                    let r = fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m);
+                    let ctx = ui.ctx().clone();
+                    let r = mark::item(&ctx, ("chain-contract", &*chain_cell, k), || fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m));
                     changed |= r.changed();
                     if bad(i) || failed {
                         wrong.push((i, r));

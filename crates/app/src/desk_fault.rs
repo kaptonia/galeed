@@ -585,6 +585,7 @@ names! {
     ReferralVoid = galeed_cli::names::R_REFERRAL_VOID => Input,
     CovenantNoVenue = galeed_cli::names::R_COVENANT_NO_VENUE => Input,
     ReferralCompany = galeed_cli::names::R_REFERRAL_COMPANY => Input,
+    PayoutNoContract = galeed_cli::names::R_PAYOUT_NO_CONTRACT => Input,
     ReferralExpired = galeed_cli::names::R_REFERRAL_EXPIRED => Input,
     ReferralIncomplete = galeed_cli::names::R_REFERRAL_INCOMPLETE => Input,
     ReferralReplaced = galeed_cli::names::R_REFERRAL_REPLACED => Input,
@@ -871,7 +872,7 @@ mod tests {
 
     #[test]
     fn the_table_holds_every_refusal_line_and_no_other() {
-        const NOT_A_REFUSAL: [&str; 4] = ["other", "detail.join", "who.endpoint", "who.node"];
+        const NOT_A_REFUSAL: [&str; 5] = ["other", "detail.join", "who.endpoint", "who.node", "who.no-receipt"];
         let family = crate::lang_own::FAMILIES.iter().find(|(prefix, _, _)| *prefix == crate::actions::REFUSAL_PREFIX).expect("the refusal family").1;
         let lines: Vec<&str> = family.iter().map(|(n, _)| *n).filter(|k| !NOT_A_REFUSAL.contains(k)).collect();
         let own: Vec<&str> = Name::ALL.iter().map(|n| n.as_str()).collect();

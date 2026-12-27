@@ -171,6 +171,7 @@ pub fn chores(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
         ctx.request_repaint_after(PROBE_READER);
     }
     crate::window::desk::common::set_path_gen(ctx, shell.desk.path_gen);
+    crate::window::desk::reader::terms_landed(ctx, &mut shell.desk);
     crate::window::desk_shell::chores(ctx, &mut shell.desk);
     settings_again(shell);
     shell.desk.reading_old = false;

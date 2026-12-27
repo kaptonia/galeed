@@ -67,7 +67,7 @@ pub fn verdict_in(b: &Book, id: &str) -> Verdict {
 }
 
 pub fn receipt_of<'a>(b: &'a Book, id: &str) -> Option<&'a Stored> {
-    b.entries.iter().find(|e| e.mine && letter::read(&e.letter).is_some_and(|l| l.kind == Type::Receipt && l.replies.is_some_and(|r| galeed_casepost::hexs::lower(&r) == id)))
+    b.entries.iter().find(|e| e.mine && letter::read(&e.letter).is_some_and(|l| l.kind == Type::Receipt && l.replies.is_some_and(|r| galeed_casepost::hexs::lower(&r) == id)) && !b.deliveries(&e.letter.id_hex()).is_empty())
 }
 
 pub fn evidence_face(data: &Path, owner: &str, b: &Book, e: &Stored, l: &Letter) -> Value {
@@ -117,7 +117,7 @@ pub fn targets_of(inbox: &[String]) -> Vec<String> {
     if inbox.is_empty() { post::directory() } else { book::targets(&post::directory(), inbox) }
 }
 
-pub fn send_tracked(h: &Home, owner: &str, c: &CaseRef, line: &Line, only: Option<&str>, d: Draft) -> Result<Out, Said> {
+pub fn send_tracked(h: &Home, owner: &str, c: &CaseRef, line: &Line, seat: Option<&str>, d: Draft) -> Result<Out, Said> {
     crate::casepost::card_first(h, owner);
     let now = h.now;
     let set = post::need_on(h)?;
@@ -136,7 +136,7 @@ pub fn send_tracked(h: &Home, owner: &str, c: &CaseRef, line: &Line, only: Optio
     let mut targets: Vec<([u8; 32], Vec<String>)> = Vec::new();
     let mut rows: Vec<Delivery> = Vec::new();
     for x in m.on(line) {
-        if x.address.eq_ignore_ascii_case(owner) || only.is_some_and(|o| !o.eq_ignore_ascii_case(&x.address)) {
+        if x.address.eq_ignore_ascii_case(owner) || seat.is_some_and(|o| !o.eq_ignore_ascii_case(&x.stands_for)) {
             continue;
         }
         let row = |state: &str, why: Option<&str>| Delivery { address: x.address.clone(), seat: post::role_word(&m, &x.address), state: state.into(), why: why.map(str::to_string), stands_for: x.stands_for.clone() };
@@ -156,6 +156,9 @@ pub fn send_tracked(h: &Home, owner: &str, c: &CaseRef, line: &Line, only: Optio
         }
     }
     dir.close();
+    if let Some(o) = seat.filter(|_| rows.is_empty()) {
+        return Err((post::E_UNSENT.to_string(), format!("no member of line {} sits for {o}", line.word())));
+    }
     d.to = targets.iter().map(|(k, _)| *k).chain(std::iter::once(me.key)).collect();
     let letter = {
         let _g = post::guard();
@@ -296,7 +299,8 @@ fn receipt(h: &Home, owner: &str, c: &CaseRef, e: &Stored, l: &Letter, said: &st
     r.replies = Some(e.letter.id);
     r.got = l.blobs.iter().map(|b| b.ox).collect();
     r.manifest = Some(said.to_string());
-    send_tracked(h, owner, c, &e.line, Some(&e.from), r)
+    let Line::Party(seat) = &e.line else { return Err((post::E_NOT_MINE.to_string(), e.line.word())) };
+    send_tracked(h, owner, c, &e.line, Some(seat), r)
 }
 
 impl Checking<'_> {
@@ -862,7 +866,11 @@ pub fn ins_of(data: &Path, owner: &str, c: &CaseRef) -> Result<Ins, Said> {
 }
 
 pub fn names_of(ins: &Ins) -> Vec<(String, String)> {
-    rows(ins).into_iter().filter(|r| r.state == ROW_LANDED).map(|r| (r.manifest.clone(), code_of(&r))).collect()
+    names_in(&rows(ins))
+}
+
+pub fn names_in(rows: &[Row]) -> Vec<(String, String)> {
+    rows.iter().filter(|r| r.state == ROW_LANDED).map(|r| (r.manifest.clone(), code_of(r))).collect()
 }
 
 fn case_members(c: &CaseRef) -> Vec<(&'static str, Value)> {
@@ -1263,14 +1271,14 @@ mod tests {
         let mut all = ins(on.to_vec(), vec![Landed { sealed: true, files: 5, ..landed(&on[2], 9) }, Landed { note: Some("第二份替换第一份".into()), ..landed(&on[3], 9) }], vec![]);
         all.letters = vec![letter(&on[1], Verdict::of(CHECKING, None)), letter(&on[4], Verdict::of(UNMATCHED, Some(OF_FILES))), letter(&on[5], Verdict::of(UNREAD, Some(LOCKED)))];
         let got = rows(&all);
-        let said: Vec<_> = got.iter().map(|r| (r.state, r.why.clone(), r.files, r.opened, r.savable())).collect();
+        let said: Vec<_> = got.iter().map(|r| (r.state, r.why.clone(), r.files, r.opened, r.savable(), r.at)).collect();
         assert_eq!(said, vec![
-            (ROW_MISSING, None, None, None, false),
-            (CHECKING, None, Some(3), None, false),
-            (ROW_LANDED, None, Some(5), Some(false), false),
-            (ROW_LANDED, None, Some(2), Some(true), true),
-            (UNMATCHED, Some(OF_FILES.into()), Some(3), None, false),
-            (UNREAD, Some(LOCKED.into()), Some(3), None, false),
+            (ROW_MISSING, None, None, None, false, None),
+            (CHECKING, None, Some(3), None, false, None),
+            (ROW_LANDED, None, Some(5), Some(false), false, Some(9)),
+            (ROW_LANDED, None, Some(2), Some(true), true, Some(9)),
+            (UNMATCHED, Some(OF_FILES.into()), Some(3), None, false, None),
+            (UNREAD, Some(LOCKED.into()), Some(3), None, false, None),
         ], "victim: a judge told nothing came while the letter is in the box, or shown 0 files for a pack still sealed");
         assert_eq!(got[3].note.as_deref(), Some("第二份替换第一份"));
         assert!(got.iter().all(|r| Row::of(&r.face()).as_ref() == Some(r)), "the page and the command line read the same row");

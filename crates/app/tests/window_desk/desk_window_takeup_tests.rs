@@ -13,8 +13,8 @@ struct Seen {
 }
 
 impl Seen {
-    fn new(role: Role) -> Seen {
-        rules::stations();
+    fn new(turn: &crate::desk_port::bench::Turn, role: Role) -> Seen {
+        crate::desk_port::bench::no_station(turn);
         let ctx = egui::Context::default();
         let mut p = Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
         crate::lang::set(crate::lang::Lang::Zh);
@@ -57,8 +57,8 @@ fn unopened(role: Role) -> String {
 #[test]
 fn a_new_machine_whose_key_the_chain_already_stands_on_takes_its_seat_up_by_itself() {
     for (n, role) in [(0x61u8, Role::Judge), (0x62, Role::Guild), (0x63, Role::Verifier)] {
-        let (_turn, data, _me) = crate::desk_port::bench::vault(&[n; 16], role.as_str());
-        let mut w = Seen::new(role);
+        let (turn, data, _me) = crate::desk_port::bench::vault(&[n; 16], role.as_str());
+        let mut w = Seen::new(&turn, role);
         w.frames(&Standing::Outside);
         assert!(w.shows(&unopened(role)), "{role:?}: a key in no record is led to open its own seat: {:?}", w.painted());
         let me = w.p.shell().anchor.expect("the open key").hex().to_ascii_lowercase();
@@ -123,4 +123,48 @@ fn a_key_that_took_over_a_record_on_this_computer_is_shown_its_seat_and_never_st
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert_eq!(now(), old_row, "one press goes to it: {:?} {:?}", w.log, w.painted());
+}
+
+fn laid_down(dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) {
+    for e in std::fs::read_dir(dir).expect("the machine directory").flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            laid_down(&p, out);
+        } else {
+            out.push((p.display().to_string(), std::fs::read(&p).unwrap_or_default()));
+        }
+    }
+    out.sort();
+}
+
+fn opened_by_a_script(data: &std::path::Path, who: &str, what: &str, bedded: bool) {
+    crate::account::forget();
+    let statement = std::env::temp_dir().join(format!("galeed-second-ledger-{what}-{}.md", std::process::id()));
+    std::fs::write(&statement, "a second ledger\n").expect("a statement");
+    let (mut before, mut after) = (Vec::new(), Vec::new());
+    laid_down(data, &mut before);
+    let args = [("as".to_string(), who.to_string()), ("statement".to_string(), statement.display().to_string())];
+    let got = galeed_cli::desk_own::run_in("init", &args, &[("data", data.display().to_string()), ("vault", data.display().to_string())]);
+    laid_down(data, &mut after);
+    println!("### {what}: {}", galeed::json::canonical_text(&got));
+    let written: Vec<&String> = after.iter().filter(|f| !before.contains(f)).chain(before.iter().filter(|f| !after.contains(f))).map(|(p, _)| p).filter(|p| bedded || p.contains("/ledger/")).collect();
+    assert_eq!(got.get("ok"), Some(&galeed::json::Value::Bool(false)), "victim: a judge whose one key ends with two ledgers ({what}): {}", galeed::json::canonical_text(&got));
+    assert!(written.is_empty(), "victim: a judge refused a second ledger and left with a piece of one ({what}): {written:?}");
+    let _ = std::fs::remove_file(&statement);
+}
+
+#[test]
+fn a_script_opening_a_seat_with_a_key_that_took_over_a_record_is_refused_and_writes_nothing() {
+    {
+        let (_turn, d, old) = crate::desk_port::bench::vault(&[0x73; 16], "judge");
+        let mut w = crate::window::desk_frames::walk::Walk::new(crate::roles::Role::Judge);
+        w.genesis();
+        let new = galeed_cli::vault_own::port().add_words(&[0x74; 16], "judge", "", 2).expect("a second identity");
+        crate::moves::settle_landed(&d, &old, &old, &new).expect("the change landed");
+        opened_by_a_script(&d, &new, "the ledger is here", true);
+    }
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x75; 16], "judge");
+    crate::moves::take_seat(&d, &[HOLDER.to_string(), me.clone()]).expect("the seat taken up");
+    opened_by_a_script(&d, &me, "the ledger is not fetched yet", false);
+    assert_eq!(crate::account::root_of(&d, &me), HOLDER, "the key still answers for the record it took over");
 }

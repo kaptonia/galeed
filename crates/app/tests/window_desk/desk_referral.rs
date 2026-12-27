@@ -608,7 +608,8 @@ fn a_table_keeps_inside_its_card_and_fills_it() {
     let m = marks_of(&mut s, 1280.0, false, None);
     let (card, l, r, tl, tr) = card_of(&m, Key::RefColAdded);
     assert!((l - card.left() - pad).abs() < 1.0 && (card.right() - r - pad).abs() < 1.0, "客户表宽等于卡的内宽:左 {} 右 {}", l - card.left(), card.right() - r);
-    assert!(((tl - l) - (r - tr)).abs() < 2.0, "客户表的字左右同进:左 {} 右 {}", tl - l, r - tr);
+    let (last_cell, arrow) = (6.0, 40.0);
+    assert!((tl - l - galeed_ui::tokens::ROW_INSET).abs() < 2.0 && (r - tr - last_cell - arrow).abs() < 2.0, "客户表的字左边进一格,右边留出点开那一行的箭头一格:左 {} 右 {}", tl - l, r - tr);
 }
 
 #[test]
@@ -684,7 +685,7 @@ fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_it
 
 #[test]
 fn a_reading_that_did_not_come_back_is_named_and_is_never_out_of_scope() {
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t177-unread-{}", std::process::id())));
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t194-unread-{}", std::process::id())));
     crate::lang::set(crate::lang::Lang::Zh);
     let unread = |item: &str| Value::Obj(vec![(n::K_ITEM.into(), Value::Str(item.into())), (n::K_WHY.into(), Value::Str(crate::publish::CHAIN_UNREAD.into()))]);
     let whole = Ok(Value::Obj(vec![(n::K_VERDICT.into(), Value::Null), (n::K_SEATS.into(), Value::Arr(vec![])), (n::K_UNREAD.into(), unread("consents"))]));
@@ -710,7 +711,7 @@ fn verdict_of(cover: Vec<(&str, Value)>, more: Vec<(&str, Value)>) -> Value {
 
 #[test]
 fn a_split_is_checked_row_for_row_and_an_own_contract_is_said_to_be_left_unchecked() {
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t177-split-{}", std::process::id())));
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t194-split-{}", std::process::id())));
     crate::lang::set(crate::lang::Lang::Zh);
     let at = |n: u8| format!("0x{}", format!("{n:02x}").repeat(20));
     let share = |bps: u64| Value::Arr(vec![Value::Obj(vec![(m::BPS.into(), Value::Int(bps)), (m::PAYEE.into(), Value::Str(at(0xb1)))])]);
@@ -749,6 +750,36 @@ fn a_case_address_copied_in_small_letters_is_taken_and_a_wrong_checksum_is_not()
 }
 
 #[test]
+fn a_client_address_in_small_letters_is_taken_and_the_card_shows_its_checksum_form() {
+    let (_t, mut s, _) = judge(65);
+    let good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+    let ask = |client: &str| ClientAsk { declaration: format!("0x{}", "d1".repeat(32)), client: client.into(), until: None };
+    let rows = client_asked(&s, &ask(&good.to_ascii_lowercase()), &[], true).rows;
+    assert!(rows.iter().any(|(k, v)| k == t(Key::RefClientAddr) && v.starts_with(good)), "victim: a broker who cannot check the address against the one it was given: {rows:?}");
+    let mine = Decl { id: format!("0x{}", "d1".repeat(32)), status: rr::STATUS_LIVE.into(), chain: s.line_first().chain_id, until: 4_000_000_000, block: 7, at: Some(1_600_000_000), ..Decl::default() };
+    let first = s.line_first().chain_id;
+    let share = |chain: u64, id: &str| Decl { id: id.into(), chain, broker: good.to_ascii_lowercase(), ..mine.clone() };
+    s.desk.referral.mine = Some(Ok(Listing { decls: vec![share(first, "0xd1"), share(10, "0xd2")], ..Listing::default() }));
+    assert_eq!(stands_on(&s, "0xd1"), [first], "a home on one network");
+    let faults = |s: &mut Shell, typed: &str| {
+        s.desk.referral.client = typed.into();
+        s.desk.referral.client_touched = true;
+        painted_by(|ui| client_group(ui, s, &mine, true, 1_700_000_000))
+    };
+    let small = faults(&mut s, &good.to_ascii_lowercase());
+    assert!(!small.iter().any(|x| x == t(Key::RefAddrNoSum) || x == t(Key::RefAddrSum)), "victim: one who pastes the address as the site copies it: {small:?}");
+    let wrong = faults(&mut s, "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAeD");
+    assert!(wrong.iter().any(|x| x == t(Key::RefAddrSum)), "one letter's case wrong is still refused: {wrong:?}");
+}
+
+fn painted_by(mut paint: impl FnMut(&mut egui::Ui)) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let raw = egui::RawInput { time: Some(0.0), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1080.0, 2400.0))), ..Default::default() };
+    crate::window::faces::texts_of(&ctx.run_ui(raw, |ui| paint(ui))).into_iter().map(|d| d.text).collect()
+}
+
+#[test]
 fn a_chain_without_the_public_split_greys_that_cell_and_says_why() {
     use crate::publish::payout::Standard;
     let (_t, mut s, _) = judge(61);
@@ -760,6 +791,46 @@ fn a_chain_without_the_public_split_greys_that_cell_and_says_why() {
     assert!(seen.iter().any(|x| x == t(Key::RefNoStandard)) && seen.iter().any(|x| x == t(Key::RefPayout)), "the form falls to the owner's contract: {seen:?}");
     assert!(s.desk.referral.form.own, "victim: a judge whose declaration names a contract that is not on this chain");
     assert!(!seen.iter().any(|x| x == t(Key::RefAddSegment)), "an own contract takes one segment");
+}
+
+#[test]
+fn the_public_split_found_missing_or_unread_is_asked_for_again_when_the_page_is_opened_again_and_never_while_it_stays_open() {
+    use crate::publish::payout::Standard;
+    let (_t, mut s, _) = judge(64);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let chain = s.line_first().chain_id;
+    let greyed = |s: &mut Shell| {
+        let ask = s.split_ask.clone();
+        s.desk.referral.form = Form::default();
+        let seen = painted(s).iter().any(|x| x == t(Key::RefNoStandard));
+        s.split_ask = ask;
+        (seen, s.desk.referral.form.own)
+    };
+    let mut frame = 100;
+    for first in [Standard::Absent, Standard::Unread("chain-unread".into())] {
+        (s.split_standards, s.split_ask) = (Vec::new(), Default::default());
+        frame += 9;
+        assert_eq!(split_due(&mut s, "network", frame, &[chain]), [chain], "the first opening asks");
+        s.split_ask.asked.push(chain);
+        split_landed(&mut s, vec![(chain, first.clone())]);
+        for _ in 0..30 {
+            frame += 1;
+            assert!(split_due(&mut s, "network", frame, &[chain]).is_empty(), "victim: a node asked at every frame while the page stays open: {first:?}");
+        }
+        assert_eq!(greyed(&mut s), (first == Standard::Absent, first == Standard::Absent), "{first:?}");
+        frame += 1;
+        assert_eq!(split_due(&mut s, "declare", frame, &[chain]), [chain], "the other page that shows it asks once more: {first:?}");
+        s.split_ask.asked.push(chain);
+        frame += 9;
+        assert_eq!(split_due(&mut s, "declare", frame, &[chain]), [chain], "victim: a judge whose chain has the public split by now, told it has none until the app is opened again: {first:?}");
+        s.split_ask.asked.push(chain);
+        split_landed(&mut s, vec![(chain, Standard::Here)]);
+        assert_eq!((s.split_standards.clone(), greyed(&mut s)), (vec![(chain, Standard::Here)], (false, false)), "the public split can be chosen");
+        for at in ["declare", "network"] {
+            frame += 9;
+            assert!(split_due(&mut s, at, frame, &[chain]).is_empty(), "one found is not asked for again");
+        }
+    }
 }
 
 #[test]
@@ -806,4 +877,51 @@ fn the_coverage_table_goes_with_the_seats_and_declarations_it_was_read_over() {
     s.desk.referral.cases = Some(Ok(Vec::new()));
     crate::window::desk::cases::clear_chain(&mut s);
     assert!(s.desk.referral.cases.is_none(), "the seats read again: the coverage is read again with them");
+}
+
+#[test]
+fn a_payout_with_no_contract_at_it_is_said_by_its_box_and_goes_no_further() {
+    let (_t, mut s, _) = judge(0x47);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let (wallet, contract) = ("0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359", "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed");
+    let chain = s.first_chain();
+    let _ = marks_of(&mut s, 1280.0, false, None);
+    s.desk.referral.code = vec![(chain, wallet.to_ascii_lowercase(), Ok(None)), (chain, contract.to_ascii_lowercase(), Ok(Some(format!("0x{}", "ab".repeat(32)))))];
+    s.desk.referral.form.own = true;
+    s.desk.referral.form.payout = wallet.into();
+    let m = marks_of(&mut s, 1280.0, false, None);
+    let at = box_of(&m, t(Key::RefPayout));
+    assert!(framed_red(&m, at), "victim: a judge about to send every fee whole to a wallet");
+    assert_eq!(reason_by(&m, at).map(|x| x.0.as_str()), Some(t(Key::RefNoCode)));
+    assert!(!m.texts.iter().any(|(x, ..)| x == t(Key::RefPayoutCode)), "said once");
+    s.desk.referral.form.payout = contract.into();
+    let m = marks_of(&mut s, 1280.0, false, None);
+    assert!(!framed_red(&m, box_of(&m, t(Key::RefPayout))) && m.texts.iter().any(|(x, ..)| x == t(Key::RefPayoutCode)), "a contract shows its code");
+    let r = crate::actions::Refusal::named(crate::lang::with_detail(n::R_PAYOUT_NO_CONTRACT, wallet));
+    s.desk.referral.form.payout = wallet.into();
+    s.desk.referral.code.clear();
+    s.desk.referral.pressed = Some(Draft::Declaration(DeclarationAsk { payout: wallet.into(), strict: true, ..DeclarationAsk::default() }));
+    refused(&mut s, r);
+    assert!(s.unsaid.is_empty() && s.desk.referral.payout_said.is_some(), "refused on the press, it is said by the box");
+}
+
+#[test]
+fn an_address_read_as_a_wallet_is_read_again_when_publishing_is_pressed() {
+    let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x48u8; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut w = crate::window::desk_frames::walk::Walk::new(crate::roles::Role::Judge);
+    let at = "0xfB6916095ca1df60bB79Ce92cE3Ea74c37c5d359";
+    let desk = &mut w.p.shell().desk;
+    desk.go(crate::state::Page::Tools);
+    w.p.stand();
+    w.idle(2);
+    w.press(t(Key::ToolsReferral), 0);
+    w.idle(4);
+    let desk = &mut w.p.shell().desk;
+    desk.desk.referral.form = Form { own: true, payout: at.into(), ..Form::default() };
+    desk.desk.referral.code = vec![(0, at.to_ascii_lowercase(), Ok(None))];
+    w.idle(3);
+    assert!(w.shows(t(Key::RefNoCode)), "{:?}", w.painted());
+    w.press(t(Key::RefPublish), 0);
+    assert!(!w.p.shell().desk.desk.referral.code.iter().any(|(_, _, r)| *r == Ok(None)), "victim: a judge whose contract stands by now, told it is a wallet until the program is opened again");
 }

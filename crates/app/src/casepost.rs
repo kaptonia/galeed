@@ -254,6 +254,7 @@ pub fn former_boxes(data: &Path) -> Vec<(String, String)> {
     out
 }
 
+
 fn former_record(key: &str) -> String {
     format!("former-{}", key.trim_start_matches("0x").to_ascii_lowercase())
 }
@@ -1282,6 +1283,11 @@ fn unsent_of(o: &post::Out) -> Option<(usize, usize)> {
     (failed > 0).then_some((failed, tried))
 }
 
+fn undone(_whole: &post::Out, this_time: &post::Out) -> Option<(usize, usize)> {
+    unsent_of(this_time)
+}
+
+
 pub const K_IN_CASE: &str = "inCase";
 
 fn no_longer_in(o: &post::Out) -> bool {
@@ -1305,14 +1311,15 @@ pub fn judged(sent: post::Sent, aim: &Aim) -> Judged {
         post::Sent::Done(o) => (aimed(o, aim), true),
         post::Sent::Pending(o) => (aimed(o, aim), false),
     };
-    let rows = out_of(&sent.out());
+    let whole = sent.out();
+    let rows = out_of(&whole);
     if this_time.handed_over() {
         return Err((no(post::E_NOT_CURRENT, format!("message {} was signed by a key that is no longer this seat's key; it was not sent", this_time.id)), rows));
     }
     if done && no_longer_in(&this_time) {
         return Err((no(galeed_casepost::refuse::NOT_MEMBER, format!("this seat is no longer in the case; message {} was sent to no one and cannot be resent", this_time.id)), rows));
     }
-    if let (true, Some((failed, tried))) = (done, unsent_of(&this_time)) {
+    if let (true, Some((failed, tried))) = (done, undone(&whole, &this_time)) {
         return Err((no(post::E_UNSENT, format!("no relay took message {} for {failed} of the {tried} it was sent to this time; it is kept and can be resent", this_time.id)), rows));
     }
     Ok(rows)
@@ -1642,12 +1649,12 @@ mod tests {
 
     #[test]
     fn a_window_that_listens_sends_a_letter_without_waiting_to_put_its_card_out_again() {
-        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x7a; 16], "judge");
+        let (turn, d, me) = crate::desk_port::bench::vault(&[0x7a; 16], "judge");
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("a station that answers nothing");
         l.set_nonblocking(true).expect("asked without waiting");
         let silent = format!("ws://{}", l.local_addr().expect("addr"));
         let stand = "ws://127.0.0.1:9".to_string();
-        galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: vec![stand.clone()], inbox: vec![silent.clone()], files: vec!["http://127.0.0.1:9".into()] }));
+        crate::desk_port::bench::stations(&turn, &stand, &silent, "http://127.0.0.1:9");
         write_settings(&d, |p| {
             (p.set_up, p.on, p.inbox) = (true, true, vec![silent.clone()]);
             Ok(())
@@ -1713,8 +1720,7 @@ mod tests {
 
     fn judge_whose_key_moved(entropy: u8, held: bool) -> (std::sync::MutexGuard<'static, ()>, PathBuf, String, String, galeed_casepost::event::Event) {
         let (turn, d, old) = crate::desk_port::bench::vault(&[entropy; 16], "judge");
-        let nowhere = vec!["ws://127.0.0.1:9".to_string()];
-        galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: nowhere.clone(), inbox: nowhere, files: vec!["http://127.0.0.1:9".into()] }));
+        crate::desk_port::bench::stations(&turn, "ws://127.0.0.1:9", "ws://127.0.0.1:9", "http://127.0.0.1:9");
         write_settings(&d, |p| {
             (p.set_up, p.on) = (true, true);
             Ok(())
@@ -1918,6 +1924,30 @@ mod station_build_tests {
         out
     }
 
+    fn sources(at: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(at).expect("a source folder").flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                sources(&p, out);
+            } else if p.extension().is_some_and(|x| x == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    #[test]
+    fn the_station_table_is_set_by_one_door_that_wants_the_turn_and_by_the_programs_own_start() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (mut files, word) = (Vec::new(), format!("{}{}", "set_stat", "ions("));
+        for d in ["src", "tests"] {
+            sources(&root.join(d), &mut files);
+        }
+        let named = |p: &std::path::Path| p.strip_prefix(root).expect("under this crate").components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>().join("/");
+        let mut at: Vec<(String, usize)> = files.iter().map(|p| (named(p), std::fs::read_to_string(p).expect("a source").matches(&word).count())).filter(|(_, n)| *n > 0).collect();
+        at.sort();
+        assert_eq!(at, [("src/casepost.rs".to_string(), 1), ("tests/common/desk_bench.rs".to_string(), 1)], "victim: one whose run is red because another test in the same process put its own stations in the table");
+    }
+
     #[test]
     fn every_crate_that_builds_on_the_case_post_tests_it_with_the_stations_it_must_set() {
         let post = format!("{}-{} ", "galeed", "casepost");
@@ -2027,7 +2057,8 @@ mod handed_over_tests {
 
     #[test]
     fn a_letter_the_old_key_kept_unsent_is_never_sent_by_the_key_taken_on_in_the_same_home_on_any_road() {
-        galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: vec!["ws://127.0.0.1:1".into()], inbox: vec!["ws://127.0.0.1:1".into()], files: vec!["http://127.0.0.1:2".into()] }));
+        let turn = crate::desk_port::bench::turn();
+        crate::desk_port::bench::no_station(&turn);
         let d = std::env::temp_dir().join(format!("galeed-casepost-handed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (s_old, s_new) = ([0x71u8; 32], [0x72u8; 32]);
@@ -2076,7 +2107,8 @@ mod this_time_tests {
 
     #[test]
     fn a_resend_is_judged_on_the_rows_it_was_sent_to_never_on_rows_reached_before() {
-        galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: vec!["ws://127.0.0.1:1".into()], inbox: vec!["ws://127.0.0.1:1".into()], files: vec!["http://127.0.0.1:2".into()] }));
+        let turn = crate::desk_port::bench::turn();
+        crate::desk_port::bench::no_station(&turn);
         let d = std::env::temp_dir().join(format!("galeed-casepost-this-time-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let (s_old, s_new) = ([0x73u8; 32], [0x74u8; 32]);

@@ -92,18 +92,40 @@ fn scan_at(net: &Net, root: &str, parts: &[Value]) -> Result<(Scan, ReaderChains
     let asked = crate::basisgen::chain_ids_of(parts);
     let more = crate::net::reader_rows();
     let _ = crate::basisgen::narrowed_take();
-    let got = if asked.len() > 1 && !more.is_empty() { scan_lifted(&Net::of_rows(&more)?, root, parts) } else { scan_lifted(net, root, parts) }?;
-    let read: Vec<u64> = match &got {
-        Ok((_, basis, _)) => crate::basisgen::chain_ids_of(std::slice::from_ref(basis)),
-        _ => Vec::new(),
-    };
+    let wide = (asked.len() > 1 && !more.is_empty()).then(|| Net::of_rows(&more)).transpose()?;
+    let over = wide.as_ref().unwrap_or(net);
+    let got = scan_lifted(over, root, parts)?;
     let said = crate::basisgen::narrowed_take();
-    let unread = asked.iter().filter(|c| !read.contains(c)).map(|c| (*c, said.iter().find(|(x, _)| x == c).map_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string(), |(_, w)| w.clone()))).collect();
-    let seen = ReaderChains { read: read.into_iter().collect(), unread };
+    let mut seen = ReaderChains::default();
+    if let Ok((_, basis, scanned, stopped)) = &got {
+        seen.read = crate::basisgen::chain_ids_of(std::slice::from_ref(basis)).into_iter().collect();
+        if let ledger::Scanned::Failed(face) = scanned {
+            for (c, why) in missed_on(over, root, basis, face, *stopped)? {
+                seen.read.remove(&c);
+                seen.unread.insert(c, why);
+            }
+        }
+    }
+    for c in asked.iter().filter(|c| !seen.read.contains(c)) {
+        seen.unread.entry(*c).or_insert_with(|| said.iter().find(|(x, _)| x == c).map_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string(), |(_, w)| w.clone()));
+    }
     if asked.len() > 1 {
         reader_chains_put(seen.clone());
     }
-    Ok((got, seen))
+    Ok((got.map(|(root, basis, scanned, _)| (root, basis, scanned)), seen))
+}
+
+fn missed_on(net: &Net, root: &str, basis: &Value, face: &Value, stopped: Option<u64>) -> Result<Vec<(u64, String)>, Misuse> {
+    let why = |face: &Value| crate::codes::said_by(face).unwrap_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string());
+    let mut missed = Vec::new();
+    for c in crate::basisgen::chain_ids_of(std::slice::from_ref(basis)) {
+        if stopped.is_none_or(|at| at == c) {
+            missed.push((c, why(face)));
+        } else if let ledger::Scanned::Failed(own) = ledger::scan_input(net, &crate::basisgen::only_chains(basis, &[c]), root)? {
+            missed.push((c, why(&own)));
+        }
+    }
+    Ok(missed)
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -113,6 +135,10 @@ pub struct ReaderChains {
 }
 
 impl ReaderChains {
+    pub fn asked(&self) -> usize {
+        self.read.len() + self.unread.len()
+    }
+
     pub fn merge(&mut self, got: ReaderChains) {
         self.read.extend(got.read.iter().copied());
         for (c, why) in got.unread {
@@ -148,13 +174,13 @@ pub fn reader_chains_take() -> Option<ReaderChains> {
     READER_CHAINS.with(|r| r.borrow_mut().take())
 }
 
-fn scan_lifted(net: &Net, root: &str, parts: &[Value]) -> Result<Result<(String, Value, ledger::Scanned), Value>, Misuse> {
+fn scan_lifted(net: &Net, root: &str, parts: &[Value]) -> Result<Result<(String, Value, ledger::Scanned, Option<u64>), Value>, Misuse> {
     let basis = match crate::basisgen::heads_narrowed(net, parts)? {
         Ok(b) => b,
         Err(face) => return Ok(Err(face)),
     };
-    let scanned = ledger::scan_input(net, &basis, root)?;
-    Ok(Ok((root.to_string(), basis, scanned)))
+    let (scanned, stopped) = ledger::scan_input_stopped(net, &basis, root)?;
+    Ok(Ok((root.to_string(), basis, scanned, stopped)))
 }
 
 pub fn member_ledger(net: &Net, logs: &ro::Logs, chain: u64, registry: &str, listed: &str, id: &ro::Identity, by: Whole) -> Result<Result<MemberLedger, Value>, Misuse> {
@@ -711,6 +737,10 @@ mod reader_chains_tests {
     }
 
     fn counting_node(chain: u64, head: u64, seen: std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>) -> String {
+        node(chain, head, seen, true)
+    }
+
+    fn node(chain: u64, head: u64, seen: std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>, gives_logs: bool) -> String {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}/", l.local_addr().expect("addr"));
@@ -736,6 +766,10 @@ mod reader_chains_tests {
                     let answer = |q: &Value| -> Value {
                         let id = q.get("id").cloned().unwrap_or(Value::Null);
                         let hex = |n: u64| Value::Str(format!("0x{n:x}"));
+                        if !gives_logs && q.get("method").and_then(Value::as_str) == Some("eth_getLogs") {
+                            let error = Value::Obj(vec![("code".into(), Value::Int(4444)), ("message".into(), Value::Str("logs are not served".into()))]);
+                            return Value::Obj(vec![("error".into(), error), ("id".into(), id), ("jsonrpc".into(), Value::Str("2.0".into()))]);
+                        }
                         let result = match q.get("method").and_then(Value::as_str).unwrap_or_default() {
                             "eth_chainId" => hex(chain),
                             "eth_blockNumber" => hex(head),
@@ -785,6 +819,30 @@ mod reader_chains_tests {
         for (c, from) in &asked {
             let start = if *c == 424_281 { 4_000 } else { 8_500 };
             assert!(*from >= start, "chain {c} asked from {from}, below its start {start}: {asked:?}");
+        }
+    }
+
+    #[test]
+    fn a_chain_that_gives_its_head_and_refuses_its_logs_is_not_read_and_the_others_are() {
+        let reg = "0x00000000000000000000000000000000000000aa";
+        let key = "0x00000000000000000000000000000000000000bb".to_string();
+        let mut chain = 424_300u64;
+        for (first, second) in [(true, true), (true, false), (false, true), (false, false)] {
+            let _ = reader_chains_take();
+            chain += 2;
+            let gives = [(chain, first), (chain + 1, second)];
+            let rows: Vec<crate::net::Row> = gives.iter().map(|(c, g)| crate::net::Row { chain: *c, nodes: vec![node(*c, 5_000, Default::default(), *g)], start: Some(4_000) }).collect();
+            let _reader = crate::net::reader_rows_in(rows.clone());
+            let parts: Vec<Value> = gives.iter().map(|(c, _)| crate::basisgen::reader_window(*c, reg, std::slice::from_ref(&key), 0)).collect();
+            let net = Net::of_rows(&rows[..1]).unwrap();
+            let (got, seen) = scan_at(&net, &key, &parts).ok().expect("scanned");
+            let on = |g: bool| gives.iter().filter(|(_, x)| *x == g).map(|(c, _)| *c).collect::<Vec<_>>();
+            assert_eq!((seen.read.iter().copied().collect::<Vec<_>>(), seen.unread.keys().copied().collect::<Vec<_>>()), (on(true), on(false)), "victim: a guild that takes every chain as read: {seen:?}");
+            assert!(seen.unread.values().all(|w| w.contains("what=logs")), "each with what was not read on it: {seen:?}");
+            assert_eq!(reader_chains_take(), Some(seen), "the whole answer carries the same record");
+            assert_eq!(matches!(got, Ok((_, _, ledger::Scanned::Input { .. }))), first && second);
+            let (_, alone) = scan_at(&net, &key, &parts[..1]).ok().expect("scanned");
+            assert_eq!((alone.asked(), reader_chains_take()), (1, None), "one chain asked: the answer keeps its shape");
         }
     }
 

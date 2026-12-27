@@ -3,8 +3,7 @@ use crate::window::desk_frames::walk::Walk;
 
 fn walk(entropy: u8, role: crate::roles::Role) -> (std::sync::MutexGuard<'static, ()>, std::path::PathBuf, String, Walk) {
     let (turn, d, me) = crate::desk_port::bench::vault(&[entropy; 16], role.as_str());
-    let nowhere = vec!["ws://127.0.0.1:1".to_string()];
-    galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: nowhere.clone(), inbox: nowhere, files: vec!["http://127.0.0.1:2".into()] }));
+    crate::desk_port::bench::no_station(&turn);
     crate::lang::set(crate::lang::Lang::Zh);
     let w = Walk::new(role);
     (turn, d, me, w)
@@ -134,7 +133,7 @@ fn the_silence_sheet_repeats_the_kept_number_only_once_another_is_typed() {
 }
 
 fn filed(id: &str) -> crate::complaints::Complaint {
-    let (d, g) = (std::env::temp_dir().join(format!("galeed-t185-complaint-{}", std::process::id())), "0x00000000000000000000000000000000000000a9");
+    let (d, g) = (std::env::temp_dir().join(format!("galeed-t202-complaint-{}", std::process::id())), "0x00000000000000000000000000000000000000a9");
     crate::complaints::receive(&d, g, g, id.as_bytes(), 1, false, None).expect("taken in");
     crate::complaints::book(&d, g).expect("a book").pop().expect("a row")
 }
@@ -180,4 +179,38 @@ fn a_seat_report_writes_its_day_and_its_labels_in_words() {
     let said = crate::seatreport::compose("0x00000000000000000000000000000000000000a1", 1_790_000_000, &b, "x");
     assert!(!said.contains("1790000000") && said.contains("2026-09-21"), "victim: members sent a report dated by a count of seconds: {said}");
     assert!(said.contains(&format!("{} 2", t(Key::of_board_label(label).expect("a word")))) && !said.contains(&format!("{label} 2")), "{said}");
+}
+
+#[test]
+fn the_three_ways_to_settle_a_complaint_each_show_a_ring_before_one_is_chosen_and_a_press_chooses_it() {
+    let (_turn, d, me, mut w) = walk(0xa9, crate::roles::Role::Guild);
+    let s = &mut w.p.shell().desk;
+    crate::complaints::receive(&d, &me, &me, b"one", 1, false, None).expect("taken in");
+    s.complaints.open = crate::complaints::book(&d, &me).expect("a book").pop().map(|c| c.id);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let mut at = 0.0;
+    let mut draw = |s: &mut crate::state::Shell, events: Vec<egui::Event>| {
+        at += 0.1;
+        let input = egui::RawInput { time: Some(at), events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 1600.0))), ..Default::default() };
+        let (mut rings, mut dots) = (Vec::new(), 0);
+        for c in ctx.run_ui(input, |ui| complaints::complaints_tab(ui, s, &me)).shapes {
+            if let egui::Shape::Circle(x) = c.shape {
+                match x.fill == egui::Color32::TRANSPARENT {
+                    true if (x.radius - 8.25).abs() < 0.01 => rings.push(x.center),
+                    false if x.radius < 5.0 => dots += 1,
+                    _ => {}
+                }
+            }
+        }
+        (rings, dots)
+    };
+    let _ = draw(s, Vec::new());
+    let (rings, dots) = draw(s, Vec::new());
+    assert_eq!((rings.len(), dots), (crate::complaints::DISPOSITIONS.len(), 0), "victim: a guild that sees three plain words and does not know to press one");
+    let press = |pressed| egui::Event::PointerButton { pos: rings[1], button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::default() };
+    let _ = draw(s, vec![egui::Event::PointerMoved(rings[1]), press(true)]);
+    let _ = draw(s, vec![press(false)]);
+    assert_eq!(s.complaints.disposition, crate::complaints::DISPOSITIONS[1]);
+    assert_eq!(draw(s, Vec::new()).1, 1, "the one chosen has its dot");
 }

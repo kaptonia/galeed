@@ -38,6 +38,8 @@ mod publish_asks_cli;
 mod unread_nodes_cli;
 #[path = "../registry_code_unread_cli.rs"]
 mod registry_code_unread_cli;
+#[path = "../node_words_cli.rs"]
+mod node_words_cli;
 #[cfg(unix)]
 #[path = "../passcode_file_cli.rs"]
 mod passcode_file_cli;

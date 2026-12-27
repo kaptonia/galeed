@@ -325,8 +325,10 @@ fn track_in(got: &DoorRead, net: &(galeed_cli::net::Net, galeed_chain::endpoints
     let named = hit_set(held, input);
     let versions = crate::amanah::versions_in(named.iter().map(|(id, b)| (id.as_str(), *b)));
     let index = crate::resolve::index(&versions, &held.docs.iter().map(|(id, _)| id.to_ascii_lowercase()).collect(), &|_| None);
-    let hit = crate::resolve::hit(&index, &face.value.amanah_hash).ok_or_else(|| match crate::resolve::missed(&index, &face.value.amanah_hash) {
-        crate::resolve::SAYS_GUILD_COPY => crate::resolve::SAYS_GUILD_COPY.to_string(),
+    let on = |code: &str| crate::resolve::rested(&index, &face.value.amanah_hash, &crate::resolve::terms_of(&face.value, chain, &contract, code));
+    let rested = codes_quoted(&versions, chain).iter().map(|c| on(c)).find(|r| r.own.is_some()).unwrap_or_else(|| on(""));
+    let hit = rested.hit().ok_or_else(|| match rested.on {
+        crate::resolve::Frozen::GuildCopy => crate::resolve::SAYS_GUILD_COPY.to_string(),
         _ => TRACK_UNRESOLVED.to_string(),
     })?;
     if !anchored_on_chain(input, &hit.entry_id) {
@@ -336,6 +338,24 @@ fn track_in(got: &DoorRead, net: &(galeed_cli::net::Net, galeed_chain::endpoints
         return Ok(None);
     }
     ro::pointer(&hit.track).filter(|(pc, _)| *pc == chain || (set.contains(pc) && set.contains(&chain))).map(|(_, g)| Some(g.to_ascii_lowercase())).ok_or_else(|| TRACK_UNRESOLVED.to_string())
+}
+
+fn codes_quoted(versions: &[crate::amanah::Version], chain: u64) -> Vec<String> {
+    let quoted = |v: &crate::amanah::Version| match v.body.get(crate::amanah::member::QUOTES) {
+        Some(Value::Obj(m)) => m.iter().map(|(k, _)| k.clone()).collect(),
+        _ => Vec::new(),
+    };
+    let mut codes: Vec<String> = versions
+        .iter()
+        .flat_map(quoted)
+        .filter_map(|k| match ro::quote_key(&k) {
+            Ok(ro::QuoteKey { chain: c, item: ro::QuoteItem::Standard(h), .. }) if c == chain => Some(h),
+            _ => None,
+        })
+        .collect();
+    codes.sort();
+    codes.dedup();
+    codes
 }
 
 fn hit_set<'a>(held: &'a galeed_cli::papers::DoorHeld, input: &galeed::audit::Input) -> Vec<(String, &'a [u8])> {

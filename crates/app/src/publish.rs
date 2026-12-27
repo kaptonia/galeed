@@ -410,7 +410,8 @@ fn detail_of(face: &Value) -> Option<String> {
         parts.push(k.to_string());
     }
     node_words_in(face, &mut parts);
-    if let Some(h) = first_in(face, &|v| v.get(n::K_TX_HASH).and_then(Value::as_str).filter(|h| !h.is_empty()).map(str::to_string)) {
+    let tx_of = |v: &Value| if v.get(n::K_REASON).and_then(Value::as_str) == Some(galeed_scan::scan::RECEIPT_UNREADABLE) { v.get(galeed::tokens::Key::Tx.as_str()).cloned() } else { v.get(n::K_TX_HASH).cloned() };
+    if let Some(h) = first_in(face, &|v| tx_of(v).as_ref().and_then(Value::as_str).filter(|h| !h.is_empty()).map(str::to_string)) {
         parts.push(h);
     }
     (!parts.is_empty()).then(|| parts.join(crate::lang::DETAIL_JOIN))
@@ -599,7 +600,7 @@ pub fn registry_code_hash() -> String {
     galeed::literals::datum_text(galeed::literals::DATA_REGISTRY_CODE_HASH).unwrap_or_default()
 }
 
-const NET_SPEC: Spec = Spec { single: &[n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_SENDS_OUT, n::O_KITS], multi: &[n::O_RPC], dirs: &[] };
+const NET_SPEC: Spec = Spec { single: &[n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_SENDS_OUT, n::O_KITS], multi: &[n::O_RPC], dirs: &[], switches: &[] };
 
 pub(crate) fn asking() {
     #[cfg(test)]
@@ -615,7 +616,7 @@ pub fn net_with(args: &[OsString], chain_id: u64) -> Result<(Net, galeed_chain::
 
 pub fn net_only(args: &[OsString]) -> Result<Net, String> {
     asking();
-    const SPEC: Spec = Spec { single: &[n::O_REPLAY, n::O_RECORD, n::O_SENDS_OUT, n::O_START_BLOCK], multi: &[n::O_RPC], dirs: &[] };
+    const SPEC: Spec = Spec { single: &[n::O_REPLAY, n::O_RECORD, n::O_SENDS_OUT, n::O_START_BLOCK], multi: &[n::O_RPC], dirs: &[], switches: &[] };
     let o = Opts::parse(args, &SPEC).map_err(|e| e.text())?;
     Net::from(&o).map_err(|e| e.text())
 }
@@ -1387,11 +1388,12 @@ fn seat_call_ok(contract: &str, case_id: &str) -> Result<(), Refusal> {
 pub struct Ruling {
     pub rung: u64,
     pub verdict_md: String,
+    pub settled: bool,
     pub extra: Vec<u8>,
     pub at: u64,
 }
 
-pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<'_>, contract: &str, case_id: &str, seat: u64, ruling: &Ruling) -> (Step, Step, String, Vec<&'static str>) {
+pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<'_>, contract: &str, case_id: &str, seat: u64, ruling: &Ruling) -> (Step, Step, String, Vec<String>) {
     let address = who.account();
     let stored = crate::endpoints::registry_read(data, address).ok().flatten().map(|(_, r)| r).unwrap_or_default();
     let x = &x.or_registry(&stored);
@@ -1447,11 +1449,17 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
         Err(why) => return nowhere(&why),
     };
     let index = crate::resolve::index(&versions, &offered, &|_| None);
-    let Some(hit) = crate::resolve::hit(&index, &now.amanah_hash) else { return nowhere(n::R_VERSION) };
+    if crate::resolve::carried(&index, &now.amanah_hash).is_err() {
+        return nowhere(n::R_VERSION);
+    }
     let mut covered = match covered_here(data, who, &net, &eps, x.chain, &contract) {
         Ok((c, _)) => c,
         Err(says) => return nowhere(&says),
     };
+    let terms = crate::resolve::terms_of(&now.read, x.chain, &contract, &covered.code_hash);
+    let rested = crate::resolve::rested(&index, &now.amanah_hash, &terms);
+    let Some(hit) = rested.hit().cloned() else { return nowhere(n::R_VERSION) };
+    let unplaced = unplaced_said(&net, &eps, x, &index, &rested, &terms);
     covered.track = hit.track.clone();
     covered.in_basis = galeed_cli::v3::in_public_basis(None, &dir, &root, x.chain, &contract, &covered.code_hash);
     let standard = covered.item == n::ITEM_STANDARD;
@@ -1524,7 +1532,7 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
     }
     let stored = crate::exhibits::stored(&ins);
     let names = crate::exhibits::names_of(&ins);
-    let verdict_md = crate::verdict::relabel(&ruling.verdict_md, &|m| names.iter().find(|(x, _)| x.eq_ignore_ascii_case(m)).map(|(_, n)| n.clone()));
+    let verdict_md = if ruling.settled { ruling.verdict_md.clone() } else { crate::verdict::named(&ruling.verdict_md, &names) };
     let draft = crate::verdict::Draft {
         verdict_md: &verdict_md,
         committed: &committed,
@@ -1546,6 +1554,7 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
     if !checked.ok() {
         return nowhere(checked.missing.first().copied().unwrap_or("checkout"));
     }
+    let warnings: Vec<String> = checked.warnings.iter().map(|w| w.to_string()).chain(unplaced).collect();
     let (papers, line) = crate::dossier::dispatch_papers(data, address, &rows, case_id);
     let bundle = match crate::dossier::assemble(case_id, seat, &crate::verdict::cited_manifests(&cites), &verdict_md, &papers, &line) {
         Ok(b) => b,
@@ -1561,11 +1570,11 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
     let face = galeed_cli::v1::mint(galeed_cli::v1::Tried(galeed_cli::v1::Mint { key: minting, root, dir, entry_type: galeed::body::JUDGMENT, body }, &taken));
     let mut minted = step_of(&face);
     if !minted.ok {
-        return (minted, Step::default(), String::new(), checked.warnings);
+        return (minted, Step::default(), String::new(), warnings);
     }
     let (Some(id), Some(entry)) = (word32(&minted.entry_id), face.get(n::K_ENTRY).and_then(Value::as_str).map(galeed::hexform::decode_form).filter(|b| !b.is_empty())) else {
         let id = minted.entry_id.clone();
-        return (minted, Step { ok: false, says: SHAPE.into(), entry_id: id }, String::new(), checked.warnings);
+        return (minted, Step { ok: false, says: SHAPE.into(), entry_id: id }, String::new(), warnings);
     };
     if let Err(e) = crate::verdict::record_signed(data, address, case_id, &minted.entry_id, ruling.at) {
         minted.says = format!("{}{e}", crate::verdict::SIGNED_BOOK_UNWRITTEN);
@@ -1581,14 +1590,23 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
     if landed {
         crate::exit::recheck(data, address, x);
         let tx = sent_face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string();
-        if let Err(why) = keep_venue_kit(data, address, &net, &eps, x.chain, &tx, &contract, standard, &entry) {
+        if let Err(why) = keep_venue_kit(data, address, &net, &eps, x.chain, &tx, &contract, standard, &entry)
+           
+        {
             sent.says = format!("{} · {}{why}", sent.says, KIT_NOT_KEPT);
         }
     }
     if minted.says.starts_with(crate::verdict::SIGNED_BOOK_UNWRITTEN) {
         sent.says = format!("{} · {}", sent.says, minted.says);
     }
-    (minted, sent, state_now(&net, &eps, x.chain, &contract, &case, seat), checked.warnings)
+    (minted, sent, state_now(&net, &eps, x.chain, &contract, &case, seat), warnings)
+}
+
+pub fn unplaced_said(net: &Net, eps: &galeed_chain::endpoints::Endpoints, x: &crate::exit::Wire<'_>, index: &[crate::resolve::Indexed], rested: &crate::resolve::Rested, terms: &crate::resolve::Terms) -> Option<String> {
+    let (true, Some(pointer), Some(hit)) = (rested.unplaced(), rested.pool(), rested.hit()) else { return None };
+    let copy = index.iter().find(|i| i.entry_id == hit.entry_id).and_then(|i| galeed_cli::v3::version_of_entry(i.body.as_ref()?, &i.entry_id))?;
+    let current = galeed_cli::v7::Pool::read(net, eps, x.chain, x.registry, pointer).ok().and_then(|p| p.quotes);
+    Some(if current.is_some_and(|q| terms.quoted_by(&copy, &q)) { crate::lang::with_detail(n::D_VERSION_UNPLACED, pointer) } else { n::D_VERSION_UNPLACED.to_string() })
 }
 
 pub const KIT_NOT_KEPT: &str = "kit-not-kept:";
@@ -1621,7 +1639,7 @@ fn judged_here(rows: &[crate::ledger::Row], case_id: &str, seat: u64) -> Vec<Str
 }
 
 #[allow(clippy::too_many_arguments)]
-fn kit_of_the_ruling(data: &Path, address: &str, net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, contract: &str, case: &[u8; 32], case_id: &str, seat: u64, rows: &[crate::ledger::Row], standard: bool) -> (Step, Step, String, Vec<&'static str>) {
+fn kit_of_the_ruling(data: &Path, address: &str, net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, contract: &str, case: &[u8; 32], case_id: &str, seat: u64, rows: &[crate::ledger::Row], standard: bool) -> (Step, Step, String, Vec<String>) {
     let nowhere = |says: String| (Step { ok: false, says, entry_id: String::new() }, Step::default(), String::new(), Vec::new());
     let ours = judged_here(rows, case_id, seat);
     let ruled_elsewhere = || nowhere(crate::lang::with_detail(n::R_FINAL, galeed_venue::seat::STATES[2]));
@@ -1801,11 +1819,11 @@ pub struct Leaving {
     pub statement_md: String,
 }
 
-pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<'_>, contract: &str, case_id: &str, seat: u64, leaving: &Leaving) -> (Step, Step, String) {
+pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<'_>, contract: &str, case_id: &str, seat: u64, leaving: &Leaving) -> (Step, Step, String, Vec<String>) {
     let address = who.account();
     let stored = crate::endpoints::registry_read(data, address).ok().flatten().map(|(_, r)| r).unwrap_or_default();
     let x = &x.or_registry(&stored);
-    let nowhere = |says: &str| (Step { ok: false, says: says.to_string(), entry_id: String::new() }, Step::default(), String::new());
+    let nowhere = |says: &str| (Step { ok: false, says: says.to_string(), entry_id: String::new() }, Step::default(), String::new(), Vec::new());
     let Some((root, dir)) = ledger_at(data, address) else { return nowhere("no-key") };
     let contract = crate::amanah::canon_addr(contract);
     let local = || {
@@ -1849,12 +1867,21 @@ pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wir
         Err(why) => return nowhere(&why),
     };
     let index = crate::resolve::index(&versions, &offered, &|_| None);
-    let Some(hit) = crate::resolve::hit(&index, &now.amanah_hash) else { return nowhere(n::R_VERSION) };
-    let Some(form) = crate::seat_desk::venue_form_of(&now, &hit.track) else { return nowhere(n::R_FINAL) };
+    if crate::resolve::carried(&index, &now.amanah_hash).is_err() {
+        return nowhere(n::R_VERSION);
+    }
+    if crate::seat_desk::venue_form_of(&now, "").is_none() {
+        return nowhere(n::R_FINAL);
+    }
     let mut covered = match covered_here(data, who, &net, &eps, x.chain, &contract) {
         Ok((c, _)) => c,
         Err(says) => return nowhere(&says),
     };
+    let terms = crate::resolve::terms_of(&now.read, x.chain, &contract, &covered.code_hash);
+    let rested = crate::resolve::rested(&index, &now.amanah_hash, &terms);
+    let Some(hit) = rested.hit().cloned() else { return nowhere(n::R_VERSION) };
+    let Some(form) = crate::seat_desk::venue_form_of(&now, &hit.track) else { return nowhere(n::R_FINAL) };
+    let unplaced = unplaced_said(&net, &eps, x, &index, &rested, &terms);
     covered.track = hit.track.clone();
     covered.in_basis = galeed_cli::v3::in_public_basis(None, &dir, &root, x.chain, &contract, &covered.code_hash);
     let body = crate::seat_desk::resignation_body(&crate::seat_desk::Resignation {
@@ -1878,10 +1905,10 @@ pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wir
     let face = galeed_cli::v1::mint(galeed_cli::v1::Tried(galeed_cli::v1::Mint { key: minting, root, dir, entry_type: galeed::body::RESIGNATION, body }, &taken));
     let minted = step_of(&face);
     if !minted.ok {
-        return (minted, Step::default(), String::new());
+        return (minted, Step::default(), String::new(), Vec::new());
     }
     let (Some(id), Some(entry)) = (word32(&minted.entry_id), face.get(n::K_ENTRY).and_then(Value::as_str).map(galeed::hexform::decode_form).filter(|b| !b.is_empty())) else {
-        return (minted, Step { ok: false, says: SHAPE.into(), entry_id: String::new() }, String::new());
+        return (minted, Step { ok: false, says: SHAPE.into(), entry_id: String::new() }, String::new(), Vec::new());
     };
     let call = galeed_venue::write::Write::Resign { case_id: case, seat, entry_id: resign_word(id), entry: entry.clone() };
     let tail = galeed_cli::v3::after_venue_entry(&net, &eps, x.chain, &contract, &sending, &seat_key(data), (&queue, &ledger_dir), &covered, call, &minted.entry_id, &entry, face);
@@ -1894,7 +1921,7 @@ pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wir
     if landed {
         crate::exit::recheck(data, address, x);
     }
-    (minted, sent, state_now(&net, &eps, x.chain, &contract, &case, seat))
+    (minted, sent, state_now(&net, &eps, x.chain, &contract, &case, seat), unplaced.into_iter().collect())
 }
 
 pub(crate) fn entered_of(tail: &Value) -> (bool, bool) {
@@ -2003,6 +2030,7 @@ fn register_target(data: &Path, who: &crate::account::Signer, net: &Net, eps: &g
 pub struct Went {
     pub declared: Option<Value>,
     pub paid_to: String,
+    pub paid: Option<Value>,
 }
 
 pub fn account_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str) -> Step {
@@ -2104,8 +2132,9 @@ fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain
         }
         galeed_venue::write::Account::SetPayout { key: holder_bytes, payout: what_bytes }
     };
-    let face = galeed_cli::v3::account_write(&net, &eps, chain, &key, &contract, &call);
+    let (face, receipt) = galeed_cli::v3::account_write(&net, &eps, chain, &key, &contract, &call);
     let ok = face.get(n::K_OK) == Some(&Value::Bool(true));
+    went.paid = receipt.filter(|_| ok && withdraw).map(|r| settling::paid_face(&r, &went.paid_to, &token));
     Step { ok, says: if ok { face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string() } else { says_of(&face) }, entry_id: String::new() }
 }
 
@@ -2146,7 +2175,15 @@ fn settle_to(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, ke
     }
 }
 
-pub fn seat_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, case_id: &str, seat: u64, advance: bool) -> (Step, String) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeatCall {
+    Accept,
+    Auto,
+    Advance,
+}
+
+pub fn seat_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, case_id: &str, seat: u64, how: SeatCall) -> (Step, String) {
+    let advance = how == SeatCall::Advance;
     let bad = |says: String| (Step { ok: false, says, entry_id: String::new() }, String::new());
     let key = match signing_key(data, who) {
         Ok(k) => k,
@@ -2199,13 +2236,29 @@ pub fn seat_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: 
             Line::Flags(_) => crate::endpoints::registry_read(data, who.account()).ok().flatten().map(|(_, r)| r).unwrap_or_default(),
         };
         let covenant = |pointer: &str| galeed_cli::v7::Pool::read(&net, &eps, chain, &registry, pointer).map(|p| p.quotes).map_err(|f| says_of(&f));
-        let quoted = match crate::offers::frozen_material(&versions, word, &covenant) {
+        let quote_hash = read.quote_hash.clone();
+        let terms = crate::resolve::Terms { quote_hash: &quote_hash, token: &token, chain, contract: &contract, code_hash: &covered.code_hash };
+        let quoted = match crate::offers::frozen_material(&versions, word, &terms, &covenant) {
             Ok(Some((body, quotes))) => crate::offers::frozen_quotes_token(&body, &quotes, chain, &contract, &covered.code_hash, standard, &token),
             Ok(None) => false,
             Err(says) => return bad(says),
         };
         if !quoted {
             return bad(crate::offers::SAYS_NO_QUOTE.to_string());
+        }
+        if how == SeatCall::Auto {
+            let published: Vec<galeed_cli::v3::Version> = versions.iter().filter_map(|v| galeed_cli::v3::version_of_entry(&v.body, &v.entry_id)).collect();
+            let locked = galeed_cli::v3::locked(word, &published, &|_: &str| None, &terms);
+            let form = match locked {
+                galeed_cli::v3::Locked::NoQuote => match galeed_venue::read::type_strings(&net.wire, &eps, chain, &contract) {
+                    Ok(t) => Some(t.value.0),
+                    Err(e) => return bad(says_of(&e.face())),
+                },
+                _ => None,
+            };
+            if let Some(why) = crate::offers::not_own(locked, form.as_deref()) {
+                return bad(why.to_string());
+            }
         }
     }
     let call = if advance { galeed_venue::write::Write::Advance { case_id: case, seat } } else { galeed_venue::write::Write::Accept { case_id: case, seat } };
@@ -2762,6 +2815,7 @@ pub fn home_doc_basis(data: &Path, account: &str, chain: u64) -> Option<Result<g
     Some(crate::align::basis_over(data, account, &set).map(|(basis, issued)| galeed_cli::app_own::Wide { basis, issued, rows: crate::endpoints::reader_rows(data, account) }))
 }
 
+
 pub const R_NEW_KEY_ELSEWHERE: &str = "rotate.new-key-elsewhere";
 pub const R_DOC_NOT_REPUBLISHED: &str = "rotate.doc-not-republished";
 pub const K_REPUBLISHED: &str = "republished";
@@ -2962,7 +3016,7 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
         }
         let instances: Vec<galeed_venue::read::Instance> = instances.into_iter().filter(|x| item.standard || x.address.eq_ignore_ascii_case(&item.contract)).collect();
         let recorded = |out: &Found, inst: &galeed_venue::read::Instance| out.seats.iter().any(|(_, x, _)| x.at.eq_ignore_ascii_case(&inst.address) && x.case_id.eq_ignore_ascii_case(&inst.case_id) && x.seat == inst.seat);
-        let matched_of = |shown: &Value| shown.get(galeed_venue::seat::field::AMANAH_HASH).and_then(Value::as_str).and_then(|w| crate::resolve::hit(b.index, w)).is_some();
+        let rested_of = |s: &galeed_venue::seat::Seat, at: &str| crate::resolve::rested(b.index, &s.amanah_hash, &crate::resolve::terms_of(s, w.chain_id, at, &item.code_hash));
         if galeed_venue::multi::active(w.chain_id) || galeed_chain::action::current().is_some() {
             let faces: Vec<(String, [u8; 32], u64)> = instances.iter().filter(|inst| !recorded(&out, inst)).filter_map(|inst| Some((inst.address.clone(), word32(&inst.case_id)?, inst.seat))).collect();
             galeed_venue::read::faces_together(&net.wire, &eps, w.chain_id, &faces);
@@ -2970,15 +3024,12 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
             let mut views: Vec<(String, Vec<u8>)> = Vec::new();
             for (at, case, seat) in &faces {
                 let Ok(f) = galeed_venue::read::seat_of(&net.wire, &eps, w.chain_id, at, case, *seat) else { continue };
-                let shown = f.value.face();
-                if !matched_of(&shown) {
-                    continue;
-                }
+                let rested = rested_of(&f.value, at);
+                let Some(hit) = rested.hit() else { continue };
                 if !typed.contains(at) {
                     typed.push(at.clone());
                 }
-                let hit = shown.get(galeed_venue::seat::field::AMANAH_HASH).and_then(Value::as_str).and_then(|w| crate::resolve::hit(b.index, w));
-                let published = hit.and_then(|h| b.index.iter().find(|x| x.entry_id == h.entry_id)).and_then(|x| x.body.as_ref());
+                let published = b.index.iter().find(|x| x.entry_id == hit.entry_id).and_then(|x| x.body.as_ref());
                 if let Some(data) = published.and_then(|body| cap_view(body, &item)).and_then(|(decl, _)| galeed_venue::read::declared_call(&decl, &galeed_venue::read::ViewArgs { case_id: case, seat: *seat, guild: None })) {
                     views.push((at.clone(), data));
                 }
@@ -2999,10 +3050,11 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
             };
             let shown = face.value.face();
             let seat = crate::watch::Seat { at: inst.address.clone(), seat: inst.seat, block: inst.block, sourcing: Some(face.sourcing), ..crate::watch::Seat::of(&face.value, &inst.case_id) };
-            let matched = matched_of(&shown);
+            let rested = rested_of(&face.value, &inst.address);
+            let matched = rested.hit().is_some();
             let types = matched.then(|| galeed_venue::read::type_strings(&net.wire, &eps, w.chain_id, &inst.address).ok().map(|t| t.value)).flatten();
             let quote_type = types.as_ref().map(|t| t.0.clone());
-            let pointer = shown.get(galeed_venue::seat::field::AMANAH_HASH).and_then(Value::as_str).and_then(|w| crate::resolve::hit(b.index, w)).map(|h| h.track).filter(|t| t != n::TRACK_PERSONAL);
+            let pointer = rested.pool().filter(|_| rested.own.is_none()).map(str::to_string);
             let read = match (pointer, b.registry) {
                 (Some(p), Some(reg)) => match covenants.iter().find(|(q, _)| *q == p) {
                     Some((_, q)) => q.clone(),

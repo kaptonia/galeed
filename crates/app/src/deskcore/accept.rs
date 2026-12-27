@@ -72,10 +72,11 @@ pub(crate) fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
     let now = s.now_on(chain);
     let clock = offers::Clock { now, block_secs: s.interval_on(chain).map(|i| i.secs) };
     let stage = crate::stage::Stage::of(seat, now);
+    let not_own = s.resolved.get(i).map_or(Some(offers::SAYS_QUOTE_UNPROVEN), |r| offers::not_own(r.quote.locked(), r.quote_type.as_deref()));
     let decision = match material_raw(s, i).map(|(_, q)| q) {
         _ if guild_copy && stage == crate::stage::Stage::Offer => offers::Decision::GuildCopy,
         Some(None) if pool && stage == crate::stage::Stage::Offer => offers::Decision::Unread,
-        raw => offers::decide(seat, clock, &mode, open, cap, &offers::keys_of(&raw.flatten().unwrap_or(galeed::json::Value::Null)), chain, &contract, &code, &keys),
+        raw => offers::decide(seat, clock, &mode, open, cap, &offers::keys_of(&raw.flatten().unwrap_or(galeed::json::Value::Null)), chain, &contract, &code, &keys, not_own),
     };
     let fees = fees_of(s, i)?;
     let lapse = picked.and_then(|q| q.lapse()).map(crate::amanah::lapse_words);
@@ -95,7 +96,7 @@ pub(crate) fn send_accept(ctx: &dyn crate::work::Window, s: &mut Shell, seat: &w
             return;
         }
     };
-    if crate::desk_action::signing(ctx, s, crate::work::Signing::AcceptSeat { wire, contract: contract.to_string(), case_id: seat.case_id.clone(), seat: seat.seat }) {
+    if crate::desk_action::signing(ctx, s, crate::work::Signing::AcceptSeat { wire, contract: contract.to_string(), case_id: seat.case_id.clone(), seat: seat.seat, auto }) {
         s.accepting = Some((seat.case_id.clone(), seat.seat));
     }
     crate::desk_trace::mark(galeed::marks::Feature::J6);

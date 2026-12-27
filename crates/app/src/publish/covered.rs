@@ -320,7 +320,7 @@ pub fn judge_cases(data: &Path, addr: &str, w: &Wire, seats: &[(String, crate::w
     Ok(on_chain(rows, chain))
 }
 
-fn on_chain(rows: Vec<Value>, chain: u64) -> Vec<Value> {
+pub fn on_chain(rows: Vec<Value>, chain: u64) -> Vec<Value> {
     rows.into_iter().map(|r| cmd::with(r, n::K_CHAIN, Value::Int(chain))).collect()
 }
 

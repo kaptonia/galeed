@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str) -> Result<Result<Vec<(String, String)>, Value>, Misuse> {
-    if o.on(n::O_ALL) {
+    if o.on(n::O_ALL)? {
         let code = cmd::word(o.req(n::O_CODE_HASH)?)?;
         let from = cmd::int(o.req(n::O_FROM_BLOCK)?)?;
         let judges = match crate::v4::chain_record_keys(net, eps, chain, judge) {
@@ -36,17 +36,20 @@ pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str
     }
 }
 
-pub fn account_write(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, call: &write::Account) -> Value {
-    account_call(net, eps, chain, key, contract, call.data())
+pub fn account_write(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, call: &write::Account) -> (Value, Option<Value>) {
+    account_sent(net, eps, chain, key, contract, call.data())
 }
 
-
 pub(super) fn account_call(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, data: Vec<u8>) -> Value {
-    let Some(venue) = deployment::code_bytes(contract).and_then(|b| b.try_into().ok()) else { return cmd::refused(crate::codes::Reason::VenueRead, vec![]) };
+    account_sent(net, eps, chain, key, contract, data).0
+}
+
+fn account_sent(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, data: Vec<u8>) -> (Value, Option<Value>) {
+    let Some(venue) = deployment::code_bytes(contract).and_then(|b| b.try_into().ok()) else { return (cmd::refused(crate::codes::Reason::VenueRead, vec![]), None) };
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     match net.send_call(eps, chain, key, &tx::Call::Venue { venue, data }, &mut weakest) {
-        Ok((signed, receipt)) => receipt_face(&signed, &receipt),
-        Err(refusal) => refusal,
+        Ok((signed, receipt)) => (receipt_face(&signed, &receipt), Some(receipt)),
+        Err(refusal) => (refusal, None),
     }
 }
 

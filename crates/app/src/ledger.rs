@@ -74,6 +74,14 @@ impl Read {
         }
     }
 
+
+    pub fn awaits(&self, r: &Row) -> bool {
+        r.waits() || self.queued(r)
+    }
+
+    fn queued(&self, r: &Row) -> bool {
+        (r.lamp == Lamp::Off && r.waits()) || self.waits.iter().any(|(id, _)| id.eq_ignore_ascii_case(&r.entry_id))
+    }
 }
 
 fn strict_refused(kind: &str) -> Read {
@@ -98,11 +106,13 @@ pub fn read(data: &Path, addr: &str) -> Read {
         sent.extend(q.anchored.iter().map(|(id, _)| (id.to_ascii_lowercase(), None, None)));
         sent.extend(q.blocks.iter().map(|b| (b.id.to_ascii_lowercase(), Some(b.tx.clone()), Some(b.chain))));
     }
-    let mut counted = crate::audit::last(data, addr).map(|r| crate::onchain::anchored(&r)).unwrap_or_default();
+    let last = crate::audit::last(data, addr);
+    let mut counted = last.as_ref().map(crate::onchain::anchored).unwrap_or_default();
     let retire = crate::retire::kit_retirements(&kits, &pile.items);
     let ids: Vec<String> = pile.items.iter().map(|b| galeed::hexform::encode(&galeed::cryptox::sha256(b))).collect();
     let kept: Vec<crate::onchain::KitKept> = ids.iter().map(|id| crate::onchain::kit_kept(&kits, id)).collect();
     counted.extend(pile.items.iter().zip(&kept).zip(&ids).filter(|((b, k), _)| crate::retire::kept_counts(k, b, &retire)).map(|(_, id)| id.clone()));
+    waits.retain(|(id, chain)| !held_on(ids.iter().position(|x| x == id).and_then(|i| kept[i].of(id)), last.as_ref(), id, *chain));
     let mut rows = Vec::new();
     for ((bytes, entry_id), kit) in pile.items.iter().zip(ids).zip(&kept) {
         let proven = counted.contains(&entry_id.to_ascii_lowercase());
@@ -149,6 +159,10 @@ pub fn read(data: &Path, addr: &str) -> Read {
     Read { rows: ordered(rows), broken, refused: None, waits }
 }
 
+fn held_on(kit: Option<&galeed::kit::Shown>, last: Option<&Value>, id: &str, chain: u64) -> bool {
+    kit.is_some_and(|s| chain == 0 || s.chain_id == chain) || last.is_some_and(|r| crate::auditx::anchored_on(r, chain).contains(id))
+}
+
 pub fn ordered(mut rows: Vec<Row>) -> Vec<Row> {
     rows.sort_by(|a, b| b.seq.cmp(&a.seq));
     rows
@@ -182,15 +196,17 @@ impl Row {
     }
 }
 
-pub fn on_chain(rows: &[Row], audited: bool) -> OnChain {
-    let waiting = rows.iter().filter(|r| r.waits()).count();
+pub fn on_chain(read: &Read, audited: bool) -> OnChain {
+    let rows = &read.rows;
+    let queued = rows.iter().filter(|r| read.queued(r)).count();
+    let waiting = rows.iter().filter(|r| read.awaits(r)).count();
     let confirming = rows.iter().filter(|r| r.confirming()).count();
-    match (waiting, confirming, audited) {
-        (0, 0, true) => OnChain::All,
-        (0, 0, false) if !rows.is_empty() => OnChain::All,
-        (0, n, _) if n > 0 => OnChain::Confirming(n),
-        (_, _, false) => OnChain::Unchecked,
-        (n, _, true) => OnChain::Waiting(n),
+    match (waiting, queued, confirming) {
+        (0, _, 0) if audited || !rows.is_empty() => OnChain::All,
+        (0, _, n) if n > 0 => OnChain::Confirming(n),
+        (n, _, _) if audited => OnChain::Waiting(n),
+        (_, 0, _) => OnChain::Unchecked,
+        (_, n, _) => OnChain::Waiting(n),
     }
 }
 
@@ -384,8 +400,9 @@ mod on_chain_tests {
 
     #[test]
     fn all_on_chain_only_when_the_chain_counted_every_entry() {
+        let on_chain = |rows: &[Row], audited: bool| super::on_chain(&Read::of(rows.to_vec()), audited);
         assert_eq!(on_chain(&[row(Lamp::Warn)], false), OnChain::Unchecked, "nothing queued is not all on chain before any check");
-        assert_eq!(on_chain(&[row(Lamp::Warn), row(Lamp::Off)], false), OnChain::Unchecked);
+        assert_eq!(on_chain(&[row(Lamp::Warn), row(Lamp::Off)], false), OnChain::Waiting(1), "what the queue on disk holds is said before any check");
         assert_eq!(on_chain(&[], false), OnChain::Unchecked);
         assert_eq!(on_chain(&[row(Lamp::Ok), row(Lamp::Warn)], true), OnChain::Waiting(1));
         assert_eq!(on_chain(&[row(Lamp::Ok)], false), OnChain::All, "proven by its kit");
@@ -393,5 +410,22 @@ mod on_chain_tests {
         let landed = Row { included: true, ..row(Lamp::Off) };
         assert_eq!((on_chain(&[landed.clone(), row(Lamp::Ok)], true), on_chain(&[landed.clone()], false)), (OnChain::Confirming(1), OnChain::Confirming(1)), "victim: one told to send again what is in a block already");
         assert_eq!(on_chain(&[landed, row(Lamp::Off)], true), OnChain::Waiting(1), "only the one not yet in a block waits");
+    }
+
+    #[test]
+    fn an_entry_on_one_chain_and_queued_for_another_still_waits() {
+        let at = |id: &str| Row { entry_id: id.into(), ..row(Lamp::Ok) };
+        let read = Read { rows: vec![at("0x01"), at("0x02"), at("0x03")], waits: vec![("0x01".into(), 10), ("0x01".into(), 8453), ("0x02".into(), 10)], ..Read::default() };
+        for audited in [false, true] {
+            assert_eq!(on_chain(&read, audited), OnChain::Waiting(2), "audited {audited}; victim: a judge told every entry is on chain while the queue holds some");
+        }
+        assert_eq!(read.rows.iter().filter(|r| read.awaits(r)).count(), 2, "the notifications count the same entries");
+    }
+
+    #[test]
+    fn a_queued_row_whose_own_chain_already_holds_the_entry_is_not_waiting() {
+        let last = json::read_open(br#"{"anchored":[{"anchors":[{"chainId":10,"tx":"0x05"}],"entry_id":"0x01"}]}"#).unwrap();
+        assert!(held_on(None, Some(&last), "0x01", 10) && held_on(None, Some(&last), "0x01", 0), "victim: one told to send again what that chain holds");
+        assert!(!held_on(None, Some(&last), "0x01", 8453) && !held_on(None, Some(&last), "0x02", 10) && !held_on(None, None, "0x01", 10));
     }
 }

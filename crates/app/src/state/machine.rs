@@ -403,10 +403,17 @@ impl Shell {
     }
 
     pub fn keep_settled(&mut self, face: galeed::json::Value) -> Key {
-        let kept = crate::publish::settling::rows_of(&face).iter().any(|(_, _, kept)| kept != "0");
+        let rows = crate::publish::settling::rows_of(&face);
+        let said = if rows.iter().any(|(_, got)| got.is_none()) {
+            Key::WalletSettledUnread
+        } else if rows.iter().flat_map(|(_, got)| got).any(|(_, kept)| kept != "0") {
+            Key::WalletSettledSome
+        } else {
+            Key::WalletSettled
+        };
         let text = |k: &str| face.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().to_ascii_lowercase();
         self.wallet_settled = Some((format!("{}:{}", text(galeed_cli::names::K_INSTANCE), text(galeed_cli::names::K_TOKEN)), face));
-        if kept { Key::WalletSettledSome } else { Key::WalletSettled }
+        said
     }
 
     pub fn land_settled(&mut self, doc: &[u8]) -> Key {

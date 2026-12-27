@@ -31,8 +31,8 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     let rows: Vec<crate::ledger::Row> = s.ledger.as_ref().and_then(|r| r.rows().ok().map(<[_]>::to_vec)).unwrap_or_default();
-    let on_chain = crate::ledger::on_chain(&rows, s.chain_checked());
-    let to_rule = s.seats.iter().enumerate().filter(|(i, seat)| crate::window::desk::verdicts::to_rule(s, *i, seat)).count();
+    let on_chain = s.ledger.as_ref().map_or(crate::ledger::OnChain::Unchecked, |read| crate::ledger::on_chain(read, s.chain_checked()));
+    let to_rule = s.seats.iter().enumerate().filter(|(i, seat)| crate::window::desk::verdicts::awaits_ruling(s, *i, seat)).count();
     if s.account().is_some() && !s.exit_state().behind.is_empty() {
         if galeed_ui::own::statecard::statecard(ui, "home.retrieve", galeed_ui::own::statecard::CardState::Pending, t(Key::HomeRetrieve), "", t(Key::HomeRetrieveBody)) {
             crate::window::desk::open_section(s, crate::window::desk::settings::SECTION_DATA);

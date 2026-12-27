@@ -270,7 +270,7 @@ impl Shell {
                 }
                 crate::desk_action::read(self, ctx, false, crate::duty::READ_PROFILES, move || {
                     let chains = crate::panel::guild_chains(&data, &acct, wire.chain_id);
-                    let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who, &chains, &crate::quality::other_lines(&data, &acct, wire.chain_id)));
+                    let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who, &chains, &crate::quality::other_lines(&data, &acct, wire.chain_id))).map(|p| crate::quality::counted(&data, &acct, p));
                     Box::new(move |s: &mut Shell| {
                         if s.key() == Some(guild.as_str()) {
                             match profiles {
@@ -387,18 +387,21 @@ impl Shell {
         let set = crate::endpoints::home_chains(&self.data, &me).filter(|s| !s.is_empty()).unwrap_or_else(|| listed[..1].to_vec());
         let lines: Vec<(u64, crate::publish::Wire)> = set.iter().map(|c| (*c, crate::endpoints::read_line(&self.data, &me, *c))).collect();
         let many = lines.len() > 1;
+        let unspanned: Vec<u64> = set.iter().copied().filter(|c| self.offer_floor(*c).is_none()).collect();
         crate::desk_action::read(self, ctx, false, crate::duty::READ_CHAIN_TIME, move || {
-            let got = crate::endpoints::together(lines, |_, wire: crate::publish::Wire| {
+            let got = crate::endpoints::together(lines, move |_, wire: crate::publish::Wire| {
                 let (net, eps) = crate::publish::net_with_wire(&wire).map_err(|_| crate::publish::CHAIN_UNREAD.to_string())?;
                 let (_, head) = galeed_chain::chaintime::head(&net.wire, &eps, wire.chain_id);
-                head.filter(|h| h.seconds > 0).map(|h| (crate::chaintime::ChainNow::at(h.seconds), galeed_chain::chaintime::interval_after(&net.wire, &eps, wire.chain_id, &h, galeed_cli::chain::slot_secs(wire.chain_id)))).ok_or_else(|| crate::publish::CHAIN_UNREAD.to_string())
+                let span = head.as_ref().filter(|_| unspanned.contains(&wire.chain_id)).and_then(|h| galeed_chain::chaintime::span_after(&net.wire, &eps, wire.chain_id, h, crate::state::OFFER_BLOCKS));
+                head.filter(|h| h.seconds > 0).map(|h| (span, crate::chaintime::ChainNow::at(h.seconds), galeed_chain::chaintime::interval_after(&net.wire, &eps, wire.chain_id, &h, galeed_cli::chain::slot_secs(wire.chain_id)))).ok_or_else(|| crate::publish::CHAIN_UNREAD.to_string())
             });
             Box::new(move |s: &mut Shell| {
                 let mut any = false;
                 for (c, g) in got {
                     match g {
-                        crate::endpoints::Got::Read((t, interval)) => {
+                        crate::endpoints::Got::Read((span, t, interval)) => {
                             s.keep_time(c, t, Some(interval));
+                            s.offer_spans.extend(span.map(|x| (c, x)));
                             any = true;
                         }
                         other => {

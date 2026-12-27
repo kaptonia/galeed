@@ -659,7 +659,31 @@ pub fn insert_at(src: &mut String, at: usize, text: &str) -> usize {
 
 pub fn md_view(ui: &mut Ui, src: &str) {
     let job = layout(src, ui.available_width());
-    ui.label(job);
+    let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+    let at = ui.label(job).rect.min;
+    paint_marks(ui, src, &galley, at);
+}
+
+fn paint_marks(ui: &Ui, src: &str, galley: &egui::Galley, pos: egui::Pos2) {
+    let starts = line_starts(src);
+    let mut at = 0usize;
+    let mut next = starts.iter().peekable();
+    for placed in &galley.rows {
+        while next.peek().is_some_and(|(s, _)| *s < at) {
+            next.next();
+        }
+        if let Some((s, look)) = next.peek() {
+            if *s == at {
+                let r = placed.rect().translate(pos.to_vec2());
+                if look.list {
+                    ui.painter().circle_filled(egui::pos2(r.left() + 6.0, r.center().y), 2.5, crate::palette::c(C::Ink));
+                } else if look.quote {
+                    ui.painter().vline(r.left() + 5.0, r.y_range(), egui::Stroke::new(3.0_f32, crate::palette::c(C::Line)));
+                }
+            }
+        }
+        at += placed.char_count_including_newline();
+    }
 }
 
 pub fn md_editor(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7], height: f32, extra: impl FnOnce(&mut Ui)) -> bool {
@@ -748,25 +772,7 @@ pub fn md_editor_hinted(ui: &mut Ui, id: &str, src: &mut String, tools: [&str; 7
                         ui.ctx().request_discard("md editor wrote the text or the cursor again");
                     }
                 }
-                let starts = line_starts(src);
-                let mut at = 0usize;
-                let mut next = starts.iter().peekable();
-                for placed in &out.galley.rows {
-                    while next.peek().is_some_and(|(s, _)| *s < at) {
-                        next.next();
-                    }
-                    if let Some((s, look)) = next.peek() {
-                        if *s == at {
-                            let r = placed.rect().translate(out.galley_pos.to_vec2());
-                            if look.list {
-                                ui.painter().circle_filled(egui::pos2(r.left() + 6.0, r.center().y), 2.5, crate::palette::c(C::Ink));
-                            } else if look.quote {
-                                ui.painter().vline(r.left() + 5.0, r.y_range(), egui::Stroke::new(3.0_f32, crate::palette::c(C::Line)));
-                            }
-                        }
-                    }
-                    at += placed.char_count_including_newline();
-                }
+                paint_marks(ui, src, &out.galley, out.galley_pos);
             });
         });
     }
@@ -824,14 +830,14 @@ mod tests {
         let mut id = None;
         let out = ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show_inside(ui, |ui| {
-                let edit = ui.make_persistent_id((ID_HEAD, "t121"));
+                let edit = ui.make_persistent_id((ID_HEAD, "t138"));
                 ui.memory_mut(|m| m.request_focus(edit));
                 if let Some((a, b)) = set {
                     let mut st = egui::text_edit::TextEditState::load(ui.ctx(), edit).unwrap_or_default();
                     st.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(a), CCursor::new(b))));
                     st.store(ui.ctx(), edit);
                 }
-                md_editor(ui, "t121", src, tools, 200.0, |_| {});
+                md_editor(ui, "t138", src, tools, 200.0, |_| {});
                 id = Some(edit);
             });
         });
@@ -1018,6 +1024,27 @@ mod tests {
             let p = parse(src);
             assert_eq!(parse(&write(&p.line, &p.links)).line, p.line, "{src}");
         }
+    }
+
+    #[test]
+    fn a_text_only_read_shows_its_numbers_as_written_and_a_dot_or_a_bar_where_a_marker_is_hidden() {
+        let ctx = ctx_with_fonts();
+        let mut shown = Vec::new();
+        let mut marks = (0, 0);
+        for src in ["3. third\n12. twelfth", "- one\n- two\n> said"] {
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 400.0))), ..Default::default() };
+            let out = ctx.run_ui(raw, |ui| md_view(ui, src));
+            for c in &out.shapes {
+                match &c.shape {
+                    egui::Shape::Text(t) => shown.push(t.galley.job.sections.iter().filter(|s| s.format.color != Color32::TRANSPARENT).map(|s| &t.galley.job.text[s.byte_range.clone()]).collect::<String>()),
+                    egui::Shape::Circle(_) => marks.0 += 1,
+                    egui::Shape::LineSegment { .. } => marks.1 += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(shown, ["3. third\n12. twelfth", "one\ntwo\nsaid"], "the numbers stand as the signed text has them");
+        assert_eq!(marks, (2, 1), "victim: one reading what they are to sign, a list and a quotation shown as plain lines");
     }
 
     #[test]

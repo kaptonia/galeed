@@ -367,6 +367,7 @@ pub struct Confirm<'a> {
     pub stacked: bool,
     pub input: Option<(&'a str, &'a std::cell::RefCell<String>)>,
     pub aligned: bool,
+    pub whole: Option<(&'a str, &'a str)>,
 }
 
 pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
@@ -380,9 +381,10 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
     }
     let key = key_of(cf.id);
     drawn(ctx, key);
+    let width = if cf.whole.is_some() { WIDE } else if cf.aligned { STANDARD } else { NARROW };
     let out = sheet::show(
         ctx,
-        sheet::Spec::new(cf.id, fit_width(ctx, key, if cf.aligned { STANDARD } else { NARROW })),
+        sheet::Spec::new(cf.id, fit_width(ctx, key, width)),
         &mut acked,
         |ui, acked| {
             let room = ui.max_rect().width();
@@ -407,6 +409,9 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
                 let rows: Vec<(&str, kv::Val)> = cf.rows.iter().map(|(k, v)| (k.as_str(), kv::Val::text(v.clone()))).collect();
                 crate::window::desk::kv(ui, &rows);
             }
+            if let Some((name, text)) = cf.whole {
+                whole_text(ui, cf.id, name, text);
+            }
             if let Some((hint, text)) = cf.input {
                 super::field(ui, &mut text.borrow_mut(), hint);
             }
@@ -426,7 +431,7 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
                     crate::window::desk::kv(ui, &rows);
                 });
             }
-            fit_after(ui, key, if cf.aligned { STANDARD } else { NARROW }, room);
+            fit_after(ui, key, width, room);
         },
         |ui, acked| {
             let idle = busy_here(ui.ctx(), key).is_none();
@@ -448,6 +453,34 @@ pub fn confirm(ctx: &egui::Context, cf: &Confirm<'_>) -> Option<bool> {
     }
     ctx.data_mut(|d| d.insert_temp(ack_id, (acked && hit.is_none(), pass)));
     hit
+}
+
+const WHOLE_H: f32 = 220.0;
+
+fn whole_text(ui: &mut egui::Ui, id: &str, name: &str, text: &str) {
+    paint::rule(ui, 0.0);
+    ui.horizontal(|ui| {
+        paint::text(ui, name, Type::Note, c(C::Ink2));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| paint::text(ui, &crate::lang::fill1(crate::lang::Key::StudioTextChars, &crate::amanah::char_count(text).to_string()), Type::Note, c(C::Ink3)));
+    });
+    super::common::scroll(ui, WHOLE_H, &format!("{id}.whole"), |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        text.split('\n').for_each(|line| raw_line(ui, line));
+    });
+    paint::rule(ui, 0.0);
+}
+
+const LONG_RUN: usize = 40;
+
+fn raw_line(ui: &mut egui::Ui, line: &str) {
+    if line.is_empty() {
+        ui.add_space(Type::Note.line());
+        return;
+    }
+    let mut job = egui::text::LayoutJob::single_section(line.to_string(), egui::text::TextFormat { line_height: Some(Type::Note.line()), ..egui::text::TextFormat::simple(Type::Note.font(), c(C::Ink)) });
+    job.wrap.break_anywhere = line.split(|x: char| !x.is_ascii_graphic()).any(|run| run.len() > LONG_RUN);
+    ui.add(egui::Label::new(job).wrap());
 }
 
 pub fn aligned_rows(ui: &mut egui::Ui, rows: &[(String, String)]) {

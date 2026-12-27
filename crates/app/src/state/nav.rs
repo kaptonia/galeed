@@ -110,6 +110,7 @@ impl Shell {
         self.draft = disk.clone();
         self.draft_kept = disk;
         self.draft_disk_moved = false;
+        self.fees_before = None;
     }
 
     pub fn reread_roster_draft(&mut self) {
@@ -118,6 +119,7 @@ impl Shell {
         self.roster.draft = disk.clone();
         self.roster_kept = disk;
         self.roster.disk_moved = false;
+        self.fees_before = None;
     }
 
     fn decimals_wanted(&self) -> Vec<(u64, String)> {

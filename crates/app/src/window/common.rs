@@ -173,6 +173,7 @@ impl Win {
             crate::queue::Stands::Included(n) => (Mark::Ok, format!("{} \u{b7} {}", t(Key::LampAnchored), count(n))),
             crate::queue::Stands::Ended { confirmed, sent, dropped } => (if confirmed { Mark::Ok } else { Mark::Busy }, fill2(Key::U3SentSay, &sent.to_string(), &dropped.to_string())),
         };
+        f.key(("last-batch", b.chain, &b.tx));
         let _ = f.info(ui, t(Key::U3LastSend), card::Show::Mark(m, &said));
         f.info(ui, t(Key::SendTx), card::Show::Copy(&format!("{} \u{b7} {}", b.chain, b.tx)))
     }

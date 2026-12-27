@@ -56,7 +56,7 @@ impl Held {
         if held.as_ref().is_none_or(|h| h.account != account || h.writes != writes) {
             *held = Some(Held::read(data, account, writes));
         }
-        held.iter().flat_map(|h| h.rows.iter().filter(|r| r.thing != ENGAGE || crate::panel::in_force(&h.engaged, &r.of, now))).cloned().collect()
+        held.iter().flat_map(|h| h.rows.iter().filter(|r| r.thing != ENGAGE || crate::panel::Target::named(&h.engaged, &r.of).is_some_and(|t| crate::panel::in_force(&h.engaged, &t, now)))).cloned().collect()
     }
 }
 
@@ -73,7 +73,16 @@ pub fn list(data: &Path, account: &str) -> Vec<Row> {
 fn kept(data: &Path, account: &str) -> Vec<Row> {
     let Ok(Some(v)) = crate::kept::load(path(data, account).as_deref()) else { return Vec::new() };
     let text = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
-    v.get(K_ROWS).and_then(Value::as_arr).map(|rows| rows.iter().filter_map(|r| Some(Row { thing: text(r, K_THING)?, of: text(r, K_OF).unwrap_or_default(), chain: r.get(K_CHAIN).and_then(Value::as_int)?, why: text(r, K_WHY).unwrap_or_default() })).collect()).unwrap_or_default()
+    let mut out: Vec<Row> = v.get(K_ROWS).and_then(Value::as_arr).map(|rows| rows.iter().filter_map(|r| Some(Row { thing: text(r, K_THING)?, of: text(r, K_OF).unwrap_or_default(), chain: r.get(K_CHAIN).and_then(Value::as_int)?, why: text(r, K_WHY).unwrap_or_default() })).collect()).unwrap_or_default();
+    if out.iter().any(|r| r.thing == ENGAGE) {
+        let engaged = crate::panel::engagements(data, account).unwrap_or_default();
+        for r in out.iter_mut().filter(|r| r.thing == ENGAGE) {
+            if let Some(t) = crate::panel::Target::named(&engaged, &r.of) {
+                r.of = t.key();
+            }
+        }
+    }
+    out
 }
 
 fn keep(data: &Path, account: &str, change: impl FnOnce(&mut Vec<Row>)) -> Result<(), String> {
@@ -200,6 +209,24 @@ mod tests {
         settle(&d, &me, ENGAGE, "0xbb", &[(10, Some("x".into()))]).unwrap();
         settle(&d, &me, ENGAGE, "0xaa", &[(1, None), (10, None)]).unwrap();
         assert_eq!((of_venue(&list(&d, &me), "0xAA"), of_venue(&list(&d, &me), "0xBB")), (vec![], vec![10]), "victim: a guild whose second venue is taken for made up because the first one was");
+    }
+
+    #[test]
+    fn an_engagement_owed_under_the_book_alone_is_the_one_first_engaged_on_that_book() {
+        let (_turn, d, me) = home(0x79);
+        let (book, earlier, new) = (format!("0x{}", "b0".repeat(20)), format!("0x{}", "9f".repeat(32)), format!("0x{}", "23".repeat(32)));
+        settle(&d, &me, ENGAGE, &book, &[(10, Some("x".into()))]).unwrap();
+        let on = |h: &str| Value::Obj(vec![("book".into(), Value::Str(book.clone())), ("expires".into(), Value::Int(1_900_000_000)), ("kind".into(), Value::Str("engage".into())), ("termsHash".into(), Value::Str(h.into()))]);
+        let file = crate::panel::papers(&d, &me).unwrap().join(crate::panel::ENGAGEMENTS_FILE);
+        galeed_store::local::create_dir_all(file.parent().unwrap()).unwrap();
+        galeed_store::local::write(&file, &galeed::json::canonical(&Value::Obj(vec![("engagements".into(), Value::Arr(vec![on(&earlier), on(&new)]))])).unwrap()).unwrap();
+        crate::kept::forget();
+        let [was, now] = [&earlier, &new].map(|h| crate::panel::Target::on_book(&book, h).key());
+        let owed = |k: &str| of_venue(&Held::now(&mut None, &d, &me, 1_800_000_000), k);
+        assert_eq!((owed(&was), owed(&now)), (vec![10], vec![]), "victim: a guild whose earlier engagement is no longer said to be missing on a network");
+        settle(&d, &me, ENGAGE, &now, &[(10, Some("y".into()))]).unwrap();
+        settle(&d, &me, ENGAGE, &was, &[(10, None)]).unwrap();
+        assert_eq!((owed(&was), owed(&now)), (vec![], vec![10]), "made up for one, still owed for the other");
     }
 
     #[test]

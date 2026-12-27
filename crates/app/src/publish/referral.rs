@@ -51,7 +51,6 @@ pub struct ClientAsk {
     pub declaration: String,
     pub client: String,
     pub until: Option<u64>,
-    pub strict: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -134,7 +133,7 @@ pub fn client_of(ask: &ClientAsk, now: u64, own: &Issued) -> Result<Client, Stri
         return Err(incomplete(m::DECLARATION));
     }
     in_term(own.standing(&id, now)?, now)?;
-    let client = address(&ask.client, m::CLIENT, ask.strict)?;
+    let client = address(&ask.client, m::CLIENT, false)?;
     Ok(Client { declaration: id, client, until: ask.until })
 }
 
@@ -268,7 +267,7 @@ pub struct Sent {
 
 pub fn payout_code(net: &Net, eps: &Endpoints, chain: u64, payout: &str) -> Result<Value, String> {
     let at = galeed_chain::chaintime::chain_time(&net.wire, eps, chain).seconds;
-    let hash = payout::venue_code(net, eps, chain, payout).map_err(|_| super::CHAIN_UNREAD.to_string())?;
+    let hash = galeed_venue::deployment::contract_hash(&net.wire, eps, chain, payout).map_err(|_| super::CHAIN_UNREAD.to_string())?;
     Ok(cmd::obj(vec![(n::S_CODE_HASH, hash.map_or(Value::Null, |h| cmd::s(&h))), ("readAt", at.map_or(Value::Null, Value::Int))]))
 }
 
@@ -304,19 +303,22 @@ struct Bench<'a> {
 
 struct Ready {
     body: Body,
-    payout: String,
+    code: Option<Value>,
     earlier: Vec<Running>,
     replaced: Option<String>,
     moved: Vec<law::Moved>,
 }
 
-fn reaches(b: &Bench, body: &Body) -> Result<(), String> {
-    let asks = match body {
+fn takes_fees(body: &Body, now: u64) -> bool {
+    match body {
         Body::Referral(_) => true,
-        Body::Dues(d) => d.until > b.now.saturating_add(STOP_MARGIN),
+        Body::Dues(d) => d.until > now.saturating_add(STOP_MARGIN),
         Body::Client(_) | Body::Consent(_) => false,
-    };
-    if asks && b.reaches != Some(true) { Err(n::R_COVENANT_NO_VENUE.to_string()) } else { Ok(()) }
+    }
+}
+
+fn reaches(b: &Bench, body: &Body) -> Result<(), String> {
+    if takes_fees(body, b.now) && b.reaches != Some(true) { Err(n::R_COVENANT_NO_VENUE.to_string()) } else { Ok(()) }
 }
 
 
@@ -340,6 +342,7 @@ impl Bench<'_> {
             payout::standard_here(self.net, self.eps, self.chain)?;
         }
         signs_nothing_there(payee, &self.signer)?;
+        let code = if payout.is_empty() || !takes_fees(&body, self.now) { None } else { Some(self.contract_at(&payout)?) };
         let earlier = if matches!(body, Body::Client(_)) { earlier_notes(&self.own, self.now) } else { Vec::new() };
         let replaced = match &body {
             Body::Referral(Referral { replaces: Some(old), .. }) => self.own.publisher.declarations.iter().find(|d| d.id == *old).map(|d| d.doc.broker.clone()),
@@ -349,7 +352,12 @@ impl Bench<'_> {
             Body::Referral(r) => r.replaces.as_deref().map(|old| law::once_replaced(&self.own.publisher, old, law::Next::Draft(r), self.now)).unwrap_or_default(),
             _ => Vec::new(),
         };
-        Ok(Ready { body, payout, earlier, replaced, moved })
+        Ok(Ready { body, code, earlier, replaced, moved })
+    }
+
+    fn contract_at(&self, payout: &str) -> Result<Value, String> {
+        let code = payout_code(self.net, self.eps, self.chain, payout)?;
+        if code.get(n::S_CODE_HASH) == Some(&Value::Null) { Err(refused(n::R_PAYOUT_NO_CONTRACT, payout)) } else { Ok(code) }
     }
 
     fn ready(&self, draft: &Draft) -> Result<Ready, String> {
@@ -359,7 +367,7 @@ impl Bench<'_> {
             Draft::Dues(ask) if ask.stop => {
                 let body = Body::Dues(dues_of(ask, self.chain, self.now, &self.own)?);
                 self.reads(&body)?;
-                return Ok(Ready { body, payout: String::new(), earlier: Vec::new(), replaced: None, moved: Vec::new() });
+                return Ok(Ready { body, code: None, earlier: Vec::new(), replaced: None, moved: Vec::new() });
             }
             Draft::Dues(ask) => Body::Dues(dues_of(ask, self.chain, self.now, &self.own)?),
         };
@@ -389,7 +397,7 @@ fn judge_send(data: &Path, who: &crate::account::Signer, w: &Wire, make: Making)
         Err(e) => return failed(e),
     };
     match judge_bench(data, who, w, &net, &eps).and_then(|b| make(&b)) {
-        Ok(r) => mint_and_anchor(data, who, w, &r, &net, &eps),
+        Ok(r) => mint_and_anchor(data, who, w, &r),
         Err(e) => failed(e),
     }
 }
@@ -439,15 +447,12 @@ pub fn earlier_face(all: &[Running]) -> Value {
     Value::Arr(all.iter().map(|r| cmd::obj(vec![(m::BROKER, cmd::s(&r.broker)), (m::CLIENT, cmd::s(&r.client)), (m::DECLARATION, cmd::s(&r.declaration)), (n::K_ENDS, r.ends.map_or(Value::Null, Value::Int)), (n::K_ID, cmd::s(&r.note)), (n::K_SEGMENT, Value::Int(r.segment as u64))])).collect())
 }
 
-fn facts_of(net: &Net, eps: &Endpoints, w: &Wire, r: &Ready) -> Result<Vec<(&'static str, Value)>, String> {
-    let mut facts: Vec<(&'static str, Value)> = Vec::new();
-    if !r.payout.is_empty() {
-        facts.push((n::K_PAYOUT_CODE, payout_code(net, eps, w.chain_id, &r.payout)?));
-    }
+fn facts_of(r: &Ready) -> Vec<(&'static str, Value)> {
+    let mut facts: Vec<(&'static str, Value)> = r.code.iter().map(|c| (n::K_PAYOUT_CODE, c.clone())).collect();
     if matches!(r.body, Body::Client(_)) {
         facts.push((n::K_EARLIER_NOTES, earlier_face(&r.earlier)));
     }
-    Ok(facts)
+    facts
 }
 
 fn consent_wanted(w: &Wire, r: &Ready, id: &str) -> Option<(&'static str, Value)> {
@@ -455,7 +460,7 @@ fn consent_wanted(w: &Wire, r: &Ready, id: &str) -> Option<(&'static str, Value)
     Some((n::K_CONSENT, cmd::obj(vec![(m::BY, cmd::s(id)), (n::K_CHAIN, Value::Int(w.chain_id)), (n::K_FROM, cmd::s(broker)), (n::K_REGISTRY, cmd::s(&w.registry.to_ascii_lowercase())), (m::REPLACES, cmd::s(old))])))
 }
 
-fn mint_and_anchor(data: &Path, who: &crate::account::Signer, w: &Wire, ready: &Ready, net: &Net, eps: &Endpoints) -> Sent {
+fn mint_and_anchor(data: &Path, who: &crate::account::Signer, w: &Wire, ready: &Ready) -> Sent {
     let address = who.account();
     let body = match doc::entry_body(&ready.body) {
         Ok(b) => b,
@@ -470,10 +475,7 @@ fn mint_and_anchor(data: &Path, who: &crate::account::Signer, w: &Wire, ready: &
         (Ok(a), Ok(b)) => (a, b),
         (Err(r), _) | (_, Err(r)) => return failed(r.name()),
     };
-    let mut facts = match facts_of(net, eps, w, ready) {
-        Ok(f) => f,
-        Err(e) => return failed(e),
-    };
+    let mut facts = facts_of(ready);
     let same = |r: &crate::ledger::Row| super::same_body(r, KIND, &body);
     let again = match super::pressed_again(data, address, &same) {
         Ok(a) => a,
@@ -521,10 +523,7 @@ fn guild_send(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &Wire
         Ok(x) => x,
         Err(e) => return failed(e),
     };
-    let mut facts = match facts_of(&net, &eps, w, &ready) {
-        Ok(f) => f,
-        Err(e) => return failed(e),
-    };
+    let mut facts = facts_of(&ready);
     match crate::roster::document_publish_on(&net, &eps, data, &at, key, w, bytes) {
         Ok(sent) => {
             let word = sent.face.get(n::K_WORD).and_then(Value::as_str).unwrap_or_default().to_string();
@@ -534,6 +533,56 @@ fn guild_send(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &Wire
         }
         Err(face) => Sent { step: Step { ok: false, says: says_of(&face), entry_id: String::new() }, facts },
     }
+}
+
+pub const K_TWINS: &str = "twins";
+const K_ALREADY: &str = "already";
+
+pub fn with_twins(facts: &[u8], begun: &crate::align::Begin, id: &str, got: &crate::align::Followed) -> Vec<u8> {
+    let row = |chain: u64, id: &str, already: bool| {
+        let mut m = vec![(n::K_CHAIN, Value::Int(chain)), (n::K_ID, cmd::s(id))];
+        if already {
+            m.push((K_ALREADY, Value::Bool(true)));
+        }
+        cmd::obj(m)
+    };
+    let rows = std::iter::once(row(begun.chain, id, begun.had.is_some())).chain(got.twins.iter().map(|(c, x)| row(*c, x, !got.sent.contains(c)))).collect();
+    let face = galeed::json::read_open(facts).unwrap_or(Value::Obj(Vec::new()));
+    galeed::json::canonical(&cmd::with(face, K_TWINS, Value::Arr(rows))).unwrap_or_else(|_| facts.to_vec())
+}
+
+pub fn chains_face(face: Value) -> Value {
+    let rows = |k: &str| match face.get(k) {
+        Some(Value::Arr(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let twins = rows(K_TWINS);
+    if twins.is_empty() {
+        return face;
+    }
+    let on = |r: &Value| r.get(n::K_CHAIN).and_then(Value::as_int);
+    let carried = rows(crate::moves::K_CHAINS);
+    let mut out: Vec<Value> = twins
+        .iter()
+        .map(|x| match carried.iter().find(|r| on(r) == on(x)) {
+            Some(r) => [n::K_ID, K_ALREADY].iter().filter_map(|k| Some((*k, x.get(k)?.clone()))).fold(r.clone(), |r, (k, v)| cmd::with(r, k, v)),
+            None => cmd::with(x.clone(), "state", cmd::s(crate::moves::Carried::Landed.word())),
+        })
+        .collect();
+    out.extend(carried.into_iter().filter(|r| !twins.iter().any(|x| on(x) == on(r))));
+    let owed: Vec<Value> = match face.get(crate::moves::K_OWED_ON) {
+        Some(Value::Arr(a)) => a.clone(),
+        _ => Vec::new(),
+    };
+    let Value::Obj(m) = face else { return face };
+    let mut m: Vec<(String, Value)> = m.into_iter().filter(|(k, _)| k != K_TWINS && k != crate::moves::K_CHAINS && k != crate::moves::K_OWED_ON).collect();
+    m.push((crate::moves::K_CHAINS.to_string(), Value::Arr(out)));
+    if !owed.is_empty() {
+        m.push((n::K_NEXT.to_string(), cmd::s(n::NEXT_ALIGN)));
+    }
+    m.push((crate::moves::K_OWED_ON.to_string(), Value::Arr(owed)));
+    m.sort_by(|a, b| a.0.cmp(&b.0));
+    Value::Obj(m)
 }
 
 pub fn guild_doc(at: &str, now: u64, body: &Body) -> Result<Vec<u8>, String> {
@@ -686,6 +735,23 @@ pub fn listing(i: &Issued, now: u64, declaration: Option<&str>) -> Vec<(&'static
         out.push((n::K_CLIENTS, Value::Arr(clients)));
     }
     out
+}
+
+pub fn listing_across(i: &Issued, now: u64, declaration: Option<&str>, all: &[&Issued]) -> Vec<(&'static str, Value)> {
+    let Some(d) = declaration.map(|v| v.trim().to_ascii_lowercase()) else { return listing(i, now, None) };
+    let noted = |row: &Value| -> Value {
+        let id = row.get(n::K_ID).and_then(Value::as_str).unwrap_or_default();
+        let text = |v: &Option<String>| v.as_deref().map_or(Value::Null, cmd::s);
+        let int = |v: Option<u64>| v.map_or(Value::Null, Value::Int);
+        Value::Arr(crate::align::noted_on(all, &d, id).iter().map(|x| cmd::obj(vec![("at", int(x.at)), ("block", int(x.block)), (n::K_CHAIN, Value::Int(x.chain)), (n::K_ID, text(&x.id)), ("tx", text(&x.tx))])).collect())
+    };
+    listing(i, now, Some(&d))
+        .into_iter()
+        .map(|(k, v)| match v {
+            Value::Arr(rows) if k == n::K_CLIENTS => (k, Value::Arr(rows.into_iter().map(|r| cmd::with(r.clone(), n::K_CHAINS, noted(&r))).collect())),
+            v => (k, v),
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

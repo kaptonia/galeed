@@ -360,6 +360,7 @@ fn floor(chain: u64, filter: &LogFilter, from: u64) -> u64 {
     crate::deploy::logs_from(chain, &filter.addresses, from)
 }
 
+
 fn asks_nodes(place: &str, chain: u64, filter: &LogFilter, nodes: Option<&str>) -> bool {
     !filter.addresses.is_empty() || place.starts_with(crate::rest::PLACE_SCHEME) || crate::action::log_indexes_of(chain, &table_of(place, nodes)).is_empty()
 }

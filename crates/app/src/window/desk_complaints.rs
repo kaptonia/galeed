@@ -265,7 +265,7 @@ fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
         galeed_ui::card::form(ui, |ui, fm| {
         if complaints::dispose_refused(c).is_none() {
             for d in complaints::DISPOSITIONS {
-                if crate::window::desk::common::choice(ui, fm, t(state_key(d)), "", s.complaints.disposition == d, true) {
+                if crate::window::desk::common::one_of(ui, fm, &format!("complaint-{d}"), t(state_key(d)), s.complaints.disposition == d) {
                     s.complaints.disposition = d.to_string();
                 }
             }

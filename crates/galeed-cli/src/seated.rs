@@ -66,7 +66,7 @@ mod tests {
         let exchanges = format!(r#"{{"method":"eth_blockNumber","params":[],"result":"0x9"}},{{"method":"eth_getLogs","params":{params},"result":[{log}]}}"#);
         let file = dir.join("seated.replay.json");
         std::fs::write(&file, format!(r#"{{"rpc":{{"rpc-1":[{exchanges}],"rpc-2":[{exchanges}]}}}}"#)).unwrap();
-        let spec = cmd::Spec { single: &[n::O_REPLAY, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
+        let spec = cmd::Spec { single: &[n::O_REPLAY, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
         let args: Vec<OsString> = vec!["--replay".into(), file.clone().into_os_string(), "--rpc".into(), "rpc-1".into(), "--rpc".into(), "rpc-2".into()];
         let net = Net::from(&cmd::Opts::parse(&args, &spec).unwrap()).unwrap();
         let eps = net.endpoints(&[31337]).unwrap();

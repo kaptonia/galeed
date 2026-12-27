@@ -74,7 +74,10 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         match s.studio_tab {
             0 => acceptance_tab(ui, s, &mut draft),
             1 => venues_save = venues_tab(ui, s, &mut draft),
-            2 => fees_tab(ui, s, &mut draft),
+            2 => {
+                let kept = s.draft_kept.clone();
+                fees_tab(ui, s, &mut draft, kept.as_ref());
+            }
             3 => text_tab(ui, s, &mut draft),
             _ => publish_tab(ui, s, &draft),
         }
@@ -1019,18 +1022,57 @@ fn group_lead(quotes: &[Quote], idx: &[usize]) -> Option<usize> {
     idx.iter().copied().find(|i| quotes.get(*i).is_some_and(|q| !is_blank(q))).or_else(|| idx.first().copied())
 }
 
-pub(crate) fn fees_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
+pub fn one_fee(draft: &mut Draft, on: bool, who: &str, before: &mut Option<(String, Vec<Quote>)>) {
+    draft.one_fee_table = on;
+    if on {
+        *before = Some((who.to_string(), draft.quotes.clone()));
+        return;
+    }
+    let Some((_, was)) = before.take().filter(|(w, _)| w == who) else { return };
+    let here = |q: &Quote| draft.item_of_quote(&q.key).is_some();
+    let back: Vec<Quote> = was.into_iter().filter(here).collect();
+    let more: Vec<Quote> = draft.quotes.iter().filter(|q| !back.iter().any(|b| venue_of(&b.key).eq_ignore_ascii_case(&venue_of(&q.key)))).cloned().collect();
+    draft.quotes = back.into_iter().chain(more).collect();
+}
+
+fn table_title(s: &Shell, table: &crate::deskcore::studio::Table, alone: bool) -> String {
+    let name = crate::window::desk::cases::venue_word(s, table.chain, &table.part);
+    if alone && !table.on.is_empty() {
+        return name;
+    }
+    let on: Vec<u64> = std::iter::once(table.chain).chain(table.on.iter().map(|(c, _)| *c)).collect();
+    crate::venues::on_chain(name, &s.chains_now(), || chains_named(s, &on))
+}
+
+fn chains_named(s: &Shell, on: &[u64]) -> String {
+    on.iter().map(|c| crate::window::desk::cases::chain_named(s, *c)).collect::<Vec<_>>().join(t(Key::ListJoin))
+}
+
+fn left_lines(s: &Shell, table: &crate::deskcore::studio::Table) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in &table.left {
+        let coin = crate::tokens::label_in(&s.tokens_on(crate::venues::key_parts(&l.key).map_or(0, |(c, _)| c)), &l.token).unwrap_or_else(|| crate::window::desk::rail::short(&l.token));
+        let line = crate::lang::fill2(Key::StudioCoinLeft, &coin, &chains_named(s, &[l.chain]));
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    out
+}
+
+pub(crate) fn fees_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, kept: Option<&Draft>) {
     quote_rows_for_unquoted(draft);
+    let set = home_set(s, s.seat_chain().unwrap_or(0));
     let one_type = draft.quotes.windows(2).all(|w| w[0].type_string == w[1].type_string);
     let mut one = draft.one_fee_table && one_type;
+    if !draft.one_fee_table {
+        s.fees_before = None;
+    }
     galeed_ui::card::form(ui, |ui, fm| {
         fm.row_with(ui, None, t(Key::StudioFeesOneTable), "", galeed_ui::card::Value::None, |ui| {
-            let r = crate::window::desk::common::flip(ui, &mut one, one_type);
-            if r {
-                draft.one_fee_table = one;
-                if one {
-                    union_tokens(draft);
-                }
+            if crate::window::desk::common::flip(ui, &mut one, one_type) {
+                let who = format!("{}{}{}", s.account().unwrap_or_default(), amanah::KEY_SEP, s.seat);
+                one_fee(draft, one, &who, &mut s.fees_before);
             }
         });
         if !one_type {
@@ -1042,31 +1084,19 @@ pub(crate) fn fees_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
         galeed_ui::card::card(ui, |ui| galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(Key::StudioQuoteNone)));
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
-    let groups: Vec<(String, Vec<usize>)> = if one {
-        vec![(t(Key::StudioFeesAll).to_string(), (0..draft.quotes.len()).collect())]
-    } else {
-        let mut venues: Vec<String> = Vec::new();
-        for q in &draft.quotes {
-            let v = venue_of(&q.key);
-            if !venues.contains(&v) {
-                venues.push(v);
-            }
-        }
-        venues.into_iter().map(|v| {
-            let idx = (0..draft.quotes.len()).filter(|i| venue_of(&draft.quotes[*i].key) == v).collect();
-            let title = crate::window::desk::cases::venue_of_quote_key(s, &v);
-            (title, idx)
-        }).collect()
-    };
+    let tables = if one { crate::deskcore::studio::one_table(&s.data, draft, &set) } else { crate::deskcore::studio::tables(&s.data, draft, kept, &set) };
+    let before: Vec<Vec<Quote>> = tables.iter().map(|x| crate::deskcore::studio::quotes_of(draft, x)).collect();
     let mut change: Option<Currency> = None;
-    for (title, idx) in &groups {
+    for (at, table) in tables.iter().enumerate() {
+        let idx = &table.idx;
+        let title = if one && at == 0 { t(Key::StudioFeesAll).to_string() } else { table_title(s, table, tables.iter().filter(|x| x.part == table.part).count() == 1) };
         let Some(lead) = group_lead(&draft.quotes, idx) else { continue };
         let foot = match draft.quotes[lead].form() {
             Form::Converted => t(Key::StudioQuoteConverted),
             Form::Direct => "",
             Form::None => "",
         };
-        crate::window::desk::common::section(ui, title, foot, |ui| {
+        crate::window::desk::common::section(ui, &title, foot, |ui| {
             if draft.quotes[lead].direct_warns(!draft.quotes[lead].has_token_cell()) {
                 crate::window::desk::common::banner(ui, false, t(Key::StudioQuoteDirectWarn), None);
             }
@@ -1076,16 +1106,19 @@ pub(crate) fn fees_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
                     crate::window::desk::common::fault_line(ui, &at);
                 }
             }
-            if let Some(c) = venue_card(ui, s, draft, idx, one) {
+            if let Some(c) = venue_card(ui, s, draft, idx) {
                 change = Some(c);
+            }
+            for line in left_lines(s, table) {
+                galeed_ui::states::hint(ui, &line);
             }
         });
         amanah::share_prices(&mut draft.quotes, lead, idx);
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
     match change {
-        Some(Currency::Add { from, token, all }) => add_token(draft, from, &token, all),
-        Some(Currency::Remove { token, venue }) => remove_token(draft, &token, venue.as_deref()),
+        Some(Currency::Add { from, token }) => add_token(draft, from, &token),
+        Some(Currency::Remove { token, venue }) => remove_token(draft, &token, &venue),
         Some(Currency::Pick { at, token }) => {
             if let Some(q) = draft.quotes.get_mut(at) {
                 q.set(&[amanah::field::TOKEN], &token);
@@ -1096,73 +1129,35 @@ pub(crate) fn fees_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
         }
         None => {}
     }
+    for (table, was) in tables.iter().zip(&before) {
+        crate::deskcore::studio::mirrored(&s.data, draft, was, table);
+    }
     guild_offer_hint(ui, s, draft);
 }
 
 enum Currency {
-    Add { from: usize, token: String, all: bool },
-    Remove { token: String, venue: Option<String> },
+    Add { from: usize, token: String },
+    Remove { token: String, venue: String },
     Pick { at: usize, token: String },
 }
 
-fn union_tokens(draft: &mut Draft) {
-    let tokens: Vec<String> = draft.quotes.iter().filter_map(|q| q.cell(&[amanah::field::TOKEN]).filter(|t| !t.is_empty()).map(str::to_ascii_lowercase)).fold(Vec::new(), |mut acc, t| {
-        if !acc.contains(&t) {
-            acc.push(t);
-        }
-        acc
-    });
-    let venues: Vec<usize> = {
-        let mut seen: Vec<String> = Vec::new();
-        (0..draft.quotes.len()).filter(|i| draft.quotes[*i].has_token_cell()).filter(|i| {
-            let v = venue_of(&draft.quotes[*i].key);
-            let first = !seen.contains(&v);
-            seen.push(v);
-            first
-        }).collect()
-    };
-    for from in venues {
-        for token in &tokens {
-            add_token(draft, from, token, false);
-        }
+fn add_token(draft: &mut Draft, from: usize, token: &str) {
+    let Some(first) = draft.quotes.get(from).cloned() else { return };
+    let v = venue_of(&first.key);
+    if draft.quotes.iter().any(|q| venue_of(&q.key) == v && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(token))) {
+        return;
     }
+    let feed = first.cell(&amanah::field::FEED_TOKEN).unwrap_or_default().to_string();
+    let Some((chain, part)) = crate::venues::key_parts(&v) else { return };
+    draft.quotes.push(first.copy_for(token, &feed, &amanah::quote_key(chain, part, Some(token))));
 }
 
-fn add_token(draft: &mut Draft, from: usize, token: &str, all: bool) {
-    let Some(src) = draft.quotes.get(from).cloned() else { return };
-    let venues: Vec<String> = if all {
-        draft.quotes.iter().filter(|q| q.has_token_cell()).map(|q| venue_of(&q.key)).fold(Vec::new(), |mut acc, v| {
-            if !acc.contains(&v) {
-                acc.push(v);
-            }
-            acc
-        })
-    } else {
-        vec![venue_of(&src.key)]
-    };
-    for v in venues {
-        let Some(first) = draft.quotes.iter().find(|q| venue_of(&q.key) == v).cloned() else { continue };
-        if draft.quotes.iter().any(|q| venue_of(&q.key) == v && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(token))) {
-            continue;
-        }
-        let feed = first.cell(&amanah::field::FEED_TOKEN).unwrap_or_default().to_string();
-        let mut parts = v.split(amanah::KEY_SEP);
-        let chain: u64 = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
-        let part = parts.next().unwrap_or_default().to_string();
-        draft.quotes.push(first.copy_for(token, &feed, &amanah::quote_key(chain, &part, Some(token))));
+fn remove_token(draft: &mut Draft, token: &str, venue: &str) {
+    if draft.quotes.iter().filter(|q| venue_of(&q.key) == venue).count() <= 1 {
+        return;
     }
-}
-
-fn remove_token(draft: &mut Draft, token: &str, venue: Option<&str>) {
-    let venues: Vec<String> = draft.quotes.iter().map(|q| venue_of(&q.key)).filter(|v| venue.is_none_or(|w| w == v)).collect();
-    for v in venues {
-        let here = draft.quotes.iter().filter(|q| venue_of(&q.key) == v).count();
-        if here <= 1 {
-            continue;
-        }
-        if let Some(i) = draft.quotes.iter().position(|q| venue_of(&q.key) == v && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(token))) {
-            draft.quotes.remove(i);
-        }
+    if let Some(i) = draft.quotes.iter().position(|q| venue_of(&q.key) == venue && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(token))) {
+        draft.quotes.remove(i);
     }
 }
 
@@ -1183,7 +1178,7 @@ const CARD_ORDER: [&[&str]; 14] = [
     &[amanah::field::LAPSE_DEFAULT],
 ];
 
-fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize], all: bool) -> Option<Currency> {
+fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]) -> Option<Currency> {
     let lead = group_lead(&draft.quotes, idx)?;
     let fields = draft.quotes[lead].fields();
     if fields.is_empty() {
@@ -1195,7 +1190,7 @@ fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]
     let mut change = None;
     let mut others: Vec<usize> = Vec::new();
     let venue = venue_of(&draft.quotes[lead].key);
-    let mine: Vec<usize> = if all { idx.to_vec() } else { idx.iter().copied().filter(|i| venue_of(&draft.quotes[*i].key) == venue).collect() };
+    let mine: Vec<usize> = idx.to_vec();
     let tokens: Vec<(usize, String)> = mine.iter().filter_map(|i| draft.quotes[*i].cell(&[amanah::field::TOKEN]).filter(|x| !amanah::is_zero_address(x)).map(|x| (*i, x.to_ascii_lowercase()))).fold(Vec::new(), |mut acc, (i, t)| {
         if !acc.iter().any(|(_, x)| *x == t) {
             acc.push((i, t));
@@ -1233,7 +1228,7 @@ fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]
                 }
                 for (_, tok) in tokens.iter().rev() {
                     if galeed_ui::own::chip::currency_chip(ui, &token_name(tok), tokens.len() > 1) {
-                        change = Some(Currency::Remove { token: tok.clone(), venue: (!all).then(|| venue.clone()) });
+                        change = Some(Currency::Remove { token: tok.clone(), venue: venue.clone() });
                     }
                 }
                 if listed.is_empty() {
@@ -1241,7 +1236,7 @@ fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]
                 } else if !free.is_empty() {
                     let items: Vec<(String, String)> = free.iter().map(|x| (x.label.clone(), crate::window::desk::rail::short(&x.address))).collect();
                     if let Some(k) = super::dropdown(ui, &format!("studio.currency.add.{venue}"), t(Key::ReadNetAdd), &items) {
-                        change = Some(Currency::Add { from: lead, token: free[k].address.to_ascii_lowercase(), all });
+                        change = Some(Currency::Add { from: lead, token: free[k].address.to_ascii_lowercase() });
                     }
                 }
             });
@@ -1370,12 +1365,31 @@ fn guild_offer_hint(ui: &mut egui::Ui, s: &Shell, draft: &Draft) {
     if s.seat != crate::state::SEATS[1] {
         return;
     }
-    let floor = 256 * s.block_interval.map_or(galeed_cli::chain::slot_secs(s.seat_chain().unwrap_or(0)), |i| i.secs);
-    let short = draft.quotes.iter().any(|q| q.cell(&[amanah::field::OFFER_WINDOW]).and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|w| w > 0 && w < floor));
-    if short {
-        galeed_ui::states::hint(ui, &fill1(Key::GuildOfferWindowShort, &s.duration_text(floor)));
+    for line in offer_lines(s, &draft.quotes) {
+        galeed_ui::states::hint(ui, &line);
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
+}
+
+pub fn offer_lines(s: &Shell, quotes: &[Quote]) -> Vec<String> {
+    let mut short: Vec<(u64, Vec<u64>)> = Vec::new();
+    for q in quotes {
+        let chain = q.chain();
+        let Some(floor) = s.offer_floor(chain) else { continue };
+        if !q.cell(&[amanah::field::OFFER_WINDOW]).and_then(|v| v.trim().parse::<u64>().ok()).is_some_and(|w| w > 0 && w < floor) || short.iter().any(|(_, on)| on.contains(&chain)) {
+            continue;
+        }
+        match short.iter_mut().find(|(f, _)| *f == floor) {
+            Some((_, on)) => on.push(chain),
+            None => short.push((floor, vec![chain])),
+        }
+    }
+    let many = s.chains_now().len() > 1;
+    let line = |(floor, on): &(u64, Vec<u64>)| {
+        let says = fill1(Key::GuildOfferWindowShort, &s.duration_text(*floor));
+        if many { format!("{} \u{b7} {says}", chains_named(s, on)) } else { says }
+    };
+    short.iter().map(line).collect()
 }
 
 pub(crate) fn text_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) {
@@ -1493,6 +1507,7 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
         s.studio_tab = 2;
     }
     let busy = s.worker.busy();
+    let whose = s.account();
     crate::window::desk::common::section(ui, &title, "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             for (i, key) in amanah::STEPS.iter().enumerate() {
@@ -1502,6 +1517,7 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
                     amanah::StepState::Running => Mark::Busy,
                     amanah::StepState::Waiting => Mark::Todo,
                 };
+                fm.key(("publish-step", &whose, next_version, i));
                 fm.row_with(ui, Some(mark), &super::said_in(Key::of_studio_step(key), key), "", galeed_ui::card::Value::None, |_| {});
             }
             if matches!(subject, amanah::Subject::InFlight(_)) && s.pipeline.minted.as_deref().is_some_and(|m| !m.same_said(draft, &s.templates)) {
@@ -2391,7 +2407,7 @@ mod across_tests {
     }
 
     #[test]
-    fn a_quote_written_on_the_first_chain_is_written_for_the_same_venue_on_every_added_chain() {
+    fn a_quote_written_on_the_first_chain_is_written_for_the_same_venue_where_an_added_chain_has_none() {
         let item = |c: u64| amanah::Item { chain_id: c, contract: "0x00000000000000000000000000000000000000aa".into(), code_hash: format!("0x{}", "11".repeat(32)), ..amanah::Item::default() };
         let mut draft = Draft { items: vec![item(1), item(10)], ..Draft::default() };
         let part = item(1).key_part().to_string();
@@ -2400,6 +2416,10 @@ mod across_tests {
         let on10 = draft.quotes.iter().find(|q| q.key == amanah::quote_key(10, &part, None)).expect("written for chain 10");
         assert_eq!(on10.cells, vec!["7".to_string()]);
         assert_eq!(quotes_across(&no_table(), &mut draft, &[1, 10]).wrote, 0, "already the same: nothing written");
+        let mut own = draft.clone();
+        own.quotes.iter_mut().find(|q| q.chain() == 10).expect("written for chain 10").cells = vec!["9".into()];
+        let kept = own.clone();
+        assert_eq!((quotes_across(&no_table(), &mut own, &[1, 10]).wrote, &own), (0, &kept), "victim: a guild whose own fee on chain 10 is written over by the first chain's, told the draft is saved");
         assert_eq!(quotes_across(&no_table(), &mut draft, &[1]).wrote, 0, "a home on one chain writes nothing");
         let mut lone = Draft { items: vec![item(1)], quotes: draft.quotes[..1].to_vec(), ..Draft::default() };
         assert_eq!(quotes_across(&no_table(), &mut lone, &[1, 10]).wrote, 0, "no such venue on 10: nothing");
@@ -2414,6 +2434,105 @@ mod across_tests {
         let p = crate::amanah::kinds::presets().first().expect("the shipped preset");
         let usdc = crate::tokens::FACTORY.iter().find(|(c, l, ..)| *c == chain && *l == "USDC").unwrap().2.to_ascii_lowercase();
         (p.quote_type.clone(), usdc)
+    }
+
+    const VENUE: &str = "0x00000000000000000000000000000000000000d1";
+
+    fn priced(chain: u64, venue: &str, coin: &str, fee: &str) -> Quote {
+        let ty = crate::amanah::kinds::presets().first().expect("the shipped preset").quote_type.clone();
+        let token = crate::tokens::FACTORY.iter().find(|(c, l, ..)| *c == chain && *l == coin).expect("a factory coin").2.to_ascii_lowercase();
+        let mut q = Quote::blank(&amanah::quote_key(chain, venue, Some(&token)), &ty);
+        for (f, v) in [(&[amanah::field::TOKEN][..], token.as_str()), (&[amanah::field::RULING_WINDOW][..], "604800"), (&[amanah::field::OFFER_WINDOW][..], "3600"), (&amanah::field::FEE_FIXED[..], fee)] {
+            q.set(f, v);
+        }
+        q
+    }
+
+    fn drafted(quotes: Vec<Quote>) -> Draft {
+        let mut items: Vec<amanah::Item> = Vec::new();
+        for q in &quotes {
+            let it = amanah::Item { chain_id: q.chain(), contract: q.key.split(amanah::KEY_SEP).nth(1).unwrap_or_default().to_string(), ..amanah::Item::default() };
+            if !items.contains(&it) {
+                items.push(it);
+            }
+        }
+        Draft { items, quotes, ..Draft::default() }
+    }
+
+    fn fees(d: &Draft) -> Vec<(u64, String, String)> {
+        d.quotes.iter().map(|q| (q.chain(), crate::tokens::FACTORY.iter().find(|(c, _, a, ..)| *c == q.chain() && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(a))).map(|x| x.1.to_string()).unwrap_or_default(), q.cell(&amanah::field::FEE_FIXED).unwrap_or_default().to_string())).collect()
+    }
+
+    use crate::deskcore::studio::{mirrored, one_table, quotes_of, tables};
+
+    #[test]
+    fn the_same_fees_on_every_chain_are_one_table_and_what_is_changed_there_is_changed_on_each() {
+        let set = [1, 10, 11_155_111];
+        let mut d = drafted(set.map(|c| priced(c, VENUE, "USDC", "2500000")).to_vec());
+        let all = tables(&no_table(), &d, Some(&d.clone()), &set);
+        assert_eq!((all.len(), all[0].chain, all[0].on.iter().map(|x| x.0).collect::<Vec<_>>()), (1, 1, vec![10, 11_155_111]), "one table: {all:?}");
+        let was = quotes_of(&d, &all[0]);
+        d.quotes[all[0].idx[0]].set(&[amanah::field::OFFER_WINDOW], "600");
+        mirrored(&no_table(), &mut d, &was, &all[0]);
+        assert!(d.quotes.iter().all(|q| q.cell(&[amanah::field::OFFER_WINDOW]) == Some("600")), "victim: a guild that sees a change it made undone on two chains: {:?}", d.quotes);
+        let was = quotes_of(&d, &all[0]);
+        let usdt = crate::tokens::FACTORY.iter().find(|(c, l, ..)| *c == 1 && *l == "USDT").expect("USDT").2.to_ascii_lowercase();
+        let at = all[0].idx[0];
+        add_token(&mut d, at, &usdt);
+        mirrored(&no_table(), &mut d, &was, &all[0]);
+        let now = tables(&no_table(), &d, None, &set);
+        let usdt_on: Vec<u64> = fees(&d).into_iter().filter(|x| x.1 == "USDT").map(|x| x.0).collect();
+        let named: Vec<u64> = now[0].left.iter().map(|l| l.chain).collect();
+        assert_eq!(now.len(), 1, "still one table: {now:?}");
+        assert!(set[1..].iter().all(|c| usdt_on.contains(c) != named.contains(c)), "each chain has the coin or is named as lacking it: {usdt_on:?} {named:?}");
+        let was = quotes_of(&d, &now[0]);
+        remove_token(&mut d, &usdt, &amanah::quote_key(1, VENUE, None));
+        mirrored(&no_table(), &mut d, &was, &now[0]);
+        assert!(fees(&d).iter().all(|x| x.1 == "USDC") && d.quotes.len() == 3, "removed on each: {:?}", fees(&d));
+    }
+
+    #[test]
+    fn fees_that_differ_stand_in_a_table_each_and_saving_leaves_every_one_as_it_was_set() {
+        let set = [1, 10, 11_155_111];
+        let mut d = drafted(vec![priced(10, VENUE, "USDC", "5"), priced(1, VENUE, "USDC", "1"), priced(11_155_111, VENUE, "USDC", "1")]);
+        let kept = d.clone();
+        let all = tables(&no_table(), &d, Some(&kept), &set);
+        assert_eq!(all.iter().map(|x| (x.chain, x.on.len())).collect::<Vec<_>>(), [(1, 1), (10, 0)], "{all:?}");
+        d.quotes[all[1].idx[0]].set(&amanah::field::FEE_FIXED, "1");
+        assert_eq!(tables(&no_table(), &d, Some(&kept), &set).len(), 2, "victim: one typing 15 whose box is gone after the 1, the 5 landing on every chain");
+        let was = quotes_of(&d, &all[1]);
+        d.quotes[all[1].idx[0]].set(&amanah::field::FEE_FIXED, "15");
+        mirrored(&no_table(), &mut d, &was, &all[1]);
+        quotes_across(&no_table(), &mut d, &set);
+        assert_eq!(fees(&d).iter().map(|x| (x.0, x.2.as_str())).collect::<Vec<_>>(), [(10, "15"), (1, "1"), (11_155_111, "1")], "saved as set");
+    }
+
+    #[test]
+    fn one_set_of_fees_for_every_venue_goes_by_each_chains_own_coins_and_off_again_gives_the_draft_back() {
+        const SECOND: &str = "0x00000000000000000000000000000000000000d2";
+        let set = [1, 10];
+        let odd = "0x00000000000000000000000000000000000000ee";
+        let mut only = priced(10, SECOND, "USDC", "7");
+        only.key = amanah::quote_key(10, SECOND, Some(odd));
+        only.set(&[amanah::field::TOKEN], odd);
+        let mut d = drafted(vec![priced(1, VENUE, "USDC", "1"), priced(10, VENUE, "USDC", "1"), priced(1, SECOND, "USDT", "3"), only.clone()]);
+        let was = d.quotes.clone();
+        let mut before = None;
+        one_fee(&mut d, true, "me", &mut before);
+        let all = one_table(&no_table(), &mut d, &set);
+        let again = d.clone();
+        assert_eq!((one_table(&no_table(), &mut d, &set), &d), (all.clone(), &again), "drawn again, nothing moves");
+        for q in &d.quotes {
+            assert!(q.encode().is_ok(), "victim: a guild whose draft no longer encodes: {q:?}");
+            let known = q.cell(&[amanah::field::TOKEN]) == Some(odd) || crate::tokens::FACTORY.iter().any(|(c, _, a, ..)| *c == q.chain() && q.cell(&[amanah::field::TOKEN]).is_some_and(|x| x.eq_ignore_ascii_case(a)));
+            assert!(known, "a coin of another chain: {q:?}");
+        }
+        assert_eq!(d.quotes.iter().find(|q| q.key == only.key), Some(&only), "what cannot be merged stays as it is");
+        assert_eq!(all.len(), 2, "one table, and one for the coin on its own: {all:?}");
+        let usdt: Vec<String> = fees(&d).into_iter().filter(|x| x.1 == "USDT").map(|x| x.2).collect();
+        assert!(usdt.len() >= 2 && usdt.iter().all(|x| x == "3"), "its price comes with it: {usdt:?}");
+        one_fee(&mut d, false, "me", &mut before);
+        assert_eq!((d.quotes, d.one_fee_table), (was, false), "off again: as before it was turned on");
     }
 
     #[test]

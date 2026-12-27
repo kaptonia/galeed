@@ -136,7 +136,7 @@ pub fn emit(a: Answer) -> ! {
     }
     told_after();
     let code = a.exit.code();
-    let bytes = match json::canonical(&a.value) {
+    let bytes = match json::canonical(&crate::outside::spelled(a.value)) {
         Ok(b) => b,
         Err(_) => misuse(Reason::Args, Subject::Program, Said::NotInt),
     };

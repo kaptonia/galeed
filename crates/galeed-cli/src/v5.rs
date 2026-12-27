@@ -3,7 +3,7 @@ use crate::names as n;
 use crate::zikaron::{self, Found};
 use galeed::json::Value;
 
-pub(crate) const SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ROOT, n::O_VAULT], multi: &[], dirs: &[] };
+pub(crate) const SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ROOT, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
 
 pub(crate) fn find(o: &Opts) -> Verb {
     Ok(find_face(&discover(o)?))

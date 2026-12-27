@@ -239,6 +239,7 @@ pub struct Spec {
     pub single: &'static [&'static str],
     pub multi: &'static [&'static str],
     pub dirs: &'static [&'static str],
+    pub switches: &'static [&'static str],
 }
 
 impl Spec {
@@ -267,6 +268,7 @@ impl Spec {
 pub struct Opts {
     single: BTreeMap<&'static str, OsString>,
     multi: BTreeMap<&'static str, Vec<OsString>>,
+    switches: BTreeMap<&'static str, bool>,
 }
 
 impl Opts {
@@ -275,9 +277,7 @@ impl Opts {
         let (single, multi) = spec.accepts();
         for name in single {
             if let Some(v) = a.one(name) {
-                if names::SWITCHES.contains(&name) && v != ON && v != OFF {
-                    return Err(Misuse::flag(name, Said::NotOnOff));
-                }
+                o.turn(spec, name, OsStr::new(&v))?;
                 o.single.insert(name, OsString::from(v));
             }
         }
@@ -305,10 +305,8 @@ impl Opts {
                 Some(v) if !v.to_str().is_some_and(|t| t.starts_with(names::OPTION_PREFIX)) => v,
                 _ => return Err(Misuse::new(Reason::Args, flag_or_place(name, at), Said::NeedsValue)),
             };
-            if names::SWITCHES.contains(&name) && !matches!(value.to_str(), Some(ON) | Some(OFF)) {
-                return Err(Misuse::new(Reason::Args, flag_or_place(name, at), Said::NotOnOff));
-            }
             if let Some(name) = single.iter().find(|n| **n == name) {
+                o.turn(spec, name, value)?;
                 if o.single.insert(name, value.clone()).is_some() {
                     return Err(Misuse::flag(name, Said::Repeated));
                 }
@@ -364,8 +362,24 @@ impl Opts {
         self.multi.get(name).map_or(&[], Vec::as_slice)
     }
 
-    pub fn on(&self, name: &'static str) -> bool {
-        self.single.get(name).and_then(|v| v.to_str()) == Some(ON)
+    fn turn(&mut self, spec: &Spec, name: &'static str, value: &OsStr) -> Result<(), Misuse> {
+        if spec.switches.contains(&name) {
+            let on = match value.to_str() {
+                Some(ON) => true,
+                Some(OFF) => false,
+                _ => return Err(Misuse::flag(name, Said::NotOnOff)),
+            };
+            self.switches.insert(name, on);
+        }
+        Ok(())
+    }
+
+    pub fn on(&self, name: &'static str) -> Result<bool, Misuse> {
+        match self.switches.get(name) {
+            Some(on) => Ok(*on),
+            None if self.single.contains_key(name) => Err(Misuse::flag(name, Said::NotOnOff)),
+            None => Ok(false),
+        }
     }
 }
 
@@ -734,7 +748,7 @@ mod chain_tests {
 
     #[test]
     fn the_chain_is_a_row_of_the_table_given_or_the_first_and_any_other_is_refused_by_name() {
-        let spec = Spec { single: &[names::O_CHAIN], multi: &[], dirs: &[] };
+        let spec = Spec { single: &[names::O_CHAIN], multi: &[], dirs: &[], switches: &[] };
         let of = |args: &[&str]| Opts::parse(&args.iter().map(OsString::from).collect::<Vec<_>>(), &spec).unwrap();
         assert_eq!(chain(&of(&[])).unwrap(), crate::chain::first().id);
         for p in &crate::chain::ROWS {
@@ -745,6 +759,43 @@ mod chain_tests {
             assert_eq!((m.reason, m.said), (Reason::OtherChain, Said::ChainNotListed), "{other}");
         }
         assert_eq!(chain(&of(&["--chain", "x"])).unwrap_err().reason, Reason::Args);
+    }
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::*;
+
+    fn given(flag: &str, value: &str) -> Vec<OsString> {
+        vec![OsString::from(format!("{}{flag}", names::OPTION_PREFIX)), OsString::from(value)]
+    }
+
+    #[test]
+    fn a_switch_of_any_verb_is_on_or_off_and_any_other_value_is_refused_before_the_verb_runs() {
+        let mut seen = 0;
+        for (verb, spec, _) in crate::rows_own::ROWS.iter().chain(crate::app_own::ROWS) {
+            for f in spec.switches {
+                seen += 1;
+                for (value, on) in [(ON, true), (OFF, false)] {
+                    assert_eq!(Opts::parse(&given(f, value), spec).and_then(|o| o.on(f)), Ok(on), "{verb} --{f} {value}");
+                }
+                for bad in ["true", "ON", "1", ""] {
+                    let m = Opts::parse(&given(f, bad), spec).map(|_| ()).expect_err("refused");
+                    assert_eq!((m.reason, m.subject, m.said), (Reason::Args, Subject::flag(f), Said::NotOnOff), "victim: one who writes {verb} --{f} {bad:?} to look only, and it is signed and sent");
+                }
+            }
+        }
+        assert!(seen > 30, "the switches are found in the verb table: {seen}");
+    }
+
+    #[test]
+    fn a_flag_read_as_a_switch_that_its_verb_does_not_list_as_one_is_refused_whatever_its_value() {
+        let spec = Spec { single: &[names::O_SPLIT], multi: &[], dirs: &[], switches: &[] };
+        for value in [ON, OFF, "true"] {
+            let o = Opts::parse(&given(names::O_SPLIT, value), &spec).expect("the verb takes any text here");
+            assert_eq!(o.on(names::O_SPLIT).map_err(|m| m.said), Err(Said::NotOnOff), "victim: one who uses a new switch whose wrong value reads as off");
+        }
+        assert_eq!(Opts::parse(&[], &spec).and_then(|o| o.on(names::O_SPLIT)), Ok(false));
     }
 }
 

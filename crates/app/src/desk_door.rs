@@ -251,6 +251,54 @@ fn hand_over_account(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
     Applied::Desk(Reply::Answer { body })
 }
 
+#[derive(Clone, Default)]
+struct Missed(std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, String>>>);
+
+struct Telling {
+    keeper: std::sync::Arc<dyn galeed_chain::settled::Keep>,
+    missed: Missed,
+}
+
+impl Missed {
+    fn told_by(&self, keeper: std::sync::Arc<dyn galeed_chain::settled::Keep>) -> std::sync::Arc<dyn galeed_chain::settled::Keep> {
+        std::sync::Arc::new(Telling { keeper, missed: self.clone() })
+    }
+
+    fn into(self, body: Value) -> Value {
+        let missed: Vec<Value> = self.0.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(part, why)| Value::Str(format!("{part}: {why}"))).collect();
+        match body {
+            Value::Obj(_) if !missed.is_empty() => galeed_cli::cmd::with(body, n::K_UNKEPT, Value::Arr(missed)),
+            other => other,
+        }
+    }
+}
+
+impl galeed_chain::settled::Keep for Telling {
+    fn load(&self, part: &str) -> Option<Vec<u8>> {
+        self.keeper.load(part)
+    }
+
+    fn save(&self, part: &str, plain: &[u8]) -> Result<(), galeed_chain::settled::Unkept> {
+        let got = self.keeper.save(part, plain);
+        if let Err(galeed_chain::settled::Unkept::Said(why)) = &got {
+            self.missed.0.lock().unwrap_or_else(|e| e.into_inner()).insert(part.to_string(), why.clone());
+        }
+        got
+    }
+
+    fn parts(&self) -> Vec<String> {
+        self.keeper.parts()
+    }
+
+    fn hold(&self) -> Option<Box<dyn std::any::Any>> {
+        self.keeper.hold()
+    }
+
+    fn public(&self) -> bool {
+        self.keeper.public()
+    }
+}
+
 fn run(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
     use crate::action::Applied;
     {
@@ -260,14 +308,15 @@ fn run(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
             let wake = shell.door_waker.clone();
             let Ask { verb, args } = ask;
             let started = crate::desk_task::start_named("door-verb", move || {
+                let missed = Missed::default();
                 let body = {
+                    let _own = galeed_chain::action::open(Some(missed.told_by(crate::sendx::record::settled_keeper())));
                     let _round = galeed_chain::phase::open();
-                    galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
                     let imports = verb == galeed_cli::names::V_IMPORT;
                     let run = || galeed_cli::desk_own::run_in(&verb, &args, &fill);
                     if imports { crate::desk_port::importing(run) } else { run() }
                 };
-                let body = galeed_cli::verbs::unkept_into(body);
+                let body = missed.into(body);
                 let _ = tx.send(Reply::Answer { body });
                 if let Some(w) = wake {
                     w();
@@ -295,12 +344,13 @@ fn self_audit(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
     let (tx, rx) = std::sync::mpsc::channel();
     let wake = shell.door_waker.clone();
     let started = crate::desk_task::start_named("door-audit", move || {
+        let missed = Missed::default();
         let (body, report) = {
+            let _own = galeed_chain::action::open(Some(missed.told_by(crate::sendx::record::settled_keeper())));
             let _round = galeed_chain::phase::open();
-            galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());
             crate::audit::door_run(&data, &addr, &w, input_out.as_deref())
         };
-        let body = galeed_cli::verbs::unkept_into(body);
+        let body = missed.into(body);
         let _ = tx.send((Reply::Answer { body }, report));
         if let Some(w) = wake {
             w();
@@ -600,6 +650,32 @@ pub fn landed(shell: &mut Shell, id: u64, landed: &[crate::task::Outcome]) -> Op
 mod tests {
     use super::*;
 
+    struct Refusing;
+
+    impl galeed_chain::settled::Keep for Refusing {
+        fn load(&self, _: &str) -> Option<Vec<u8>> {
+            None
+        }
+
+        fn save(&self, _: &str, _: &[u8]) -> Result<(), galeed_chain::settled::Unkept> {
+            Err(galeed_chain::settled::Unkept::Said("DENIED".to_string()))
+        }
+    }
+
+    #[test]
+    fn what_a_door_verb_could_not_keep_is_said_in_its_answer_though_the_window_took_the_word_first() {
+        let missed = Missed::default();
+        {
+            let _read = galeed_chain::action::open(Some(missed.told_by(std::sync::Arc::new(Refusing))));
+            galeed_chain::settled::keep_carried(&[((31337, [7u8; 32]), Some(b"body".to_vec()))]);
+        }
+        assert!(!galeed_chain::settled::unkept().is_empty(), "the window's frame took the word");
+        let ok = galeed_cli::cmd::obj(vec![(n::K_OK, Value::Bool(true))]);
+        let told = missed.into(ok.clone());
+        assert!(matches!(told.get(n::K_UNKEPT), Some(Value::Arr(u)) if u.len() == 1 && u[0].as_str().is_some_and(|w| w.ends_with(": DENIED"))), "victim: a caller of the door told nothing was left unkept: {told:?}");
+        assert_eq!(Missed::default().into(ok.clone()), ok, "kept: nothing said");
+    }
+
     #[test]
     fn this_desks_verbs_come_only_while_unlocked() {
         let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0u8; 16], "judge");
@@ -662,6 +738,34 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_that_is_neither_on_nor_off_is_refused_at_the_door_before_the_verb() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x71u8; 16], "guild");
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        sh.door_sync();
+        sh.machine.cli_anchor = crate::machine::CliAnchor::Send;
+        let mut seen = 0;
+        for (verb, spec, _) in galeed_cli::rows_own::ROWS.iter().chain(galeed_cli::app_own::ROWS).filter(|(v, _, _)| way(v).is_some()) {
+            for f in spec.switches {
+                for bad in ["true", "ON", "1", ""] {
+                    seen += 1;
+                    let body = match apply(&mut sh, Ask { verb: verb.to_string(), args: vec![(f.to_string(), bad.to_string())] }) {
+                        crate::action::Applied::Desk(Reply::Answer { body }) => body,
+                        crate::action::Applied::DeskLater(id) => match std::iter::repeat_with(|| landed(&mut sh, id, &[])).find_map(|got| got.or_else(|| { std::thread::yield_now(); None })) {
+                            Some(Reply::Answer { body }) => body,
+                            other => panic!("{verb} --{f} {bad:?}: {other:?}"),
+                        },
+                        other => panic!("{verb} --{f} {bad:?}: {other:?}"),
+                    };
+                    let detail = body.get(n::K_DETAIL).and_then(Value::as_str).unwrap_or_default();
+                    assert!(body.get(n::K_OK) == Some(&Value::Bool(false)) && detail.starts_with(&format!("E_ARGS --{f} ")), "victim: one who writes {verb} --home --{f} {bad:?}: {body:?}");
+                }
+            }
+        }
+        assert!(seen > 100, "the switches that come through the door: {seen}");
+    }
+
+    #[test]
     fn opening_a_seat_through_the_door_opens_the_seat_asked_or_refuses_by_name() {
         let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x6eu8; 16], "judge");
         let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
@@ -708,7 +812,27 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_table_through_the_door_clears_that_chain_alone() {
+    fn nodes_not_given_through_the_door_are_refused_and_the_table_stays() {
+        let (_turn, _data, _me) = crate::desk_port::bench::vault(&[0x5cu8; 16], "judge");
+        let mut sh = Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
+        crate::action::start(&mut sh);
+        let first = galeed_cli::chain::ROWS[0].id;
+        let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+        sh.commit_settings(|s| s.put_write(first, registry, 7, vec!["http://127.0.0.1:9/".to_string()])).expect("the first chain");
+        sh.door_sync();
+        for args in [vec![], vec![(n::O_CHAIN, first.to_string())], vec![(n::O_RPC, String::new())], vec![(n::O_CLEAR, "off".to_string())]] {
+            let body = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: args.iter().map(|(f, v)| (f.to_string(), v.clone())).collect() }) {
+                crate::action::Applied::Desk(Reply::Answer { body }) => body,
+                other => panic!("answered at once: {other:?}"),
+            };
+            let disk = crate::settings::Settings::read(sh.home.as_ref().unwrap()).unwrap();
+            assert!(body.get(n::K_OK) == Some(&Value::Bool(false)) && body.get(n::K_DETAIL).and_then(Value::as_str).is_some_and(|d| d.starts_with("E_ARGS")), "{args:?}: {body:?}");
+            assert_eq!(disk.chain(first).map(|c| c.nodes.clone()), Some(vec!["http://127.0.0.1:9/".to_string()]), "victim: a judge whose draws are all refused after a command that gave no node ({args:?})");
+        }
+    }
+
+    #[test]
+    fn clearing_the_nodes_through_the_door_clears_that_chain_alone() {
         let (first, added) = (galeed_cli::chain::ROWS[0].id, galeed_cli::names::OP_MAINNET);
         for (tag, gone, kept) in [(0x5eu8, added, first), (0x5f, first, added)] {
             let (_turn, _data, _me) = crate::desk_port::bench::vault(&[tag; 16], "judge");
@@ -719,7 +843,7 @@ mod tests {
             sh.commit_settings(|s| s.put_chain(galeed_seal::ground::Chain { nodes: vec!["http://127.0.0.1:8/".to_string()], ..galeed_seal::ground::Chain::new(added, galeed_seal::ground::Standing::Earlier, registry.0, 0) })).expect("the added chain");
             sh.door_sync();
             let was = sh.settings.chain(kept).map(|c| c.nodes.clone());
-            let body = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_CHAIN.to_string(), gone.to_string())] }) {
+            let body = match apply(&mut sh, Ask { verb: n::A_ENDPOINTS_SET.to_string(), args: vec![(n::O_CHAIN.to_string(), gone.to_string()), (n::O_CLEAR.to_string(), galeed_cli::cmd::ON.to_string())] }) {
                 crate::action::Applied::Desk(Reply::Answer { body }) => body,
                 other => panic!("answered at once: {other:?}"),
             };
@@ -1037,6 +1161,23 @@ mod office_tests {
         let (window, listed) = standing(&sh);
         assert!(window.is_some() && window == listed && window != Some(held), "a new identity made current on another thread: the window on it");
         assert_eq!(as_of(&sh).as_deref(), Some(to.as_str()), "the desk works as the new identity's key");
+    }
+
+    #[test]
+    fn words_a_command_brings_in_leave_the_open_window_on_the_seat_it_was_on() {
+        let (_turn, _data, _me, mut sh) = open_on(&[8u8; 16], "guild");
+        let was = standing(&sh).0;
+        std::thread::scope(|scope| scope.spawn(|| galeed_cli::vault_own::port().add_words(&[0x22u8; 16], "guild", "two", 2)).join()).expect("the other thread").expect("the words come in");
+        landed(&mut sh);
+        let (window, listed) = standing(&sh);
+        assert!(window.is_some() && window == listed && window != was, "the window is on the new identity");
+        let ask = Ask { verb: n::A_SEAT_OPEN.to_string(), args: vec![(n::O_SEAT.to_string(), "judge".to_string())] };
+        let body = match apply(&mut sh, ask) {
+            crate::action::Applied::Desk(Reply::Answer { body }) => body,
+            other => panic!("answered at once: {other:?}"),
+        };
+        let said = |k: &str| body.get(k).and_then(Value::as_str);
+        assert_eq!((said(n::K_REASON), said(n::K_SEAT)), (Some(galeed_cli::codes::Reason::Seat.as_str()), Some("guild")), "victim: a guild whose window is put on the judge seat by an import: {body:?}");
     }
 
     #[test]

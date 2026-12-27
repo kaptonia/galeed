@@ -38,8 +38,8 @@ pub(crate) fn bench_report(o: &Opts) -> Verb {
             }
         };
         let keys = member_keys(&logs, &row.listed, id);
-        let stats = member.is_ok().then(|| member_seats(&net, &eps, chain, &keys, &venues)).flatten();
-        let lapses = stats.map(|(_, l)| l);
+        let stats = member.as_ref().ok().and_then(|m| member_seats(&net, &eps, chain, &keys, &venues, &crate::v7::versions_of(&m.entries), &logs));
+        let lapses = stats.map(|s| s.lapses);
         if label != Value::Null {
             signals.push(signal(Some(&judge), n::KIND_REMINDER, n::SIGNAL_AUDIT_LABEL, label.clone()));
         }
@@ -52,20 +52,22 @@ pub(crate) fn bench_report(o: &Opts) -> Verb {
         if let Some(Value::Int(a)) = age.get(n::K_VALUE) {
             signals.push(signal(Some(&judge), n::KIND_REMINDER, n::SIGNAL_ANCHOR_AGE, Value::Int(*a)));
         }
-        if let Some((seats, _)) = stats {
+        if let Some(MemberSeats { seats, .. }) = stats {
             signals.push(signal(Some(&judge), n::KIND_NUMBER, n::SIGNAL_SEATS, Value::Int(seats)));
         }
-        rows.push(cmd::obj(vec![
+        let mut cells = vec![
             (n::K_ANCHOR_AGE, age),
             (n::K_AUDIT_LABEL, label),
             (n::K_GUILD_TRACK, track),
             (n::K_JUDGE, cmd::s(&judge)),
             (n::K_LAPSES, volume(lapses)),
             (n::K_OFFERED, offered_in),
-            (n::K_SEATS, volume(stats.map(|(seats, _)| seats))),
+            (n::K_SEATS, volume(stats.map(|s| s.seats))),
             (n::K_TRAIL, strs(&id.trail)),
             (n::J_VERSION, version),
-        ]));
+        ];
+        cells.extend(stats.into_iter().flat_map(MemberSeats::quotes).map(|(k, n)| (k, volume(Some(n)))));
+        rows.push(cmd::obj(cells));
     }
     match panel_signals(o, now)? {
         Ok(panels) => signals.extend(panels),
@@ -74,14 +76,30 @@ pub(crate) fn bench_report(o: &Opts) -> Verb {
     Ok(cmd::obj(vec![(n::K_GUILD, cmd::s(&guild)), (n::K_ROWS, Value::Arr(rows)), (n::K_SIGNALS, Value::Arr(signals))]))
 }
 
-pub fn member_seats(net: &Net, eps: &Endpoints, chain: u64, keys: &[String], contracts: &[String]) -> Option<(u64, u64)> {
-    seats_under(net, eps, chain, keys, contracts)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemberSeats {
+    pub seats: u64,
+    pub lapses: u64,
+    pub apart: u64,
+    pub unread: u64,
+}
+
+impl MemberSeats {
+    pub fn quotes(self) -> impl Iterator<Item = (&'static str, u64)> {
+        [(n::K_QUOTES_APART, self.apart), (n::K_QUOTES_UNREAD, self.unread)].into_iter().filter(|(_, n)| *n > 0)
+    }
+}
+
+pub fn member_seats(net: &Net, eps: &Endpoints, chain: u64, keys: &[String], contracts: &[String], versions: &[crate::v3::Version], logs: &ro::Logs) -> Option<MemberSeats> {
+    seats_under(net, eps, chain, keys, contracts, versions, logs)
 }
 
 
-fn seats_under(net: &Net, eps: &Endpoints, chain: u64, keys: &[String], contracts: &[String]) -> Option<(u64, u64)> {
+fn seats_under(net: &Net, eps: &Endpoints, chain: u64, keys: &[String], contracts: &[String], versions: &[crate::v3::Version], logs: &ro::Logs) -> Option<MemberSeats> {
     let mut seen: Vec<(String, [u8; 32], u64)> = Vec::new();
-    let mut lapsed = 0u64;
+    let mut out = MemberSeats::default();
+    let mut codes: Vec<(String, Option<String>)> = Vec::new();
+    let covenant = |pointer: &str| crate::v3::covenant_quotes(logs, chain, pointer);
     let mut contracts: Vec<String> = contracts.iter().map(|c| lower(c)).collect();
     contracts.sort();
     contracts.dedup();
@@ -100,11 +118,33 @@ fn seats_under(net: &Net, eps: &Endpoints, chain: u64, keys: &[String], contract
         }
         let s = read::seat_of(&net.wire, eps, chain, &c, &case, seat_no).ok()?;
         if s.value.state == n::STATE_LAPSED {
-            lapsed += 1;
+            let held = |code: Option<&str>| crate::v3::locked(&s.value.amanah_hash, versions, &covenant, &crate::v3::Terms { chain, contract: &c, code_hash: code.unwrap_or_default(), token: &s.value.token, quote_hash: &s.value.quote_hash });
+            let mut own = held(None);
+            if own == crate::v3::Locked::Unproven && versions.iter().any(|v| crate::v3::quotes_by_code(v, chain)) {
+                if !codes.iter().any(|(at, _)| *at == c) {
+                    codes.push((c.clone(), code_there(net, eps, chain, &c)));
+                }
+                own = held(codes.iter().find(|(at, _)| *at == c).and_then(|(_, h)| h.as_deref()));
+            }
+            match own {
+                crate::v3::Locked::Apart => out.apart += 1,
+                own => {
+                    out.lapses += 1;
+                    out.unread += u64::from(own == crate::v3::Locked::Unproven);
+                }
+            }
         }
         seen.push((c, case, seat_no));
     }
-    Some((seen.len() as u64, lapsed))
+    Some(MemberSeats { seats: seen.len() as u64, ..out })
+}
+
+fn code_there(net: &Net, eps: &Endpoints, chain: u64, contract: &str) -> Option<String> {
+    use galeed_venue::deployment::{recognise, Recognised};
+    match recognise(&net.wire, eps, chain, contract, &hexform::encode(&[0u8; 32])) {
+        Recognised::Yes { code_hash, .. } | Recognised::RedLine { got: code_hash, .. } => Some(code_hash),
+        _ => None,
+    }
 }
 
 pub(super) fn signal(judge: Option<&str>, kind: &str, name: &str, value: Value) -> Value {

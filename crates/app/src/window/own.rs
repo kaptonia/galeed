@@ -550,7 +550,20 @@ impl Win {
         }
     }
 
+    fn ledger_unread_on(&self, chain: u64) -> Option<String> {
+        let own = self.shell.failed.get(&crate::task::Kind::Audit).filter(|f| crate::scanx::unread_on(f.tail(), chain)).map(|f| f.human().to_string());
+        own.or_else(|| self.shell.desk.audit.says.as_ref().filter(|w| crate::scanx::unread_on(w, chain)).map(|w| crate::window::desk::ledger::audit_words(w)))
+    }
+
     pub(super) fn own_chain_online(&self, chain: u64) -> Option<(String, PillTone, bool)> {
+        let said = self.chain_online_said(chain)?;
+        if said.1 == PillTone::Ok && self.ledger_unread_on(chain).is_some() {
+            return Some((t(Key::SetNotRead).to_string(), PillTone::Warn, said.2));
+        }
+        Some(said)
+    }
+
+    fn chain_online_said(&self, chain: u64) -> Option<(String, PillTone, bool)> {
         if self.own_chain_nodes(chain).is_empty() && self.shell.settings.chain(chain).is_some() {
             return Some((t(Key::NoEndpointYet).to_string(), PillTone::Bad, false));
         }
@@ -638,6 +651,9 @@ impl Win {
 
     pub(super) fn own_chain_more(&self, ui: &mut egui::Ui, f: &mut card::Form, chain: u64) -> Option<OwnChainPress> {
         let press = self.bridge_rows(ui, f, chain);
+        if let Some(why) = self.ledger_unread_on(chain) {
+            f.note(ui, &fill1(Key::SetReadFailedNow, &why));
+        }
         if self.shell.settings.chain_id() == Some(chain) {
             self.own_write_folds(ui, f);
             return press;
@@ -1067,6 +1083,7 @@ impl Win {
         let title = if cy.done() { fill1(Key::SaidRestAdded, &name) } else { crate::lang_own::fill_chain(Key::CarryTitle, &name) };
         let sub = if need_view { crate::lang_own::fill_chain(Key::NeedSub, &name) } else { String::new() };
         let settings = self.shell.settings.clone();
+        let data = self.shell.desk.data.clone();
         let given = need.as_ref().map(|n| n.given()).unwrap_or_default();
         let (mut cancel, mut next, mut back, mut go, mut done, mut resume, mut need_next, mut need_back) = (false, false, false, false, false, false, false, false);
         let mut launch = false;
@@ -1077,17 +1094,19 @@ impl Win {
             |ui, me| {
                 sheet::title(ui, &title, &sub);
                 if run_view {
-                    let now_at = cy.legs.iter().position(|(_, s)| *s != crate::align::LegState::Done);
+                    let now_at = cy.legs.iter().position(|(_, s)| !s.settled());
                     card::form(ui, |ui, f| {
                         for (i, (leg, state)) in cy.legs.iter().enumerate() {
                             let (mark, sub) = match state {
                                 crate::align::LegState::Done => (Mark::Ok, t(Key::Done).to_string()),
+                                crate::align::LegState::Held(w) => (Mark::Warn, why_said(w)),
                                 crate::align::LegState::Failed(w) => (Mark::Bad, fill1(Key::CarryLegStopped, &why_said(w))),
                                 crate::align::LegState::Unread(w) => (Mark::Warn, fill1(Key::CarryLegUnread, &why_said(w))),
                                 crate::align::LegState::Todo if running && Some(i) == now_at => (Mark::Work, t(Key::GuildColInFlight).to_string()),
                                 crate::align::LegState::Todo => (Mark::Todo, String::new()),
                             };
-                            formrow::said(ui, f, Some(mark), t(leg_label(*leg)), &sub);
+                            let ctx = ui.ctx().clone();
+                            galeed_ui::mark::item(&ctx, ("carry-leg", &data, cy.record.chain_id, leg_label(*leg) as u32), || formrow::said(ui, f, Some(mark), t(leg_label(*leg)), &sub));
                         }
                     });
                     if unfinished && !running {
@@ -1157,7 +1176,8 @@ impl Win {
                                 Some((p, r)) => Self::pre_said(pre, r, p, &name, cy.record.chain_id),
                                 None => (Mark::Busy, String::new()),
                             };
-                            formrow::said(ui, f, Some(mark), head, &sub);
+                            let ctx = ui.ctx().clone();
+                            galeed_ui::mark::item(&ctx, ("carry-pre", &data, cy.record.chain_id, pre_rows(pre).0 as u32), || formrow::said(ui, f, Some(mark), head, &sub));
                         }
                     });
                 }

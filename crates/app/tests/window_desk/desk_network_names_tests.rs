@@ -8,6 +8,8 @@ fn a_refusal_carries_the_network_as_its_number_and_the_page_says_its_name() {
         let said = refusal_sentence(&Refusal::named(format!("{why}:chain=10")));
         assert!(said.starts_with(&bare) && said.contains("OP Mainnet"), "victim: one told a network cannot be read and not which: {said}");
     }
+    let beside = refusal_sentence(&Refusal::named("venue-read:contract=0xcf7ed3acca5a467e9e704c703e8d87f634fb0fc9:chain=10".to_string()));
+    assert!(beside.contains("OP Mainnet") && !beside.contains("contract="), "the network is said though another cell stands beside it: {beside}");
 }
 
 #[test]

@@ -6,9 +6,10 @@ pub struct Profile {
     pub from_block: u64,
     pub book_from_block: u64,
     pub multicall3: bool,
+    pub own_record: bool,
 }
 
-pub const ROWS: [Profile; 3] = [MAINNET_ROW, SEPOLIA_ROW, OP_MAINNET_ROW];
+pub const ROWS: [Profile; 4] = [MAINNET_ROW, SEPOLIA_ROW, OP_MAINNET_ROW, BASE_ROW];
 
 pub fn row(chain: u64) -> Option<&'static Profile> {
     ROWS.iter().find(|p| p.id == chain)
@@ -67,6 +68,9 @@ pub fn declare() {
 
 fn declare_profile(p: &Profile) {
     galeed_chain::nodes::build_starts(p.id, p.from_block);
+    if p.own_record {
+        galeed_chain::nodes::given_start_stands(p.id);
+    }
     galeed_chain::nodes::build_floor(p.id, REGISTRY, p.from_block);
     if let Some(book) = p.book() {
         galeed_chain::nodes::build_floor(p.id, &book, p.book_from_block);
@@ -102,31 +106,49 @@ pub const OP_MAINNET_BOOK_FROM_BLOCK: u64 = 159_372_716;
 pub const MAINNET_ROW: Profile = Profile {
     id: galeed_chain::deploy::ROWS[0].chain_id,
     name: ("以太坊主网", "Ethereum mainnet"),
-    slot_secs: galeed_chain::deploy::ROWS[0].block_ms / 1000,
+    slot_secs: galeed_chain::deploy::secs_of(galeed_chain::deploy::ROWS[0].block_ms),
     registry_deployed: true,
     from_block: MAINNET_FROM_BLOCK,
     book_from_block: MAINNET_BOOK_FROM_BLOCK,
     multicall3: false,
+    own_record: false,
 };
 
 pub const SEPOLIA_ROW: Profile = Profile {
     id: galeed_chain::deploy::ROWS[1].chain_id,
     name: ("Sepolia", "Sepolia"),
-    slot_secs: galeed_chain::deploy::ROWS[1].block_ms / 1000,
+    slot_secs: galeed_chain::deploy::secs_of(galeed_chain::deploy::ROWS[1].block_ms),
     registry_deployed: true,
     from_block: SEPOLIA_FROM_BLOCK,
     book_from_block: SEPOLIA_BOOK_FROM_BLOCK,
     multicall3: true,
+    own_record: false,
 };
 
 pub const OP_MAINNET_ROW: Profile = Profile {
     id: galeed_chain::deploy::ROWS[2].chain_id,
     name: ("OP Mainnet", "OP Mainnet"),
-    slot_secs: galeed_chain::deploy::ROWS[2].block_ms / 1000,
+    slot_secs: galeed_chain::deploy::secs_of(galeed_chain::deploy::ROWS[2].block_ms),
     registry_deployed: true,
     from_block: OP_MAINNET_FROM_BLOCK,
     book_from_block: OP_MAINNET_BOOK_FROM_BLOCK,
     multicall3: true,
+    own_record: false,
+};
+
+pub const BASE_FROM_BLOCK: u64 = galeed_chain::deploy::ROWS[3].from_block;
+
+pub const BASE_BOOK_FROM_BLOCK: u64 = 70_877_371;
+
+pub const BASE_ROW: Profile = Profile {
+    id: galeed_chain::deploy::ROWS[3].chain_id,
+    name: ("Base", "Base"),
+    slot_secs: galeed_chain::deploy::secs_of(galeed_chain::deploy::ROWS[3].block_ms),
+    registry_deployed: true,
+    from_block: BASE_FROM_BLOCK,
+    book_from_block: BASE_BOOK_FROM_BLOCK,
+    multicall3: true,
+    own_record: true,
 };
 
 pub const ARGUMENT: &str = "`--chain` names a chain of this version's table ({rows}) or one the home the verb acts for added, and absent is {first}; any other whole number is misuse E_OTHER_CHAIN naming --chain (exit 2); a verb with a home runs on the home's chain, and one of a working directory on the chain it said (`--chain` once, with `endpoints-set` or `registry-save`; another `--chain` then is `network-fixed`)";
@@ -148,9 +170,12 @@ pub fn ground(mut g: galeed_seal::ground::Ground) -> galeed_seal::ground::Ground
         return g;
     }
     for c in &mut g.list {
-        if let Some(p) = row(c.chain_id) {
-            c.registry = registry_bytes();
-            c.from_block = p.from_block;
+        match row(c.chain_id) {
+            Some(p) if !p.own_record || c.registry == registry_bytes() => {
+                c.registry = registry_bytes();
+                c.from_block = p.from_block;
+            }
+            _ => {}
         }
     }
     g
@@ -293,8 +318,8 @@ mod tests {
 
     #[test]
     fn the_chains_are_one_table_with_mainnet_first() {
-        assert_eq!(ROWS.iter().map(|p| p.id).collect::<Vec<_>>(), vec![crate::names::MAINNET, crate::names::SEPOLIA, crate::names::OP_MAINNET]);
-        assert_eq!(ROWS.iter().map(|p| (p.id, p.from_block, p.slot_secs * 1000)).collect::<Vec<_>>(), galeed_chain::deploy::ROWS.iter().map(|r| (r.chain_id, r.from_block, r.block_ms)).collect::<Vec<_>>(), "the chains are the deploy table's rows, one by one; victim: one whose chain is read by two tables that drifted apart");
+        assert_eq!(ROWS.iter().map(|p| p.id).collect::<Vec<_>>(), vec![crate::names::MAINNET, crate::names::SEPOLIA, crate::names::OP_MAINNET, crate::names::BASE]);
+        assert_eq!(ROWS.iter().map(|p| (p.id, p.from_block, p.slot_secs)).collect::<Vec<_>>(), galeed_chain::deploy::ROWS.iter().map(|r| (r.chain_id, r.from_block, galeed_chain::deploy::secs_of(r.block_ms))).collect::<Vec<_>>(), "the chains are the deploy table's rows, one by one; victim: one whose chain is read by two tables that drifted apart");
         assert_eq!(first().id, crate::names::MAINNET);
         for p in &ROWS {
             assert_eq!(row(p.id).map(|r| r.id), Some(p.id));
@@ -303,7 +328,7 @@ mod tests {
             assert!(row(other).is_none(), "{other}");
         }
         let said = argument();
-        assert!(said.contains("Ethereum mainnet: 1") && said.contains("Sepolia: 11155111") && said.contains("OP Mainnet: 10"), "{said}");
+        assert!(said.contains("Ethereum mainnet: 1") && said.contains("Sepolia: 11155111") && said.contains("OP Mainnet: 10") && said.contains("Base: 8453"), "{said}");
     }
 
     #[test]
@@ -314,6 +339,29 @@ mod tests {
         assert_eq!(op.book().as_deref().map(str::to_ascii_lowercase).as_deref(), Some("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c"), "字面册 OP 一行");
         let from = if FIXED { 159_372_716 } else { 0 };
         assert_eq!(book_at(10), Some(("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c".to_string(), from)), "继任簿从部署块扫起");
+    }
+
+    #[test]
+    fn bases_row_is_the_values_read_on_that_chain() {
+        let base = row(crate::names::BASE).expect("Base's row");
+        assert_eq!((base.id, base.slot_secs, base.registry_deployed, base.multicall3), (8_453, 1, true, true), "read on the chain by three nodes, 2026-12-27");
+        assert_eq!((base.from_block, base.book_from_block), (70_877_419, 70_877_371), "the first block with the registry's code, and with the book's");
+        let from = if FIXED { 70_877_371 } else { 0 };
+        assert_eq!(book_at(8_453), Some(("0x3db7c505dd25361f1a66f6c5bd96b48df27f668c".to_string(), from)));
+    }
+
+    #[test]
+    #[cfg(not(feature = "wire-fixture"))]
+    fn a_home_that_added_base_before_it_was_listed_keeps_the_registry_it_put_in() {
+        let own = |registry: [u8; 20], from_block: u64| ground(galeed_seal::ground::Ground { list: vec![record(first().id, [7; 20], 5, &[]), galeed_seal::ground::Chain { nodes: vec!["https://own.example".into()], ..galeed_seal::ground::Chain::new(crate::names::BASE, galeed_seal::ground::Standing::Earlier, registry, from_block) }], ..Default::default() });
+        declare();
+        let g = own([0xa7; 20], 9_000);
+        let base = g.of(crate::names::BASE).expect("Base");
+        assert_eq!((base.registry, base.from_block, base.nodes.clone()), ([0xa7; 20], 9_000, vec!["https://own.example".to_string()]), "victim: one whose ledger on a registry of his own is read off another one after an update");
+        let reads_from = |start: &str| galeed_chain::endpoints::Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":8453,"endpoints":["https://own.example"]{start}}}]}}"#).as_bytes()).expect("a table").start(crate::names::BASE);
+        assert_eq!((reads_from(r#","startBlock":9000"#), reads_from("")), (9_000, BASE_FROM_BLOCK), "read from where it began; with nothing said, from the row's; victim: one whose first entries, older than the family's registry there, read as never anchored");
+        let g = own(registry_bytes(), 0);
+        assert_eq!(g.of(crate::names::BASE).map(|c| (c.registry, c.from_block, c.nodes.clone())), Some((registry_bytes(), BASE_FROM_BLOCK, vec!["https://own.example".to_string()])), "on the family's registry the start left to be found is the row's, the nodes his own");
     }
 
     #[test]
@@ -347,7 +395,7 @@ mod tests {
     #[test]
     #[cfg(not(feature = "wire-fixture"))]
     fn a_homes_basis_is_its_rows_and_its_nodes_its_own() {
-        for p in &ROWS {
+        for p in ROWS.iter().filter(|p| !p.own_record) {
             let held = galeed_seal::ground::Ground { list: vec![record(p.id, [7; 20], 5, &["http://a.example"])], ..Default::default() };
             let g = ground(held);
             assert_eq!((g.chain_id(), g.registry(), g.from_block()), (Some(p.id), Some(registry_bytes()), p.from_block), "{}", p.id);
@@ -455,7 +503,7 @@ mod kept_tests {
         declare();
         let eps = galeed_chain::endpoints::Endpoints::empty();
         let reg: [u8; 20] = galeed::hexform::decode(REGISTRY).unwrap().try_into().unwrap();
-        let index_start = [(1u64, 26_087_229u64), (11_155_111, 11_715_660), (10, 157_735_914)];
+        let index_start = [(1u64, 26_087_229u64), (11_155_111, 11_715_660), (10, 157_735_914), (8_453, 52_140_621)];
         for p in &ROWS {
             let book: [u8; 20] = galeed::hexform::decode(&p.book().expect("each preset chain has a succession book")).unwrap().try_into().unwrap();
             let (at_registry, at_book, by_event) = (galeed_chain::logs::read_floor(&eps, p.id, &[reg]), galeed_chain::logs::read_floor(&eps, p.id, &[book]), galeed_chain::logs::read_floor(&eps, p.id, &[]));
@@ -464,6 +512,6 @@ mod kept_tests {
             let (_, start) = index_start.iter().find(|(c, _)| *c == p.id).copied().unwrap();
             assert!(by_event >= start, "chain {}: a read by event alone starts inside the log index", p.id);
         }
-        assert!(MAINNET_BOOK_FROM_BLOCK < MAINNET_FROM_BLOCK && OP_MAINNET_BOOK_FROM_BLOCK < OP_MAINNET_FROM_BLOCK, "the book is older than the registry on mainnet and OP: its reads start at its own block");
+        assert!(MAINNET_BOOK_FROM_BLOCK < MAINNET_FROM_BLOCK && OP_MAINNET_BOOK_FROM_BLOCK < OP_MAINNET_FROM_BLOCK && BASE_BOOK_FROM_BLOCK < BASE_FROM_BLOCK, "the book is older than the registry on mainnet, OP and Base: its reads start at its own block");
     }
 }

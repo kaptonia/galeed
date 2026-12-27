@@ -161,7 +161,7 @@ mod undeployed_tests {
             let file = dir.join(format!("chain-{c}.replay.json"));
             let id = format!(r#"{{"method":"eth_chainId","params":[],"result":"0x{c:x}"}}"#);
             std::fs::write(&file, format!(r#"{{"rpc":{{"rpc-1":[{id}],"rpc-2":[{id}]}}}}"#)).unwrap();
-            let spec = cmd::Spec { single: &[n::O_REPLAY], multi: &[n::O_RPC], dirs: &[] };
+            let spec = cmd::Spec { single: &[n::O_REPLAY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
             let args: Vec<std::ffi::OsString> = vec!["--replay".into(), file.into_os_string(), "--rpc".into(), "rpc-1".into(), "--rpc".into(), "rpc-2".into()];
             let net = Net::from(&cmd::Opts::parse(&args, &spec).unwrap()).unwrap();
             let eps = net.endpoints(&[c]).unwrap();

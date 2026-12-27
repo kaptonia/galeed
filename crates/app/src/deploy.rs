@@ -177,11 +177,11 @@ mod tests {
     #[test]
     fn each_kind_is_read_by_its_kind_and_every_name_stays_known() {
         assert_eq!(of_kind(Kind::Wizard).map(|d| d.name).collect::<Vec<_>>(), vec![DEFAULT], "the wizard lists the default row");
-        assert_eq!(of_kind(Kind::Preset).map(|d| d.chain_id).collect::<Vec<_>>(), vec![10], "the one preset");
+        assert_eq!(of_kind(Kind::Preset).map(|d| d.chain_id).collect::<Vec<_>>(), vec![10, 8_453], "OP Mainnet and Base; victim: one looking for Base among the presets");
         assert_eq!(test_row().map(|d| d.chain_id), Some(11_155_111), "test mode writes to Sepolia");
         assert_eq!(test_set().map(|d| d.chain_id).collect::<Vec<_>>(), vec![11_155_111], "test mode is Sepolia alone");
         assert_eq!(test_watched().count(), 0, "nothing more is watched");
-        assert!(in_test_set(11_155_111) && !in_test_set(1) && !in_test_set(10));
+        assert!(in_test_set(11_155_111) && !in_test_set(1) && !in_test_set(10) && !in_test_set(8_453));
         assert_eq!((as_chosen("sepolia"), as_chosen("mainnet"), as_chosen(CUSTOM)), ("sepolia", "mainnet", CUSTOM), "any row of the set by name is test mode");
         assert!(KNOWN.iter().all(|d| listed(d.chain_id)) && !listed(31_337), "a chain of the table is listed; one of the user's own is not");
         assert_eq!(of_kind(Kind::Legacy).map(|d| d.name).collect::<Vec<_>>(), Vec::<&str>::new(), "read for old data alone");
@@ -221,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn three_rows_carry_one_log_index_node_and_the_row_is_judged_by_its_public_nodes_alone() {
+    fn each_row_carries_one_log_index_node_and_the_row_is_judged_by_its_public_nodes_alone() {
         let indexed: Vec<(&str, Vec<&str>)> = KNOWN.iter().map(|d| (d.name, d.log_indexes.to_vec())).collect();
         assert_eq!(
             indexed,
@@ -229,8 +229,9 @@ mod tests {
                 ("mainnet", vec!["https://logs.galeed.xyz/mainnet"]),
                 ("sepolia", vec!["https://logs.galeed.xyz/sepolia"]),
                 ("op-mainnet", vec!["https://logs.galeed.xyz/optimism"]),
+                ("base", vec!["https://logs.galeed.xyz/base"]),
             ],
-            "the three chains of the table; victim: one whose wide log reads public nodes refuse"
+            "the chains of the table; victim: one whose wide log reads public nodes refuse"
         );
         for d in KNOWN {
             assert!(d.log_indexes.iter().all(|u| !d.nodes.contains(u)), "{}: a log index node is never one of the public nodes", d.name);

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 
 fn judge(tag: u8) -> (std::sync::MutexGuard<'static, ()>, Shell) {
-    galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: vec!["ws://127.0.0.1:1".into()], inbox: vec!["ws://127.0.0.1:1".into()], files: vec!["http://127.0.0.1:2".into()] }));
     let (turn, d, me) = crate::desk_port::bench::vault(&[tag; 16], "judge");
+    crate::desk_port::bench::no_station(&turn);
     let mut s = Shell::new(d);
     s.opened();
     s.seat = SEATS[0];

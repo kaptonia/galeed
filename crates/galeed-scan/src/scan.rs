@@ -19,11 +19,12 @@ pub struct Ask<'a> {
     kit_used: std::cell::RefCell<std::collections::BTreeSet<(u64, String, String)>>,
     pick: Option<Pick<'a>>,
     candidates: std::cell::RefCell<Vec<Candidate>>,
+    on: std::cell::Cell<Option<u64>>,
 }
 
 impl<'a> Ask<'a> {
     pub fn new(nodes: &'a Nodes, kept: Option<crate::kept::Kept<'a>>) -> Ask<'a> {
-        Ask { nodes, kept, silent: std::cell::RefCell::new(Vec::new()), unread: std::cell::RefCell::new(Vec::new()), kits: None, given: Default::default(), kit_used: Default::default(), pick: None, candidates: Default::default() }
+        Ask { nodes, kept, silent: std::cell::RefCell::new(Vec::new()), unread: std::cell::RefCell::new(Vec::new()), kits: None, given: Default::default(), kit_used: Default::default(), pick: None, candidates: Default::default(), on: Default::default() }
     }
 
     pub fn with_kits(mut self, kits: Option<&'a dyn crate::kits::Kits>) -> Ask<'a> {
@@ -64,10 +65,14 @@ impl Ask<'_> {
     }
 
     pub fn reading(&self, eps: &Endpoints, chain_id: u64, method: &str, params: &Value) -> Reading {
+        self.read_by(eps, chain_id, method, params, || load_bearing(self.nodes, eps, chain_id, method, params))
+    }
+
+    fn read_by(&self, eps: &Endpoints, chain_id: u64, method: &str, params: &Value, ask: impl FnOnce() -> Reading) -> Reading {
         if let Some(v) = self.kept.as_ref().and_then(|k| k.fact(chain_id, method, params)) {
             return Reading::Agreed { value: v, endpoints: eps.of(chain_id).len() };
         }
-        let r = load_bearing(self.nodes, eps, chain_id, method, params);
+        let r = ask();
         if let Some(k) = &self.kept {
             k.heard(chain_id, method, params, &r);
         }
@@ -76,6 +81,11 @@ impl Ask<'_> {
             self.heard_why(errors);
         }
         r
+    }
+
+    fn receipt(&self, eps: &Endpoints, chain_id: u64, tx: &str, block: u64) -> Reading {
+        let params = Value::Arr(vec![Value::Str(tx.to_string())]);
+        self.read_by(eps, chain_id, RECEIPT_METHOD, &params, || galeed_chain::consensus::receipt_logged(self.nodes, eps, chain_id, tx, block))
     }
 }
 
@@ -94,17 +104,21 @@ pub enum ScanError {
     Unread { what: &'static str },
     ChainMismatch { want: u64, said: u64 },
     OutsideBasis,
-    NotBorne { what: &'static str, reading: String, who: Vec<(String, String)>, unread: Vec<(String, String)> },
-    ReceiptUnreadable { tx: String },
+    NotBorne { chain_id: u64, what: &'static str, reading: String, who: Vec<(String, String)>, unread: Vec<(String, String)> },
+    ReceiptUnreadable { chain_id: u64, tx: String, unread: Vec<(String, String)> },
     PastHead { chain_id: u64, to_block: u64, head: u64 },
     Undeployed { chain_id: u64 },
 }
 
-pub const KINDS: [&str; 8] = [audit::NO_LABEL, "unread", "chain-mismatch", "outside-basis", "receipt-unreadable", PAST_HEAD, NO_AUDIT, UNDEPLOYED];
+pub const KINDS: [&str; 8] = [audit::NO_LABEL, "unread", "chain-mismatch", "outside-basis", RECEIPT_UNREADABLE, PAST_HEAD, NO_AUDIT, UNDEPLOYED];
 
 pub use galeed_chain::logs::UNDEPLOYED;
 
 pub const PAST_HEAD: &str = "past-head";
+
+pub const RECEIPT_UNREADABLE: &str = "receipt-unreadable";
+
+pub const NO_RECEIPT: &str = "NO_RECEIPT ";
 
 impl ScanError {
     pub fn kind(&self) -> &'static str {
@@ -113,7 +127,7 @@ impl ScanError {
             ScanError::Unread { .. } => "unread",
             ScanError::ChainMismatch { .. } => "chain-mismatch",
             ScanError::OutsideBasis => "outside-basis",
-            ScanError::ReceiptUnreadable { .. } => "receipt-unreadable",
+            ScanError::ReceiptUnreadable { .. } => RECEIPT_UNREADABLE,
             ScanError::PastHead { .. } => PAST_HEAD,
             ScanError::NotBorne { .. } => NO_AUDIT,
             ScanError::Undeployed { .. } => UNDEPLOYED,
@@ -137,11 +151,18 @@ impl ScanError {
                 ("ok".to_string(), Value::Bool(false)),
                 ("reason".to_string(), Value::Str("outside-basis".to_string())),
             ]),
-            ScanError::ReceiptUnreadable { tx } => Value::Obj(vec![
-                ("ok".to_string(), Value::Bool(false)),
-                ("reason".to_string(), Value::Str("receipt-unreadable".to_string())),
-                ("tx".to_string(), Value::Str(tx.clone())),
-            ]),
+            ScanError::ReceiptUnreadable { chain_id, tx, unread } => {
+                let mut m = vec![
+                    ("chainId".to_string(), Value::Int(*chain_id)),
+                    ("ok".to_string(), Value::Bool(false)),
+                    ("reason".to_string(), Value::Str(RECEIPT_UNREADABLE.to_string())),
+                    ("tx".to_string(), Value::Str(tx.clone())),
+                ];
+                if !unread.is_empty() {
+                    m.push((galeed_chain::consensus::K_WHO.to_string(), galeed_chain::consensus::who_face(unread)));
+                }
+                Value::Obj(m)
+            }
             ScanError::PastHead { chain_id, to_block, head } => Value::Obj(vec![
                 ("chainId".to_string(), Value::Int(*chain_id)),
                 ("head".to_string(), Value::Int(*head)),
@@ -154,8 +175,10 @@ impl ScanError {
                 ("ok".to_string(), Value::Bool(false)),
                 ("reason".to_string(), Value::Str(UNDEPLOYED.to_string())),
             ]),
-            ScanError::NotBorne { what, reading, who, .. } => {
+            ScanError::NotBorne { chain_id, what, reading, who, unread } => {
+                let who = if who.is_empty() { unread } else { who };
                 let mut m = vec![
+                    ("chainId".to_string(), Value::Int(*chain_id)),
                     ("ok".to_string(), Value::Bool(false)),
                     ("reading".to_string(), Value::Str(reading.clone())),
                     ("reason".to_string(), Value::Str(NO_AUDIT.to_string())),
@@ -170,12 +193,12 @@ impl ScanError {
     }
 }
 
-pub fn not_borne(what: &'static str, reading: &galeed_chain::consensus::Reading) -> ScanError {
+pub fn not_borne(chain_id: u64, what: &'static str, reading: &galeed_chain::consensus::Reading) -> ScanError {
     let unread = match reading {
         galeed_chain::consensus::Reading::Unavailable { .. } => reading.who_said(),
         _ => Vec::new(),
     };
-    ScanError::NotBorne { what, reading: reading.kind().to_string(), who: reading.who(), unread }
+    ScanError::NotBorne { chain_id, what, reading: reading.kind().to_string(), who: reading.who(), unread }
 }
 
 fn hex_qty(n: u64) -> String {
@@ -194,7 +217,7 @@ fn read(rpc: &Ask<'_>, eps: &Endpoints, chain_id: u64, method: &str, params: Val
             *weakest = SOURCING_SINGLE;
             Ok(v.clone())
         }
-        _ => Err(not_borne(what, &reading)),
+        _ => Err(not_borne(chain_id, what, &reading)),
     }
 }
 
@@ -274,18 +297,24 @@ impl Candidate {
     }
 }
 
+#[derive(Debug)]
+pub struct Stop {
+    pub chain: Option<u64>,
+    pub error: ScanError,
+}
+
 pub const LOGS_SILENT: &str = "logs";
 
 pub fn scan(rpc: &Nodes, eps: &Endpoints, basis_value: &Value) -> Result<Scanned, ScanError> {
-    scan_through(&Ask::new(rpc, None), eps, basis_value)
+    scan_through(&Ask::new(rpc, None), eps, basis_value).map_err(|s| s.error)
 }
 
-pub fn scan_from(rpc: &Nodes, eps: &Endpoints, basis_value: &Value, record: Option<&dyn crate::kept::Record>, kits: Option<&dyn crate::kits::Kits>) -> Result<Scanned, ScanError> {
+pub fn scan_from(rpc: &Nodes, eps: &Endpoints, basis_value: &Value, record: Option<&dyn crate::kept::Record>, kits: Option<&dyn crate::kits::Kits>) -> Result<Scanned, Stop> {
     let kept = record.map(|r| crate::kept::Kept::new(eps, r));
     scan_through(&Ask::new(rpc, kept).with_kits(kits), eps, basis_value)
 }
 
-pub fn scan_picked(rpc: &Nodes, eps: &Endpoints, basis_value: &Value, record: Option<&dyn crate::kept::Record>, kits: Option<&dyn crate::kits::Kits>, pick: Pick<'_>) -> Result<Scanned, ScanError> {
+pub fn scan_picked(rpc: &Nodes, eps: &Endpoints, basis_value: &Value, record: Option<&dyn crate::kept::Record>, kits: Option<&dyn crate::kits::Kits>, pick: Pick<'_>) -> Result<Scanned, Stop> {
     let kept = record.map(|r| crate::kept::Kept::new(eps, r));
     let only = match pick {
         Pick::All => None,
@@ -326,15 +355,15 @@ fn split_picked(rpc: &Ask<'_>, w: &Window, addresses: &[String], carried0: &str,
     tested
 }
 
-fn scan_through(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value) -> Result<Scanned, ScanError> {
+fn scan_through(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value) -> Result<Scanned, Stop> {
     galeed::marks::mark(galeed::marks::Feature::A3);
     let mut weakest = SOURCING_AGREED;
-    let fragment = scan_with(rpc, eps, basis_value, &mut weakest)?;
+    let fragment = scan_with(rpc, eps, basis_value, &mut weakest).map_err(|error| Stop { chain: rpc.on.get(), error })?;
     Ok(Scanned { fragment, sourcing: weakest, silent: rpc.silent.borrow().clone(), unread: rpc.unread.borrow().clone(), kits: rpc.kit_used.borrow().len(), candidates: rpc.candidates.take() })
 }
 
 pub fn scan_kept(rpc: &Nodes, eps: &Endpoints, basis_value: &Value, record: &dyn crate::kept::Record) -> Result<Scanned, ScanError> {
-    scan_through(&Ask::new(rpc, Some(crate::kept::Kept::new(eps, record))), eps, basis_value)
+    scan_through(&Ask::new(rpc, Some(crate::kept::Kept::new(eps, record))), eps, basis_value).map_err(|s| s.error)
 }
 
 pub fn undeployed_window(b: &basis::Basis) -> Option<u64> {
@@ -348,6 +377,7 @@ pub fn undeployed_in(basis_value: &Value) -> Option<u64> {
 fn scan_with(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value, weakest: &mut &'static str) -> Result<Value, ScanError> {
     let Some(b) = basis::read(basis_value) else { return Err(ScanError::NoLabel) };
     if let Some(chain_id) = undeployed_window(&b) {
+        rpc.on.set(Some(chain_id));
         return Err(ScanError::Undeployed { chain_id });
     }
     let mut chains: Vec<u64> = b.windows.iter().map(|w| w.chain_id).collect();
@@ -355,21 +385,25 @@ fn scan_with(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value, weakest: &mut 
     chains.dedup();
     let mut heads: Vec<(u64, u64)> = Vec::new();
     for c in &chains {
+        rpc.on.set(Some(*c));
         chain_id_check(rpc, eps, *c, weakest)?;
         heads.push((*c, head_of(rpc, eps, *c, weakest)?));
     }
     for w in &b.windows {
         let head = heads.iter().find(|(c, _)| *c == w.chain_id).map_or(0, |(_, h)| *h);
         if w.to_block > head {
+            rpc.on.set(Some(w.chain_id));
             return Err(ScanError::PastHead { chain_id: w.chain_id, to_block: w.to_block, head });
         }
     }
     let mut found: Vec<Found> = Vec::new();
     for w in &b.windows {
+        rpc.on.set(Some(w.chain_id));
         registry_form(rpc, eps, w, &mut found, weakest)?;
     }
     let mut records: Vec<Value> = Vec::new();
     for f in &found {
+        rpc.on.set(Some(f.chain_id));
         let _at = galeed_chain::proved::reading_at(f.block_hash);
         let block_params = Value::Arr(vec![Value::Str(hex_qty(f.block_number)), Value::Bool(false)]);
         let kit_time = f.kit.map(|(ts, _)| ts);
@@ -413,6 +447,7 @@ fn scan_with(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value, weakest: &mut 
         }
         records.push(Value::Obj(m));
     }
+    rpc.on.set(None);
     let input = audit::read_input(&basis::minimal_input(&b.value, records)).ok_or(ScanError::OutsideBasis)?;
     Ok(Value::Obj(vec![
         ("anchors".to_string(), Value::Arr(input.anchors.iter().map(record_value).collect())),
@@ -605,9 +640,9 @@ fn window_logs(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, query: &[(String, Val
     let ask = |q: &[(String, Value)]| {
         let mut asked = || {
             galeed_chain::logs::logs(rpc.nodes, &bearing(eps, w.chain_id), w.chain_id, q, subject, from, Some(w.to_block), &mut |_, _| {}).map_err(|e| match e {
-                galeed_chain::logs::LogsError::Unread { reading, .. } => not_borne("logs", &reading),
+                galeed_chain::logs::LogsError::Unread { reading, .. } => not_borne(w.chain_id, "logs", &reading),
                 galeed_chain::logs::LogsError::Head(h) => {
-                    not_borne("logs", &h.reading())
+                    not_borne(w.chain_id, "logs", &h.reading())
                 }
                 galeed_chain::logs::LogsError::Undeployed { chain_id } => ScanError::Undeployed { chain_id },
                 galeed_chain::logs::LogsError::Unnarrowed | galeed_chain::logs::LogsError::Unnamed | galeed_chain::logs::LogsError::Unwritten => ScanError::Unread { what: "logs" },
@@ -763,7 +798,7 @@ fn registry_logs(rpc: &Ask<'_>, eps: &Endpoints, w: &Window, addresses: &[String
         if tops[1] != sender_topic(&sender) {
             continue;
         }
-        if fetch_receipt(rpc, eps, w.chain_id, tx_hash, weakest)? != Settled::Succeeded {
+        if fetch_receipt(rpc, eps, w.chain_id, tx_hash, block_number, weakest)? != Settled::Succeeded {
             continue;
         }
         let Some(hash_bytes) = txform::bytes(&tops[2]).filter(|b| b.len() == 32) else { continue };
@@ -828,17 +863,24 @@ enum Settled {
     Reverted,
 }
 
-fn fetch_receipt(rpc: &Ask<'_>, eps: &Endpoints, chain_id: u64, tx_hash: &str, weakest: &mut &'static str) -> Result<Settled, ScanError> {
-    let v = read(rpc, eps, chain_id, RECEIPT_METHOD, Value::Arr(vec![Value::Str(tx_hash.to_string())]), "receipt", weakest)?;
-    if v == Value::Null {
-        return Err(ScanError::ReceiptUnreadable { tx: tx_hash.to_string() });
-    }
+fn fetch_receipt(rpc: &Ask<'_>, eps: &Endpoints, chain_id: u64, tx_hash: &str, block: u64, weakest: &mut &'static str) -> Result<Settled, ScanError> {
+    let reading = rpc.receipt(&bearing(eps, chain_id), chain_id, tx_hash, block);
+    let unreadable = |unread: Vec<(String, String)>| ScanError::ReceiptUnreadable { chain_id, tx: tx_hash.to_string(), unread };
+    let v = match &reading {
+        Reading::Agreed { value, .. } => value,
+        Reading::SingleSource { value, .. } => {
+            *weakest = SOURCING_SINGLE;
+            value
+        }
+        Reading::Unavailable { .. } => return Err(unreadable(reading.who_said())),
+        Reading::Disagreed { .. } => return Err(not_borne(chain_id, "receipt", &reading)),
+    };
     match v.get("status") {
         None | Some(Value::Null) => Ok(Settled::Reverted),
-        Some(_) => match qty_num(&v, "status") {
+        Some(_) => match qty_num(v, "status") {
             Some(1) => Ok(Settled::Succeeded),
             Some(_) => Ok(Settled::Reverted),
-            None => Err(ScanError::ReceiptUnreadable { tx: tx_hash.to_string() }),
+            None => Err(unreadable(Vec::new())),
         },
     }
 }
@@ -1004,15 +1046,15 @@ mod tests {
                 Ok(galeed_chain::wire::parse(self.0.as_bytes()).expect("json"))
             }
             fn name(&self) -> String {
-                "t125".into()
+                "t142".into()
             }
             fn place(&self) -> String {
-                "t125".into()
+                "t142".into()
             }
         }
         let asked = Arc::new(AtomicUsize::new(0));
         let (o, a2) = (object.clone(), asked.clone());
-        let n = Nodes::new(move |name| (format!("t125-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(move |name| (format!("t142-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
         (n, asked, hexform::encode(&hash))
     }
 
@@ -1069,9 +1111,9 @@ mod tests {
             ScanError::Unread { what: "logs" },
             ScanError::ChainMismatch { want: 1, said: 2 },
             ScanError::OutsideBasis,
-            ScanError::ReceiptUnreadable { tx: String::new() },
+            ScanError::ReceiptUnreadable { chain_id: 1, tx: String::new(), unread: Vec::new() },
             ScanError::PastHead { chain_id: 1, to_block: 2, head: 1 },
-            ScanError::NotBorne { what: "logs", reading: String::new(), who: Vec::new(), unread: Vec::new() },
+            ScanError::NotBorne { chain_id: 1, what: "logs", reading: String::new(), who: Vec::new(), unread: Vec::new() },
             ScanError::Undeployed { chain_id: 1 },
         ];
         for e in &all {
@@ -1179,10 +1221,100 @@ mod unread_named_tests {
     fn a_node_whose_address_carries_a_path_and_a_query_is_named_by_scheme_host_and_port_alone() {
         let at = "https://node.example.test:8545/v2/secret-path?apikey=secret-query";
         let reading = Reading::Unavailable { errors: vec![ChainError::of(at, Missing::Trouble(Trouble::Node(r#"{"code":-32000,"message":"history not available"}"#.into())))] };
-        let ScanError::NotBorne { unread, .. } = not_borne("tx", &reading) else { panic!("not borne") };
+        let ScanError::NotBorne { unread, .. } = not_borne(1, "tx", &reading) else { panic!("not borne") };
         let said: String = unread.iter().map(|(node, words)| format!("{node}: {words}")).collect();
         assert!(said.contains("history not available"), "the node's own words: {said}");
         assert!(said.contains("https://node.example.test:8545"), "named by scheme, host and port: {said}");
         assert!(!said.contains("secret-path") && !said.contains("secret-query"), "victim: one who pastes the refusal to others and hands out the node's key with it: {said}");
+    }
+}
+
+#[cfg(test)]
+mod receipt_logged_tests {
+    use super::*;
+    use galeed_chain::rpc::{Endpoint, Trouble};
+    use galeed_chain::wire::{self, W};
+    use std::sync::{Arc, Mutex};
+
+    const AT: u64 = 0x10;
+
+    struct Node(String, Arc<Mutex<Vec<String>>>);
+
+    impl Endpoint for Node {
+        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+            if method == RECEIPT_METHOD {
+                self.1.lock().unwrap().push(self.0.clone());
+            }
+            let limited = || Err(Trouble::Node(r#"{"code":-32005,"message":"over rate limit"}"#.into()));
+            let said = match (method, self.0.split('-').next().unwrap_or_default()) {
+                (RECEIPT_METHOD, "has") => format!(r#"{{"blockHash":"0x{}","blockNumber":"0x{AT:x}","status":"0x1"}}"#, "ab".repeat(32)),
+                (RECEIPT_METHOD, "busy") => return limited(),
+                (HEAD_METHOD, "behind") => format!("\"0x{AT:x}\""),
+                (HEAD_METHOD, _) => "\"0xffffff\"".to_string(),
+                _ => "null".to_string(),
+            };
+            Ok(wire::parse(said.as_bytes()).unwrap())
+        }
+        fn name(&self) -> String {
+            self.0.clone()
+        }
+        fn place(&self) -> String {
+            self.0.clone()
+        }
+    }
+
+    type Asked = Arc<Mutex<Vec<String>>>;
+
+    fn read(names: &[&str], before: impl FnOnce(&Nodes)) -> (Result<Settled, ScanError>, &'static str, Vec<String>) {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let asked: Asked = Arc::default();
+        let log = asked.clone();
+        let nodes = Nodes::new(move |n| (n.to_string(), Ok(Box::new(Node(n.to_string(), log.clone())) as Box<dyn Endpoint + Send>)));
+        let list = names.iter().map(|n| format!("\"{n}\"")).collect::<Vec<_>>().join(",");
+        let eps = Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":1,"endpoints":[{list}]}}]}}"#).as_bytes()).unwrap();
+        let _round = galeed_chain::phase::open();
+        before(&nodes);
+        let mut weakest = SOURCING_AGREED;
+        let got = fetch_receipt(&Ask::new(&nodes, None), &eps, 1, &format!("0x{}", "cd".repeat(32)), AT, &mut weakest);
+        let asked = asked.lock().unwrap().clone();
+        (got, weakest, asked)
+    }
+
+    #[test]
+    fn a_node_without_the_receipt_of_a_logged_transaction_does_not_stop_the_reading() {
+        for names in [&["has-a1", "none-b1"][..], &["none-b2", "has-a2", "busy-c2"], &["has-a3", "none-b3", "none-d3"], &["has-a4", "behind-b4"]] {
+            let (got, weakest, _) = read(names, |_| ());
+            assert_eq!((got, weakest), (Ok(Settled::Succeeded), SOURCING_SINGLE), "{names:?}; victim: a judge whose ledger never reads while a ruling is due; one place is still said to be one");
+        }
+        let (got, weakest, _) = read(&["has-a5", "none-b5", "has-c5"], |_| ());
+        assert_eq!((got, weakest), (Ok(Settled::Succeeded), SOURCING_AGREED), "two that have it agree");
+    }
+
+    #[test]
+    fn a_node_set_aside_by_an_earlier_question_is_asked_for_the_receipt_when_the_rest_have_none() {
+        let aside = |nodes: &Nodes| {
+            for n in ["has-a", "busy-a"] {
+                galeed_chain::phase::pass_over(&nodes.place(n), &Trouble::Node(r#"{"code":-32005,"message":"over rate limit"}"#.into()));
+            }
+        };
+        let (got, weakest, asked) = read(&["has-a", "none-b"], aside);
+        assert_eq!((got, weakest), (Ok(Settled::Succeeded), SOURCING_SINGLE), "victim: a judge whose first node missed one question and was never asked for the receipt it holds");
+        assert_eq!(asked, ["none-b", "has-a"]);
+        let (got, _, asked) = read(&["busy-a", "none-b"], aside);
+        assert!(matches!(got, Err(ScanError::ReceiptUnreadable { .. })), "{got:?}");
+        assert!(asked.contains(&"busy-a".to_string()));
+    }
+
+    #[test]
+    fn a_receipt_no_node_gave_is_unread_and_names_the_chain_the_nodes_and_the_transaction() {
+        for (names, named) in [(&["busy-a", "none-b"][..], 2), (&["none-a", "none-b"], 2), (&["busy-a", "none-b", "none-c"], 3), (&["busy-a", "busy-b", "none-c", "none-d"], 4)] {
+            let (got, _, _) = read(names, |_| ());
+            let Err(e) = got else { panic!("{names:?}: {got:?}") };
+            let face = e.face();
+            let who = galeed_chain::consensus::who_in(&face);
+            assert_eq!((e.kind(), who.len()), (RECEIPT_UNREADABLE, named), "{names:?}: {who:?}");
+            assert!(who.iter().filter(|(n, _)| n.starts_with("none")).all(|(_, said)| said.starts_with(NO_RECEIPT)), "victim: one not told which node to change: {who:?}");
+            assert_eq!((face.get("chainId"), face.get("tx").and_then(Value::as_str)), (Some(&Value::Int(1)), Some(format!("0x{}", "cd".repeat(32)).as_str())));
+        }
     }
 }

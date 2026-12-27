@@ -98,9 +98,9 @@ pub fn venue_lines(labels: &[(String, String)], body: &Value, track: &str, only:
     items.iter().map(line).collect()
 }
 
-pub fn guild_venue_line(labels: &[(String, String)], chain: u64, contract: &str, code_hash: &str) -> (String, String) {
-    let standard = contract.is_empty() || amanah::is_zero_address(contract);
-    (crate::venues::name_of(labels, chain, if standard { code_hash } else { contract }), t(if standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string())
+pub fn guild_venue_lines(s: &Shell, items: &[amanah::Item]) -> Vec<(String, String)> {
+    let kind = |i: &amanah::Item| t(if i.standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string();
+    items.iter().filter(|i| !i.key_part().trim().is_empty()).map(|i| (crate::window::desk::cases::venue_titled(s, i.chain_id, i.key_part()), kind(i))).collect()
 }
 
 pub struct Preview {
@@ -242,9 +242,9 @@ fn case_quote_of(s: &Shell, i: usize) -> (Option<Quote>, Option<Vec<u8>>) {
 
 pub fn case_locked(ui: &mut egui::Ui, s: &mut Shell, case_key: &str) {
     let Some(i) = case_at(s, case_key) else { return crate::window::desk::gone(ui) };
-    let Some(hit) = s.resolved.get(i).and_then(|r| r.hit.clone()) else { return crate::window::desk::gone(ui) };
+    let Some((hit, version)) = s.resolved.get(i).and_then(|r| r.hit.clone().zip(r.version_words())) else { return crate::window::desk::gone(ui) };
     let Some(v) = version_of(s, &hit.entry_id) else { return crate::window::desk::gone(ui) };
-    galeed_ui::card::hero(ui, t(Key::VerdictFrozenVersion), &crate::resolve::version_words(hit.version), false, &[]);
+    galeed_ui::card::hero(ui, t(Key::VerdictFrozenVersion), &version, false, &[]);
     text_section(ui, &v.body);
     if hit.version != crate::resolve::UNPLACED {
         venues_section(ui, &crate::window::desk::cases::party_labels(s).unwrap_or_default(), &v.body, &v.track, s.seat_items.get(i));

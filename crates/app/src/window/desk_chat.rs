@@ -504,7 +504,7 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
     }
     if s.post.closing.as_deref() == Some(h.key.as_str()) {
         let body = [t(Key::MsgCloseSub).to_string()];
-        let cf = crate::window::desk::sheets::Confirm { id: "case-post-close", title: t(Key::MsgCloseQ), body: &body, rows: &[], raw: &[], details: "", note: None, cancel: t(Key::CfBack), go: t(Key::MsgCloseKey), enabled: true, stages: &[], ack: None, stacked: false, input: None, aligned: false };
+        let cf = crate::window::desk::sheets::Confirm { id: "case-post-close", title: t(Key::MsgCloseQ), body: &body, rows: &[], raw: &[], details: "", note: None, cancel: t(Key::CfBack), go: t(Key::MsgCloseKey), enabled: true, stages: &[], ack: None, stacked: false, input: None, aligned: false, whole: None };
         match crate::window::desk::sheets::confirm(ui.ctx(), &cf) {
             Some(true) => {
                 s.post.closing = None;

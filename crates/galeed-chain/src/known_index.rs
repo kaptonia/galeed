@@ -27,7 +27,7 @@ mod tests {
         for r in crate::deploy::ROWS {
             assert_eq!(indexes_of(r.chain_id, &registry), r.log_indexes, "{}", r.name);
         }
-        for c in [1, 10, 11_155_111, 11_155_420] {
+        for c in [1, 10, 8_453, 11_155_111, 11_155_420] {
             assert!(known(c) && indexes_of(c, &[0x77; 20]).is_empty(), "{c}: a registry of one's own on a known chain takes none");
         }
         assert!(!known(31_337) && indexes_of(31_337, &registry).is_empty(), "a chain not known has none");

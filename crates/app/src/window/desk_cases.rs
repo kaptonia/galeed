@@ -206,7 +206,7 @@ pub fn want_quote(ctx: &egui::Context, s: &mut Shell, i: usize) {
     });
 }
 
-pub struct CaseNames(Vec<String>);
+pub struct CaseNames(Vec<(String, Option<String>)>);
 
 impl CaseNames {
     pub fn of(s: &Shell, labels: &[(String, String)]) -> CaseNames {
@@ -235,16 +235,25 @@ impl CaseNames {
             if out != id && same.iter().any(|k| !seats[*k].case_id.eq_ignore_ascii_case(&seats[i].case_id)) {
                 out = format!("{out} · {id}");
             }
-            if same.iter().any(|k| chain(*k) != chain(i) && seats[*k].case_id.eq_ignore_ascii_case(&seats[i].case_id)) {
-                out = format!("{out} · {}", chain_word(chain(i)));
-            }
-            out
+            let on = same.iter().any(|k| chain(*k) != chain(i) && seats[*k].case_id.eq_ignore_ascii_case(&seats[i].case_id)).then(|| chain_word(chain(i)));
+            (out, on)
         };
         CaseNames((0..seats.len()).map(name).collect())
     }
 
     pub fn at(&self, i: usize) -> String {
-        self.0.get(i).cloned().unwrap_or_default()
+        match self.0.get(i) {
+            Some((name, Some(on))) => format!("{name} · {on}"),
+            Some((name, None)) => name.clone(),
+            None => String::new(),
+        }
+    }
+
+    pub fn cell(&self, i: usize) -> Cell {
+        match self.0.get(i) {
+            Some((name, Some(on))) => Cell::Two(name.clone(), on.clone()),
+            _ => Cell::Text(self.at(i)),
+        }
     }
 }
 
@@ -482,7 +491,7 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let mut locked = false;
-    let version = s.resolved.get(i).and_then(|r| r.hit.as_ref()).map(|h| crate::resolve::version_words(h.version));
+    let version = s.resolved.get(i).and_then(crate::resolve::Resolved::version_words);
     let can_label = s.key().is_some() && labels_bad.is_none();
     let coins = s.tokens_on(s.seat_items.get(i).map_or(0, |it| it.chain_id));
     let credited = |r: &crate::money::Raw| if r.word().is_some() { crate::money::show(&coins, &x.token, r) } else { t(Key::SetNotRead).to_string() };
@@ -526,10 +535,9 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let venue = crate::verdict::Pick::of(&x, s.seat_items.get(i)).at.to_ascii_lowercase();
     let checks = !x.terms_hash().is_empty();
-    let checked = crate::window::desk::reader::checked_name(s, &x.case_id);
     let (read, check) = galeed_ui::card::form(ui, |ui, fm| {
         let read = fm.go(ui, t(Key::ReaderOpen), "", true, "").clicked();
-        let check = checks && fm.go(ui, t(Key::ReaderCheckFile), &checked, true, "").clicked();
+        let check = checks && crate::window::desk::reader::terms_row(ui, fm, s, &venue, &x.case_id);
         (read, check)
     });
     if read {
@@ -538,7 +546,10 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     if checks {
-        crate::window::desk::reader::terms_section(ui, s, &venue, &x.case_id, check);
+        if check {
+            crate::window::desk::reader::terms_ask(ui.ctx(), s, &venue, &x.case_id);
+        }
+        crate::window::desk::reader::terms_section(ui, s, &venue, &x.case_id);
     }
     if let Some(r) = &reading {
         offer_rows(ui, s, i, r);
@@ -936,7 +947,9 @@ fn case_bench(s: &Shell) -> dispatching::Bench {
     let (Ok(versions), Some(addr)) = (s.my_versions(), s.account()) else { return Bench::Unread(SAYS_VERSIONS_UNREAD) };
     let Ok(offered) = crate::resolve::offered_here(&s.data, &addr) else { return Bench::Unread(crate::ledger::LINEAGE_UNREAD) };
     let index = crate::resolve::index(&versions, &offered, &|_: &str| None);
-    crate::resolve::hit(&index, &s.seats[i].amanah_hash)
+    let (seat, Some(item)) = (&s.seats[i], s.seat_items.get(i)) else { return Bench::Unread(SAYS_NO_CASE) };
+    crate::resolve::rested(&index, &seat.amanah_hash, &crate::resolve::terms_of(&seat.read, item.chain_id, seat.venue_at(item), &item.code_hash))
+        .hit()
         .and_then(|h| index.iter().find(|x| x.entry_id == h.entry_id).and_then(|x| x.body.as_ref()).map(dispatching::bench_of))
         .unwrap_or(Bench::Unread(SAYS_NOT_HIT))
 }
@@ -1131,7 +1144,7 @@ fn dispatch_card(ui: &mut egui::Ui, s: &mut Shell) {
                     (crate::window::desk::member(crate::lang::Key::of_dispatch_step(&(key))).to_string(), String::new(), mark)
                 })
                 .collect();
-            crate::window::desk::common::results(ui, &rows);
+            crate::window::desk::common::results_known(ui, &rows, galeed_ui::motion::key_of(&("dispatch-steps", &s.dispatch_steps.owner)));
         }),
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);

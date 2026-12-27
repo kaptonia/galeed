@@ -85,8 +85,7 @@ fn engaged_rows(s: &Shell, guild: &str) -> Result<Vec<Value>, String> {
     crate::kept::held("panel.engagements", guild, || panel::engagements(&data, guild))
 }
 
-fn target_row(s: &Shell, r: &Value) -> Vec<Cell> {
-    let target = str_of(r, panel::key::TARGET);
+fn target_row(s: &Shell, (target, r): &(panel::Target, Value)) -> Vec<Cell> {
     let expires = match r.get(panel::key::EXPIRES) {
         Some(Value::Int(x)) => s.time_text(*x),
         _ => int_str(r, panel::key::EXPIRES),
@@ -98,13 +97,15 @@ fn target_row(s: &Shell, r: &Value) -> Vec<Cell> {
     vec![name, Cell::Tag(crate::window::desk::member(crate::lang::Key::of_panel_kind(str_of(r, panel::key::KIND))).to_string()), Cell::Mono(int_str(r, panel::key::MEMBERS)), Cell::Mono(expires)]
 }
 
-fn not_on(s: &Shell, target: &str) -> Option<String> {
-    super::owed_on(s, &crate::owed::of_venue(&super::owed_now(s), target))
+fn not_on(s: &Shell, target: &panel::Target) -> Option<String> {
+    super::owed_on(s, &crate::owed::of_venue(&super::owed_now(s), &target.key()))
 }
 
-fn target_name(s: &Shell, target: &str) -> String {
+fn target_name(s: &Shell, target: &panel::Target) -> String {
     let chain = s.seat_chain().unwrap_or(0);
-    crate::amanah::kinds::presets().iter().find(|p| p.panel_on(chain).is_some_and(|b| b.eq_ignore_ascii_case(target))).map_or_else(|| crate::window::desk::cases::venue_word(s, chain, target), |p| p.name().to_string())
+    let named = |k: &str| crate::window::desk::cases::venue_named(s, chain, k);
+    let standard = target.standard.as_deref().filter(|h| !h.is_empty());
+    standard.and_then(named).or_else(|| named(&target.at)).unwrap_or_else(|| short(standard.unwrap_or(&target.at)))
 }
 
 fn pool_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draft) {
@@ -176,7 +177,7 @@ fn pool_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Draf
 }
 
 fn engaged_table(ui: &mut egui::Ui, s: &mut Shell, engaged: &Result<Vec<Value>, String>) {
-    let targets = engaged.as_ref().map(|r| panel::dispatched_targets(r)).unwrap_or_default();
+    let targets = engaged.as_ref().map(|r| panel::engaged_targets(r)).unwrap_or_default();
     let cols = [Col::new(t(Key::PanelColTarget)), Col::new(t(Key::U3RawType)), Col::new(t(Key::PanelColMembers)), Col::new(t(Key::RosterColExpires))];
     let generation = crate::window::desk::common::gen_of(s, targets.len());
     let open = crate::window::desk::common::section(ui, &fill1(Key::PanelEngagements, &targets.len().to_string()), "", |ui| {
@@ -186,11 +187,11 @@ fn engaged_table(ui: &mut egui::Ui, s: &mut Shell, engaged: &Result<Vec<Value>, 
         crate::window::desk::common::rows(ui, "panel.engaged", &cols, true, true, t(Key::TenureCostNone), generation, targets.len(), |i| target_row(s, &targets[i])).row
     });
     if let Some(i) = open {
-        s.push(crate::desk_nav::Frame::Engaged(str_of(&targets[i], panel::key::TARGET).to_string()));
+        s.push(crate::desk_nav::Frame::Engaged(targets[i].0.key()));
     }
 }
 
-fn in_force(engaged: &Result<Vec<Value>, String>, target: &str) -> bool {
+fn in_force(engaged: &Result<Vec<Value>, String>, target: &panel::Target) -> bool {
     engaged.as_ref().is_ok_and(|rows| panel::in_force(rows, target, super::now()))
 }
 
@@ -215,7 +216,7 @@ fn engage_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Dr
                 };
                 let sub = format!("{} · {said}", t(Key::StudioItemStandard));
                 fm.with(ui, p.name(), &sub, |ui| {
-                    if in_force(engaged, book) {
+                    if in_force(engaged, &panel::Target::on_book(book, hash)) {
                         galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Ok, t(Key::PanelEngaged));
                     } else if crate::window::desk::keys::write_key(ui, t(Key::PanelFormGo), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked() {
                         pick = Some((hash.to_string(), book.to_string()));
@@ -377,9 +378,10 @@ fn router_card(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
-fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<Vec<Value>, String>, target: &str) {
+fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<Vec<Value>, String>, key: &str) {
     let rows = engaged.as_ref().map(|r| r.as_slice()).unwrap_or_default();
-    let (Some(face), Some(row)) = (panel::dispatched_targets(rows).into_iter().find(|r| str_of(r, panel::key::TARGET).eq_ignore_ascii_case(target)), panel::latest_row(rows, target).cloned()) else {
+    let Some(target) = &panel::Target::named(rows, key) else { return super::gone(ui) };
+    let (Some((_, face)), Some(row)) = (panel::engaged_targets(rows).into_iter().find(|(t, _)| t == target), panel::latest_row(rows, target).cloned()) else {
         return super::gone(ui);
     };
     let book = str_of(&face, panel::key::KIND) == n::K_BOOK;
@@ -392,12 +394,13 @@ fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<
     let pills = if panel::row_handed_out(&row) { vec![galeed_ui::card::HeroPill { words: t(Key::PanelPendingSign).to_string(), tone: Tone::Warn, live: false }] } else { Vec::new() };
     galeed_ui::card::hero(ui, &target_name(s, target), kind, false, &pills);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let raw = [(t(Key::PanelColTarget).to_string(), target.to_string()), (t(Key::RosterSentTx).to_string(), int_str(&face, panel::key::TX))];
+    let mut raw = vec![(t(Key::PanelColTarget).to_string(), target.at.clone()), (t(Key::RosterSentTx).to_string(), int_str(&face, panel::key::TX))];
+    raw.extend(target.standard.iter().filter(|h| !h.is_empty()).map(|h| (t(Key::StudioItemCodeHash).to_string(), h.clone())));
     let landed_at = panel::row_block(&row).map(|b| super::chain_at(s.zone(), super::block_at(s, s.wire.chain_id, Some(b))));
     crate::window::desk::common::section(ui, t(Key::BasicInfo), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
-            fm.row(ui, t(if book { Key::PanelBook } else { Key::StudioItemContract }), "", galeed_ui::card::Value::Mono(&short(target)));
+            fm.row(ui, t(if book { Key::PanelBook } else { Key::StudioItemContract }), "", galeed_ui::card::Value::Mono(&short(&target.at)));
             let _ = fm.info(ui, t(Key::PanelFormRouter), galeed_ui::card::Show::Text(&router));
             let _ = fm.info(ui, t(Key::RosterColExpires), galeed_ui::card::Show::Text(&expires));
             if let Some(owed) = not_on(s, target) {
@@ -413,7 +416,7 @@ fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let labels = roster::labels(&s.data, guild).unwrap_or_default();
     let members = panel::row_members(&row);
-    let generation = crate::window::desk::common::gen_of(s, (target, members.len()));
+    let generation = crate::window::desk::common::gen_of(s, (target.key(), members.len()));
     crate::window::desk::common::section(ui, &fill1(Key::PanelColMembers, ""), "", |ui| {
         let _ = crate::window::desk::common::rows(ui, "panel.engaged.members", &[Col::new(t(Key::GhomeColMember))], false, false, t(Key::PanelPoolNone), generation, members.len(), |i| vec![Cell::Two(member_name(&labels, &members[i]), short(&members[i]))]);
     });
@@ -425,18 +428,16 @@ fn engaged_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str, engaged: &Result<
     draws_card(ui, s, guild);
     ui.add_space(galeed_ui::tokens::CARD_GAP * 2.0);
     if crate::window::desk::common::keys_row(ui, |ui| crate::window::desk::keys::write_key(ui, t(Key::PanelReengage), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked()) {
-        let code = s.panel.item.as_ref().map(|(_, it)| str_of(it, n::S_CODE_HASH).to_string()).unwrap_or_default();
         s.panel.form = if book {
-            let hash = crate::amanah::kinds::presets().iter().find(|p| p.panel_on(s.seat_chain().unwrap_or(0)).is_some_and(|b| b.eq_ignore_ascii_case(target))).and_then(|p| p.on(s.seat_chain().unwrap_or(0))).map_or(code, |(h, _)| h.to_string());
-            panel::EngageForm { book: true, panel_book: target.to_string(), standard_code_hash: hash, ..panel::EngageForm::default() }
+            panel::EngageForm { book: true, panel_book: target.at.clone(), standard_code_hash: target.standard.clone().unwrap_or_default(), ..panel::EngageForm::default() }
         } else {
-            panel::EngageForm { book: false, venue: target.to_string(), venue_code_hash: row.get(n::K_CODE_HASH).and_then(Value::as_str).unwrap_or_default().to_string(), ..panel::EngageForm::default() }
+            panel::EngageForm { book: false, venue: target.at.clone(), venue_code_hash: row.get(n::K_CODE_HASH).and_then(Value::as_str).unwrap_or_default().to_string(), ..panel::EngageForm::default() }
         };
         s.panel.form.router = face.get(panel::key::ROUTER).and_then(Value::as_str).filter(|x| !crate::amanah::is_zero_address(x)).unwrap_or_default().to_string();
         if book || !s.panel.form.venue_code_hash.is_empty() {
             s.panel.confirming = true;
         } else {
-            code_then_confirm(s, ui.ctx(), target);
+            code_then_confirm(s, ui.ctx(), &target.at);
         }
     }
 }
@@ -647,7 +648,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
     let ours = crate::actions::router_of(&s.data, &me).filter(|r| galeed::hexform::is_hex20(r));
     let word = s.guild_covenant(s.wire.chain_id, guild).covenant().map(|c| c.sha256.clone());
     let mut rows = vec![
-        (t(Key::PanelColTarget).to_string(), target_name(s, &target)),
+        (t(Key::PanelColTarget).to_string(), target_name(s, &panel::Target::of_form(&s.panel.form))),
         (t(Key::U3RawType).to_string(), t(if book { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string()),
         (t(if book { Key::PanelBook } else { Key::StudioItemContract }).to_string(), short(&target)),
         (t(Key::GuildTabTerms).to_string(), word.as_ref().map_or_else(|| t(Key::PanelNoCovenant).to_string(), |w| short(w))),
@@ -690,7 +691,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
                 }
             });
             fm.row_with(ui, None, t(Key::RosterExpires), "", galeed_ui::card::Value::None, |ui| {
-                crate::window::desk::common::row_control(ui, |ui| crate::window::desk::common::moment(ui, zone, "panel.form.expires", &mut s.panel.form.expires));
+                crate::window::desk::common::moment_control(ui, |ui| crate::window::desk::common::moment(ui, zone, "panel.form.expires", &mut s.panel.form.expires));
             });
             let _ = fm.info(ui, t(Key::U3GasEstimate), galeed_ui::card::Show::Text(&fee));
             if fallback {
@@ -891,7 +892,7 @@ fn ledger_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Dr
 
 pub fn venues_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     let engaged = engaged_rows(s, guild);
-    let targets = engaged.as_ref().map(|r| panel::dispatched_targets(r)).unwrap_or_default();
+    let targets = engaged.as_ref().map(|r| panel::engaged_targets(r)).unwrap_or_default();
     let cols = [Col::new(t(Key::PanelColTarget)), Col::new(t(Key::U3RawType)), Col::new(t(Key::PanelColMembers)), Col::new(t(Key::RosterColExpires))];
     let generation = crate::window::desk::common::gen_of(s, (guild, targets.len()));
     crate::window::desk::common::section(ui, t(Key::PanelDispatched), "", |ui| {

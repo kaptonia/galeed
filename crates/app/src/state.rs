@@ -272,6 +272,15 @@ pub enum SignAsked {
     Binding,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SplitAsk {
+    pub at: &'static str,
+    pub frame: u64,
+    pub asked: Vec<u64>,
+}
+
+pub const OFFER_BLOCKS: u64 = 256;
+
 pub struct Shell {
     pub data: std::path::PathBuf,
     pub gate: Gate,
@@ -469,6 +478,7 @@ pub struct Shell {
     pub chain_says: Option<String>,
     pub chain_now: crate::chaintime::ChainNow,
     pub block_interval: Option<galeed_chain::chaintime::Interval>,
+    pub offer_spans: Vec<(u64, u64)>,
     pub chain_times: Vec<(u64, crate::chaintime::ChainNow, Option<galeed_chain::chaintime::Interval>)>,
     pub chains_unread: Vec<(u64, String, String)>,
     pub wallet_gas: Vec<(u64, String, Result<u128, String>)>,
@@ -518,8 +528,8 @@ pub struct Shell {
     pub verdict_drafts: std::collections::BTreeMap<String, (String, u64)>,
     pub reader_open: Option<(String, String, Result<crate::governing::Opened, String>)>,
     pub reader_saved: Option<(String, String, std::path::PathBuf)>,
-    pub terms_path: String,
-    pub terms_checked: Option<(String, (u64, Result<crate::governing::Opened, String>))>,
+    pub terms_asked: Vec<crate::governing::Asked>,
+    pub terms_checked: Option<crate::governing::Checked>,
     pub pack_for: String,
     pub pack_sealed: Option<Option<std::path::PathBuf>>,
     pub pack: crate::deskcore::picked::Picked<(&'static str, Vec<crate::dossier::FileCheck>)>,
@@ -631,6 +641,7 @@ pub struct Shell {
     pub wallet_tab: usize,
     pub ghome_sheet: bool,
     pub studio_multi: std::collections::BTreeSet<String>,
+    pub fees_before: Option<(String, Vec<crate::amanah::Quote>)>,
     pub precedent_venue: String,
 
     pub outcomes: Vec<(String, Result<crate::outcome::Read, crate::outcome::Miss>)>,
@@ -640,6 +651,7 @@ pub struct Shell {
     pub wallet_run: WalletRun,
     pub wallet_settled: Option<(String, galeed::json::Value)>,
     pub split_standards: Vec<(u64, crate::publish::payout::Standard)>,
+    pub split_ask: SplitAsk,
     pub wallet_splits: Vec<crate::publish::settling::SplitRow>,
     pub wallet_splits_unread: Vec<(u64, String)>,
     pub wallet_goes: Option<Vec<(String, Result<crate::publish::settling::Steps, String>)>>,
@@ -929,6 +941,7 @@ impl Shell {
             chain_says: None,
             chain_now: crate::chaintime::ChainNow::default(),
             block_interval: None,
+            offer_spans: Vec::new(),
             chain_times: Vec::new(),
             chains_unread: Vec::new(),
             wallet_gas: Vec::new(),
@@ -978,7 +991,7 @@ impl Shell {
             verdict_drafts: std::collections::BTreeMap::new(),
             reader_open: None,
             reader_saved: None,
-            terms_path: String::new(),
+            terms_asked: Vec::new(),
             terms_checked: None,
             pack_for: String::new(),
             pack: crate::deskcore::picked::Picked::default(),
@@ -1088,6 +1101,7 @@ impl Shell {
             wallet_tab: 0,
             ghome_sheet: false,
             studio_multi: std::collections::BTreeSet::new(),
+            fees_before: None,
             precedent_venue: String::new(),
             outcomes: Vec::new(),
             wallet_rows: Vec::new(),
@@ -1096,6 +1110,7 @@ impl Shell {
             wallet_run: WalletRun::Idle,
             wallet_settled: None,
             split_standards: Vec::new(),
+            split_ask: SplitAsk::default(),
             wallet_splits: Vec::new(),
             wallet_splits_unread: Vec::new(),
             wallet_goes: None,
@@ -1989,6 +2004,10 @@ impl Shell {
 
     pub fn interval_on(&self, chain: u64) -> Option<galeed_chain::chaintime::Interval> {
         self.chain_times.iter().find(|(c, _, _)| *c == chain).and_then(|(_, _, i)| *i).or(self.block_interval)
+    }
+
+    pub fn offer_floor(&self, chain: u64) -> Option<u64> {
+        galeed_cli::chain::row(chain).map(|r| galeed_chain::deploy::secs_of(galeed_chain::deploy::block_ms(r.id) * OFFER_BLOCKS)).or_else(|| self.offer_spans.iter().find(|(c, _)| *c == chain).map(|(_, s)| *s))
     }
 
     pub fn keep_time(&mut self, chain: u64, now: crate::chaintime::ChainNow, interval: Option<galeed_chain::chaintime::Interval>) {

@@ -90,18 +90,12 @@ pub fn code_ask(address: &str, head: u64) -> galeed_chain::proved::Ask {
 }
 
 fn recognise_one(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, want: &str) -> Recognised {
-    let reading = at_head(rpc, eps, chain_id, CODE_METHOD, vec![Value::Str(address.to_string())]);
-    let (code, sourcing) = match (reading.agreed_value(), reading.single_source_value()) {
-        (Some(v), _) => (v.as_str().and_then(code_bytes), SOURCING_AGREED),
-        (None, Some(v)) => (v.as_str().and_then(code_bytes), SOURCING_SINGLE),
-        _ => (None, SOURCING_SINGLE),
+    let (code, sourcing) = match code_at_head(rpc, eps, chain_id, address) {
+        Ok(x) => x,
+        Err(unavailable) => return unavailable,
     };
-    let Some(code) = code else { return Recognised::Unavailable { reading: reading.kind().to_string(), who: reading.who() } };
     if code.is_empty() {
-        return match reading.agreed_value() {
-            Some(_) => Recognised::NoCode { sourcing },
-            None => Recognised::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() },
-        };
+        return Recognised::NoCode { sourcing };
     }
     let got = hexform::encode(&cryptox::keccak256(&code));
     if got.eq_ignore_ascii_case(want) {
@@ -109,6 +103,26 @@ fn recognise_one(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, wan
     } else {
         Recognised::RedLine { want: want.to_string(), got, sourcing }
     }
+}
+
+fn code_at_head(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str) -> Result<(Vec<u8>, &'static str), Recognised> {
+    let reading = at_head(rpc, eps, chain_id, CODE_METHOD, vec![Value::Str(address.to_string())]);
+    let (code, sourcing) = match (reading.agreed_value(), reading.single_source_value()) {
+        (Some(v), _) => (v.as_str().and_then(code_bytes), SOURCING_AGREED),
+        (None, Some(v)) => (v.as_str().and_then(code_bytes), SOURCING_SINGLE),
+        _ => (None, SOURCING_SINGLE),
+    };
+    let Some(code) = code else { return Err(Recognised::Unavailable { reading: reading.kind().to_string(), who: reading.who() }) };
+    if code.is_empty() && reading.agreed_value().is_none() {
+        return Err(Recognised::Unavailable { reading: reading.kind().to_string(), who: reading.who_said() });
+    }
+    Ok((code, sourcing))
+}
+
+pub fn contract_hash(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str) -> Result<Option<String>, Recognised> {
+    use galeed_chain::delegation::{key_code, KeyCode};
+    let (code, _) = code_at_head(rpc, eps, chain_id, address)?;
+    Ok(matches!(key_code(&code), KeyCode::Other).then(|| hexform::encode(&cryptox::keccak256(&code))))
 }
 
 

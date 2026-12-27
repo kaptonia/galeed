@@ -33,6 +33,7 @@ pub mod named;
 pub mod names;
 pub mod net;
 pub mod out;
+pub mod outside;
 pub mod papers;
 pub mod seated;
 pub mod service;

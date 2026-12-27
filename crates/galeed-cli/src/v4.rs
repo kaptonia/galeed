@@ -54,15 +54,15 @@ pub(crate) use company::proposal_status;
 
 const NET: [&str; 3] = [n::O_CHAIN, n::O_REPLAY, n::O_RECORD];
 
-pub(crate) const ROUTER_DEPLOY: Spec = Spec { single: &[n::O_DATA, n::O_RULES, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const BUILD: Spec = Spec { single: &[n::O_DOC, n::O_BASE, n::O_GUILD, n::O_CHAIN, n::O_OUT], multi: &[], dirs: &[] };
-pub(crate) const COVENANT_PUBLISH: Spec = Spec { single: &[n::O_DATA, n::O_AS, n::O_KEY, n::O_VERSION, n::O_TEXT, n::O_QUOTES, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT], multi: &[n::O_VENUE, n::O_RPC], dirs: &[] };
-pub(crate) const GUILD_CARD_PUBLISH: Spec = Spec { single: &[n::O_DATA, n::O_AS, n::O_KEY, n::O_NAME, n::O_HOME_PAGE, n::O_NOTE_MD, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const DIFF: Spec = Spec { single: &[n::O_BUILD, n::O_LOGS, n::O_CHAIN, n::O_GUILD, n::O_RECEIPT_OUT], multi: &[], dirs: &[] };
-pub(crate) const FETCH: Spec = Spec { single: &[n::O_START_BLOCK, n::O_REGISTRY, n::O_FROM_BLOCK, n::O_OUT, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_WHO, n::O_RPC], dirs: &[] };
-pub(crate) const VERIFY: Spec = Spec { single: &[n::O_LOGS, n::O_GUILD, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const PROPOSAL_STATUS: Spec = Spec { single: &[n::O_START_BLOCK, n::O_COMPANY, n::O_FILE, n::O_NOW, n::O_FROM_BLOCK_COMPANY, n::O_ID, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const BENCH_REPORT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_LOGS, n::O_GUILD, n::O_REGISTRY, n::O_NOW, n::O_ENGAGEMENTS, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
+pub(crate) const ROUTER_DEPLOY: Spec = Spec { single: &[n::O_DATA, n::O_RULES, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const BUILD: Spec = Spec { single: &[n::O_DOC, n::O_BASE, n::O_GUILD, n::O_CHAIN, n::O_OUT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const COVENANT_PUBLISH: Spec = Spec { single: &[n::O_DATA, n::O_AS, n::O_KEY, n::O_VERSION, n::O_TEXT, n::O_QUOTES, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT], multi: &[n::O_VENUE, n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const GUILD_CARD_PUBLISH: Spec = Spec { single: &[n::O_DATA, n::O_AS, n::O_KEY, n::O_NAME, n::O_HOME_PAGE, n::O_NOTE_MD, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const DIFF: Spec = Spec { single: &[n::O_BUILD, n::O_LOGS, n::O_CHAIN, n::O_GUILD, n::O_RECEIPT_OUT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const FETCH: Spec = Spec { single: &[n::O_START_BLOCK, n::O_REGISTRY, n::O_FROM_BLOCK, n::O_OUT, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_WHO, n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const VERIFY: Spec = Spec { single: &[n::O_LOGS, n::O_GUILD, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const PROPOSAL_STATUS: Spec = Spec { single: &[n::O_START_BLOCK, n::O_COMPANY, n::O_FILE, n::O_NOW, n::O_FROM_BLOCK_COMPANY, n::O_ID, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const BENCH_REPORT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_LOGS, n::O_GUILD, n::O_REGISTRY, n::O_NOW, n::O_ENGAGEMENTS, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
 
 fn str_at<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)

@@ -82,6 +82,9 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
                 let mut rest: Vec<&str> = tail.split(crate::lang::DETAIL_JOIN).collect();
                 let inner = WRAPPERS.contains(&head).then(|| rest.iter().position(|n| crate::actions::refusal_key(n).is_some())).flatten().map(|i| rest.remove(i));
                 let named = inner.unwrap_or(head);
+                if let Some(said) = crate::scanx::receipt_said(named, &rest) {
+                    return said;
+                }
                 if let Some(said) = unread_on(named, &rest) {
                     return (said, None);
                 }
@@ -93,10 +96,10 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
                     _ => refusal_sentence(&Refusal::named(named.to_string())),
                 };
                 let chain = rest.iter().find_map(|d| d.split_once('=').filter(|(k, _)| k.trim() == galeed_cli::names::K_CHAIN).and_then(|(_, v)| v.trim().parse::<u64>().ok()));
-                if let (Some(c), [_]) = (chain, rest.as_slice()) {
+                let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said_on(d, chain).or_else(|| crate::scanx::chain_detail(d).filter(|_| !rest.iter().any(|x| crate::lang::who_of_detail(x).is_some())).map(|c| crate::own::chains_said(&[c])))).collect() };
+                if let (Some(c), true) = (chain, words.is_empty()) {
                     return (first, Some(crate::own::chains_said(&[c])));
                 }
-                let words: Vec<String> = if HOLDER_DETAIL.contains(&named) { rest.iter().map(|d| d.to_string()).collect() } else { rest.iter().filter_map(|d| detail_said_on(d, chain)).collect() };
                 return (first, (!words.is_empty()).then(|| words.join(t(Key::RefusalDetailJoin))));
             }
         }

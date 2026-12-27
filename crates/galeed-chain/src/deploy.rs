@@ -11,10 +11,11 @@ pub struct Row {
     pub block_ms: u64,
 }
 
-pub const ROWS: [Row; 3] = [
+pub const ROWS: [Row; 4] = [
     Row { name: "mainnet", chain_id: 1, registry: REGISTRY, from_block: 26_496_122, nodes: &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"], log_indexes: &["https://logs.galeed.xyz/mainnet"], block_ms: 12_000 },
     Row { name: "sepolia", chain_id: 11_155_111, registry: REGISTRY, from_block: 11_936_067, nodes: &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"], log_indexes: &["https://logs.galeed.xyz/sepolia"], block_ms: 12_000 },
     Row { name: "op-mainnet", chain_id: 10, registry: REGISTRY, from_block: 160_086_536, nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com", "https://optimism.drpc.org"], log_indexes: &["https://logs.galeed.xyz/optimism"], block_ms: 2_000 },
+    Row { name: "base", chain_id: 8_453, registry: REGISTRY, from_block: 70_877_419, nodes: &["https://base.gateway.tenderly.co", "https://base-rpc.publicnode.com", "https://base.public.blockpi.network/v1/rpc/public"], log_indexes: &["https://logs.galeed.xyz/base"], block_ms: 200 },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +51,10 @@ pub fn block_ms(chain_id: u64) -> u64 {
 
 pub fn blocks_in(chain_id: u64, ms: u64) -> u64 {
     (ms / block_ms(chain_id).max(1)).max(1)
+}
+
+pub const fn secs_of(ms: u64) -> u64 {
+    ms.div_ceil(1_000)
 }
 
 fn public_node(url: &str) -> bool {
@@ -134,5 +139,7 @@ mod tests {
     fn a_span_of_time_is_counted_in_each_chains_own_blocks() {
         assert_eq!((blocks_in(1, 768_000), blocks_in(11_155_111, 768_000), blocks_in(10, 768_000), blocks_in(31_337, 768_000)), (64, 64, 384, 64), "OP Mainnet's two-second blocks give six times the count; a chain not listed is read at twelve seconds; victim: one on OP whose kept logs would be judged stale while a reorganisation could still reach them");
         assert_eq!(blocks_in(10, 1), 1, "never zero blocks");
+        assert_eq!(blocks_in(8_453, 768_000), 3_840, "Base's fifth of a second, read off the chain 2026-12-27");
+        assert_eq!((secs_of(12_000), secs_of(2_000), secs_of(200), secs_of(51_200)), (12, 2, 1, 52), "a part of a second is a second; victim: a guild on Base whose desk asks its nodes without a pause, a block there taking no whole second");
     }
 }

@@ -2,6 +2,214 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.5
+
+In this version the case page sends and receives case messages, checks and stores evidence, and reads the case file; broker shares and dues use a new form, and a public split contract can pay each party; with several networks in use, whatever was not read or not sent is named and can be made up; and ETH can be withdrawn from OP Mainnet and Base to mainnet. There are also fixes to key changes, withdrawals, reading the chain and the command line. It includes every change up to preview 0.1.4.3 and the fixes made after it; everything below is relative to 0.1.4.
+
+**Both generations of the ERAVON contract are among the built-in venues, and one covenant can declare both. From its version 0.1.7 on, ERAVON will open new trades on the new contract: judges and guilds that have declared only the earlier one will not receive cases opened on the new one.** What to do is under "Upgrading from 0.1.4".
+
+### Upgrading from 0.1.4
+
+- Install over the old version; local data is used as it is. "Check for updates" in 0.1.4 offers this version. The formats of entries, covenants, rosters, judge documents and verifiers' papers are unchanged; only the broker and dues documents and the records of case messages and evidence are new.
+- **To take cases on the new contract**: under "Covenant" press "Add venue" and add "ERAVON - Escrow", give it a quote under "Fees", and publish a new version; a guild also presses "Engage" for it once under "Panels". The earlier one is named "ERAVON - Escrow (earlier contract)"; keep it until its cases are finished.
+- Judges who chose "Automatic (venue)" under Acceptance and have published a covenant: publish it again. The quotes 0.1.4 published may still say that cases are not taken automatically. The Covenant page and the "Notifications" page tell you when this is needed.
+- **Broker and dues declarations published by 0.1.4 are no longer recognised.** For a case under one of them whose payout is not registered yet, the first withdrawal after upgrading registers the judge's own payout address, which cannot be changed afterwards; to have it split as declared, withdraw or press "Register early" in 0.1.4 first, then upgrade. To use declarations from now on, publish them again and add the clients again.
+- **Before publishing a new declaration, upgrade every machine the judge uses; for a guild's declaration, its members upgrade first too.** An older version does not know the new declarations: it registers a first withdrawal to the judge's own payout address without saying so.
+- Apart from that, judges, verifiers and guilds need not upgrade together. Evidence cited in a ruling is written in a new way: 0.1.4 shows it as a plain link, and the evidence the ruling lists is not affected. 0.1.4 does not receive case messages.
+- What changes by itself after upgrading:
+  - "Automatic (Desk)" accepts cases whenever the desk is open and unlocked, no longer only while the case page is shown; each acceptance pays its network fee as before.
+  - A ruling made on an added network is also anchored once on the ledger root chain, for a second network fee. To do without it, turn off "Also anchor rulings on the ledger root chain" in Settings > Network. Rulings made before upgrading are not sent by themselves: they are listed in the "Cross-chain alignment check" and go out only when you press "Send missing".
+  - Ethereum mainnet, Sepolia, OP Mainnet, Base and OP Sepolia ask a built-in log index (`logs.galeed.xyz`) for logs first; and in a home whose node list was never changed, Sepolia and OP Mainnet each gain one more built-in node. An existing home has them added the first time it is opened after upgrading; to do without them, remove them in Settings > Network, and they are not added again. A network whose nodes are all on this machine or a private network gets no log index.
+  - A home that had added Base by hand keeps the registry and the nodes it was given.
+  - A built-in token you had removed appears once more; remove it once again.
+- Data restored from a whole-machine backup, copied from another machine, or taken in from a handover or an archive is read-only at first: it can be written once its ledger has been checked against the chain, and not without a network connection.
+- Going back to 0.1.4: the data still opens, and what 0.1.4 does not know is kept as it is. Records of case messages and evidence are not shown; a withdrawal in flight has no "Prove" or "Collect" key; the new broker and dues documents are listed under "Unknown type" in the ledger check; and "Also anchor rulings on the ledger root chain" is always treated as on. While you have a new declaration, do not make a first withdrawal in 0.1.4, and do not use it to send a declaration that is not on chain yet. Once 0.1.4 has saved the home's settings, returning to this version adds the built-in log indexes and the new nodes once more, including any you had removed. Do not let both versions write the same data at the same time.
+
+### The two ERAVON contracts, and automatic acceptance
+
+- Among the built-in venues, the new contract is on Ethereum mainnet, OP Mainnet and Base and on the testnets Sepolia, OP Sepolia and Base Sepolia; the earlier one is on Ethereum mainnet, OP Mainnet, Base and Sepolia. Each has its own quote, and a case goes by the quote of the contract the buyer and seller opened it on. Cases in progress on the earlier contract are ruled and withdrawn as before.
+- A guild engages each of the two separately, each with its own members and expiry.
+- **Automatic acceptance now checks the quote**: a case is accepted by itself only when the quote fixed with it is the one you published. If its fee or deadline was changed, if an earlier quote was paired with a newer covenant, or if it could not be checked, it is not accepted automatically; "Offers" says why, and you can accept it by hand.
+- With "Automatic (venue)", a case the venue did not accept can be accepted by hand in the window.
+- When automatic acceptance fails, the case and the reason are named.
+- "Overdue rulings" and "Lapsed" in a guild's member record no longer count cases whose quote is not the one the member published, and say how many there are; so does the report under "Admission".
+
+### Case messages
+
+- The case page has three tabs: "Overview", "Evidence" and "Messages". Under "Messages", the line "Everyone" is shared by the parties and the judges, and each party has a private line with the judge. Text and files can be sent; a file is encrypted before it goes to a file server, and when fetched it is kept only if its hash matches.
+- Turn on "Receive case messages" in Settings > Messages and notifications, or press "Set up" on the "Messages" tab, to publish this seat's messaging address; until then nothing is received or sent. Relays and file servers can be added and removed.
+- A case can be muted, or its receiving closed. New messages are listed first on the "Notifications" page and shown as system notifications. Nothing is received while locked; it is fetched after unlocking.
+- A message that was not delivered is marked and can be sent again; a seat that is no longer in the case is told so when it sends one.
+- After a key change, messages sent to the old key still arrive, in the same case.
+
+### Evidence and the case file
+
+- Evidence a party sends on the private line is checked in three ways: the files' hashes, the manifest opened with the receiving key, and that party's own record on chain. Only when all three match is it filed in the case and a receipt sent; otherwise the one that does not match is named.
+- The "Evidence" tab groups items by party, verifier and this seat, each with a number, and says "Not received", "Checking evidence", "Not open" or what does not match, with the words the submitter put with it. Items can be saved to a folder one by one or all together; a verifier's pack can be added, or this seat can choose files and put them on chain.
+- While writing a ruling, evidence can be inserted into the text by its number; when the ruling is issued, every item cited is checked to have been received.
+- Each seat's governing document is recognised by its terms digest and shown as "Match" or "Not received"; "Check a file" compares a copy you have, and its answer, matching or not, stays on that row when you leave the page and come back.
+- "Read case file" lists the files by pack: Markdown and plain text are shown, others are saved to a folder you choose. Each file's hash and length are checked before it opens.
+- A ZIKARON kit inside sealed evidence can be located, and the reason is given when there is none.
+
+### Cases and rulings
+
+- Before a ruling is issued, the confirmation shows the text to be published and its length, and exactly that text is signed; once on chain it cannot be taken back. Checks that are not met but only warn each say what is missing.
+- "Awaiting ruling" and its figure on Home count only disputed cases that wait for your ruling; a case nobody disputes is under "In progress".
+- A case past its acceptance deadline is listed under "Ended" as "Expired", with no key to accept it. With no case in progress and offers waiting, the tile on Home reads "Offers" with their count.
+- Two cases between the same parties can be told apart, and the case is named before a ruling is issued.
+- Clicking another signed dispatch note on the dispatch page shows that note's contents; a draft not finished is kept when you go to another case and is there when you come back. Judges on several networks can sign dispatch notes for cases on an added network.
+
+### Broker shares and dues
+
+- Broker and dues declarations use a new form; its rules in full are `galeed.payout/1`. Judges and guilds can both publish them.
+- A share can run in up to eight segments, counted from the day the client is added; the last can have no end. A case takes the segment of the day it was seated.
+- Two payout methods: "Public split", where a contract on chain pays the broker, the guild and the case judge their shares and a guild can keep a "Guild share" of its own; or "Own contract", your own contract address, whose split GALEED does not check. An address that is a wallet and not a contract cannot be published.
+- The public split contract is on Ethereum mainnet, Base and OP Mainnet, and on the testnets Sepolia, OP Sepolia and Base Sepolia; Settings > Network says for each network whether it is there.
+- Replacing a declaration needs its broker's consent: the earlier one stays in force until the consent is on chain. The page estimates, as of now, which clients stay covered.
+- A client can have several notes; the confirmation names the ones already there, and in the same case the earlier note decides.
+- Checked before sending: a declaration the app itself cannot read back, a covenant that names no venue on this network, or a network without the public split contract, and nothing is sent.
+- With several networks, a declaration goes to each one your covenant names a venue on, and an added client follows the declaration; a network it did not reach is named, and publishing the same again sends only what is missing. Opening a client shows the note's transaction, block and time on each network.
+- Verification names the declaration each case falls under, the segment, and whether it was followed; if anything could not be read it draws no conclusion and says what.
+- Only the last dues declaration counts; while its new period has not begun, cases seated in between owe no dues, and the confirmation says so.
+
+### Withdrawing and settling
+
+- For a case under a declaration, the first withdrawal registers the payout by the declaration on chain, also on a machine whose ledger stops before the declaration was published. For the public split, the split contract is opened first and registered only once its terms read back line by line as declared.
+- After a withdrawal to a split contract, the desk settles it to each party, **for one more network fee**. The confirmation lists the fee of each step: opening, registering and withdrawing, settling.
+- If the withdrawal went through and the settlement did not, the money is in the split contract: press "Settle" under "Split contract" in "Wallet", and do not withdraw again.
+- A party that could not be paid is shown under "Could not be paid"; its part stays in the contract until a later settlement can pay it.
+- When it cannot be decided where to register, nothing is registered or withdrawn and the reason is given. Only cases you have accepted count: one that names you and that you have not accepted makes no difference.
+- A payout registered before the declaration is shown as "Not as declared". "Withdraw all" says when its fee total leaves out a row that could not be estimated.
+
+### Several networks
+
+- Base is a built-in network: choose it under "Add network" in Settings > Network, with its nodes, start block and log index filled in.
+- Cases, the wallet, broker shares, dues, the member record and the figures read every network; one that did not read is named and the others are still listed. Two cases with the same number on different networks each carry the network's name and open separately.
+- When something did not reach a network, Home and Settings > Network keep naming the network and what it lacks, and the guild page says "Not on … yet", until it is made up.
+- "Pending" says which network each entry is waiting for and why it was not sent; a balance that is too low names the network and suggests the amount to fund it to.
+- Adding a network stops at the step that did not go through and goes on with "Continue". Earlier keys with a key-change record or a balance on the new network are listed before you add it. After a guild adds a network, its next covenant version carries that network's venues and quotes.
+- A home in test mode can add custom networks; it still cannot add the networks the app comes with.
+- Before the judge document or the receiving binding is published, or a guild engages a venue, the networks, the number of transactions and the fee are shown; if one network fails, it is named, and the venue can be engaged again.
+- Exporting an archive checks every network the ledger is recorded on, and writes nothing if one cannot be read.
+
+### Bridging
+
+- ETH on OP Mainnet and Base can be withdrawn to Ethereum mainnet over the official bridge: after starting it, wait a few days, then "Prove" and "Collect" on mainnet in turn, each paying gas; the mainnet balance is checked before it starts.
+- Besides OP Mainnet, ETH can be deposited to Base and Arbitrum One when the home has them, and from Sepolia to OP Sepolia and Base Sepolia.
+
+### Changing a key, and old keys
+
+- A key change sends the succession to every network in the same run; a network it did not reach is named and can be finished later with "Finish now" under "Rotate signing key".
+- Changing to a key on another device works through: a verifier's "Subscriptions" offers "Publish the list under the new key", a guild's new device fetches the roster in force, and a device that reads that it has already taken over a seat recognises the seat by itself.
+- Money an old key receives after a key change is listed for each network under "Old keys' balances" in "Wallet" and can be sent on; the amount and the most the fee can be are shown first.
+- A key that has been handed over but not yet taken up works as usual, and the page says who is to take it up; once taken up it says the key is retired and which key is in office, and it can no longer sign.
+- If a later step was not completed (the judge document, the receiving binding, the case intake, the service list, a guild's roster, card and covenant), the app says which one and where to finish it. When the fee is not covered, the address, the network and the amount to fund it to are given.
+- A key that has published a covenant or broker or dues documents of its own cannot take over another record; it is refused before anything is sent. A key that has taken over another identity's ledger cannot create a second one.
+
+### Guilds and covenants
+
+- A judge with no covenant of their own who joins a guild gets a judge document pointing to the guild's covenant, made and published by itself.
+- When a guild has updated its covenant and a judge takes a case at a new venue with the old copy, the app says "The guild covenant was updated" and offers "Update the copy". Taking over the guild's covenant from the chain on a new computer brings back its standard venues and quotes.
+- On the fees page, a venue whose fees are the same on several networks has one table, and a change there is made on all of them; where they differ, each is listed and saved on its own.
+- A covenant's version number follows the one on chain. "Preview full text" shows the covenant as it will look once published, and its venues include the standard ones with their networks. A clause template can be saved under a new category.
+- The guild's case page has an "Offers" tab; "Figures" counts cases nobody has accepted as offers, and a case drawn again as one case; amounts in a token that is not listed use the decimals read from the chain; and a member who could not be read is named.
+- Opening a complaint fills in its first and last blocks, which can still be changed; the ledger comparison runs on the network of the case.
+- For a guild that has changed keys, "Roster history" and the covenant's past versions list what each key published.
+
+### Reading the chain, and local data
+
+- Each network can have log index nodes: logs are asked of them first, and each log counts only once a reading node's receipt holds it.
+- When a node keeps no receipts of old transactions, the others are read and the ledger still reads; when none has it, the network, each node and the transaction are named. A single node vouching for something, or answering "none", is treated as not read and said so, not taken as fact.
+- When a node says it does not have a block yet, the app waits and asks again; a node that accepts the connection but never answers no longer holds things up for half a minute.
+- With many records, an idle window uses almost no processor time and opens much faster. Reading from the network stops at once after changing nodes, switching seats or locking.
+- Data restored from a backup becomes read-only at once; before this machine takes over writing, the end of the ledger is checked against the chain, and when the chain holds records this machine lacks, their number is shown. "Reconcile now" reads the chain when a network is set.
+- A ledger entry's details show its full text. Opening a ruling that has no proof kit yet fetches it once.
+- With two windows on one data folder, the one opened second can write as soon as you return to it after the first is closed.
+
+### Updates and packages
+
+- Settings > About has a new switch, "Receive preview releases": a preview release comes between two stable releases, has a four-part version number and no on-chain record; only its checksum is checked after download, and it is not downloaded automatically. It is off by default on a stable release; if you come from a preview release, your choice is kept.
+- New command line packages for Linux servers (x86_64 and aarch64, statically linked, without a window): `galeed vault-init` makes the key store, and the verbs after it open it with `--passcode-file`.
+- Linux can use Nix (x86_64 and aarch64, built from source); see the README. Thanks to @SakuraRainn for the contribution.
+- The Windows installer is shown in English or Simplified Chinese, by the system's language.
+- Every package now carries this app's own licences. The parts of `base/` whose copyright is Kaptonia's are dedicated to the public domain under CC0 1.0.
+
+### Interface
+
+- "Cancel", "Return", "Close" and similar keys of a sheet are all at its lower left, apart from the action keys on the right.
+- Work in progress is shown by a thin track, replaced by a tick when it is done.
+- A text that is only read keeps the numbers it is written with, and shows a dot for a list item and a bar for a quotation; a text field that is not full no longer scrolls, and its text is not covered by the toolbar.
+- Search boxes match full case numbers and addresses; the search on the exit pass page also covers passes already issued.
+- When a venue contract refuses a transaction, the name of its reason is shown. A refusal because a network could not be read says which network, and whether it has no node or could not be reached.
+- "Sync failed" at the lower left goes away once that item reads again; an entry already in a block reads "Confirming".
+- When adding a network is refused, the field at fault is scrolled into view. When the window cannot open because `GALEED_DATA` is not a full path, macOS and Windows show a box saying why.
+- After restoring from a whole-machine backup, where old files that do not open were moved is kept on the Notifications page. Deleting a program key asks for confirmation first.
+
+### Command line and AI apps
+
+- New verbs: `judge-message-*` and `judge-settings-*` (case messages), `judge-evidence-*` (evidence), `split-release` (pays each party what a split contract holds), `log-index-add`, `log-index-remove`, `chain-bridge-next` (a withdrawal's next step) and `vault-init`. All but `vault-init` also work through `--home` and MCP.
+- New flags: every verb that takes `--rpc` takes `--log-index <chain id>=<url>`, and every verb that opens the key store takes `--passcode-file`. `chain-bridge` also takes a withdrawal such as `--chain 10 --to-chain 1`; `--preset` of `chain-test` and `chain-add` also takes `base`; `chain-align` takes `--home-rulings on|off`; `succession-sweep` takes `--chain` and can be run again.
+- **A switch takes `on` or `off` only**: `true`, `1` or anything else is misuse (exit 2), refused before a chain is read or anything is signed or sent. 0.1.4 took such a value as off, so `--estimate true` really sent.
+- `endpoints-set` needs either `--rpc` or `--clear on`; with neither it is refused and no longer empties the node list.
+- `referral-declare`, `referral-publish`, `referral-client-add` and `dues-declare` take new flags (`--segment`, `--split`, `--guild-bps`, `--guild-payee`); `--share-bps`, `--client-days` and `--consent-tx` are no longer taken. The answers of `payout-verify`, `payout-cases`, `referral-list` and `dues-list` changed with the new declarations; see `CLI-SCHEMA.md`.
+- An action done only in part now answers `ok:false` with a named `reason`, its details kept. These used to answer `ok:true`: anchored but the proof kit was not taken (`E_ANCHOR_UNCAPTURED`, exit 3), withdrawing everything, fetching missing proof kits, filling token decimals, signing over several chains, and others. When the reasons differ the answer is `E_SOME_UNDONE`. When a withdrawal went through and its settlement did not, `venue-withdraw` also answers `ok:false` as a whole, with `says` the withdrawal that landed.
+- Every row of `cases`, `wallet` and `submissions` names its network (`chain`), and a network that did not read is in `unreadOn`. `referral-list` and `dues-list` with neither `--issuer` nor `--chain`, and `subscriptions` and `token-fill`, read every network of the home; a subscription has one row for each network.
+- `venue-withdraw` adds `paid` (which address, which token, how much) and `settled`. `venue-accept-auto` decides a seat whose quote does not match `quote-not-as-published` and sends nothing; `lapses` in `bench-report` leaves such a seat out and counts it in `quotesApart`.
+- When a ruling is on chain but its evidence bundle was not kept, `venue-rule` answers `landed: true` and the transaction; the same command again only keeps the bundle and does not rule again.
+- A command through the desktop (`--home`) that is cut off part-way because the desktop locked, quit or left that data folder answers `E_OUTCOME_LOST` (exit 4, `detail` the verb) and names the command to check with first; `E_DESKTOP` `CLOSED` is only for commands not begun and those that only read.
+- Renamed refusals: a reading only one node vouched for answers `cases.single-source` (was `chain-read`, `venue-read` or `cases.chain-unread`); `venue-accept` with an old copy of an updated guild covenant answers `covenant-behind` (was `venue-not-declared`); contract code that could not be read answers `E_UNREACHABLE` with `registry-check.unavailable`, exit 4 (was `E_CODE_HASH` or `registry-check`, exit 1); a local data folder that cannot be found answers `E_NO_MACHINE`; a row to remove that is not listed answers `E_NOT_IN_LIST`; a failed write through the desktop answers `E_LANDING` or `E_OCCUPIED`; `papers-door` and `panel-engage` with a chain not read answer `door-undecided` and `ledger-undecided`.
+- `judge-doc-publish` without `--entry` takes the latest covenant of the judge's own, or else the guild copy still followed; with neither it answers `E_NO_DOC_VERSION`, and with copies of several guilds `E_DOC_ENTRY_CHOICE`.
+- `take-writer`, `account-receive` and `account-take-over` first check the ledger against the chain, and add `state` when it cannot be written yet. `init` answers `notAsked` when no chain was asked. `reconcile` answers `Audited` when a network is set. `papers-service-migrate` to a key that is not on this machine answers `after.republish` in place of `again` and `resigned`. `papers-pair-refusal` takes the single file exported for the judge, and then `--note` and `--pass` may be left out.
+- Answers that read the chain have `unread`, naming each node that gave no reading; `sourcing` has one more value, `log-index`. A balance that is too low adds `fundTo`, the amount to fund the account to. When a proof kit cannot be taken because no node serves a method, the detail says `needs=<method>`.
+- What a node, a proxy or the system said is written in ASCII in answers, a character that cannot be as `\u{…}`; `detail` names a network by its chain id.
+- `audit` and `kit-fetch` can go without `--rpc` when the data folder keeps nodes. The command line with a home and no `--proxy` uses the proxy saved in Settings > Network. With the desktop open, `judgment-export --entry` also takes an entry ID. `rest-add` needs an API key only for Etherscan.
+- MCP's `serverInfo.version` answers `0.1.5`.
+
+### Fixes
+
+- With Acceptance set to "Automatic (venue)", a judge's published covenant still said in its ERAVON quotes that cases are not taken automatically; fixed: the quotes always follow Acceptance.
+- In a guild's covenant, when venues differed in how cases are taken, the Acceptance switch still showed the first venue's choice; fixed: neither side is then selected, and pressing one sets every venue to it.
+- After a guild changed its fees, a ruling could not be written in the window for cases seated before the change, and one from the command line named the wrong covenant version; fixed: the quote fixed with the case tells which version applies.
+- While a transaction of your address was not in a block yet, a registration or withdrawal sent after it could replace it; fixed: the next one takes the number after what still waits.
+- With two networks, one that could not be reached or had too little balance kept entries waiting for the other from being anchored, or brought entries already on chain back under "Pending"; both fixed.
+- A judge whose judge document listed two networks could not anchor on the first network from the desktop; fixed.
+- A batch sent on an added network and dropped by it was never sent again; fixed.
+- With an entry on one network and still waiting for another, Home read "All anchored"; fixed.
+- After the nodes of an added network were replaced, an open window went on using the old ones; removing the last node of a second network cleared the nodes of the first; both fixed.
+- Amounts on an added network were shown with the first network's tokens; fixed: each uses its own network's.
+- While the window stayed open, a node that had once been rate-limited or cut off was no longer counted, so readings kept saying only one node vouched for them and some actions were refused; fixed.
+- On OP-stack chains such as OP Mainnet, a ruling's proof kit could not be taken from a block holding deposit transactions; fixed.
+- A signing key change that had succeeded was shown as failed, and after a key was changed elsewhere, entries already anchored in the background were reported as failed; both fixed.
+- When nodes gave no receipt, a judge document already on chain was taken as not sent, and the receiving binding after it failed too; fixed.
+- After rejoining a guild or publishing a new covenant, a judge document that did not follow was still reported as in step on every network; fixed: it is listed and put right.
+- With the desktop open, a change made by one command could be written over by the next, such as a renamed contact; fixed.
+- Choosing another draw key dropped the draw records of a guild's other networks, which were then scanned from the start; fixed.
+- When another address registered the same evidence manifest on chain first, the party's own submission was no longer recognised; fixed.
+- When a node refuses a log query as too wide, the range is halved and asked again, no longer relying on numbers in the refusal's words.
+- The window froze while the chain was read before a ledger is created; fixed: it reads in the background and shows its progress.
+- Seven refusals, among them a ruling the chain no longer accepts because its time has passed, said only "unknown cause"; fixed: each says why.
+
+### Not verified yet
+
+These have been tested in a local test environment, and not yet on a public testnet or on mainnet:
+
+- Accepting, ruling and withdrawing on the new ERAVON contract; Base as a built-in network.
+- Not accepting a case automatically when its quote does not match; refusing to publish a declaration whose payout address is a wallet; showing the text to be published before a ruling is issued.
+- A judge adding a client on several networks; making up a network an added client did not reach; finishing a key change that missed a network with only the new key at hand.
+- Checking a dispatch note when the judge's ledger is on an added network.
+- These cases of the split: on Sepolia and OP Sepolia; settling again after a party could not be paid; a withdrawal that went through without its settlement; a share in several segments; a guild's own share.
+
+Also, verifying shares on mainnet reads every record of the registry; how long that takes has not been measured.
+
+### Known limitations
+
+- Guilds in company mode cannot publish broker or dues documents yet.
+- A replacement of a broker declaration is published on the first network only and is not carried to added networks.
+- Receiving messages sent to an old key needs that key on this machine. Case messages work only for cases at standard venues and go through public relays and file servers; when those cannot be reached, a message stays on this machine and can be sent again.
+- "Check a pass" in the window reads only the network of the case; when the judge's ledger has to be read from another network, it answers "Cannot decide".
+- Bridging moves ETH only. A withdrawal takes a few days from start to collecting it and pays gas twice more on mainnet.
+- On Windows this version has not been tested by hand on a real machine; it has only passed the installer's own checks in the packaging workflow. The Nix package has not been tried on a real machine; the public repository's tests only try to build it for x86_64.
+
 ## 0.1.4.3
 
 A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.4.2.

@@ -234,6 +234,9 @@ fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
                 }
                 galeed_ui::states::okline(ui, crate::window::desk::common::mark_of(lamp_of(state)), t(state.sentence()));
             });
+            if let Some(why) = says.as_ref() {
+                fm.note(ui, &crate::lang::fill1(Key::SetReadFailedNow, &super::ledger::audit_words(why)));
+            }
             if let Some(r) = report.as_ref() {
                 let n = match r.get(galeed::tokens::Key::Entries.as_str()) {
                     Some(galeed::json::Value::Int(n)) => n.to_string(),

@@ -1252,7 +1252,8 @@ fn history_who(guild: &str) -> Vec<String> {
 }
 
 fn own_publications<'a>(logs: &'a ro::Logs, guild: &str) -> Vec<&'a ro::Publication> {
-    v4::record_publications(logs, &written_address(guild))
+    let at = written_address(guild);
+    v4::record_publications(logs, &at)
 }
 
 

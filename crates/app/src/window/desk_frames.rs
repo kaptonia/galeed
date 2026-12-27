@@ -103,6 +103,11 @@ impl Painter {
     }
 
     #[cfg(test)]
+    pub fn show(&mut self, place: Place) {
+        self.win.go(place, 0.0);
+    }
+
+    #[cfg(test)]
     pub fn scroll_to(&mut self, y: f32) {
         self.win.ux.nav.scroll_y = y;
     }

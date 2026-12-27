@@ -192,12 +192,24 @@ pub fn landed_at(chain_id: u64) -> Option<u64> {
     LANDED.with(|l| l.borrow().get(&chain_id).copied())
 }
 
-pub fn pinned(chain_id: u64, params: &Value) -> Value {
-    match (landed_at(chain_id), params) {
-        (Some(b), Value::Arr(a)) => Value::Arr(a.iter().map(|p| if p.as_str().is_some_and(|t| MOVING_TAGS.contains(&t)) { crate::consensus::block_tag(b) } else { p.clone() }).collect()),
-        _ => params.clone(),
-    }
+pub const PENDING: &str = "pending";
+
+const PINNED_TAGS: &[&str] = &[crate::settle::LATEST];
+
+fn at_block(params: &Value, tags: &[&str], block: u64) -> Option<Value> {
+    let Value::Arr(a) = params else { return None };
+    let tagged = |p: &Value| p.as_str().is_some_and(|t| tags.contains(&t));
+    a.iter().any(tagged).then(|| Value::Arr(a.iter().map(|p| if tagged(p) { crate::consensus::block_tag(block) } else { p.clone() }).collect()))
 }
+
+pub fn pinned(chain_id: u64, params: &Value) -> Value {
+    landed_at(chain_id).and_then(|b| at_block(params, PINNED_TAGS, b)).unwrap_or_else(|| params.clone())
+}
+
+pub fn landed_beside(chain_id: u64, method: &str, params: &Value) -> Option<Value> {
+    (method == crate::settle::NONCE_METHOD).then(|| landed_at(chain_id).and_then(|b| at_block(params, &[PENDING], b))).flatten()
+}
+
 
 fn key(nodes: &Nodes, eps: &Endpoints, chain_id: u64, method: &str, params: &Value) -> Option<Vec<u8>> {
     let who: Vec<Value> = eps.of(chain_id).iter().map(|u| Value::Str(nodes.place(u))).collect();
@@ -344,7 +356,8 @@ mod tests {
         let asked = Arc::new(AtomicUsize::new(0));
         let counter = asked.clone();
         let nodes = Nodes::new(move |name| (format!("real-{name}"), Ok(Box::new(Counting(name.to_string(), counter.clone())) as Box<dyn Endpoint + Send>)));
-        let tagged = Value::Arr(vec![Value::Str("0xab".into()), Value::Str("pending".into())]);
+        let tagged = Value::Arr(vec![Value::Str("0xab".into()), Value::Str(crate::settle::LATEST.into())]);
+        let waiting = Value::Arr(vec![Value::Str("0xab".into()), Value::Str("pending".into())]);
         landed(1, 9);
         assert_eq!(landed_at(1), None, "轮外不记");
         {
@@ -355,6 +368,7 @@ mod tests {
             assert_eq!(landed_at(1), Some(9), "取最高那一块");
             assert_eq!(pinned(1, &tagged), Value::Arr(vec![Value::Str("0xab".into()), Value::Str("0x9".into())]));
             assert_eq!(pinned(2, &tagged), tagged, "别链不钉");
+            assert_eq!(pinned(1, &waiting), waiting, "victim: a send still in the pool, replaced by the next one that was given its number");
             crate::patience::set_waits(Some(std::time::Duration::ZERO));
             assert!(crate::consensus::head_block(&nodes, &eps(), 1).is_err(), "节点没到落块那一块:不读成旧的");
             let at9 = Nodes::new(|name| (format!("nine-{name}"), Ok(Box::new(Nine) as Box<dyn Endpoint + Send>)));
@@ -363,6 +377,63 @@ mod tests {
         }
         let _again = open();
         assert_eq!(landed_at(1), None, "新的一趟不钉");
+    }
+
+    const COUNT: &str = "eth_getTransactionCount";
+
+    fn counted(tag: &str, waiting: [Option<u64>; 2], at_the_block: [Option<u64>; 2]) -> (Nodes, Value) {
+        let who = crate::send::nonce_params(&[0xab; 20]);
+        let block = Value::Arr(vec![who.as_arr().unwrap()[0].clone(), Value::Str("0x9".into())]);
+        let down = || Err(galeed::json::read_open(br#"{"message":"busy"}"#).unwrap());
+        let said = |n: Option<u64>| n.map_or_else(down, |n| Ok(Value::Str(format!("0x{n:x}"))));
+        let row = |i: usize| vec![(COUNT, who.clone(), said(waiting[i])), (COUNT, block.clone(), said(at_the_block[i]))];
+        (Nodes::answering(tag, &[("a", row(0)), ("b", row(1))]), who)
+    }
+
+    fn next_number(nodes: &Nodes, who: &Value, pin: bool) -> Reading {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let _round = open();
+        if pin {
+            landed(1, 9);
+        }
+        crate::consensus::load_bearing(nodes, &eps(), 1, COUNT, who)
+    }
+
+    fn number(r: &Reading) -> Option<&str> {
+        r.agreed_value().and_then(Value::as_str)
+    }
+
+    #[test]
+    fn the_second_send_of_one_run_takes_the_number_after_the_first_while_every_node_is_behind() {
+        let (nodes, who) = counted("t129-behind", [Some(5), Some(5)], [Some(6), Some(6)]);
+        let got = next_number(&nodes, &who, true);
+        assert_eq!(number(&got), Some("0x6"), "victim: a judge whose old key keeps its balance, the second send refused for a number already used: {got:?}");
+    }
+
+    #[test]
+    fn the_next_number_counts_what_waits_whichever_node_is_behind_and_whatever_is_pinned() {
+        let (nodes, who) = counted("t126-waits", [Some(5), Some(7)], [Some(6), Some(6)]);
+        let got = next_number(&nodes, &who, true);
+        assert_eq!(number(&got), Some("0x7"), "{got:?}");
+        let (nodes, who) = counted("t126-unpinned", [Some(5), Some(5)], [Some(6), Some(6)]);
+        let got = next_number(&nodes, &who, false);
+        assert_eq!(number(&got), Some("0x5"), "nothing pinned: the one question and no other: {got:?}");
+    }
+
+    #[test]
+    fn a_number_is_read_only_when_both_what_waits_and_the_block_are_read() {
+        let (nodes, who) = counted("t129-no-waiting", [None, None], [Some(6), Some(6)]);
+        let got = next_number(&nodes, &who, true);
+        assert!(matches!(got, Reading::Unavailable { .. }), "victim: a send still in the pool, replaced by one numbered from the block alone: {got:?}");
+        let (nodes, who) = counted("t129-no-block", [Some(5), Some(5)], [None, None]);
+        let got = next_number(&nodes, &who, true);
+        assert!(matches!(got, Reading::Unavailable { .. }), "{got:?}");
+        let (nodes, who) = counted("t129-one-block", [Some(5), Some(5)], [Some(6), None]);
+        let got = next_number(&nodes, &who, true);
+        assert!(matches!(&got, Reading::SingleSource { value, endpoint, errors } if value.as_str() == Some("0x6") && endpoint == "a" && errors.len() == 1), "one node alone vouched for the block: said so: {got:?}");
+        let (nodes, who) = counted("t129-one-waiting", [Some(7), None], [Some(6), Some(6)]);
+        let got = next_number(&nodes, &who, true);
+        assert!(matches!(&got, Reading::SingleSource { value, .. } if value.as_str() == Some("0x7")), "{got:?}");
     }
 }
 

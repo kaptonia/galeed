@@ -137,7 +137,7 @@ fn paid_out(net: &Net, eps: &Endpoints, chain: u64, terms: &Terms, token: &[u8; 
     let q = galeed_venue::read::LogQuery { contract: &at, signature: abi::PAID, first: Some(&topic), from_block: eps.start(chain), ..galeed_venue::read::LogQuery::default() };
     let got = galeed_venue::read::events(&net.wire, eps, chain, &q).map_err(unread)?;
     let receipt = cmd::obj(vec![("logs", Value::Arr(got.value.ours))]);
-    Ok(parts_of(terms, token, std::slice::from_ref(&receipt)).into_iter().map(|p| (p.payee, p.paid)).collect())
+    Ok(parts_of(terms, token, std::slice::from_ref(&receipt)).into_iter().filter_map(|p| Some((p.payee, p.got?.paid))).collect())
 }
 
 fn split_row(net: &Net, eps: &Endpoints, chain: u64, terms: &Terms, token: &str) -> Result<SplitRow, String> {
@@ -246,11 +246,22 @@ pub fn ahead(w: &Wire, sender: &str, instance: &str, token: &str) -> Result<Ahea
     Ok(Ahead { balance: held.balance, rows, gas: fees.gas_limit, fee, wei: fees.cap_wei(), have })
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Got {
+    pub paid: U256,
+    pub kept: U256,
+}
+
+impl Got {
+    fn whole(&self) -> bool {
+        self.paid > U256::ZERO && self.kept == U256::ZERO
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Part {
     pub payee: [u8; 20],
-    pub paid: U256,
-    pub kept: Option<U256>,
+    pub got: Option<Got>,
 }
 
 pub fn parts_of(terms: &Terms, token: &[u8; 20], receipts: &[Value]) -> Vec<Part> {
@@ -262,21 +273,23 @@ pub fn parts_of(terms: &Terms, token: &[u8; 20], receipts: &[Value]) -> Vec<Part
         let topics: Vec<Vec<u8>> = l.get("topics")?.as_arr()?.iter().filter_map(|t| t.as_str()).map(|t| hexform::decode_form(&t.to_ascii_lowercase())).collect();
         abi::told(&topics, &hexform::decode_form(&l.get(n::K_DATA)?.as_str()?.to_ascii_lowercase()), token)
     };
-    let mut out: Vec<Part> = terms.payees().into_iter().map(|payee| Part { payee, kept: Some(U256::ZERO), ..Part::default() }).collect();
-    for l in receipts.iter().filter_map(|r| r.get("logs")?.as_arr()).flatten().filter_map(words) {
-        let Some(p) = out.iter_mut().find(|p| p.payee == l.payee) else { continue };
-        if l.paid {
-            p.paid = p.paid.saturating_add(l.amount);
-            p.kept = Some(U256::ZERO);
-        } else {
-            p.kept = Some(l.amount);
+    let mut out: Vec<Part> = terms.payees().into_iter().map(|payee| Part { payee, got: Some(Got::default()) }).collect();
+    for r in receipts {
+        let Some(logs) = r.get("logs").and_then(Value::as_arr) else {
+            out.iter_mut().filter(|p| !p.got.is_some_and(|g| g.whole())).for_each(|p| p.got = None);
+            continue;
+        };
+        for l in logs.iter().filter_map(words) {
+            let Some(g) = out.iter_mut().find(|p| p.payee == l.payee).and_then(|p| p.got.as_mut()) else { continue };
+            *g = if l.paid { Got { paid: g.paid.saturating_add(l.amount), kept: U256::ZERO } } else { Got { kept: l.amount, ..*g } };
         }
     }
     out
 }
 
 fn parts_face(parts: &[Part]) -> Value {
-    Value::Arr(parts.iter().map(|p| cmd::obj(vec![(K_KEPT, p.kept.map_or(Value::Null, |k| cmd::s(&k.to_string()))), (K_PAID, cmd::s(&p.paid.to_string())), (K_PAYEE, cmd::s(&hexform::encode(&p.payee)))])).collect())
+    let sum = |p: &Part, of: fn(Got) -> U256| p.got.map_or(Value::Null, |g| cmd::s(&of(g).to_string()));
+    Value::Arr(parts.iter().map(|p| cmd::obj(vec![(K_KEPT, sum(p, |g| g.kept)), (K_PAID, sum(p, |g| g.paid)), (K_PAYEE, cmd::s(&hexform::encode(&p.payee)))])).collect())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -290,7 +303,7 @@ fn stopped(says: String) -> Released {
 }
 
 fn again(landed: bool, parts: &[Part], fees: Fees) -> bool {
-    fees.gas_limit < GAS_LIMIT && (!landed || parts.iter().any(|p| p.kept.is_none_or(|k| k > U256::ZERO)))
+    fees.gas_limit < GAS_LIMIT && (!landed || parts.iter().any(|p| p.got.is_some_and(|g| g.kept > U256::ZERO)))
 }
 
 
@@ -349,6 +362,19 @@ pub fn release(data: &Path, who: &crate::account::Signer, w: &Wire, instance: &s
 }
 
 pub const K_SETTLED: &str = "settled";
+
+pub fn paid_face(receipt: &Value, to: &str, token: &str) -> Value {
+    let word = |a: &str| format!("0x{}{}", "00".repeat(12), a.trim_start_matches("0x").to_ascii_lowercase());
+    let moved = |l: &Value| -> Option<U256> {
+        let topics = l.get("topics")?.as_arr()?;
+        let at = |i: usize| topics.get(i).and_then(Value::as_str).map(str::to_ascii_lowercase);
+        let here = l.get(n::K_ADDRESS)?.as_str()?.eq_ignore_ascii_case(token) && at(0)? == hexform::encode(&galeed_venue::abi::topic0(galeed_venue::abi::TRANSFER)) && at(2)? == word(to);
+        here.then_some(())?;
+        abi::amount_answer(&hexform::decode_form(&l.get(n::K_DATA)?.as_str()?.to_ascii_lowercase()))
+    };
+    let amount = receipt.get("logs").and_then(Value::as_arr).into_iter().flatten().filter_map(moved).reduce(U256::saturating_add);
+    cmd::obj(vec![(n::K_AMOUNT, amount.map_or(Value::Null, |a| cmd::s(&a.to_string()))), (galeed_payout::doc::m::PAYOUT, cmd::s(&to.to_ascii_lowercase())), (n::K_TOKEN, cmd::s(&token.to_ascii_lowercase()))])
+}
 
 pub fn after_withdrawal(data: &Path, who: &crate::account::Signer, w: &Wire, paid_to: &str, token: &str) -> Option<Value> {
     let not_yet = |why: &str| cmd::obj(vec![(n::K_INSTANCE, cmd::s(&paid_to.to_ascii_lowercase())), (n::K_OK, Value::Bool(false)), (n::K_WHY, cmd::s(why))]);
@@ -423,9 +449,9 @@ pub fn steps(data: &Path, who: &crate::account::Signer, w: &Wire, ask: &StepsAsk
     Ok(Steps { cover, to, open, go: about(sized), settle })
 }
 
-pub fn rows_of(face: &Value) -> Vec<(String, String, String)> {
-    let text = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
-    face.get(K_ROWS).and_then(Value::as_arr).map(|a| a.iter().map(|r| (text(r, K_PAYEE), text(r, K_PAID), text(r, K_KEPT))).collect()).unwrap_or_default()
+pub fn rows_of(face: &Value) -> Vec<(String, Option<(String, String)>)> {
+    let text = |r: &Value, k: &str| r.get(k).and_then(Value::as_str).map(str::to_string);
+    face.get(K_ROWS).and_then(Value::as_arr).map(|a| a.iter().map(|r| (text(r, K_PAYEE).unwrap_or_default(), text(r, K_PAID).zip(text(r, K_KEPT)))).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -442,18 +468,40 @@ mod tests {
     }
 
     #[test]
+    fn a_withdrawal_says_what_went_where_as_the_receipt_has_it() {
+        let (venue, to, token) = ([0x71; 20], [0xa1; 20], [0x70; 20]);
+        let at = |a: [u8; 20]| hexform::encode(&a);
+        let word = |a: [u8; 20]| format!("0x{}{}", "00".repeat(12), &at(a)[2..]);
+        let moved = |coin: [u8; 20], payee: [u8; 20], amount: u64| cmd::obj(vec![(n::K_ADDRESS, cmd::s(&at(coin))), ("topics", Value::Arr(vec![cmd::s(&hexform::encode(&galeed_venue::abi::topic0(galeed_venue::abi::TRANSFER))), cmd::s(&word(venue)), cmd::s(&word(payee))])), (n::K_DATA, cmd::s(&format!("0x{amount:064x}")))]);
+        let face = |logs: Vec<Value>| paid_face(&cmd::obj(vec![("logs", Value::Arr(logs))]), &at(to), &at(token));
+        let amount = |v: &Value| v.get(n::K_AMOUNT).and_then(Value::as_str).map(str::to_string);
+        let got = face(vec![moved([0x72; 20], to, 9), moved(token, [0xa2; 20], 8), moved(token, to, 25_000)]);
+        assert_eq!((amount(&got).as_deref(), got.get("payout"), got.get(n::K_TOKEN)), (Some("25000"), Some(&cmd::s(&at(to))), Some(&cmd::s(&at(token)))), "victim: a judge who withdraws and is not told the whole went to a broker: {got:?}");
+        assert_eq!(face(Vec::new()).get(n::K_AMOUNT), Some(&Value::Null), "nothing of it on the receipt is said as not known, never as zero");
+    }
+
+    #[test]
     fn what_each_was_paid_and_what_is_kept_are_read_for_the_token_asked_about_alone() {
         let (t, token) = (terms(), [0x70; 20]);
         let at = t.instance();
         let first = cmd::obj(vec![("logs", Value::Arr(vec![log(at, abi::PAID, token, [0xb1; 20], 10), log(at, abi::HELD, token, [0xc1; 20], 5), log(at, abi::PAID, [0x71; 20], [0xe1; 20], 9_999), log([0x99; 20], abi::PAID, token, [0xe1; 20], 8_888)]))]);
         let got = parts_of(&t, &token, std::slice::from_ref(&first));
-        let row = |p: [u8; 20], got: &[Part]| got.iter().find(|x| x.payee == p).map(|x| (x.paid, x.kept)).unwrap();
-        assert_eq!(row([0xb1; 20], &got), (U256::from(10), Some(U256::ZERO)));
-        assert_eq!(row([0xc1; 20], &got), (U256::ZERO, Some(U256::from(5))), "victim: a guild told it was paid while its part stays in the contract");
-        assert_eq!(row([0xe1; 20], &got), (U256::ZERO, Some(U256::ZERO)), "another token's event and another contract's event are not this settlement's");
+        let row = |p: [u8; 20], got: &[Part]| got.iter().find(|x| x.payee == p).and_then(|x| x.got).map(|g| (g.paid, g.kept));
+        let sums = |paid: u64, kept: u64| Some((U256::from(paid), U256::from(kept)));
+        assert_eq!(row([0xb1; 20], &got), sums(10, 0));
+        assert_eq!(row([0xc1; 20], &got), sums(0, 5), "victim: a guild told it was paid while its part stays in the contract");
+        assert_eq!(row([0xe1; 20], &got), sums(0, 0), "another token's event and another contract's event are not this settlement's");
         let second = cmd::obj(vec![("logs", Value::Arr(vec![log(at, abi::PAID, token, [0xc1; 20], 5)]))]);
-        let got = parts_of(&t, &token, &[first, second]);
-        assert_eq!(row([0xc1; 20], &got), (U256::from(5), Some(U256::ZERO)), "sent again with more gas and paid");
+        let got = parts_of(&t, &token, &[first.clone(), second]);
+        assert_eq!(row([0xc1; 20], &got), sums(5, 0), "sent again with more gas and paid");
+        let landed = cmd::obj(vec![(n::RECEIPT_BLOCK, cmd::s("0x10")), (n::RECEIPT_STATUS, cmd::s(n::RECEIPT_OK))]);
+        let nobody = cmd::obj(vec![("logs", Value::Arr(Vec::new()))]);
+        assert!(parts_of(&t, &token, std::slice::from_ref(&nobody)).iter().all(|p| p.got == Some(Got::default())), "read, and it names nobody");
+        let unread = parts_of(&t, &token, std::slice::from_ref(&landed));
+        assert!(unread.iter().all(|p| p.got.is_none()), "victim: a judge told the broker was paid 0, who pays it a second time");
+        assert!(parts_face(&unread).as_arr().unwrap().iter().all(|r| r.get(K_PAID) == Some(&Value::Null) && r.get(K_KEPT) == Some(&Value::Null)));
+        let half = parts_of(&t, &token, &[first, landed]);
+        assert_eq!((row([0xb1; 20], &half), row([0xc1; 20], &half)), (sums(10, 0), None), "what the first transaction paid stands; what the second one did was not read");
     }
 
     #[test]
@@ -461,8 +509,9 @@ mod tests {
         let low = Fees { max_fee: 2, priority: 1, gas_limit: 120_000, from_chain: true, data: 0 };
         assert_eq!(with_floor(low).gas_limit, 3_600_000, "victim: three parties none of whom is paid, when a limit sized by a simulation runs out");
         assert_eq!(with_floor(Fees { gas_limit: 5_000_000, ..low }).gas_limit, 5_000_000);
-        let kept = |k: u64| vec![Part { payee: [1; 20], paid: U256::ZERO, kept: Some(U256::from(k)) }];
+        let kept = |k: u64| vec![Part { payee: [1; 20], got: Some(Got { paid: U256::ZERO, kept: U256::from(k) }) }];
         assert!(again(true, &kept(5), low) && again(false, &kept(0), low) && !again(true, &kept(0), low));
+        assert!(!again(true, &[Part { payee: [1; 20], got: None }], low), "victim: a judge who pays for a second transaction because the first one's receipt did not read");
         assert!(!again(true, &kept(5), Fees { gas_limit: GAS_LIMIT, ..low }) && more(Fees { gas_limit: 9_000_000, ..low }).gas_limit == GAS_LIMIT);
     }
 

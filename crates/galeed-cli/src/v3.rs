@@ -30,19 +30,19 @@ pub(crate) fn run_pending(o: &Opts) -> Verb {
 
 const NET: [&str; 3] = [n::O_CHAIN, n::O_REPLAY, n::O_RECORD];
 
-pub(crate) const RESOLVE: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CONTRACT, n::O_CASE, n::O_SEAT, n::O_LOGS, n::O_DATA, NET[0], NET[1], NET[2], n::O_VAULT, n::O_PROXY], multi: &[n::O_DOC, n::O_RPC], dirs: &[] };
-pub(crate) const JUDGE_DOC_PUBLISH: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_ENTRY, n::O_NAME, n::O_DOC_OUT, n::O_REGISTRY, n::O_CODE_HASH, n::O_KEY, n::O_VAULT, n::O_AS, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const REGISTRY_DOC: Spec = Spec { single: &[n::O_ENTRY, n::O_ROOT, n::O_BASIS, n::O_ISSUED, n::O_NAME, n::O_OUT, n::O_CHECK, n::O_KEY, n::O_VAULT, n::O_AS], multi: &[], dirs: &[] };
-pub(crate) const TERMS: Spec = Spec { single: &[n::O_HASH, n::O_FILE], multi: &[], dirs: &[] };
-pub(crate) const CHECK: Spec = Spec { single: &[n::O_UNITS_TEXT, n::O_START_BLOCK, n::O_CONTRACT, n::O_CODE_HASH, n::O_REFERENCE, n::O_WHO, n::O_TOKEN, n::O_OUT, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const OUTCOME: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CONTRACT, n::O_CASE, n::O_SEAT, n::O_RUNG, n::O_EXTRA, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const DISCOVER: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CODE_HASH, n::O_FROM_BLOCK, n::O_JUDGE, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC, n::O_AMANAH], dirs: &[] };
-pub(crate) const AUTO: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_DATA, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_AMANAH, n::O_DOC, n::O_RPC], dirs: &[] };
-pub(crate) const COMMIT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_CONTRACT, n::O_CASE, n::O_MANIFEST_HASH, n::O_KEY, n::O_VAULT, n::O_AS, n::O_AMANAH, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const QUOTE: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CONTRACT, n::O_VALUES, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const EXPORT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_ENTRY, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_REGISTRY, NET[0], NET[1], NET[2], n::O_VAULT, n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[] };
-pub(crate) const DISCLAIM: Spec = Spec { single: &[n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_NOTE_MD], multi: &[n::O_RESIGNATION], dirs: &[] };
-pub(crate) const PENDING: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_REGISTRY, n::O_CODE_HASH, n::O_KIT_DIR, n::O_BASIS, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[n::O_KIT_DIR] };
+pub(crate) const RESOLVE: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CONTRACT, n::O_CASE, n::O_SEAT, n::O_LOGS, n::O_DATA, NET[0], NET[1], NET[2], n::O_VAULT, n::O_PROXY], multi: &[n::O_DOC, n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const JUDGE_DOC_PUBLISH: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_ENTRY, n::O_NAME, n::O_DOC_OUT, n::O_REGISTRY, n::O_CODE_HASH, n::O_KEY, n::O_VAULT, n::O_AS, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const REGISTRY_DOC: Spec = Spec { single: &[n::O_ENTRY, n::O_ROOT, n::O_BASIS, n::O_ISSUED, n::O_NAME, n::O_OUT, n::O_CHECK, n::O_KEY, n::O_VAULT, n::O_AS], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const TERMS: Spec = Spec { single: &[n::O_HASH, n::O_FILE], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const CHECK: Spec = Spec { single: &[n::O_UNITS_TEXT, n::O_START_BLOCK, n::O_CONTRACT, n::O_CODE_HASH, n::O_REFERENCE, n::O_WHO, n::O_TOKEN, n::O_OUT, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[n::O_UNITS_TEXT] };
+pub(crate) const OUTCOME: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CONTRACT, n::O_CASE, n::O_SEAT, n::O_RUNG, n::O_EXTRA, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const DISCOVER: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CODE_HASH, n::O_FROM_BLOCK, n::O_JUDGE, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC, n::O_AMANAH], dirs: &[], switches: &[] };
+pub(crate) const AUTO: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_DATA, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_AMANAH, n::O_DOC, n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const COMMIT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_CONTRACT, n::O_CASE, n::O_MANIFEST_HASH, n::O_KEY, n::O_VAULT, n::O_AS, n::O_AMANAH, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const QUOTE: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CONTRACT, n::O_VALUES, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const EXPORT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_ENTRY, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_REGISTRY, NET[0], NET[1], NET[2], n::O_VAULT, n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[], switches: &[] };
+pub(crate) const DISCLAIM: Spec = Spec { single: &[n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_NOTE_MD], multi: &[n::O_RESIGNATION], dirs: &[], switches: &[] };
+pub(crate) const PENDING: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_REGISTRY, n::O_CODE_HASH, n::O_KIT_DIR, n::O_BASIS, NET[0], NET[1], NET[2], n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[n::O_KIT_DIR], switches: &[] };
 
 fn str_at<'a>(v: &'a Value, k: &str) -> Option<&'a str> {
     v.get(k).and_then(Value::as_str)
@@ -120,6 +120,8 @@ pub(crate) use venue::*;
 pub use venue::{book_gate, coverage, declared_by, in_public_basis, terms_digest, terms_match, unrecognised, Covered};
 mod seat;
 pub use seat::*;
+mod locked;
+pub use locked::*;
 mod auto;
 use auto::*;
 pub use auto::{accept_clock, cap_reached, cap_unreadable, lands_late, max_open};

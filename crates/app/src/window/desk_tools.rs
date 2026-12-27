@@ -104,7 +104,7 @@ fn inner_page(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     let guild = s.seat == SEATS[1];
     let at = s.tools_at.min(if guild { GUILD_SECTIONS.len() } else { SECTIONS.len() } - 1);
     match s.nav.top(crate::state::Page::Tools) {
-        Some(crate::desk_nav::Frame::Referral(_)) if at == REFERRAL_AT => crate::window::desk::referral::show(ui, s),
+        Some(crate::desk_nav::Frame::Referral(_) | crate::desk_nav::Frame::ReferralClient(_)) if at == REFERRAL_AT => crate::window::desk::referral::show(ui, s),
         _ => return false,
     }
     true

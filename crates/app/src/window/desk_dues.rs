@@ -7,6 +7,7 @@ use galeed_ui::palette::{c, C};
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     page::enter_reads(s);
+    let _ = page::standards(ui.ctx(), s, "dues");
     let now = page::page_now(s);
     let mine = s.desk.referral.mine.clone();
     let current = page::current_dues(s);

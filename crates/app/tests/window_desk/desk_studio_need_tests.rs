@@ -34,7 +34,7 @@ fn room(tag: &str) -> std::path::PathBuf {
 }
 
 fn eravon() -> (&'static amanah::kinds::Preset, String) {
-    let p = amanah::kinds::presets().first().expect("the shipped preset");
+    let p = amanah::kinds::presets().iter().find(|p| p.on(SEPOLIA).is_some() && p.on(OP_SEPOLIA).is_none()).expect("a shipped preset with no row for OP Sepolia");
     (p, p.on(SEPOLIA).expect("Sepolia").0.to_ascii_lowercase())
 }
 
@@ -264,6 +264,30 @@ fn the_preset_rows_are_one_per_home_chain_where_the_preset_is_found_or_already_h
     assert!(add_preset_to(&mut d, SEPOLIA, p));
     assert!(p.on(OP_SEPOLIA).is_none(), "OP Sepolia is off the built-in table");
     assert_eq!(mine(&d), vec![(SEPOLIA, true), (OP_SEPOLIA, false)], "held once: a row on every home chain, added where it is");
+    let rows = |d: &Draft, set: &[u64]| preset_rows(d, set).into_iter().map(|(p, c, added)| (p.name_en.as_str(), c, added)).collect::<Vec<_>>();
+    let (new, earlier) = ("ERAVON - Escrow", "ERAVON - Escrow (earlier contract)");
+    assert_eq!(rows(&Draft::default(), &[1]), [(new, 1, false), (earlier, 1, false)], "both contracts are listed, the new one first");
+    assert_eq!(rows(&Draft::default(), &[8453]), [(new, 8453, false), (earlier, 8453, false)], "victim: a judge who added Base and finds no venue to quote on there");
+    let mut d = Draft::default();
+    for p in amanah::kinds::presets() {
+        assert!(add_preset_to(&mut d, 1, p), "one covenant holds both");
+    }
+    assert_eq!(rows(&d, &[1]), [(new, 1, true), (earlier, 1, true)]);
+    assert_eq!(d.quotes.len(), 2, "each has its own price");
+}
+
+#[test]
+fn a_short_offer_window_is_measured_in_the_chains_own_blocks_on_base_too() {
+    let (_turn, d, _me) = crate::desk_port::bench::vault(&[0x5e; 16], "guild");
+    let s = Shell::new(d);
+    assert_eq!([1, 10, 8_453].map(|c| s.offer_floor(c)), [Some(3_072), Some(512), Some(52)], "256 blocks on each");
+    let (p, code) = eravon();
+    let said = |window: &str| {
+        let mut q = amanah::Quote::blank(&amanah::quote_key(8_453, &code, Some(&usdc_sepolia())), &p.quote_type);
+        q.set(&[amanah::field::OFFER_WINDOW], window);
+        offer_lines(&s, &[q]).len()
+    };
+    assert_eq!((said("40"), said("60")), (1, 0), "victim: a guild on Base never told its offer window is too short to be drawn, or told so of one that is not");
 }
 
 #[test]

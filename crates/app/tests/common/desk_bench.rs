@@ -5,6 +5,21 @@ pub const PIN: &str = "49285037";
 
 static TURN: Mutex<()> = Mutex::new(());
 
+pub type Turn = MutexGuard<'static, ()>;
+
+pub fn turn() -> Turn {
+    TURN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn stations(_held: &Turn, directory: &str, inbox: &str, files: &str) {
+    let one = |x: &str| vec![x.to_string()];
+    galeed_casepost::table::set_stations(Some(galeed_casepost::table::Stations { directory: one(directory), inbox: one(inbox), files: one(files) }));
+}
+
+pub fn no_station(held: &Turn) {
+    stations(held, "ws://127.0.0.1:1", "ws://127.0.0.1:1", "http://127.0.0.1:2");
+}
+
 fn machine() -> PathBuf {
     let t = std::env::temp_dir();
     let base = if t.as_os_str().len() <= 40 { t } else { PathBuf::from("/tmp") };

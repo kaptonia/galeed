@@ -1,4 +1,4 @@
-use super::vault_open;
+use super::{probe_shell, vault_open};
 use app::action::{apply, record_of, Action, Applied, Cells};
 use app::chainpages as cp;
 use galeed::json::Value;
@@ -179,6 +179,62 @@ fn the_add_network_card_shows_the_log_index_filled_in_follows_the_nodes_typed_an
         assert!(!has(5, INDEX), "it can be cleared");
         assert!(has(6, "https://three.example") && !has(6, INDEX), "one cleared is not filled in again by the next edit; victim: one who cleared it and finds it kept: {:?}", said[6]);
     }
+}
+
+#[test]
+fn the_add_network_card_offers_op_mainnet_and_base_and_a_new_home_stands_on_mainnet_alone() {
+    if super::alone_in(module_path!(), "the_add_network_card_offers_op_mainnet_and_base_and_a_new_home_stands_on_mainnet_alone") {
+        return;
+    }
+    let (mut shell, dir) = two_chain_home("offers-base");
+    let got = app::action::apply(&mut shell, app::action::Action::ChooseNetwork { name: app::deploy::DEFAULT.into() });
+    assert!(matches!(got, app::action::Applied::NetworkChosen { .. }), "{got:?}");
+    assert_eq!(shell.settings.chains.iter().map(|c| c.chain_id).collect::<Vec<_>>(), [1], "Base is there to be added, not put in");
+    let ctx = galeed_ui::egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let (_, said) = app::window::probe_add_network(&ctx, shell, cp::blank(&[galeed_cli::chain::REGISTRY.to_string(), BOOK.to_string()]), &[], 1100.0, 900.0);
+    assert!(["OP Mainnet", "Base"].iter().all(|w| said[0].iter().any(|x| x == w)), "victim: one who wants Base and has to fill in every cell: {:?}", said[0]);
+    let base = app::own::preset_cells(app::deploy::named("base").expect("the preset"));
+    assert_eq!((base[cp::CHAIN].as_str(), base[cp::FROM].as_str(), base[cp::CONTRACTS].as_str(), base[cp::CONTRACTS + 1].as_str()), ("8453", "70877419", galeed_cli::chain::REGISTRY.to_ascii_lowercase().as_str(), BOOK));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_home_that_added_base_by_itself_opens_with_the_nodes_and_the_registry_it_put_in() {
+    if super::alone_in(module_path!(), "a_home_that_added_base_by_itself_opens_with_the_nodes_and_the_registry_it_put_in") {
+        return;
+    }
+    vault_open();
+    let base = app::deploy::named("base").expect("a row");
+    let main = app::deploy::named(app::deploy::DEFAULT).expect("the main row");
+    let nodes = vec!["https://own.example/key".to_string(), "http://127.0.0.1:9".to_string()];
+    for (what, registry, from) in [("own", [0xa7; 20], 9_000), ("family", base.registry_address().0, base.from_block)] {
+        let dir = std::env::temp_dir().join(format!("gl-chains-base-{what}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let h = app::home::Home::open_or_create(&dir).expect("a home");
+        let mut s = app::settings::Settings::read(&h).expect("reads");
+        s.chains = vec![galeed_seal::ground::Chain::new(main.chain_id, galeed_seal::ground::Standing::Write, main.registry_address().0, main.from_block), galeed_seal::ground::Chain { nodes: nodes.clone(), name: Some("My Base".into()), ..galeed_seal::ground::Chain::new(base.chain_id, galeed_seal::ground::Standing::Earlier, registry, from) }];
+        s.write(&h).expect("a home written before Base was listed");
+        drop(h);
+        for turn in 0..2 {
+            let shell = opened(&dir);
+            let c = shell.settings.chain(base.chain_id).cloned().expect("Base is still there");
+            assert_eq!((c.nodes, c.registry, c.from_block, c.standing), (nodes.clone(), registry, from, galeed_seal::ground::Standing::Earlier), "{what}, opening {turn}; victim: one whose own nodes or registry are changed for others by an update");
+            assert_eq!(c.log_indexes.is_empty(), what == "own", "{what}: the log index goes with the family's registry alone");
+            assert_eq!(shell.settings.chain_id(), Some(main.chain_id));
+            drop(shell);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+fn opened(dir: &std::path::Path) -> app::shell::Shell {
+    let ctx = galeed_ui::egui::Context::default();
+    let mut shell = app::shell::Shell::boot(galeed_ui::skin::dress(&ctx));
+    super::seated(&mut shell, dir);
+    let got = app::action::apply(&mut shell, app::action::Action::OpenHome { root: dir.display().to_string() });
+    assert!(matches!(got, app::action::Applied::Homed { .. }), "{got:?}");
+    shell
 }
 
 const REG: [u8; 20] = [0x11; 20];
@@ -418,4 +474,36 @@ fn a_log_index_not_in_use_says_whether_the_network_has_no_node_or_none_that_is_p
         drop(shell);
         let _ = std::fs::remove_dir_all(&dir);
     }
+}
+
+#[test]
+fn a_network_whose_ledger_did_not_read_does_not_say_its_nodes_agree() {
+    use app::nav::{Place, Section};
+    use app::task::{Done, Kind};
+    let ctx = galeed_ui::egui::Context::default();
+    let mut shell = probe_shell(&ctx);
+    let (before_chain, before_failed, before_settings) = (shell.chain.clone(), shell.failed.clone(), shell.settings.clone());
+    let agreed = app::lang::fill1(app::lang::Key::SetAgreed, "3");
+    let failed_head = app::lang::t(app::lang::Key::SetReadFailedNow).split("{0}").next().unwrap_or("").to_string();
+    shell.settings.put_write(31337, app::key::Address([0x11; 20]), 0, vec!["http://node.invalid".into()]);
+    shell.chain = Some(Done::Chain { gas_wei: Some(7), sources: 3, single_source: false, unanswered: Vec::new(), differed: Vec::new(), head_time: None });
+    shell.failed.remove(&Kind::Chain);
+    let unread = |chain: u64| {
+        let face = galeed_scan::scan::ScanError::ReceiptUnreadable { chain_id: chain, tx: format!("0x{}", "ab".repeat(32)), unread: vec![("https://two.example".into(), format!("{}two.example 16", galeed_scan::scan::NO_RECEIPT))] }.face();
+        app::scanx::nodes_named(app::fault::Fault::known(app::fault::Known::Unreachable, galeed::json::canonical_text(&face)))
+    };
+    let page = |shell: app::shell::Shell, chain: u64| {
+        let mut shell = shell;
+        shell.failed.insert(Kind::Audit, unread(chain));
+        let (back, r) = app::window::probe_face(&ctx, shell, Place::Settings(Section::Network), 1180.0, 760.0);
+        (back, r.texts)
+    };
+    let (back, texts) = page(shell, 31337);
+    assert!(!texts.iter().any(|t| t.contains(&agreed)), "victim: a judge told the nodes agree while one of them lacks a receipt and the ledger does not read: {texts:?}");
+    assert!(texts.iter().any(|t| t.starts_with(&failed_head) && t.contains("two.example")), "the same words as the notice, in the network's group: {texts:?}");
+    let (mut shell, texts) = page(back, 10);
+    assert!(texts.iter().any(|t| t.contains(&agreed)) && !texts.iter().any(|t| t.contains("two.example")), "another network's failure is not said here: {texts:?}");
+    shell.chain = before_chain;
+    shell.failed = before_failed;
+    shell.settings = before_settings;
 }

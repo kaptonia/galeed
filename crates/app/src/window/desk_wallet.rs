@@ -459,7 +459,14 @@ pub fn settled_rows(s: &Shell, x: &Split) -> Vec<(String, String)> {
     let Some((_, face)) = s.wallet_settled.as_ref().filter(|(at, _)| *at == format!("{}:{}", x.at, x.token)) else { return Vec::new() };
     crate::publish::settling::rows_of(face)
         .into_iter()
-        .map(|(payee, paid, kept)| (named_party(s, &payee), if kept == "0" { fill1(Key::WalletPaidOut, &units_of(s, x, paid)) } else { fill1(Key::WalletKeptBack, &units_of(s, x, kept)) }))
+        .map(|(payee, got)| {
+            let words = match got {
+                None => t(Key::WalletPartUnread).to_string(),
+                Some((paid, kept)) if kept == "0" => fill1(Key::WalletPaidOut, &units_of(s, x, paid)),
+                Some((_, kept)) => fill1(Key::WalletKeptBack, &units_of(s, x, kept)),
+            };
+            (named_party(s, &payee), words)
+        })
         .collect()
 }
 

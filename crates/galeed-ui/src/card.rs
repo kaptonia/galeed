@@ -96,9 +96,11 @@ pub fn status(ui: &mut egui::Ui, lead: Option<Mark>, line: &str, small: &str) ->
         ui.spacing_mut().item_spacing.y = STATUS_GAP;
         let r = ui
             .allocate_ui_with_layout(vec2(size.x, line_h), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = ui.label(egui::RichText::new(line).font(trail_font()).color(c(C::Ink)));
+                let turned = lead.and_then(|m| mark::turn(ui.ctx(), m));
+                let r = ui.label(egui::RichText::new(line).font(trail_font()).color(c(C::Ink).gamma_multiply(mark::come(turned))));
                 if let Some(m) = lead {
-                    let _ = mark::mark(ui, m);
+                    let (at, _) = ui.allocate_exact_size(vec2(tokens::MARK, tokens::MARK), egui::Sense::hover());
+                    mark::paint_turn(ui.ctx(), ui.painter(), at.center(), m, tokens::MARK, turned);
                 }
                 r
             })
@@ -327,6 +329,7 @@ pub fn form<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui, &mut Form) -> 
         group: None,
         open_row: None,
         next_key: None,
+        item: None,
         quiet: false,
         sheet,
         next_tag: None,
@@ -422,6 +425,7 @@ pub struct Form {
     group: Option<crate::flow::Group>,
     open_row: Option<(u64, f32, usize)>,
     next_key: Option<u64>,
+    item: Option<u64>,
     quiet: bool,
     sheet: bool,
     corner: f32,
@@ -578,8 +582,9 @@ impl Form {
         self.close_row(ui, top);
         self.tail = 0.0;
         self.fold_last = false;
+        self.item = self.next_key.take();
         if let Some(g) = &self.group {
-            let k = self.next_key.take().unwrap_or_else(|| egui::Id::new(("galeed-form-row", self.rows)).value());
+            let k = self.item.unwrap_or_else(|| egui::Id::new(("galeed-form-row", self.rows)).value());
             self.open_row = Some((k, top, g.start(ui.ctx())));
         }
     }
@@ -594,6 +599,13 @@ impl Form {
     pub fn keep(&mut self, ui: &egui::Ui) {
         if self.group.is_none() && self.rows == 0 {
             self.group = Some(crate::flow::Group::new(ui, self.id.with("keep"), self.top, self.width));
+        }
+    }
+
+    fn known<R>(&self, ctx: &egui::Context, part: &str, draw: impl FnOnce() -> R) -> R {
+        match self.item {
+            Some(k) => mark::item(ctx, (k, part), draw),
+            None => draw(),
         }
     }
 
@@ -720,7 +732,7 @@ impl Form {
                 x += GLYPH_LEAD;
             }
             Some(Lead::Mark(m)) => {
-                mark::paint_mark(ui.ctx(), &p, pos2(x + 9.0, rect.center().y), m, tokens::MARK);
+                self.known(ui.ctx(), "lead", || mark::paint_mark(ui.ctx(), &p, pos2(x + 9.0, rect.center().y), m, tokens::MARK));
                 x += 18.0 + 12.0;
             }
             None => {}
@@ -736,7 +748,7 @@ impl Form {
         if open {
             child.style_mut().interaction.selectable_labels = false;
         }
-        let r = trail(&mut child);
+        let r = self.known(ui.ctx(), "trail", || trail(&mut child));
         let used = child.min_rect();
         let words_h = TITLE_LINE + if sub.is_empty() { 0.0 } else { SUB_GAP + Type::Small.line() };
         self.tail = if open { 0.0 } else { ((rect.height() - words_h.max(used.height())) / 2.0).max(0.0) };
@@ -821,7 +833,7 @@ impl Form {
     fn words_under(&mut self, ui: &mut egui::Ui, title: &str, words: &str, mark: Option<Mark>) -> Option<String> {
         let pad = if self.sheet { 8.0 } else { 10.0 };
         let w = (self.width - self.pad_x() * 2.0).max(40.0);
-        let g = crate::paint::wrapped(ui, words, trail_font(), c(C::Ink2), Type::Note.line(), w);
+        let g = crate::paint::wrapped(ui, words, trail_font(), egui::Color32::PLACEHOLDER, Type::Note.line(), w);
         let body = TITLE_LINE + SUB_GAP + g.size().y;
         let least = if self.sheet { SHEET_ROW_H } else { ROW_H };
         let (rect, resp) = self.place(ui, (body + pad * 2.0).max(least), egui::Sense::hover());
@@ -830,10 +842,11 @@ impl Form {
         let top = rect.top() + (rect.height() - body) / 2.0;
         let shown = if crate::sheet::echoes_title(ui.ctx(), title) { "" } else { title };
         ui.painter().text(pos2(x, top + TITLE_LINE / 2.0), egui::Align2::LEFT_CENTER, shown, title_font(), c(C::Ink));
+        let turned = mark.and_then(|m| self.known(ui.ctx(), "trail", || mark::turn(ui.ctx(), m)));
         if let Some(m) = mark {
-            mark::paint_mark(ui.ctx(), ui.painter(), pos2(rect.right() - self.pad_x() - tokens::MARK / 2.0, top + TITLE_LINE / 2.0), m, tokens::MARK);
+            mark::paint_turn(ui.ctx(), ui.painter(), pos2(rect.right() - self.pad_x() - tokens::MARK / 2.0, top + TITLE_LINE / 2.0), m, tokens::MARK, turned);
         }
-        ui.painter().galley(pos2(x, top + TITLE_LINE + SUB_GAP), g, c(C::Ink2));
+        ui.painter().galley(pos2(x, top + TITLE_LINE + SUB_GAP), g, c(C::Ink2).gamma_multiply(mark::come(turned)));
         self.tail = 0.0;
         None
     }
@@ -1113,6 +1126,7 @@ impl Form {
             group: None,
             open_row: None,
             next_key: None,
+        item: None,
             quiet: false,
             sheet: self.sheet,
             next_tag: None,
@@ -1532,15 +1546,17 @@ fn show_value(ui: &mut egui::Ui, show: Show, room: f32) -> Option<String> {
         }
         Show::Mark(m, v) => {
             let (r, _) = ui.allocate_exact_size(vec2(tokens::MARK, tokens::MARK), egui::Sense::hover());
-            mark::paint_mark(ui.ctx(), ui.painter(), r.center(), m, tokens::MARK);
+            let turned = mark::turn(ui.ctx(), m);
+            mark::paint_turn(ui.ctx(), ui.painter(), r.center(), m, tokens::MARK, turned);
             if !v.is_empty() {
-                ui.label(egui::RichText::new(crate::width::elide_to(ui, v, trail_font(), (room - tokens::MARK - TRAIL_GAP).max(20.0))).font(trail_font()).color(c(C::Ink2)));
+                ui.label(egui::RichText::new(crate::width::elide_to(ui, v, trail_font(), (room - tokens::MARK - TRAIL_GAP).max(20.0))).font(trail_font()).color(c(C::Ink2).gamma_multiply(mark::come(turned))));
             }
         }
         Show::MarkAmount(m, a) => {
             let (r, _) = ui.allocate_exact_size(vec2(tokens::MARK, tokens::MARK), egui::Sense::hover());
-            mark::paint_mark(ui.ctx(), ui.painter(), r.center(), m, tokens::MARK);
-            let shown = ui.label(egui::RichText::new(crate::width::elide_to(ui, &a.shown, trail_font(), (room - tokens::MARK - TRAIL_GAP).max(20.0))).font(trail_font()).color(c(C::Ink2)));
+            let turned = mark::turn(ui.ctx(), m);
+            mark::paint_turn(ui.ctx(), ui.painter(), r.center(), m, tokens::MARK, turned);
+            let shown = ui.label(egui::RichText::new(crate::width::elide_to(ui, &a.shown, trail_font(), (room - tokens::MARK - TRAIL_GAP).max(20.0))).font(trail_font()).color(c(C::Ink2).gamma_multiply(mark::come(turned))));
             let _ = crate::layer::amount_tip(shown, a);
         }
         Show::Pill(v, tone) => {

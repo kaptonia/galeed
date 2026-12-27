@@ -120,8 +120,15 @@ mod tests {
     #[test]
     fn the_shipped_presets_read() {
         let p = presets();
-        assert_eq!(p.len(), 1);
-        let e = &p[0];
+        assert_eq!(p.len(), 2);
+        let (new, e) = (&p[0], &p[1]);
+        let code = "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519";
+        assert_eq!(new.chains, [(1, 26717660), (11155111, 12419355), (10, 161363659), (8453, 75678669), (11155420, 53261611), (84532, 77019497)].map(|(c, b)| (c, code.to_string(), b)), "the blocks each deployment stands in");
+        assert_eq!(new.panels, new.chains.iter().map(|(c, ..)| (*c, "0x4ed1d231cd27a84517f183f1455188713dbd06d1".to_string())).collect::<Vec<_>>());
+        assert_eq!((&new.quote_type, &new.kind, new.standard), (&e.quote_type, &e.kind, true), "both ask the same quote and read the same way");
+        assert_eq!((by_code(code), by_code(&e.chains[0].1)), (Some(new), Some(e)), "each code names its own");
+        let named = |p: &Preset| (p.name.as_str() == "ERAVON - 担保交易", p.name_en.as_str() == "ERAVON - Escrow");
+        assert_eq!((named(new), named(e)), ((true, true), (false, false)));
         assert!(e.standard && e.name.starts_with("ERAVON") && all().iter().any(|k| k.name == e.kind));
         assert_eq!(e.on(1), Some(("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", 26108679)));
         assert_eq!(e.on(11155111).map(|x| x.1), Some(12010682));
@@ -132,13 +139,14 @@ mod tests {
         assert_eq!(e.panel_on(11155111), e.panel_on(1));
         assert_eq!(e.panel_on(5), None);
         assert_eq!(e.on(10), Some(("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", 160086565)), "OP Mainnet:实例码哈希与主网同,标准合约头一个有码的块(2026-11-29 现核)");
+        assert_eq!((e.on(8_453).map(|x| x.1), e.panel_on(8_453)), (Some(70_877_549), e.panel_on(1)), "Base: read on the chain by three nodes, 2026-12-27");
         assert_eq!(e.panel_on(10), e.panel_on(1), "陪审合约 OP 同址");
         assert!(by_code("0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f").is_some(), "OP 上的 ERAVON 场所认得出");
     }
 
     #[test]
     fn a_code_is_known_on_any_chain_and_a_deployment_only_on_the_chains_listed_with_that_same_code() {
-        let e = &presets()[0];
+        let e = &presets()[1];
         let code = e.chains[0].1.clone();
         assert_eq!(by_code(&code.to_ascii_uppercase()).map(|p| p.quote_type.as_str()), Some(e.quote_type.as_str()), "name, kind and quote type by the code alone");
         assert!(by_code(&format!("0x{}", "00".repeat(32))).is_none(), "a code no preset lists is no preset");

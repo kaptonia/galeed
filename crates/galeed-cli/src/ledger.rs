@@ -319,6 +319,10 @@ pub enum Scanned {
 }
 
 pub fn scan_input(net: &Net, basis: &Value, root: &str) -> Result<Scanned, Misuse> {
+    Ok(scan_input_stopped(net, basis, root)?.0)
+}
+
+pub fn scan_input_stopped(net: &Net, basis: &Value, root: &str) -> Result<(Scanned, Option<u64>), Misuse> {
     let record = net.record_for(root);
     let kits = KitFolders(net.kits_for(root));
     let out = scan_input_with(net, basis, root, record.as_deref().map(|r| r as &dyn galeed_scan::kept::Record), (!kits.0.is_empty()).then_some(&kits as &dyn galeed_scan::kits::Kits));
@@ -336,12 +340,12 @@ impl galeed_scan::kits::Kits for KitFolders {
     }
 }
 
-fn scan_input_with(net: &Net, basis: &Value, root: &str, record: Option<&dyn galeed_scan::kept::Record>, kits: Option<&dyn galeed_scan::kits::Kits>) -> Result<Scanned, Misuse> {
+fn scan_input_with(net: &Net, basis: &Value, root: &str, record: Option<&dyn galeed_scan::kept::Record>, kits: Option<&dyn galeed_scan::kits::Kits>) -> Result<(Scanned, Option<u64>), Misuse> {
     let Some(b) = galeed_scan::basis::read(basis) else {
-        return Ok(Scanned::Failed(audit::no_label()));
+        return Ok((Scanned::Failed(audit::no_label()), None));
     };
     if let Some(chain_id) = galeed_scan::scan::undeployed_window(&b) {
-        return Ok(Scanned::Failed(galeed_scan::scan::ScanError::Undeployed { chain_id }.face()));
+        return Ok((Scanned::Failed(galeed_scan::scan::ScanError::Undeployed { chain_id }.face()), Some(chain_id)));
     }
     let mut chains: Vec<u64> = b.windows.iter().map(|w| w.chain_id).collect();
     chains.sort_unstable();
@@ -360,9 +364,9 @@ fn scan_input_with(net: &Net, basis: &Value, root: &str, record: Option<&dyn gal
             }
             let anchors = sc.fragment.get(names::I_ANCHORS).cloned().unwrap_or(Value::Arr(vec![]));
             let basis = sc.fragment.get(names::I_BASIS).cloned().unwrap_or(Value::Null);
-            Scanned::Input { value: input_value(root, anchors, basis), sourcing: sc.sourcing, unread: sc.unread.iter().map(galeed_chain::errors::ChainError::face).collect() }
+            (Scanned::Input { value: input_value(root, anchors, basis), sourcing: sc.sourcing, unread: sc.unread.iter().map(galeed_chain::errors::ChainError::face).collect() }, None)
         }
-        Err(e) => Scanned::Failed(e.face()),
+        Err(s) => (Scanned::Failed(s.error.face()), s.chain),
     })
 }
 
@@ -839,13 +843,13 @@ pub mod checked {
     }
 
     #[cfg(test)]
-    mod t159_tests {
+    mod t176_tests {
         use super::*;
         use galeed_scan::kept::Record as _;
 
         #[test]
         fn two_readings_at_once_keep_both_and_a_failed_save_is_said() {
-            let dir = std::env::temp_dir().join(format!("gc-t122-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("gc-t139-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             let at = dir.join(FILE);

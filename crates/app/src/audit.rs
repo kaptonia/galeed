@@ -296,7 +296,7 @@ pub struct Assembled {
     pub unread: Vec<Value>,
 }
 
-fn named_by(net: &galeed_cli::net::Net, face: Value) -> Value {
+pub(crate) fn named_by(net: &galeed_cli::net::Net, face: Value) -> Value {
     let name = |alias: &str| net.whose(alias).map(|(chain, host)| crate::lang::who_named(&crate::lang::at_chain(chain, host)));
     fn walk(v: Value, name: &dyn Fn(&str) -> Option<String>) -> Value {
         match v {
@@ -652,7 +652,7 @@ mod tests {
         crate::lang::set(crate::lang::Lang::Zh);
         let row = |chain, node: &str| galeed_cli::net::Row { chain, nodes: vec![node.to_string()], start: None };
         let net = galeed_cli::net::Net::of_rows(&[row(1, "https://one.example/key-of-mine"), row(10, "http://127.0.0.1:8545/")]).ok().expect("a net");
-        let split = galeed_scan::scan::ScanError::NotBorne { what: "receipt", reading: "disagreed".into(), who: vec![("rpc-1".into(), "ab12".into()), ("rpc-2".into(), "null".into())], unread: Vec::new() }.face();
+        let split = galeed_scan::scan::ScanError::NotBorne { chain_id: 11_155_111, what: "receipt", reading: "disagreed".into(), who: vec![("rpc-1".into(), "ab12".into()), ("rpc-2".into(), "null".into())], unread: Vec::new() }.face();
         let said = crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(says_of(&named_by(&net, split))));
         let name = |c: u64| crate::own::chain_named(c).expect("a known chain");
         assert!(said.contains(&format!("{} \u{b7} one.example 答 ab12", name(1))) && said.contains(&format!("{} \u{b7} 127.0.0.1:8545 答 null", name(10))), "victim: one told that node 4 differs, in a list they never see: {said}");

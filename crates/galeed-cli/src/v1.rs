@@ -28,23 +28,23 @@ use std::path::Path;
 
 const WRITER: [&str; 6] = [n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_KEY, n::O_VAULT, n::O_AS];
 
-pub(crate) const INIT: Spec = Spec { single: &[n::O_DATA, n::O_KEY, n::O_VAULT, n::O_AS, n::O_STATEMENT, n::O_CHAIN, n::O_REGISTRY, n::O_FROM_BLOCK], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const AMANAH: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_VERSION, n::O_TEXT, n::O_BENCH, n::O_TRACK, n::O_QUOTES, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_VENUE, n::O_RPC], dirs: &[] };
-pub(crate) const JUDGMENT: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_AMANAH, n::O_SUBJECT_CHAIN, n::O_SUBJECT_CONTRACT, n::O_SUBJECT_CODE_HASH, n::O_SUBJECT_ID, n::O_SEAT, n::O_VERDICT, n::O_RUNG, n::O_EXTRA_HASH, n::O_TERMS], multi: &[n::O_EVIDENCE, n::O_TX_REF], dirs: &[] };
-pub(crate) const RESIGNATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_AMANAH, n::O_SUBJECT_CHAIN, n::O_SUBJECT_CONTRACT, n::O_SUBJECT_CODE_HASH, n::O_SUBJECT_ID, n::O_SEAT, n::O_CATEGORY, n::O_CLAUSE, n::O_STATEMENT], multi: &[], dirs: &[] };
-pub(crate) const ANNOTATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_SUBJECT, n::O_NOTE_MD, n::O_HOME], multi: &[], dirs: &[] };
-pub(crate) const SUCCESSION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_TO, n::O_KIND, n::O_EFFECTIVE, n::O_NOW, n::O_STATEMENT, n::O_REGISTRY, n::O_CHAIN, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const CLEAR_DELEGATION: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const KEYBINDING: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_RECIPIENT, n::O_RECIPIENT_FILE, n::O_EFFECTIVE, n::O_NOW], multi: &[], dirs: &[] };
-pub(crate) const DISPATCH: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_BODY], multi: &[], dirs: &[] };
-pub(crate) const ANCHOR: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_REGISTRY, n::O_CODE_HASH, n::O_KIT_DIR, n::O_REPLAY, n::O_RECORD, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_HOME, n::O_PROXY], multi: &[n::O_RPC, n::O_ENTRY, n::O_DOC], dirs: &[n::O_KIT_DIR] };
-pub(crate) const AUDIT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_AMANAH, n::O_INPUT_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT, n::O_PROXY, n::O_KITS], multi: &[n::O_RPC, n::O_DOC], dirs: &[] };
-pub(crate) const PROOFKIT: Spec = Spec { single: &[n::O_KIT], multi: &[], dirs: &[] };
-pub(crate) const KIT_FETCH: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CHAIN, n::O_TX, n::O_REGISTRY, n::O_KIT_DIR, n::O_REPLAY, n::O_RECORD, n::O_PROXY, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_VAULT], multi: &[n::O_RPC, n::O_ENTRY], dirs: &[n::O_KIT_DIR] };
-pub(crate) const SHOW: Spec = Spec { single: &[n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_VAULT], multi: &[], dirs: &[] };
-pub(crate) const VERIFY: Spec = Spec { single: &[n::O_ENTRY], multi: &[], dirs: &[] };
-pub(crate) const EXPORT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_DATA, n::O_ROOT, n::O_OUT, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_VAULT, n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[n::O_OUT] };
-pub(crate) const IMPORT: Spec = Spec { single: &[n::O_BUNDLE, n::O_DATA, n::O_ROOT, n::O_VAULT], multi: &[], dirs: &[] };
+pub(crate) const INIT: Spec = Spec { single: &[n::O_DATA, n::O_KEY, n::O_VAULT, n::O_AS, n::O_STATEMENT, n::O_CHAIN, n::O_REGISTRY, n::O_FROM_BLOCK], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const AMANAH: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_VERSION, n::O_TEXT, n::O_BENCH, n::O_TRACK, n::O_QUOTES, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_VENUE, n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const JUDGMENT: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_AMANAH, n::O_SUBJECT_CHAIN, n::O_SUBJECT_CONTRACT, n::O_SUBJECT_CODE_HASH, n::O_SUBJECT_ID, n::O_SEAT, n::O_VERDICT, n::O_RUNG, n::O_EXTRA_HASH, n::O_TERMS], multi: &[n::O_EVIDENCE, n::O_TX_REF], dirs: &[], switches: &[] };
+pub(crate) const RESIGNATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_AMANAH, n::O_SUBJECT_CHAIN, n::O_SUBJECT_CONTRACT, n::O_SUBJECT_CODE_HASH, n::O_SUBJECT_ID, n::O_SEAT, n::O_CATEGORY, n::O_CLAUSE, n::O_STATEMENT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const ANNOTATION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_SUBJECT, n::O_NOTE_MD, n::O_HOME], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const SUCCESSION: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_TO, n::O_KIND, n::O_EFFECTIVE, n::O_NOW, n::O_STATEMENT, n::O_REGISTRY, n::O_CHAIN, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const CLEAR_DELEGATION: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const KEYBINDING: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_RECIPIENT, n::O_RECIPIENT_FILE, n::O_EFFECTIVE, n::O_NOW], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const DISPATCH: Spec = Spec { single: &[WRITER[0], WRITER[1], WRITER[2], WRITER[3], WRITER[4], WRITER[5], n::O_BODY], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const ANCHOR: Spec = Spec { single: &[n::O_START_BLOCK, n::O_SENDS_OUT, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CHAIN, n::O_REGISTRY, n::O_CODE_HASH, n::O_KIT_DIR, n::O_REPLAY, n::O_RECORD, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_HOME, n::O_PROXY], multi: &[n::O_RPC, n::O_ENTRY, n::O_DOC], dirs: &[n::O_KIT_DIR], switches: &[] };
+pub(crate) const AUDIT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_AMANAH, n::O_INPUT_OUT, n::O_REPLAY, n::O_RECORD, n::O_VAULT, n::O_PROXY, n::O_KITS], multi: &[n::O_RPC, n::O_DOC], dirs: &[], switches: &[] };
+pub(crate) const PROOFKIT: Spec = Spec { single: &[n::O_KIT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const KIT_FETCH: Spec = Spec { single: &[n::O_START_BLOCK, n::O_CHAIN, n::O_TX, n::O_REGISTRY, n::O_KIT_DIR, n::O_REPLAY, n::O_RECORD, n::O_PROXY, n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_VAULT], multi: &[n::O_RPC, n::O_ENTRY], dirs: &[n::O_KIT_DIR], switches: &[] };
+pub(crate) const SHOW: Spec = Spec { single: &[n::O_DATA, n::O_LEDGER, n::O_ROOT, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const VERIFY: Spec = Spec { single: &[n::O_ENTRY], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const EXPORT: Spec = Spec { single: &[n::O_START_BLOCK, n::O_DATA, n::O_ROOT, n::O_OUT, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_VAULT, n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[n::O_OUT], switches: &[] };
+pub(crate) const IMPORT: Spec = Spec { single: &[n::O_BUNDLE, n::O_DATA, n::O_ROOT, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
 
 pub struct Mint<'a> {
     pub key: Privkey,
@@ -1050,11 +1050,11 @@ fn import_bundle(src: &Path, data: &Path, root: &str) -> Value {
 }
 
 
-pub(crate) const KEY_NEW_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NOW, n::O_VAULT, n::O_CHAIN, n::O_REGISTRY, n::O_START_BLOCK, n::O_BOOK_ADDRESS], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const KEY_IMPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_FILE, n::O_KEYSTORE, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_LABEL, n::O_NOW, n::O_VAULT, n::O_CHAIN, n::O_REGISTRY, n::O_START_BLOCK, n::O_BOOK_ADDRESS], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const KEY_EXPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ADDRESS, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_OUT, n::O_HOME, n::O_VAULT], multi: &[], dirs: &[] };
-pub(crate) const KEY_LIST_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_VAULT], multi: &[], dirs: &[] };
-pub(crate) const KEY_DELETE_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ADDRESS, n::O_VAULT], multi: &[], dirs: &[] };
+pub(crate) const KEY_NEW_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NOW, n::O_VAULT, n::O_CHAIN, n::O_REGISTRY, n::O_START_BLOCK, n::O_BOOK_ADDRESS], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const KEY_IMPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_MNEMONIC_FILE, n::O_KEYSTORE, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_LABEL, n::O_NOW, n::O_VAULT, n::O_CHAIN, n::O_REGISTRY, n::O_START_BLOCK, n::O_BOOK_ADDRESS], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const KEY_EXPORT_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ADDRESS, n::O_KEYSTORE_PASSPHRASE_FILE, n::O_OUT, n::O_HOME, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const KEY_LIST_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_SEAT, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const KEY_DELETE_SPEC: Spec = Spec { single: &[n::O_DATA, n::O_ADDRESS, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
 
 
 fn unlock(o: &Opts) -> Result<Result<std::path::PathBuf, Value>, Misuse> {

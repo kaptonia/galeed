@@ -59,6 +59,8 @@ pub mod key {
     pub const LABELS: &str = "labels";
     pub const VERIFIERS: &str = "verifiers";
     pub const S_OVERDUE: &str = "overdue";
+    pub const QUOTES_APART: &str = galeed_cli::names::K_QUOTES_APART;
+    pub const QUOTES_UNREAD: &str = galeed_cli::names::K_QUOTES_UNREAD;
     pub const S_DISPUTE_RATE: &str = "dispute-rate";
     pub const S_AMOUNT: &str = "amount";
     pub const RESIGN_ORDER: &str = "resign-refused-order";
@@ -118,11 +120,56 @@ pub struct Profile {
     pub carried: Vec<Value>,
     pub says: Option<String>,
     pub pool_word: Option<String>,
+    pub pool_quotes: Option<(String, Value)>,
+    pub quotes: Vec<galeed_cli::v3::Locked>,
     pub held: Option<Vec<String>>,
     pub off: Vec<(u64, String)>,
 }
 
-pub fn landed(was: &[Profile], read: Vec<Profile>) -> Vec<Profile> {
+use galeed_cli::v3::Locked;
+
+pub fn weigh(p: &mut Profile) {
+    let judged = |x: &Seat| x.state_name == STATES[4] || ruling_window(x);
+    let versions = p.case.ledger.as_ref().filter(|_| p.seats.iter().any(|(_, x)| judged(x))).map(|(entries, _)| galeed_cli::v7::versions_of(entries));
+    let covenant = |pointer: &str| p.pool_quotes.as_ref().filter(|(q, _)| q.eq_ignore_ascii_case(pointer)).map(|(_, v)| v.clone());
+    let own = |(item, x): &(Item, Seat)| match versions.as_ref().filter(|_| judged(x)) {
+        Some(versions) => galeed_cli::v3::locked(&x.amanah_hash, versions, &covenant, &galeed_cli::v3::Terms { chain: item.chain_id, contract: x.venue_at(item), code_hash: &item.code_hash, token: &x.token, quote_hash: &x.read.quote_hash }),
+        None => Locked::Unproven,
+    };
+    p.quotes = p.seats.iter().map(own).collect();
+}
+
+fn failed(p: &Profile) -> impl Iterator<Item = (&Seat, Locked)> {
+    p.seats.iter().enumerate().map(|(i, (_, x))| (x, p.quotes.get(i).copied().unwrap_or_default())).filter(|(x, _)| x.state_name == STATES[4] || p.now.is_some_and(|now| overdue(x, now)))
+}
+
+fn lapsed(p: &Profile) -> impl Iterator<Item = &Seat> {
+    failed(p).filter(|(x, own)| x.state_name == STATES[4] && *own != Locked::Apart).map(|(x, _)| x)
+}
+
+fn overdue_now(p: &Profile) -> impl Iterator<Item = &Seat> {
+    failed(p).filter(|(x, own)| x.state_name != STATES[4] && *own != Locked::Apart).map(|(x, _)| x)
+}
+
+pub fn quotes_apart(p: &Profile) -> impl Iterator<Item = &Seat> {
+    failed(p).filter(|(_, own)| *own == Locked::Apart).map(|(x, _)| x)
+}
+
+pub fn quotes_unread(p: &Profile) -> usize {
+    failed(p).filter(|(_, own)| *own == Locked::Unproven).count()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Counted(Vec<Profile>);
+
+pub fn counted(data: &std::path::Path, acct: &str, read: Vec<Profile>) -> Counted {
+    for (item, seat) in read.iter().flat_map(|p| &p.seats) {
+        crate::money::learn(data, acct, item.chain_id, &seat.token);
+    }
+    Counted(read)
+}
+
+pub fn landed(was: &[Profile], Counted(read): Counted) -> Vec<Profile> {
     let same = |a: &(Item, Seat), b: &(Item, Seat)| a.0.chain_id == b.0.chain_id && a.1.case_id.eq_ignore_ascii_case(&b.1.case_id) && a.1.seat == b.1.seat && a.1.venue_at(&a.0).eq_ignore_ascii_case(b.1.venue_at(&b.0));
     read.into_iter()
         .map(|mut p| {
@@ -136,6 +183,7 @@ pub fn landed(was: &[Profile], read: Vec<Profile>) -> Vec<Profile> {
                     p.starts.push(old.starts.get(i).copied().flatten());
                 }
             }
+            weigh(&mut p);
             p
         })
         .collect()
@@ -177,6 +225,7 @@ pub fn profile_on(line: &Line, chain: u64, registry: &str, pointer: &str, listed
         Ok(mut h) => {
             profile_found(&mut h, chain);
             profile_carried(&mut h, chain);
+            weigh(&mut h.p);
             h.p
         }
         Err(p) => p,
@@ -263,6 +312,7 @@ fn profile_head(line: &Line, chain: u64, registry: &str, pointer: &str, listed: 
         }
     };
     p.pool_word = covenant.as_ref().map(|c| c.sha256.clone());
+    p.pool_quotes = covenant.as_ref().map(|c| (pointer.to_string(), c.quotes.clone().unwrap_or(Value::Obj(Vec::new()))));
     let guild_body = covenant.as_ref().map(|c| &c.raw);
     let record = net.record_for(&canon(&guild));
     if let Err(e) = admission::step_entries_fast(&mut p.case, &net, &eps, chain) {
@@ -705,22 +755,27 @@ pub fn watch_region(p: &Profile, near: u64) -> Value {
     let (near_rows, over_rows) = match p.now {
         Some(now) => (
             Value::Arr(p.seats.iter().filter(|(_, x)| near_window(x, now, near)).map(|(_, x)| case_row(x)).collect()),
-            Value::Arr(p.seats.iter().filter(|(_, x)| overdue(x, now)).map(|(_, x)| case_row(x)).collect()),
+            Value::Arr(overdue_now(p).map(case_row).collect()),
         ),
         None => (Value::Null, Value::Null),
     };
     let disputed = held(p).filter(|(x, st)| disputed_ever(x, *st)).count();
     let unread = held(p).filter(|(_, st)| st.is_none()).count();
-    obj(vec![
+    let apart: Vec<Value> = quotes_apart(p).map(|x| s(&x.case_id)).collect();
+    let by = [(key::QUOTES_APART, (!apart.is_empty()).then_some(Value::Arr(apart))), (key::QUOTES_UNREAD, Some(quotes_unread(p)).filter(|n| *n > 0).map(|n| Value::Int(n as u64)))];
+    let mut face = vec![
         (key::DISPUTED, Value::Int(disputed as u64)),
         (key::STARTS_UNREAD, Value::Int(unread as u64)),
         (key::IN_FLIGHT, Value::Obj(venues.into_iter().map(|(v, c)| (v, Value::Int(c))).collect())),
-        (key::LAPSED, Value::Arr(p.seats.iter().filter(|(_, x)| x.state_name == STATES[4]).map(|(_, x)| s(&x.case_id)).collect())),
+        (key::LAPSED, Value::Arr(lapsed(p).map(|x| s(&x.case_id)).collect())),
         (key::NEAR, near_rows),
         (key::OVERDUE, over_rows),
         (key::SEATS, Value::Int(p.seats.len() as u64)),
         (key::UNQUERIED, Value::Int(p.unqueried as u64)),
-    ])
+    ];
+    face.extend(by.into_iter().filter_map(|(k, v)| Some((k, v?))));
+    face.sort_by_key(|(k, _)| *k);
+    obj(face)
 }
 
 fn disputed_ever(seat: &Seat, start: Option<u64>) -> bool {
@@ -833,12 +888,12 @@ pub fn signals(p: &Profile) -> Vec<Signal> {
     if let Some(l) = p.case.report.as_ref().and_then(|r| r.get(key::LABEL)).cloned() {
         push(n::KIND_REMINDER, n::SIGNAL_AUDIT_LABEL, l);
     }
-    push(n::KIND_REMINDER, n::SIGNAL_LAPSES, Value::Int(p.seats.iter().filter(|(_, x)| x.state_name == STATES[4]).count() as u64));
+    push(n::KIND_REMINDER, n::SIGNAL_LAPSES, Value::Int(lapsed(p).count() as u64));
     if let Some(a) = anchor_age(p) {
         push(n::KIND_REMINDER, n::SIGNAL_ANCHOR_AGE, Value::Int(a));
     }
-    if let Some(now) = p.now {
-        push(n::KIND_REMINDER, key::S_OVERDUE, Value::Int(p.seats.iter().filter(|(_, x)| overdue(x, now)).count() as u64));
+    if p.now.is_some() {
+        push(n::KIND_REMINDER, key::S_OVERDUE, Value::Int(overdue_now(p).count() as u64));
     }
     for form in RESIGN_FORMS {
         let c = held(p).filter(|(x, st)| x.state_name == STATES[3] && resign_form(x, *st, pool_word) == form).count();
@@ -902,6 +957,7 @@ pub struct Board {
     pub seats: usize,
     pub labels: Vec<(String, usize)>,
     pub lapses: usize,
+    pub apart: usize,
     pub near: Option<usize>,
     pub successions: Option<usize>,
     pub complaints: (usize, usize),
@@ -945,13 +1001,29 @@ pub fn other_lines(data: &std::path::Path, guild: &str, chain: u64) -> Vec<crate
     crate::panel::guild_chains(data, guild, chain).into_iter().filter(|c| *c != chain).map(|c| crate::endpoints::read_line(data, guild, c)).collect()
 }
 
+fn unaudited(p: &Profile) -> Option<String> {
+    (p.case.ledger.is_none() && !p.case.no_ledger).then(|| p.says.clone().unwrap_or_else(|| crate::publish::CHAIN_UNREAD.to_string()))
+}
+
+fn off_on(p: &mut Profile, chain: u64, why: String) {
+    if !p.off.iter().any(|(c, _)| *c == chain) {
+        p.off.push((chain, why));
+    }
+}
+
 fn found_beside(heads: &mut [Result<Head, Profile>], w: &crate::publish::Wire) {
     let chain = w.chain_id;
+    for h in heads.iter_mut() {
+        let p = h.as_mut().map_or_else(|p| p, |h| &mut h.p);
+        if let Some(why) = unaudited(p) {
+            off_on(p, chain, why);
+        }
+    }
     let mut ready: Vec<&mut Head> = heads.iter_mut().filter_map(|h| h.as_mut().ok()).filter(|h| h.subs.iter().any(|i| i.chain_id == chain)).collect();
     if ready.is_empty() {
         return;
     }
-    let off = |ready: &mut Vec<&mut Head>, why: &str| ready.iter_mut().for_each(|h| h.p.off.push((chain, why.to_string())));
+    let off = |ready: &mut Vec<&mut Head>, why: &str| ready.iter_mut().for_each(|h| off_on(&mut h.p, chain, why.to_string()));
     let line = crate::publish::Line::Wire(w);
     let (ahead, eps) = match line.open(chain) {
         Ok(x) => x,
@@ -967,7 +1039,7 @@ fn found_beside(heads: &mut [Result<Head, Profile>], w: &crate::publish::Wire) {
         let (net, eps) = match line.open(chain) {
             Ok(x) => x,
             Err(why) => {
-                h.p.off.push((chain, why));
+                off_on(&mut h.p, chain, why);
                 continue;
             }
         };
@@ -981,7 +1053,7 @@ fn found_beside(heads: &mut [Result<Head, Profile>], w: &crate::publish::Wire) {
         h.p.starts.extend(got.starts);
         h.p.carried.extend(got.carried);
         if got.unqueried > 0 || got.says.is_some() {
-            h.p.off.push((chain, got.says.unwrap_or_else(|| crate::publish::CHAIN_UNREAD.to_string())));
+            off_on(&mut h.p, chain, got.says.unwrap_or_else(|| crate::publish::CHAIN_UNREAD.to_string()));
         }
     }
 }
@@ -1042,6 +1114,7 @@ pub fn profiles_held(wire: &crate::publish::Wire, pointer: &str, who: &[String],
         }
     }
     crate::guildaudit::overlay(&mut profiles, wire);
+    profiles.iter_mut().for_each(weigh);
     (profiles, pool)
 }
 
@@ -1056,7 +1129,8 @@ pub fn board(data: &std::path::Path, guild: &str, draft: &roster::Draft, profile
     Ok(Board {
         seats: draft.judges.len(),
         labels: label_counts(profiles),
-        lapses: profiles.iter().map(|p| p.seats.iter().filter(|(_, x)| x.state_name == STATES[4]).count()).sum(),
+        lapses: profiles.iter().map(|p| lapsed(p).count()).sum(),
+        apart: profiles.iter().map(|p| quotes_apart(p).filter(|x| x.state_name == STATES[4]).count()).sum(),
         near: now.map(|now| profiles.iter().map(|p| p.seats.iter().filter(|(_, x)| near_window(x, now, near)).count()).sum()),
         successions: watch.map(|rows| rows.iter().filter(|r| str_at(r, crate::tenure::key::STATE) == Some(crate::tenure::STATE_OPEN)).count()),
         complaints: (open, complaints.len() - open),
@@ -1078,8 +1152,12 @@ pub fn board(data: &std::path::Path, guild: &str, draft: &roster::Draft, profile
 }
 
 impl Board {
+    pub fn lapses_note(&self) -> String {
+        if self.apart == 0 { String::new() } else { crate::lang::fill1(crate::lang::Key::QualityQuotesApart, &self.apart.to_string()) }
+    }
+
     pub fn face(&self) -> Value {
-        obj(vec![
+        let mut face = vec![
             (crate::complaints::key::CLOSED, Value::Int(self.complaints.1 as u64)),
             (key::LABELS, Value::Obj(self.labels.iter().map(|(l, c)| (l.clone(), Value::Int(*c as u64))).collect())),
             (key::LAPSED, Value::Int(self.lapses as u64)),
@@ -1088,7 +1166,12 @@ impl Board {
             (key::SEATS, Value::Int(self.seats as u64)),
             (key::SUCCESSIONS, self.successions.map_or(Value::Null, |n| Value::Int(n as u64))),
             (key::VERIFIERS, Value::Obj(self.verifiers.iter().map(|(a, c)| (a.clone(), c.map_or(Value::Null, Value::Int))).collect())),
-        ])
+        ];
+        if self.apart > 0 {
+            face.push((key::QUOTES_APART, Value::Int(self.apart as u64)));
+            face.sort_by_key(|(k, _)| *k);
+        }
+        obj(face)
     }
 }
 
@@ -1108,6 +1191,24 @@ pub struct Desk {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failing_on_a_quote_not_his_is_left_out_by_name_and_one_not_compared_still_counts() {
+        let lapse = |n: u8| (Item::default(), Seat { case_id: format!("0x{n}"), state_name: STATES[4].into(), ..Seat::default() });
+        let late = |n: u8| (Item::default(), Seat { case_id: format!("0x{n}"), state_name: STATES[1].into(), window_end: 5, ..Seat::default() });
+        let mut p = Profile { now: Some(1_000), seats: vec![lapse(1), lapse(2), lapse(3), late(4), late(5)], quotes: vec![Locked::Own, Locked::Apart, Locked::Unproven, Locked::Apart, Locked::Own], ..Profile::default() };
+        p.starts = vec![None; 5];
+        let ids = |v: &Value, k: &str| arr_at(v, k).iter().map(|x| x.as_str().map(str::to_string).or_else(|| str_at(x, key::CASE).map(str::to_string)).unwrap_or_default()).collect::<Vec<_>>();
+        let w = watch_region(&p, 0);
+        assert_eq!((ids(&w, key::LAPSED), ids(&w, key::OVERDUE), ids(&w, key::QUOTES_APART)), (vec!["0x1".to_string(), "0x3".into()], vec!["0x5".into()], vec!["0x2".into(), "0x4".into()]), "victim: a member marked for contracts he never offered");
+        assert_eq!(w.get(key::QUOTES_UNREAD), Some(&Value::Int(1)), "one not compared is counted and said so");
+        let count = |name: &str| signals(&p).into_iter().find(|x| x.name == name).map(|x| x.value);
+        assert_eq!((count(n::SIGNAL_LAPSES), count(key::S_OVERDUE)), (Some(Value::Int(2)), Some(Value::Int(1))));
+        let unread = Profile { quotes: Vec::new(), ..p.clone() };
+        assert_eq!((ids(&watch_region(&unread, 0), key::LAPSED).len(), quotes_unread(&unread), quotes_apart(&unread).count()), (3, 5, 0), "his ledger not read: all counted, all said");
+        weigh(&mut p);
+        assert!(p.quotes.iter().all(|x| *x == Locked::Unproven), "no ledger in hand compares nothing");
+    }
 
     #[test]
     fn the_silence_age_takes_the_later_of_the_audit_and_the_fast_reading() {
@@ -1230,12 +1331,43 @@ mod tests {
         let member = |who: &str, ids: &[&str], ledger: bool, unqueried: usize| Profile { listed: who.into(), seats: seats(ids), starts: vec![Some(7); ids.len()], unqueried, says: (unqueried > 0).then(|| "nodes".to_string()), case: Case { ledger: ledger.then(|| (Vec::new(), String::new())), ..Case::default() }, ..Profile::default() };
         let ids = |p: &Profile| p.seats.iter().map(|(_, s)| s.case_id.clone()).collect::<Vec<_>>();
         let was = vec![member("0xa1", &["0x1", "0x2"], true, 0), member("0xb2", &["0x3"], true, 0)];
-        let got = landed(&was, vec![member("0xA1", &[], false, 1), member("0xb2", &["0x4"], true, 0)]);
+        let got = landed(&was, Counted(vec![member("0xA1", &[], false, 1), member("0xb2", &["0x4"], true, 0)]));
         assert_eq!((ids(&got[0]), got[0].starts.len(), got[0].whole(), got[0].says.as_deref()), (vec!["0x1".to_string(), "0x2".into()], 2, false, Some("nodes")), "victim: a guild whose cases vanish because one member's node did not answer");
         assert_eq!((ids(&got[1]), got[1].whole()), (vec!["0x4".to_string()], true));
-        let part = landed(&was, vec![member("0xa1", &["0x2", "0x9"], true, 1)]);
+        let part = landed(&was, Counted(vec![member("0xa1", &["0x2", "0x9"], true, 1)]));
         assert_eq!((ids(&part[0]), part[0].starts.len()), (vec!["0x2".to_string(), "0x9".into(), "0x1".into()], 3), "read in part: what was read before is added");
-        assert!(ids(&landed(&was, vec![member("0xa1", &[], true, 0)])[0]).is_empty(), "read whole and none: none");
+        assert!(ids(&landed(&was, Counted(vec![member("0xa1", &[], true, 0)]))[0]).is_empty(), "read whole and none: none");
+    }
+
+    #[test]
+    fn a_member_not_audited_is_unread_on_every_added_chain_and_an_audited_one_only_where_its_covenant_points() {
+        const HERE: u64 = 1;
+        const THERE: u64 = 10;
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let w = |chain: u64| crate::publish::Wire::of_nodes(chain, &["http://127.0.0.1:1", "http://localhost:1"]).with_registry(format!("0x{}", "dd".repeat(20)));
+        let head = |who: &str, ledger: bool, no_ledger: bool, says: Option<&str>, on: &[u64]| {
+            let (net, eps) = crate::publish::Line::Wire(&w(HERE)).open(HERE).unwrap();
+            let case = Case { ledger: ledger.then(|| (Vec::new(), String::new())), no_ledger, ..Case::default() };
+            let subs = on.iter().map(|c| Item { chain_id: *c, contract: format!("0x{}", "ee".repeat(20)), ..Item::default() }).collect();
+            let seats = vec![(Item { chain_id: HERE, ..Item::default() }, Seat::default())];
+            Head { p: Profile { listed: who.into(), case, says: says.map(str::to_string), seats, ..Profile::default() }, net, eps, record: None, keys: vec![format!("0x{}", "a1".repeat(20))], subs, now: None, carried: None, asked: Vec::new() }
+        };
+        let not_read = "no-audit-this-round:reading=unavailable:what=logs";
+        let mut heads: Vec<Result<Head, Profile>> = vec![
+            Ok(head("unaudited", false, false, Some(not_read), &[HERE])),
+            Ok(head("unaudited-naming", false, false, Some(not_read), &[HERE, THERE])),
+            Err(Profile { listed: "unresolved".into(), says: Some("nodes".into()), ..Profile::default() }),
+            Ok(head("audited", true, false, None, &[HERE])),
+            Ok(head("no-ledger-yet", false, true, Some(n::EXCLUDE_NO_LINEAGE), &[HERE])),
+        ];
+        found_beside(&mut heads, &w(THERE));
+        let off: Vec<(String, Vec<(u64, String)>, usize)> = heads.into_iter().map(|h| h.map_or_else(|p| p, |h| h.p)).map(|p| (p.listed, p.off, p.seats.len())).collect();
+        let unread = |why: &str| vec![(THERE, why.to_string())];
+        assert_eq!(off[0], ("unaudited".to_string(), unread(not_read), 1), "victim: a guild that lets a member go because its cases on the added chain look like none");
+        assert_eq!(off[1], ("unaudited-naming".to_string(), unread(not_read), 1), "one line a chain");
+        assert_eq!(off[2], ("unresolved".to_string(), unread("nodes"), 0));
+        assert_eq!(off[3], ("audited".to_string(), Vec::new(), 1), "victim: a guild told a chain was not read where its member has no venue");
+        assert_eq!(off[4], ("no-ledger-yet".to_string(), Vec::new(), 1), "read, and it keeps no ledger");
     }
 
     #[test]

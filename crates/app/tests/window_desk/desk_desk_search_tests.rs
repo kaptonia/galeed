@@ -20,8 +20,8 @@ fn note_under(judge: &galeed::cryptox::Privkey, me: &str, contract: &str, id: &s
 
 #[test]
 fn a_dispatch_is_found_by_its_whole_case_id_and_place_in_every_search_of_the_verifier() {
-    crate::window::desk_frames::rules::stations();
-    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x35u8; 16], "verifier");
+    let (turn, d, me) = crate::desk_port::bench::vault(&[0x35u8; 16], "verifier");
+    crate::desk_port::bench::no_station(&turn);
     let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
     let hex = |b: &str, n: usize| format!("0x{}", b.repeat(n));
     let (place, id) = (hex("44", 20), hex("5e", 32));
@@ -75,8 +75,8 @@ fn a_dispatch_is_found_by_its_whole_case_id_and_place_in_every_search_of_the_ver
 
 #[test]
 fn the_pass_pages_search_reads_the_passes_already_issued_too() {
-    crate::window::desk_frames::rules::stations();
-    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x36u8; 16], "verifier");
+    let (turn, d, me) = crate::desk_port::bench::vault(&[0x36u8; 16], "verifier");
+    crate::desk_port::bench::no_station(&turn);
     let judge = galeed::cryptox::Privkey::from_bytes(&[0x74u8; 32]).unwrap();
     let hex = |b: &str, n: usize| format!("0x{}", b.repeat(n));
     let cases = [(hex("44", 20), hex("5e", 32), "7001"), (hex("66", 20), hex("7a", 32), "8002")];

@@ -112,6 +112,7 @@ pub struct ByAcceptance {
 }
 
 impl Draft {
+
     pub fn item_of_quote(&self, key: &str) -> Option<&Item> {
         let mut parts = key.split(KEY_SEP);
         let chain = parts.next()?.trim().parse::<u64>().ok()?;

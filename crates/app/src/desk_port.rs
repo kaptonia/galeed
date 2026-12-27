@@ -117,17 +117,21 @@ pub fn take_opened() -> Option<crate::keybox::Opened> {
 }
 
 fn refusal(f: Fault) -> Value {
-    let words = |f: &Fault| galeed_cli::cmd::s(&format!("{} {}", f.said(), f.tail()));
+    let tail = f.tail_in(crate::lang::Lang::En);
+    let words = |f: &Fault| {
+        let said = f.which().map_or_else(|| f.said().to_string(), |k| format!("{}:{}", k.as_str(), crate::lang::both(f.what_key().unwrap_or(k.what())).1));
+        galeed_cli::cmd::s(&format!("{said} {tail}"))
+    };
     if is(&f, Known::PinWrong) {
         return galeed_cli::cmd::refused(Reason::Passcode, vec![(n::K_WRONG_COUNT, Value::Int(wrong_count()))]);
     }
     if f.tail().contains(crate::key::ENTROPY) {
-        return galeed_cli::cmd::refused(Reason::Random, vec![(n::K_DETAIL, galeed_cli::cmd::s(f.tail()))]);
+        return galeed_cli::cmd::refused(Reason::Random, vec![(n::K_DETAIL, galeed_cli::cmd::s(tail))]);
     }
     if is(&f, Known::LockedOut) {
         return galeed_cli::cmd::refused(Reason::Locked, vec![(n::K_WRONG_COUNT, Value::Int(wrong_count()))]);
     }
-    let credential = |reason: Reason, code: &str| galeed_cli::cmd::refused(reason, vec![(n::K_TOKEN, galeed_cli::cmd::s(code)), (n::K_DETAIL, galeed_cli::cmd::s(f.tail()))]);
+    let credential = |reason: Reason, code: &str| galeed_cli::cmd::refused(reason, vec![(n::K_TOKEN, galeed_cli::cmd::s(code)), (n::K_DETAIL, galeed_cli::cmd::s(tail))]);
     if is(&f, Known::CredentialExpired) {
         return credential(Reason::CredentialExpired, "CREDENTIAL_EXPIRED");
     }
@@ -153,7 +157,7 @@ fn refusal(f: Fault) -> Value {
         return galeed_cli::cmd::refused(Reason::VaultPresent, vec![]);
     }
     if is(&f, Known::PinShape) {
-        return galeed_cli::cmd::refused(Reason::Passcode, vec![(n::K_RULE, galeed_cli::cmd::s(f.tail()))]);
+        return galeed_cli::cmd::refused(Reason::Passcode, vec![(n::K_RULE, galeed_cli::cmd::s(tail))]);
     }
     if is(&f, Known::RecoveryNoMatch) || is(&f, Known::RecoveryNotPrimary) {
         return galeed_cli::cmd::refused(Reason::Recovery, vec![]);
@@ -165,7 +169,7 @@ fn refusal(f: Fault) -> Value {
         return galeed_cli::cmd::refused_by(Reason::Backup, word.as_str(), vec![]);
     }
     if is(&f, Known::BackupNotLanded) {
-        return galeed_cli::cmd::refused(Reason::BackupNotLanded, vec![(n::K_FILE, galeed_cli::cmd::s(f.tail()))]);
+        return galeed_cli::cmd::refused(Reason::BackupNotLanded, vec![(n::K_FILE, galeed_cli::cmd::s(tail))]);
     }
     galeed_cli::cmd::refused(Reason::Vault, vec![(n::K_ERROR, words(&f))])
 }
@@ -1640,7 +1644,7 @@ mod tests {
     }
 
     fn as_key(data: &std::path::Path, key: &str, seat: &str) -> Result<galeed_cli::keysource::Held, Value> {
-        const SPEC: galeed_cli::cmd::Spec = galeed_cli::cmd::Spec { single: &[n::O_VAULT, n::O_AS], multi: &[], dirs: &[] };
+        const SPEC: galeed_cli::cmd::Spec = galeed_cli::cmd::Spec { single: &[n::O_VAULT, n::O_AS], multi: &[], dirs: &[], switches: &[] };
         let args: Vec<std::ffi::OsString> = [format!("--{}", n::O_VAULT), data.display().to_string(), format!("--{}", n::O_AS), key.to_string()].into_iter().map(Into::into).collect();
         let o = galeed_cli::cmd::Opts::parse(&args, &SPEC).expect("the flags");
         galeed_cli::keysource::open(&o, seat).expect("the key route")

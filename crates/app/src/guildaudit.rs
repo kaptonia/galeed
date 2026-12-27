@@ -216,13 +216,14 @@ pub fn result_of(c: &crate::admission::Case, now: u64) -> Value {
         (res::REPORT.to_string(), c.report.clone().unwrap_or(Value::Null)),
         (res::BASIS.to_string(), c.basis.clone().unwrap_or(Value::Null)),
         (res::DECLARED.to_string(), c.declared.clone().unwrap_or(Value::Null)),
-        (res::LAPSES.to_string(), c.lapses.map_or(Value::Null, |(a, b)| Value::Arr(vec![Value::Int(a), Value::Int(b)]))),
+        (res::LAPSES.to_string(), c.lapses.map_or(Value::Null, |x| Value::Arr(vec![Value::Int(x.seats), Value::Int(x.lapses)]))),
         (res::ROOT.to_string(), Value::Str(root)),
         (res::SEQ.to_string(), Value::Int(entries.len() as u64)),
         (res::ENTRIES.to_string(), Value::Arr(entries.iter().map(|b| Value::Str(galeed::hexform::encode(b))).collect())),
         (res::AT.to_string(), Value::Int(now)),
         (res::KEYS.to_string(), Value::Arr(c.keys.iter().map(|k| Value::Str(k.clone())).collect())),
     ];
+    m.extend(c.lapses.into_iter().flat_map(|x| [(galeed_cli::names::K_QUOTES_APART, x.apart), (galeed_cli::names::K_QUOTES_UNREAD, x.unread)]).map(|(k, n)| (k.to_string(), Value::Int(n))));
     m.sort_by(|a, b| a.0.cmp(&b.0));
     Value::Obj(m)
 }
@@ -234,7 +235,10 @@ pub fn into_case(c: &mut crate::admission::Case, r: &Value) {
     c.declared = get(res::DECLARED);
     c.lapses = match r.get(res::LAPSES) {
         Some(Value::Arr(a)) => match a.as_slice() {
-            [Value::Int(x), Value::Int(y)] => Some((*x, *y)),
+            [Value::Int(seats), Value::Int(lapses)] => {
+                let more = |k: &str, unsaid: u64| r.get(k).and_then(Value::as_int).unwrap_or(unsaid);
+                Some(galeed_cli::v4::MemberSeats { seats: *seats, lapses: *lapses, apart: more(galeed_cli::names::K_QUOTES_APART, 0), unread: more(galeed_cli::names::K_QUOTES_UNREAD, *lapses) })
+            }
             _ => None,
         },
         _ => None,
@@ -406,12 +410,19 @@ mod tests {
         assert_eq!(super::key_of(&w, a), super::key_of(&w, &a.to_ascii_lowercase()), "地址写法不进键");
         assert_ne!(super::key_of(&w, a), super::key_of(&crate::publish::Wire::of_nodes(11155111, &["http://127.0.0.1:9"]), a), "换链即换键");
         let report = Value::Obj(vec![("label".to_string(), Value::Str(galeed::audit::LABEL_COMPLETE.to_string()))]);
-        let c = crate::admission::Case { report: Some(report.clone()), ledger: Some((vec![b"e1".to_vec(), b"e2".to_vec()], "0xroot".to_string())), lapses: Some((3, 1)), keys: vec![a.to_ascii_lowercase()], ..Default::default() };
+        let c = crate::admission::Case { report: Some(report.clone()), ledger: Some((vec![b"e1".to_vec(), b"e2".to_vec()], "0xroot".to_string())), lapses: Some(galeed_cli::v4::MemberSeats { seats: 3, lapses: 1, apart: 2, unread: 1 }), keys: vec![a.to_ascii_lowercase()], ..Default::default() };
         let r = super::result_of(&c, 1_800_000_000);
         assert_eq!(r.get(super::res::SEQ), Some(&Value::Int(2)));
         let mut back = crate::admission::Case::default();
         super::into_case(&mut back, &r);
-        assert_eq!((back.report, back.ledger, back.lapses), (Some(report), c.ledger.clone(), Some((3, 1))), "审计结果原样填回案卷");
+        assert_eq!((back.report, back.ledger, back.lapses), (Some(report), c.ledger.clone(), c.lapses), "审计结果原样填回案卷");
+        let mut older = super::result_of(&c, 7);
+        if let Value::Obj(m) = &mut older {
+            m.retain(|(k, _)| k != galeed_cli::names::K_QUOTES_APART && k != galeed_cli::names::K_QUOTES_UNREAD);
+        }
+        let mut kept = crate::admission::Case::default();
+        super::into_case(&mut kept, &older);
+        assert_eq!(kept.lapses, Some(galeed_cli::v4::MemberSeats { seats: 3, lapses: 1, apart: 0, unread: 1 }), "victim: one marked by an audit kept from before quotes were compared, as if they had been");
         let done = super::Open::Done(r);
         assert!(super::done(&done) && !super::done(&super::Open::Auditing) && !super::done(&super::Open::Unaudited));
         assert!(super::words(&done, Some(5)) != super::words(&done, Some(2)), "其后多出的条目单说");
@@ -467,7 +478,7 @@ mod tests {
         use galeed::json::Value;
         use galeed_send::behind::{Audits, Job, Key, State};
         let a: Audits<Value, String> = Audits::new(None);
-        let (k1, k2) = (Key::of(b"t166-panics", b"", b""), Key::of(b"t166-next", b"", b""));
+        let (k1, k2) = (Key::of(b"t183-panics", b"", b""), Key::of(b"t183-next", b"", b""));
         assert!(a.ask(k1, Job { keeper: None, work: super::guarded_with(|| panic!("审计的活崩了")) }));
         assert!(a.ask(k2, Job { keeper: None, work: super::guarded_with(|| Ok(Value::Str("done".into()))) }));
         assert_eq!(a.run(), 2, "两回都跑了");

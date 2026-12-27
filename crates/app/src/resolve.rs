@@ -99,40 +99,76 @@ pub enum Frozen {
     Unknown,
 }
 
-pub fn frozen(index: &[Indexed], amanah_hash: &str) -> Frozen {
-    if amanah_hash.trim().is_empty() || is_zero_word(amanah_hash) {
-        return Frozen::Unknown;
+pub use galeed_cli::v3::Terms;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rested {
+    pub on: Frozen,
+    pub own: Option<Value>,
+}
+
+impl Rested {
+    pub fn hit(&self) -> Option<&Hit> {
+        match &self.on {
+            Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
+            Frozen::GuildCopy | Frozen::Unknown => None,
+        }
     }
-    let versions: Vec<galeed_cli::v3::Version> = index.iter().filter_map(|i| galeed_cli::v3::version_of_entry(i.body.as_ref()?, &i.entry_id)).collect();
-    let offered: std::collections::BTreeSet<String> = index.iter().filter(|i| i.offered).map(|i| i.entry_id.to_ascii_lowercase()).collect();
+
+    pub fn pool(&self) -> Option<&str> {
+        self.hit().map(|h| h.track.as_str()).filter(|t| *t != galeed_cli::names::TRACK_PERSONAL)
+    }
+
+    pub fn unplaced(&self) -> bool {
+        self.hit().is_some_and(|h| h.version == UNPLACED)
+    }
+}
+
+fn versions_in(index: &[Indexed]) -> (Vec<galeed_cli::v3::Version>, std::collections::BTreeSet<String>) {
+    (index.iter().filter_map(|i| galeed_cli::v3::version_of_entry(i.body.as_ref()?, &i.entry_id)).collect(), index.iter().filter(|i| i.offered).map(|i| i.entry_id.to_ascii_lowercase()).collect())
+}
+
+fn rests<'a>(word: &str, versions: &'a [galeed_cli::v3::Version], offered: &std::collections::BTreeSet<String>, terms: &Terms) -> galeed_cli::v3::Rests<'a> {
+    galeed_cli::v3::rests(word, versions, offered, terms)
+}
+
+
+pub fn rested(index: &[Indexed], amanah_hash: &str, terms: &Terms) -> Rested {
+    if amanah_hash.trim().is_empty() || is_zero_word(amanah_hash) {
+        return Rested { on: Frozen::Unknown, own: None };
+    }
+    let (versions, offered) = versions_in(index);
+    let r = rests(amanah_hash, &versions, &offered, terms);
     let as_hit = |key: Key, v: &galeed_cli::v3::Version| {
         let at = index.iter().find(|i| i.entry_id.eq_ignore_ascii_case(&v.entry_id));
-        Hit { key, entry_id: at.map_or_else(|| v.entry_id.clone(), |i| i.entry_id.clone()), version: at.map_or(0, |i| i.version), track: v.track.clone() }
+        Hit { key, entry_id: at.map_or_else(|| v.entry_id.clone(), |i| i.entry_id.clone()), version: if r.apart { UNPLACED } else { at.map_or(0, |i| i.version) }, track: v.track.clone() }
     };
-    match galeed_cli::v3::resolve(amanah_hash, &versions, &offered) {
+    let on = match r.on {
         galeed_cli::v3::Frozen::Named(v) => Frozen::Hit(as_hit(Key::Entry, v)),
         galeed_cli::v3::Frozen::Pool(v) => Frozen::Hit(as_hit(Key::Text, v)),
         galeed_cli::v3::Frozen::NotOffered(v) => Frozen::NotOffered(as_hit(Key::Entry, v)),
         galeed_cli::v3::Frozen::GuildCopy(_) => Frozen::GuildCopy,
         galeed_cli::v3::Frozen::Unknown => Frozen::Unknown,
-    }
+    };
+    let own = match r.on {
+        galeed_cli::v3::Frozen::Pool(v) if r.own() => Some(v.quotes.clone()),
+        _ => None,
+    };
+    Rested { on, own }
 }
 
 
-fn frozen_by_quote(index: &[Indexed], amanah_hash: &str, quote_hash: &str) -> Frozen {
-    let Frozen::Hit(h) = frozen(index, amanah_hash) else { return frozen(index, amanah_hash) };
-    if h.key != Key::Text || quote_hash.trim().is_empty() || is_zero_word(quote_hash) {
-        return Frozen::Hit(h);
+pub fn carried(index: &[Indexed], amanah_hash: &str) -> Result<(), &'static str> {
+    let unpriced = Terms { quote_hash: "", token: "", chain: 0, contract: "", code_hash: "" };
+    match rested(index, amanah_hash, &unpriced).on {
+        Frozen::Hit(_) | Frozen::NotOffered(_) => Ok(()),
+        Frozen::GuildCopy => Err(SAYS_GUILD_COPY),
+        Frozen::Unknown => Err(SAYS_NO_HIT),
     }
-    let same: Vec<&Indexed> = index.iter().filter(|i| i.track != galeed_cli::names::TRACK_PERSONAL && i.text_sha256.eq_ignore_ascii_case(amanah_hash.trim())).collect();
-    if same.len() < 2 {
-        return Frozen::Hit(h);
-    }
-    let quotes = |i: &Indexed| i.body.as_ref().is_some_and(|b| shares_of_body(b).iter().any(|(_, q)| q.as_ref().is_some_and(|q| galeed::hexform::encode(&galeed::cryptox::keccak256(q)).eq_ignore_ascii_case(quote_hash.trim()))));
-    Frozen::Hit(match same.iter().rev().find(|i| quotes(i)) {
-        Some(i) => Hit { key: Key::Text, entry_id: i.entry_id.clone(), version: i.version, track: i.track.clone() },
-        None => Hit { version: UNPLACED, ..h },
-    })
+}
+
+pub fn terms_of<'a>(seat: &'a galeed_venue::seat::Seat, chain: u64, contract: &'a str, code_hash: &'a str) -> Terms<'a> {
+    Terms { quote_hash: &seat.quote_hash, token: &seat.token, chain, contract, code_hash }
 }
 
 pub const UNPLACED: u64 = 0;
@@ -140,20 +176,6 @@ pub const UNPLACED: u64 = 0;
 pub fn version_words(version: u64) -> String {
     use crate::lang::{fill1, t, Key};
     if version == UNPLACED { t(Key::VersionUnplaced).to_string() } else { fill1(Key::GuildVersion, &version.to_string()) }
-}
-
-pub fn hit(index: &[Indexed], amanah_hash: &str) -> Option<Hit> {
-    match frozen(index, amanah_hash) {
-        Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
-        Frozen::GuildCopy | Frozen::Unknown => None,
-    }
-}
-
-pub fn missed(index: &[Indexed], amanah_hash: &str) -> &'static str {
-    match frozen(index, amanah_hash) {
-        Frozen::GuildCopy => SAYS_GUILD_COPY,
-        _ => SAYS_NO_HIT,
-    }
 }
 
 pub fn is_zero_word(hex: &str) -> bool {
@@ -201,21 +223,29 @@ impl Quote {
         }
     }
 
+    pub fn locked(&self) -> galeed_cli::v3::Locked {
+        match self {
+            Quote::Agrees => galeed_cli::v3::Locked::Own,
+            Quote::NotFrozen => galeed_cli::v3::Locked::NoQuote,
+            Quote::NoShare | Quote::Differs { .. } => galeed_cli::v3::Locked::Apart,
+        }
+    }
+
     pub fn disagrees(&self) -> bool {
         matches!(self, Quote::NoShare | Quote::Differs { .. })
     }
 }
 
-pub fn quote_check(shares: &[Share], chain_id: u64, contract: &str, code_hash: &str, token: &str, quote_hash: &str, quote_keys: &str) -> Quote {
-    if quote_hash.trim().is_empty() || is_zero_word(quote_hash) {
-        return Quote::NotFrozen;
+pub fn quote_check(shares: &[Share], terms: &Terms, quote_keys: &str) -> Quote {
+    use galeed_cli::v3::{locked_on, quote_digest, Locked, Version};
+    let quotes = shares.iter().map(|(k, b)| (k.clone(), b.as_ref().map_or(Value::Null, |b| Value::Str(galeed::hexform::encode(b))))).collect();
+    let keys = Some(quote_keys.trim()).filter(|k| !k.is_empty()).map(str::to_string);
+    let published = Version { entry_id: String::new(), text_sha256: String::new(), version: Value::Null, track: String::new(), quotes: Value::Obj(quotes), standards: vec![(terms.code_hash.to_ascii_lowercase(), keys)] };
+    match locked_on(&published, terms) {
+        _ if !terms.priced() => Quote::NotFrozen,
+        Locked::Own => Quote::Agrees,
+        _ => quote_digest(&published, terms).map_or(Quote::NoShare, |got| Quote::Differs { want: terms.quote_hash.trim().to_string(), got }),
     }
-    let Some(want) = amanah::want_keys(chain_id, contract, code_hash, token, quote_keys) else { return Quote::NoShare };
-    let Some((_, Some(bytes))) = want.iter().find_map(|k| shares.iter().find(|(key, _)| key == k)) else {
-        return Quote::NoShare;
-    };
-    let got = galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes));
-    if got.eq_ignore_ascii_case(quote_hash.trim()) { Quote::Agrees } else { Quote::Differs { want: quote_hash.trim().to_string(), got } }
 }
 
 
@@ -277,7 +307,15 @@ impl Resolved {
     }
 
     pub fn note(&self) -> Option<&'static str> {
-        (self.hit.is_some() && self.not_offered).then_some(SAYS_NOT_OFFERED)
+        (self.hit.is_some() && self.not_offered).then_some(SAYS_NOT_OFFERED).or(self.copy_behind().then_some(SAYS_COPY_BEHIND))
+    }
+
+    pub fn copy_behind(&self) -> bool {
+        self.quote == Quote::Agrees && self.hit.as_ref().is_some_and(|h| h.version == UNPLACED && h.track != galeed_cli::names::TRACK_PERSONAL)
+    }
+
+    pub fn version_words(&self) -> Option<String> {
+        self.hit.as_ref().map(|h| if self.copy_behind() { crate::lang::t(crate::lang::Key::VersionCopyBehind).to_string() } else { version_words(h.version) })
     }
 
     pub fn says(&self) -> Option<&'static str> {
@@ -312,6 +350,7 @@ pub fn not_to_rule(stage: crate::stage::Stage, r: Option<&Resolved>) -> Option<c
 pub const SAYS_NO_HIT: &str = "resolve.no-hit";
 pub const SAYS_GUILD_COPY: &str = galeed_cli::names::R_GUILD_COPY;
 pub const SAYS_NOT_OFFERED: &str = "resolve.version-not-offered";
+pub const SAYS_COPY_BEHIND: &str = "resolve.copy-behind";
 pub const SAYS_NO_CHAIN: &str = "resolve.no-chain";
 pub const SAYS_NO_SHARE: &str = "resolve.no-share";
 pub const SAYS_QUOTE: &str = "resolve.quote";
@@ -340,14 +379,13 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
         Some(Value::Int(x)) => *x,
         _ => 0,
     };
-    let token = s(field::TOKEN);
-    let word = frozen_by_quote(index, &s(field::AMANAH_HASH), &s(field::QUOTE_HASH));
-    let not_offered = matches!(word, Frozen::NotOffered(_));
-    let guild_copy = matches!(word, Frozen::GuildCopy);
-    let got = match word {
-        Frozen::Hit(h) | Frozen::NotOffered(h) => Some(h),
-        Frozen::GuildCopy | Frozen::Unknown => None,
-    };
+    let (token, quote_hash) = (s(field::TOKEN), s(field::QUOTE_HASH));
+    let terms = Terms { quote_hash: &quote_hash, token: &token, chain: chain_id, contract, code_hash };
+    let rested = rested(index, &s(field::AMANAH_HASH), &terms);
+    let not_offered = matches!(rested.on, Frozen::NotOffered(_));
+    let guild_copy = matches!(rested.on, Frozen::GuildCopy);
+    let got = rested.hit().cloned();
+    let covenant = rested.own.as_ref().or(covenant);
     let own = got.as_ref().and_then(|h| index.iter().find(|i| i.entry_id == h.entry_id));
     let pool = own.is_some_and(|i| i.track != galeed_cli::names::TRACK_PERSONAL);
     let shares = if pool { covenant.map(|q| shares_of_body(&Value::Obj(vec![(amanah::member::QUOTES.to_string(), q.clone())]))).unwrap_or_default() } else { shares_for(own, quotes) };
@@ -366,7 +404,7 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
         case_id: case_id.to_string(),
         seat,
         chain: got.is_some().then_some(chain).flatten(),
-        quote: quote_check(&shares, chain_id, contract, code_hash, &token, &s(field::QUOTE_HASH), &keys),
+        quote: quote_check(&shares, &terms, &keys),
         accept: accept_check(n(field::ACCEPTED), &mode),
         hit: got,
         guild_copy,
@@ -480,15 +518,19 @@ mod tests {
         ]
     }
 
+    const UNPRICED: Terms = Terms { quote_hash: "", token: "", chain: 1, contract: "", code_hash: "" };
+
     #[test]
     fn a_word_binds_a_named_version_the_ledger_carries_or_a_pool_copy_and_nothing_else() {
+        let hit = |ix: &[Indexed], w: &str| rested(ix, w, &UNPRICED).hit().cloned();
+        let frozen = |ix: &[Indexed], w: &str| rested(ix, w, &UNPRICED).on;
         let ix = index_of(true);
         assert_eq!(hit(&ix, "0xe1").map(|h| (h.key, h.version)), Some((Key::Entry, 1)));
         assert_eq!(hit(&ix, &sha("b")).map(|h| (h.key, h.track)), Some((Key::Text, GUILD.to_string())));
         assert_eq!(hit(&ix, &sha("a")), None, "a named seat freezes the entry id, never the text");
         assert_eq!(hit(&ix, "0xe2"), None, "a pool copy's entry id is no pool word");
         assert!(matches!(frozen(&ix, "0xe2"), Frozen::GuildCopy), "a seat named under the guild copy's entry id: named, not unknown");
-        assert_eq!((missed(&ix, "0xe2"), missed(&ix, "0xOTHER")), (SAYS_GUILD_COPY, SAYS_NO_HIT), "a guild copy is not the judge's own offer; a word nowhere in the ledger stays no-hit");
+        assert_eq!((carried(&ix, "0xe2"), carried(&ix, "0xOTHER"), carried(&ix, "0xe1")), (Err(SAYS_GUILD_COPY), Err(SAYS_NO_HIT), Ok(())), "a guild copy is not the judge's own offer; a word nowhere in the ledger stays no-hit");
         let unoffered = index_of(false);
         assert!(matches!(frozen(&unoffered, "0xe1"), Frozen::NotOffered(h) if h.entry_id == "0xe1" && h.version == 1), "no document offered it: marked");
         assert_eq!(hit(&unoffered, "0xe1").map(|h| h.version), Some(1), "an unoffered version the ledger carries is the seat's version");
@@ -523,10 +565,11 @@ mod tests {
         let bytes = q.encode().unwrap();
         let want = galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes));
         let qs = vec![q];
-        assert_eq!(quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xtok", &want, ""), Quote::Agrees);
-        assert_eq!(quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xtok", &format!("0x{}", "0".repeat(64)), ""), Quote::NotFrozen);
-        assert_eq!(quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xOTHER", &want, ""), Quote::NoShare);
-        let differs = quote_check(&shares_of_draft(&qs), 1, "0xaa", "0xcc", "0xtok", "0xdead", "");
+        let check = |token: &str, hash: &str| quote_check(&shares_of_draft(&qs), &Terms { quote_hash: hash, token, chain: 1, contract: "0xaa", code_hash: "0xcc" }, "");
+        assert_eq!(check("0xtok", &want), Quote::Agrees);
+        assert_eq!(check("0xtok", &format!("0x{}", "0".repeat(64))), Quote::NotFrozen);
+        assert_eq!(check("0xOTHER", &want), Quote::NoShare);
+        let differs = check("0xtok", "0xdead");
         assert!(matches!(differs, Quote::Differs { .. }) && differs.disagrees());
     }
 
@@ -543,13 +586,77 @@ mod tests {
         };
         let ((first, a), (second, b)) = (copy(1, "false"), copy(2, "true"));
         let index = vec![a, b];
-        let version = |hash: &str| match frozen_by_quote(&index, &sha("a"), hash) {
+        let version = |hash: &str| match rested(&index, &sha("a"), &Terms { quote_hash: hash, token: "0xtok", chain: 1, contract: "0xaa", code_hash: "0xcc" }).on {
             Frozen::Hit(h) => h.version,
             other => panic!("{other:?}"),
         };
         assert_eq!((version(&first), version(&second)), (1, 2), "victim: a judge shown the first version's venues for a case fixed to the second");
         assert_eq!(version(&format!("0x{}", "ab".repeat(32))), UNPLACED, "neither fits: said so, not the nearest taken");
         assert_eq!(version_words(UNPLACED), crate::lang::t(crate::lang::Key::VersionUnplaced));
+    }
+
+    const TYPE: &str = "(bool autoAccept,uint256 fee)";
+
+    fn priced(fee: u64) -> (Value, String) {
+        let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
+        let mut q = amanah::Quote::blank(&key, TYPE);
+        q.cells = vec!["false".into(), fee.to_string()];
+        let bytes = q.encode().unwrap();
+        (Value::Obj(vec![(key, Value::Str(galeed::hexform::encode(&bytes)))]), galeed::hexform::encode(&galeed::cryptox::keccak256(&bytes)))
+    }
+
+    fn held(entry: &str, version: u64, text: &str, guild: bool, quotes: &Value) -> Indexed {
+        let Value::Obj(mut m) = body(text, guild) else { unreachable!() };
+        m.push((amanah::member::QUOTES.to_string(), quotes.clone()));
+        Indexed { entry_id: entry.into(), version, track: if guild { GUILD.into() } else { galeed_cli::names::TRACK_PERSONAL.into() }, text_sha256: sha(text), offered: true, body: Some(Value::Obj(m)), anchored_on: None, anchored: Vec::new() }
+    }
+
+    fn drawn(index: &[Indexed], quote_hash: &str, covenant: &Value) -> Resolved {
+        let face = Value::Obj(vec![
+            (field::AMANAH_HASH.to_string(), Value::Str(sha("g"))),
+            (field::TOKEN.to_string(), Value::Str("0xtok".into())),
+            (field::QUOTE_HASH.to_string(), Value::Str(quote_hash.into())),
+            (field::ACCEPTED.to_string(), Value::Int(9)),
+        ]);
+        resolve(index, &Value::Obj(vec![]), &[], Some(covenant), Some(TYPE), "0xc", 0, &face, 1, "0xaa", "0xcc", false)
+    }
+
+    #[test]
+    fn a_drawn_case_is_reconciled_with_the_guild_copy_it_was_fixed_to_before_the_guilds_current_covenant() {
+        let ((old, was), (new, now)) = (priced(100), priced(107));
+        let one = vec![held("0xg1", 1, "g", true, &old)];
+        let r = drawn(&one, &was, &new);
+        assert!(r.ready_to_rule() && r.hit.as_ref().map(|h| h.version) == Some(1), "victim: a judge who cannot rule a case taken before the guild changed its fee: {r:?}");
+        assert_eq!(r.covenant, Some(old.clone()), "the fee shown is the one the case was fixed to");
+        let both = vec![held("0xg1", 1, "g", true, &old), held("0xg2", 2, "g", true, &new)];
+        assert_eq!(drawn(&both, &now, &new).hit.map(|h| h.entry_id).as_deref(), Some("0xg2"));
+        let r = drawn(&one, &now, &new);
+        assert!(r.ready_to_rule() && r.copy_behind() && r.note() == Some(SAYS_COPY_BEHIND), "the guild's current version, not yet copied: to rule, and said so: {r:?}");
+        assert_eq!(r.version_words().as_deref(), Some(crate::lang::t(crate::lang::Key::VersionCopyBehind)));
+        assert!(!drawn(&both, &now, &new).copy_behind());
+    }
+
+    #[test]
+    fn a_guild_copy_that_quotes_nothing_for_the_case_is_not_shown_as_the_version_it_was_fixed_to() {
+        let (_, frozen) = priced(107);
+        let (current, _) = priced(107);
+        let elsewhere = Value::Obj(current.as_obj().unwrap().iter().map(|(_, v)| (amanah::quote_key(1, "0xaa", Some("0xother")), v.clone())).collect());
+        let one = vec![held("0xg1", 1, "g", true, &elsewhere)];
+        let r = drawn(&one, &frozen, &current);
+        assert!(r.ready_to_rule() && r.copy_behind() && r.note() == Some(SAYS_COPY_BEHIND), "victim: a judge shown version 1 for a case the guild fixed to a later one: {r:?}");
+        let r = drawn(&one, &frozen, &elsewhere);
+        assert_eq!((r.hit.as_ref().map(|h| h.version), r.says(), r.copy_behind()), (Some(UNPLACED), Some(SAYS_NO_SHARE), false), "nothing quotes it: named, and no copy to update would help: {r:?}");
+        let zero = format!("0x{}", "0".repeat(64));
+        assert_eq!(drawn(&one, &zero, &current).hit.map(|h| h.version), Some(1), "a case fixed to no quote rests on its text alone");
+    }
+
+    #[test]
+    fn a_judges_own_price_never_stands_for_the_guilds() {
+        let ((copy, _), (own, frozen), (current, _)) = (priced(100), priced(250), priced(107));
+        let index = vec![held("0xg1", 1, "g", true, &copy), held("0xp1", 1, "p", false, &own), held("0xp2", 2, "g", false, &own)];
+        let r = drawn(&index, &frozen, &current);
+        assert!(matches!(r.quote, Quote::Differs { .. }) && !r.ready_to_rule() && r.says() == Some(SAYS_QUOTE), "neither the copy nor the covenant quotes it: {r:?}");
+        assert_eq!((r.hit.as_ref().map(|h| h.track.as_str()), r.note()), (Some(GUILD), None), "and no copy to update would help");
     }
 
     #[test]

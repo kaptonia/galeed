@@ -1,7 +1,7 @@
 {
  "schema": 2,
  "product": "GALEED",
- "release": "0.1.4",
+ "release": "0.1.5",
  "components": [
   {
    "id": "transport",
@@ -6802,6 +6802,9 @@
      "path": "crates/galeed-ui/tests/font_focus.rs"
     },
     {
+     "path": "crates/galeed-ui/tests/busy_marks.rs"
+    },
+    {
      "path": "crates/galeed-ui/tests/compose.rs"
     },
     {
@@ -7266,6 +7269,50 @@
     {
      "path": "crates/galeed-ui/tests/font_focus.rs",
      "name": "twelve_words_typed_one_key_at_a_time_land_like_twelve_words_pasted"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "a_mark_that_stops_working_plays_its_end_once"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "a_mark_first_seen_ended_does_not_play"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "rows_that_move_or_give_way_to_others_do_not_play"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "without_a_name_a_mark_changes_at_once"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "under_reduced_motion_nothing_moves_and_the_end_is_at_once"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "the_words_drawn_with_a_mark_come_in_with_its_end"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "the_light_goes_through_its_track_on_the_one_beat_and_never_leaves_it"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "the_four_that_work_make_room_for_their_track"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "a_labelled_field_that_checks_is_drawn_at_the_marks_own_pace"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "nothing_turns_round_but_the_rail_s_sync_key"
+    },
+    {
+     "path": "crates/galeed-ui/tests/busy_marks.rs",
+     "name": "a_mark_shrinks_with_its_track"
     },
     {
      "path": "crates/galeed-ui/tests/compose.rs",
@@ -11282,10 +11329,10 @@
   {
    "id": "md-editor",
    "nameZh": "Markdown 编辑器、导入与读块",
-   "familyVersion": 6,
+   "familyVersion": 7,
    "origin": {
     "by": "GALEED",
-    "previous": 5
+    "previous": 6
    },
    "home": [
     {
@@ -11350,6 +11397,10 @@
     },
     {
      "path": "crates/app/src/md.rs",
+     "name": "a_numbered_line_keeps_the_number_the_signed_text_has"
+    },
+    {
+     "path": "crates/app/src/md.rs",
      "name": "a_line_it_cannot_read_comes_out_whole"
     },
     {
@@ -11407,6 +11458,10 @@
     {
      "path": "crates/galeed-ui/src/own/mdedit.rs",
      "name": "written_lines_read_back_as_they_were"
+    },
+    {
+     "path": "crates/galeed-ui/src/own/mdedit.rs",
+     "name": "a_text_only_read_shows_its_numbers_as_written_and_a_dot_or_a_bar_where_a_marker_is_hidden"
     },
     {
      "path": "crates/galeed-ui/src/own/mdedit.rs",
@@ -11830,7 +11885,7 @@
     },
     {
      "path": "crates/app/src/deploy.rs",
-     "name": "three_rows_carry_one_log_index_node_and_the_row_is_judged_by_its_public_nodes_alone"
+     "name": "each_row_carries_one_log_index_node_and_the_row_is_judged_by_its_public_nodes_alone"
     },
     {
      "path": "crates/app/src/deploy.rs",
@@ -11849,10 +11904,10 @@
   {
    "id": "amount-units",
    "nameZh": "金额单位:最小单位与整币的换算与写法",
-   "familyVersion": 1,
+   "familyVersion": 2,
    "origin": {
     "by": "GALEED",
-    "previous": null
+    "previous": 1
    },
    "home": [
     {
@@ -13208,6 +13263,10 @@
    "tests": [
     {
      "path": "crates/app/src/window/chatcard.rs",
+     "name": "what_is_on_its_way_shows_the_small_track_and_a_letter_that_lands_does_not_move_its_row"
+    },
+    {
+     "path": "crates/app/src/window/chatcard.rs",
      "name": "letters_from_others_sit_left_after_the_avatar_mine_sit_right_and_the_input_row_holds_the_card_bottom"
     },
     {
@@ -13245,6 +13304,12 @@
      "crates/galeed-chain/src/tape_proofs.rs"
     ],
     "why": "a part of this product's record and replay: before a replay, the block headers and account proofs on the recording that prove themselves are checked first, whichever node's thread runs ahead; record and replay is this product's own command-line feature."
+   },
+   {
+    "paths": [
+     "crates/galeed-cli/src/outside.rs"
+    ],
+    "why": "part of this product's command line where an answer goes out: what a node, a proxy or the system said is written in the characters a `galeed/1` value may hold; names, paths and `_md` texts stand as they are. The component's file `out.rs` only has the line that calls it."
    },
    {
     "paths": [

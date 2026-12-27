@@ -284,6 +284,83 @@ fn fin_takes_on_or_off_alone() {
     assert!(got.2.contains("--fin"), "误用点名这一旗:{got:?}");
 }
 
+fn kept_under(root: &std::path::Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(d) = dirs.pop() {
+        for p in std::fs::read_dir(&d).expect("a folder").flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                out.insert(p.clone(), Vec::new());
+                dirs.push(p);
+            } else {
+                out.insert(p.clone(), std::fs::read(&p).unwrap_or_default());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_switch_given_neither_on_nor_off_is_refused_with_no_node_asked_and_nothing_written() {
+    use galeed_cli::{names as n, verbs::Need};
+    let b = Bench::new("switches");
+    b.made();
+    let node = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    node.set_nonblocking(true).expect("asked without waiting");
+    let rpc = format!("http://{}/", node.local_addr().expect("its address"));
+    let data = b.data.display().to_string();
+    let line = |verb: &str, takes_rpc: bool, f: &str, value: &str| -> Vec<String> {
+        let mut a = vec![verb.to_string(), format!("--{f}"), value.to_string()];
+        for need in galeed_cli::verbs::required(verb, false) {
+            let g = match need {
+                Need::Flag(g) => *g,
+                Need::OneOf(gs) | Need::AnyOf(gs) if gs.contains(&f) => f,
+                Need::OneOf(gs) | Need::AnyOf(gs) => gs[0],
+            };
+            if g != f {
+                a.extend([format!("--{g}"), if g == n::O_DATA { data.clone() } else { "x".to_string() }]);
+            }
+        }
+        if takes_rpc {
+            a.extend(["--rpc".to_string(), rpc.clone()]);
+        }
+        a
+    };
+    let run = |a: &[String]| b.run(&a.iter().map(String::as_str).collect::<Vec<_>>());
+    let _ = run(&line("panel-claim", false, "close", "true"));
+    let before = kept_under(&b.root);
+    let mut seen = 0;
+    for (verb, spec, _) in galeed_cli::rows_own::ROWS.iter().chain(galeed_cli::app_own::ROWS) {
+        for f in spec.switches {
+            seen += 1;
+            for bad in ["true", "ON", "1", ""] {
+                let got = run(&line(verb, spec.multi.contains(&n::O_RPC), f, bad));
+                let said: Vec<&str> = got.2.lines().collect();
+                assert_eq!((got.0, said.first().copied(), said.get(1).copied()), (2, Some(format!("E_ARGS --{f}").as_str()), Some("takes on or off")), "victim: one who writes {verb} --{f} {bad:?}: {got:?}");
+            }
+        }
+    }
+    assert!(seen > 30, "the switches are found in the verb table: {seen}");
+    assert!(node.accept().is_err(), "no node was asked");
+    assert!(kept_under(&b.root) == before, "nothing on the disk moved");
+}
+
+#[test]
+fn an_invitation_for_no_such_seat_is_refused_and_not_written() {
+    let b = Bench::new("invite-seat");
+    let me = b.made();
+    let dir = b.root.join("invites");
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let invite = |seat: &str| b.on("panel-invite", &["--root", &me, "--seat", seat, "--verifier", "0x1111111111111111111111111111111111111111", "--dir", dir.to_str().expect("a path")]);
+    for seat in ["Guild", "verifier", ""] {
+        let got = invite(seat);
+        assert_eq!((got.0, got.2.lines().next()), (2, Some("E_ARGS --seat")), "victim: a verifier handed an invitation it cannot take in: {got:?}");
+    }
+    assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 0, "no file written");
+    assert!(ok(&invite("judge")), "a seat that invites is written");
+    assert_eq!(std::fs::read_dir(&dir).expect("the folder").count(), 1);
+}
+
 #[test]
 fn a_refused_panel_paper_is_answered_by_its_own_token() {
     let b = Bench::new("panel-paper");

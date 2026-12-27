@@ -107,6 +107,14 @@ pub fn notice(ui: &mut egui::Ui, words: &str) {
 }
 
 pub fn results(ui: &mut egui::Ui, rows: &[(String, String, galeed_ui::mark::Mark)]) {
+    results_of(ui, rows, None)
+}
+
+pub fn results_known(ui: &mut egui::Ui, rows: &[(String, String, galeed_ui::mark::Mark)], whose: u64) {
+    results_of(ui, rows, Some(whose))
+}
+
+fn results_of(ui: &mut egui::Ui, rows: &[(String, String, galeed_ui::mark::Mark)], whose: Option<u64>) {
     egui::Frame::new().stroke(egui::Stroke::new(1.0_f32, c(C::Line))).corner_radius(tk::Radius::Menu.egui()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
@@ -127,7 +135,11 @@ pub fn results(ui: &mut egui::Ui, rows: &[(String, String, galeed_ui::mark::Mark
                         }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let _ = galeed_ui::mark::mark(ui, *m);
+                        let ctx = ui.ctx().clone();
+                        let _ = match whose {
+                            Some(w) => galeed_ui::mark::item(&ctx, (w, i), || galeed_ui::mark::mark(ui, *m)),
+                            None => galeed_ui::mark::mark(ui, *m),
+                        };
                     });
                 });
             });
@@ -248,6 +260,14 @@ pub fn choice(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, title: &str, su
         });
     }, |_| ());
     open && resp.clicked()
+}
+
+pub fn one_of(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, salt: &str, title: &str, on: bool) -> bool {
+    let (resp, _) = fm.line(ui, None, title, "", false, false, c(C::Ink), |ui| galeed_ui::sheetparts::radio(ui, salt, on));
+    let hit = ui.interact(resp.rect, egui::Id::new(("one-of", salt)), egui::Sense::click());
+    let pressed = hit.clicked();
+    let _ = hit.on_hover_cursor(egui::CursorIcon::PointingHand);
+    pressed
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -379,6 +399,14 @@ pub const ROW_CONTROL_SHARE: f32 = 0.5;
 
 pub fn row_control<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let w = (ui.available_width() * ROW_CONTROL_SHARE).floor();
+    ui.allocate_ui_with_layout(egui::vec2(w, tk::INPUT_H), egui::Layout::left_to_right(egui::Align::Center), add).inner
+}
+
+pub fn moment_control<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let word = |k: crate::lang::Key| ui.painter().layout_no_wrap(crate::lang::t(k).to_string(), galeed_ui::tokens::Type::Body.font(), egui::Color32::PLACEHOLDER).size().x;
+    let parts = [super::DATE_W, MOMENT_PART_W, word(crate::lang::Key::MomentHour), MOMENT_PART_W, word(crate::lang::Key::MomentMinute)];
+    let least = parts.iter().sum::<f32>() + galeed_ui::tokens::S1 * parts.len() as f32;
+    let w = (ui.available_width() * ROW_CONTROL_SHARE).max(least).min(ui.available_width()).ceil();
     ui.allocate_ui_with_layout(egui::vec2(w, tk::INPUT_H), egui::Layout::left_to_right(egui::Align::Center), add).inner
 }
 

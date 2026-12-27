@@ -137,7 +137,7 @@ impl OwnProgress {
     }
 }
 
-pub const DEPLOYMENTS: [crate::deploy::Deployment; 3] = [MAINNET, SEPOLIA, OP_MAINNET];
+pub const DEPLOYMENTS: [crate::deploy::Deployment; 4] = [MAINNET, SEPOLIA, OP_MAINNET, BASE];
 
 const MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
     name: "mainnet",
@@ -172,6 +172,18 @@ const OP_MAINNET: crate::deploy::Deployment = crate::deploy::Deployment {
     kind: crate::deploy::Kind::Preset,
     nodes: preset(galeed_chain::deploy::ROWS[2].nodes),
     log_indexes: galeed_chain::deploy::ROWS[2].log_indexes,
+    own: (),
+};
+
+const BASE: crate::deploy::Deployment = crate::deploy::Deployment {
+    name: "base",
+    label: crate::lang::Key::ChainName8453,
+    chain_id: galeed_cli::chain::ROWS[3].id,
+    registry: galeed_cli::chain::REGISTRY,
+    from_block: galeed_cli::chain::ROWS[3].from_block,
+    kind: crate::deploy::Kind::Preset,
+    nodes: preset(galeed_chain::deploy::ROWS[3].nodes),
+    log_indexes: galeed_chain::deploy::ROWS[3].log_indexes,
     own: (),
 };
 
@@ -1100,7 +1112,7 @@ mod same_key_tests {
         s.put_chain(galeed_seal::ground::Chain { nodes: vec!["https://c.example".into()], ..galeed_seal::ground::Chain::new(424_248, galeed_seal::ground::Standing::Earlier, [0x77; 20], 4) });
         let got = asked_chains(&s);
         let chains: Vec<u64> = got.iter().map(|a| a.chain).collect();
-        let want: Vec<u64> = if cfg!(feature = "no-public-nodes") { vec![galeed_cli::names::SEPOLIA, 424_248] } else { vec![galeed_cli::names::MAINNET, galeed_cli::names::SEPOLIA, galeed_cli::names::OP_MAINNET, 424_248] };
+        let want: Vec<u64> = if cfg!(feature = "no-public-nodes") { vec![galeed_cli::names::SEPOLIA, 424_248] } else { vec![galeed_cli::names::MAINNET, galeed_cli::names::SEPOLIA, galeed_cli::names::OP_MAINNET, galeed_cli::names::BASE, 424_248] };
         assert_eq!(chains, want, "链表各行(本机没节点的用预置节点)加这个家自己的链");
         let custom = got.iter().find(|a| a.chain == 424_248).unwrap();
         assert_eq!((custom.registry.clone(), custom.from_block), (galeed::hexform::encode(&[0x77; 20]), 4), "自定义链用它自己的登记合约与起始块");
@@ -1113,10 +1125,11 @@ mod deploy_own {
 
     #[test]
     fn each_preset_row_lists_its_nodes_read_in_one_place_and_a_build_without_public_nodes_has_none() {
-        let want: [(u64, &[&str]); 3] = [
+        let want: [(u64, &[&str]); 4] = [
             (1, &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"]),
             (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"]),
             (10, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com", "https://optimism.drpc.org"]),
+            (8_453, &["https://base.gateway.tenderly.co", "https://base-rpc.publicnode.com", "https://base.public.blockpi.network/v1/rpc/public"]),
         ];
         for d in KNOWN {
             assert!(d.nodes.len() >= 3, "{}: three nodes and more", d.name);

@@ -5,15 +5,15 @@ use crate::vault_own::{self, Ident};
 use galeed::cryptox;
 use galeed::json::Value;
 
-pub(crate) const STATUS: Spec = Spec { single: &[n::O_DATA, n::O_VAULT], multi: &[], dirs: &[] };
+pub(crate) const STATUS: Spec = Spec { single: &[n::O_DATA, n::O_VAULT], multi: &[], dirs: &[], switches: &[] };
 
-pub(crate) const BUILD: Spec = Spec { single: &[n::O_PASSCODE_FILE, n::O_MNEMONIC_FILE, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NAME, n::O_STATEMENT], multi: &[], dirs: &[] };
+pub(crate) const BUILD: Spec = Spec { single: &[n::O_PASSCODE_FILE, n::O_MNEMONIC_FILE, n::O_MNEMONIC_OUT, n::O_LABEL, n::O_NAME, n::O_STATEMENT], multi: &[], dirs: &[], switches: &[] };
 
 pub(crate) fn build(o: &Opts) -> Verb {
     crate::app_own::by_app(n::VAULT_INIT, o)
 }
 
-pub(crate) const BACKUP: Spec = Spec { single: &[n::O_DATA, n::O_BACKUP_PASSWORD_FILE, n::O_DIR, n::O_NOW, n::O_VAULT], multi: &[], dirs: &[n::O_DIR] };
+pub(crate) const BACKUP: Spec = Spec { single: &[n::O_DATA, n::O_BACKUP_PASSWORD_FILE, n::O_DIR, n::O_NOW, n::O_VAULT], multi: &[], dirs: &[n::O_DIR], switches: &[] };
 
 pub(crate) fn seat_of(o: &Opts) -> Result<Result<&'static str, Value>, Misuse> {
     let given = cmd::text(o.req(n::O_SEAT)?)?;

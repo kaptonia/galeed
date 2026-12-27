@@ -126,8 +126,12 @@ pub fn totals(rows: &[Row]) -> Vec<(String, String, u128)> {
 
 pub fn sums(rows: &[Row]) -> Vec<(u64, String, u128)> {
     let mut out: Vec<(u64, String, u128)> = Vec::new();
-    let mut chains: Vec<u64> = rows.iter().map(|r| r.chain_id).collect();
-    chains.dedup();
+    let mut chains: Vec<u64> = Vec::new();
+    for r in rows {
+        if !chains.contains(&r.chain_id) {
+            chains.push(r.chain_id);
+        }
+    }
     for chain in chains {
         let here: Vec<Row> = rows.iter().filter(|r| r.chain_id == chain).cloned().collect();
         for (_, token, sum) in totals(&here) {
@@ -565,6 +569,17 @@ mod tests {
         assert_eq!(t.len(), 2, "两项各一行合计,**永不并成一个数**");
         assert_eq!(t[0], ("0xitemA".to_string(), "0xtok".to_string(), 150));
         assert_eq!(t[1].2, 7);
+    }
+
+    #[test]
+    fn the_same_token_address_on_two_chains_is_two_sums_whatever_order_the_rows_come_in() {
+        let on = |chain_id: u64, contract: &str, claimable: &str| Row { chain_id, ..row(contract, "0xitemA", "0xTok", PAYOUT, claimable, RULED) };
+        let (a, b, c) = (on(1, "0x1", "100"), on(10, "0x1", "7"), on(1, "0x2", "50"));
+        for rows in [vec![a.clone(), b.clone(), c.clone()], vec![a.clone(), c.clone(), b.clone()], vec![b, a, c]] {
+            let mut got = sums(&rows);
+            got.sort();
+            assert_eq!(got, vec![(1, "0xTok".to_string(), 150), (10, "0xTok".to_string(), 7)], "victim: a judge who reconciles by a total that counts another network's coins, or one network's twice");
+        }
     }
 
     #[test]

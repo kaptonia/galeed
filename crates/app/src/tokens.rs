@@ -343,6 +343,18 @@ pub fn fill_pending(data: &Path, chain: u64, read: &dyn Fn(&str) -> Reading) -> 
     fill_pending_unread(data, chain, read).map(|(settled, _)| settled)
 }
 
+pub fn fill_each(data: &Path, lines: &[crate::publish::Wire]) -> Result<(usize, Vec<(u64, usize)>), String> {
+    let (mut filled, mut unread) = (0, Vec::new());
+    for w in lines {
+        let (n, left) = fill_pending_unread(data, w.chain_id, &|address| read_chain(w, address))?;
+        filled += n;
+        if left > 0 {
+            unread.push((w.chain_id, left));
+        }
+    }
+    Ok((filled, unread))
+}
+
 pub fn fill_pending_unread(data: &Path, chain: u64, read: &dyn Fn(&str) -> Reading) -> Result<(usize, usize), String> {
     let pending = |r: &TokenRow| r.decimals_source == global::DECIMALS_PENDING;
     let (mut said, mut unread) = (Vec::new(), 0);

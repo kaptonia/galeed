@@ -17,20 +17,20 @@ use galeed_roster as ro;
 use std::ffi::OsString;
 
 
-pub(crate) const NOTE_SIGN: Spec = Spec { single: &[n::O_START_BLOCK, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CASE, n::O_VERIFIER, n::O_PROTOCOL, n::O_SCOPE, n::O_ISSUED, n::O_DEADLINE, n::O_NOW, n::O_OUT, n::O_DATA, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[] };
-pub(crate) const PASS_SIGN: Spec = Spec { single: &[n::O_KEY, n::O_VAULT, n::O_AS, n::O_NOTE, n::O_FROM, n::O_TO, n::O_DATA, n::O_DIR], multi: &[n::O_ORDER, n::O_OUT], dirs: &[] };
-pub(crate) const REPORT_SIGN: Spec = Spec { single: &[n::O_KEY, n::O_VAULT, n::O_AS, n::O_NOTE, n::O_PROTOCOL, n::O_MANIFEST, n::O_AT, n::O_NOW, n::O_TEXT, n::O_OUT], multi: &[], dirs: &[] };
-pub(crate) const REFUSAL_SIGN: Spec = Spec { single: &[n::O_KEY, n::O_VAULT, n::O_AS, n::O_DATA, n::O_NOTE, n::O_PASS, n::O_AT, n::O_NOW, n::O_PLACE, n::O_ORDER, n::O_OUT, n::O_CURRENT, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD], multi: &[n::O_PHOTO, n::O_RPC], dirs: &[] };
-pub(crate) const NOTE_ONLY: Spec = Spec { single: &[n::O_NOTE], multi: &[], dirs: &[] };
-pub(crate) const PASS_ONLY: Spec = Spec { single: &[n::O_PASS], multi: &[], dirs: &[] };
-pub(crate) const REPORT_ONLY: Spec = Spec { single: &[n::O_REPORT], multi: &[], dirs: &[] };
-pub(crate) const REFUSAL_ONLY: Spec = Spec { single: &[n::O_REFUSAL], multi: &[], dirs: &[] };
-pub(crate) const PAIR: Spec = Spec { single: &[n::O_NOTE, n::O_REPORT, n::O_CURRENT], multi: &[], dirs: &[] };
-pub(crate) const PAIR_REFUSAL: Spec = Spec { single: &[n::O_NOTE, n::O_PASS, n::O_REFUSAL, n::O_CURRENT], multi: &[], dirs: &[] };
-pub(crate) const QR_ENCODE: Spec = Spec { single: &[n::O_PASS, n::O_NOTE], multi: &[], dirs: &[] };
-pub(crate) const QR_DECODE: Spec = Spec { single: &[n::O_PAYLOAD, n::O_PASS_OUT, n::O_NOTE_OUT], multi: &[], dirs: &[] };
-pub(crate) const DOOR: Spec = Spec { single: &[n::O_BENCH_UNRESOLVED, n::O_START_BLOCK, n::O_NOTE, n::O_PASS, n::O_NOW, n::O_CURRENT, n::O_AUDIT, n::O_ROOT, n::O_BASIS, n::O_LEDGER, n::O_DATA, n::O_AS, n::O_KITS, n::O_REPLAY, n::O_RECORD, n::O_BENCH, n::O_VAULT, n::O_PROXY, n::O_JUDGE, n::O_CONTRACT, n::O_CASE, n::O_REGISTRY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const RESOLVE_BENCH: Spec = Spec { single: &[n::O_NO_POINTER, n::O_LOGS, n::O_CHAIN, n::O_GUILD], multi: &[], dirs: &[] };
+pub(crate) const NOTE_SIGN: Spec = Spec { single: &[n::O_START_BLOCK, n::O_KEY, n::O_VAULT, n::O_AS, n::O_CASE, n::O_VERIFIER, n::O_PROTOCOL, n::O_SCOPE, n::O_ISSUED, n::O_DEADLINE, n::O_NOW, n::O_OUT, n::O_DATA, n::O_BASIS, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC, n::O_DOC], dirs: &[], switches: &[] };
+pub(crate) const PASS_SIGN: Spec = Spec { single: &[n::O_KEY, n::O_VAULT, n::O_AS, n::O_NOTE, n::O_FROM, n::O_TO, n::O_DATA, n::O_DIR], multi: &[n::O_ORDER, n::O_OUT], dirs: &[], switches: &[] };
+pub(crate) const REPORT_SIGN: Spec = Spec { single: &[n::O_KEY, n::O_VAULT, n::O_AS, n::O_NOTE, n::O_PROTOCOL, n::O_MANIFEST, n::O_AT, n::O_NOW, n::O_TEXT, n::O_OUT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const REFUSAL_SIGN: Spec = Spec { single: &[n::O_KEY, n::O_VAULT, n::O_AS, n::O_DATA, n::O_NOTE, n::O_PASS, n::O_AT, n::O_NOW, n::O_PLACE, n::O_ORDER, n::O_OUT, n::O_CURRENT, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD], multi: &[n::O_PHOTO, n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const NOTE_ONLY: Spec = Spec { single: &[n::O_NOTE], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const PASS_ONLY: Spec = Spec { single: &[n::O_PASS], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const REPORT_ONLY: Spec = Spec { single: &[n::O_REPORT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const REFUSAL_ONLY: Spec = Spec { single: &[n::O_REFUSAL], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const PAIR: Spec = Spec { single: &[n::O_NOTE, n::O_REPORT, n::O_CURRENT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const PAIR_REFUSAL: Spec = Spec { single: &[n::O_NOTE, n::O_PASS, n::O_REFUSAL, n::O_CURRENT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const QR_ENCODE: Spec = Spec { single: &[n::O_PASS, n::O_NOTE], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const QR_DECODE: Spec = Spec { single: &[n::O_PAYLOAD, n::O_PASS_OUT, n::O_NOTE_OUT], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const DOOR: Spec = Spec { single: &[n::O_BENCH_UNRESOLVED, n::O_START_BLOCK, n::O_NOTE, n::O_PASS, n::O_NOW, n::O_CURRENT, n::O_AUDIT, n::O_ROOT, n::O_BASIS, n::O_LEDGER, n::O_DATA, n::O_AS, n::O_KITS, n::O_REPLAY, n::O_RECORD, n::O_BENCH, n::O_VAULT, n::O_PROXY, n::O_JUDGE, n::O_CONTRACT, n::O_CASE, n::O_REGISTRY], multi: &[n::O_RPC], dirs: &[], switches: &[n::O_BENCH_UNRESOLVED] };
+pub(crate) const RESOLVE_BENCH: Spec = Spec { single: &[n::O_NO_POINTER, n::O_LOGS, n::O_CHAIN, n::O_GUILD], multi: &[], dirs: &[], switches: &[n::O_NO_POINTER] };
 
 pub fn sign_doc(kind: Kind, key: &galeed::cryptox::Privkey, seat: &str, members: Vec<(&str, Value)>) -> Result<Vec<u8>, Value> {
     let mut m: Vec<(String, Value)> = members.into_iter().map(|(k, v)| (k.to_string(), v)).collect();
@@ -306,6 +306,9 @@ pub fn door_read(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64
         if !lineage(input, &pile.entries).contains(&judge) {
             return door_missed(MISSING_FOREIGN, seen, |m| DoorRead { root: Some(root.clone()), ..sourced(m) });
         }
+    }
+    if failed && seen.asked() > 1 {
+        return door_missed(MISSING_SCAN, seen, |m| DoorRead { notes: notes.clone(), root: Some(root.clone()), ..sourced(m) });
     }
     let missing = failed.then_some(MISSING_SCAN);
     DoorRead { ledger, notes, missing, root: Some(root), registry_sourcing: Some(sourcing), held: Some(DoorHeld { pile, docs }), single, undecided: None, unread: None }
@@ -860,7 +863,7 @@ pub(crate) fn door_cmd(o: &Opts) -> Verb {
     let pass = o.get(n::O_PASS).map(|p| cmd::read(p)).transpose()?;
     let now = o.get(n::O_NOW).map(|x| cmd::int(x)).transpose()?;
     let asked_case = o.get(n::O_CASE).map(|c| cmd::word(c)).transpose()?;
-    if asked_case.is_some() && (o.get(n::O_BENCH).is_some() || o.on(n::O_BENCH_UNRESOLVED)) {
+    if asked_case.is_some() && (o.get(n::O_BENCH).is_some() || o.on(n::O_BENCH_UNRESOLVED)?) {
         return Err(Misuse::flags(&[n::O_CASE, n::O_BENCH, n::O_BENCH_UNRESOLVED], crate::out::Said::AtMostOne));
     }
     let given = current_flag(o)?;
@@ -1064,7 +1067,7 @@ pub fn door_place(note: &[u8], pass: Option<&[u8]>) -> String {
 }
 
 fn bench_of(o: &Opts) -> Result<Bench, Misuse> {
-    match (o.get(n::O_BENCH), o.on(n::O_BENCH_UNRESOLVED)) {
+    match (o.get(n::O_BENCH), o.on(n::O_BENCH_UNRESOLVED)?) {
         (Some(_), true) => Err(Misuse::flags(&[n::O_BENCH, n::O_BENCH_UNRESOLVED], crate::out::Said::AtMostOne)),
         (Some(b), false) => Bench::read(&cmd::read(b)?).ok_or_else(|| Misuse::flag(n::O_BENCH, crate::out::Said::NotShape)),
         (None, true) => Ok(Bench::Unresolved),
@@ -1080,7 +1083,7 @@ pub fn door_answer(result: Value, notes: Value) -> Value {
 
 pub(crate) fn resolve_bench(o: &Opts) -> Verb {
     let logs = logs::file(o)?;
-    let pointer = match (o.get(n::O_CHAIN), o.get(n::O_GUILD), o.on(n::O_NO_POINTER)) {
+    let pointer = match (o.get(n::O_CHAIN), o.get(n::O_GUILD), o.on(n::O_NO_POINTER)?) {
         (_, Some(g), false) => Some((cmd::chain(o)?, cmd::text(g)?.to_string())),
         (None, None, true) => None,
         _ => return Err(Misuse::flags(&[n::O_CHAIN, n::O_GUILD, n::O_NO_POINTER], crate::out::Said::Together)),
@@ -1162,7 +1165,7 @@ mod conflict_tests {
 }
 
 #[cfg(test)]
-mod t144_tests {
+mod t161_tests {
     use super::*;
 
     fn key(k: u8) -> galeed::cryptox::Privkey {

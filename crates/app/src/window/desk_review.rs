@@ -246,7 +246,7 @@ pub fn report_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
     }
     if let (Some((entries, root)), Some(r)) = (&c.ledger, &c.report) {
         let diffs = c.basis.as_ref().map(|b| admission::basis_diffs(b, c.declared.as_ref())).unwrap_or_default();
-        let lapses = c.lapses.map_or_else(|| t(Key::VerdictRefundUnread).to_string(), |(seats, lapses)| format!("{lapses} / {seats}"));
+        let lapses = c.lapses.map_or_else(|| t(Key::VerdictRefundUnread).to_string(), |x| format!("{} / {}", x.lapses, x.seats));
         let word = Key::of_board_label(str_of(r, key::LABEL)).map_or("—", t);
         crate::window::desk::common::section(ui, t(Key::NavLogView), "", |ui| {
             galeed_ui::card::form(ui, |ui, fm| {
@@ -255,6 +255,10 @@ pub fn report_page(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
                 let _ = fm.info(ui, t(Key::PageAudit), galeed_ui::card::Show::Text(word));
                 let _ = fm.info(ui, t(Key::ReviewAuditDiffs), galeed_ui::card::Show::Text(&fill1(Key::ReviewAuditDiffsN, &diffs.len().to_string())));
                 let _ = fm.info(ui, t(Key::ReviewLapses), galeed_ui::card::Show::Text(&lapses));
+                let quotes = c.lapses.unwrap_or_default();
+                for (key, n) in [(Key::QualityQuotesApart, quotes.apart), (Key::QualityQuotesUnread, quotes.unread)].into_iter().filter(|(_, n)| *n > 0) {
+                    fm.note(ui, &fill1(key, &n.to_string()));
+                }
             });
         });
         let void = admission::void_rows(r, &c.code_now);

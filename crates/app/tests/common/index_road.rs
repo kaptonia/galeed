@@ -292,7 +292,7 @@ fn logs_on(w: &Wire, chain: u64) {
 }
 
 fn seat_opts(d: &std::path::Path, me: &str) -> galeed_cli::cmd::Opts {
-    const SPEC: galeed_cli::cmd::Spec = galeed_cli::cmd::Spec { single: &[galeed_cli::names::O_DATA, galeed_cli::names::O_AS], multi: &[], dirs: &[] };
+    const SPEC: galeed_cli::cmd::Spec = galeed_cli::cmd::Spec { single: &[galeed_cli::names::O_DATA, galeed_cli::names::O_AS], multi: &[], dirs: &[], switches: &[] };
     let args: Vec<std::ffi::OsString> = vec!["--data".into(), d.as_os_str().into(), "--as".into(), me.into()];
     galeed_cli::cmd::Opts::parse(&args, &SPEC).expect("the seat's flags")
 }

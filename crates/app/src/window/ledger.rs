@@ -87,7 +87,7 @@ impl Win {
                     }
                 })
                 .collect();
-            if let Some(i) = table::table(ui, "ledger", &cols, false, &trs, empty).clicked {
+            if let Some(i) = table::table_known(ui, "ledger", table::Spec::new(&cols, motion::key_of(&(self.shell.rows_gen, trs.len(), self.ux.u3.led_filter, &query, &range.0, &range.1))).empty(empty), trs.len(), |i| trs[i].clone(), &|i| motion::key_of(&shown[i].id)).clicked {
                 open = shown.get(i).map(|r| r.id.clone());
             }
             if set_up_here {

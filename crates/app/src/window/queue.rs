@@ -106,7 +106,7 @@ impl Win {
                 }
                 h.finish()
             };
-            if let Some(i) = table::table_with(ui, "queue", table::Spec::new(&cols, generation).empty(empty), shown.len(), row_of).clicked {
+            if let Some(i) = table::table_known(ui, "queue", table::Spec::new(&cols, generation).empty(empty), shown.len(), row_of, &|i| motion::key_of(&(shown[i].0.chain, &shown[i].0.id))).clicked {
                 open = shown.get(i).map(|(q, _)| q.id.clone());
             }
         });
@@ -139,7 +139,8 @@ impl Win {
                     });
                     if let Some(Done::Anchored { tx, confirmed, sent, dropped, chain, .. }) = sent.clone() {
                         paint::rule(ui, tk::S2);
-                        kv::kv(ui, &[(t(Key::U3LastSend), Val::Mark(if confirmed { Mark::Ok } else { Mark::Busy }, fill2(Key::U3SentSay, &sent.to_string(), &dropped.to_string())))]);
+                        let ctx = ui.ctx().clone();
+                        mark::item(&ctx, ("last-batch", chain, &tx), || kv::kv(ui, &[(t(Key::U3LastSend), Val::Mark(if confirmed { Mark::Ok } else { Mark::Busy }, fill2(Key::U3SentSay, &sent.to_string(), &dropped.to_string())))]));
                         details(ui, "queue-sent", &[(t(Key::SendTx), Val::mono(format!("{chain} \u{b7} {tx}")))]);
                     }
                 });

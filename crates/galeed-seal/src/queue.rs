@@ -438,7 +438,7 @@ impl Queue {
 
     pub fn anchored_out_on(&mut self, ids: &[String], chain: u64) -> usize {
         let before = self.items.len();
-        self.items.retain(|q| !(on(q.chain, chain) && ids.iter().any(|x| x == &q.id)));
+        self.items.retain(|q| !((on(q.chain, chain)) && ids.iter().any(|x| x == &q.id)));
         for id in ids {
             if !self.anchored_on(id, chain) {
                 self.anchored.push((id.clone(), chain));

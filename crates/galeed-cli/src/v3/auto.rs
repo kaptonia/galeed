@@ -6,6 +6,12 @@ pub(super) fn quoted(v: &Version, chain: u64, contract: &str, code_hash: Option<
 }
 
 
+pub(super) fn quote_own(v: &Version, x: &Terms<'_>, form: impl FnOnce() -> Result<String, Value>) -> Result<bool, Value> {
+    let locked = locked_on(v, x);
+    let form = if locked == Locked::NoQuote { Some(form()?) } else { None };
+    Ok(locked.taken(form.as_deref()))
+}
+
 pub fn max_open(acceptance: &Value) -> Option<u64> {
     acceptance.get(n::S_MAX_OPEN).map(|_| int_at(acceptance, n::S_MAX_OPEN).unwrap_or(0))
 }
@@ -30,9 +36,11 @@ pub fn accept_clock(net: &Net, eps: &Endpoints, chain: u64) -> Result<(u64, gale
     Ok((head.seconds, galeed_chain::chaintime::interval_after(&net.wire, eps, chain, &head, crate::chain::slot_secs(chain))))
 }
 
-pub(super) fn auto_gate(token_admitted: bool, open: u64, max_open: Option<u64>) -> Option<&'static str> {
+pub(super) fn auto_gate(token_admitted: bool, own: bool, open: u64, max_open: Option<u64>) -> Option<&'static str> {
     if !token_admitted {
         Some(n::D_NOT_QUOTED)
+    } else if !own {
+        Some(n::D_QUOTE_NOT_OWN)
     } else if cap_reached(open, max_open) {
         Some(n::D_CAP_REACHED)
     } else {
@@ -175,6 +183,8 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
             let frozen = resolve(str_at(face, n::K_AMANAH_HASH).unwrap_or_default(), &versions, &offers);
             let row_track = frozen.track().map(str::to_string).unwrap_or_else(|| track.clone());
             let window_end = int_at(face, galeed_venue::seat::field::WINDOW_END).unwrap_or(0);
+            let code = str_at(&e, n::S_CODE_HASH);
+            let admitted = frozen.version().filter(|v| quoted(v, chain, contract, code, &token));
             let (decision, sent) = if !offer {
                 (n::D_NOT_OFFER, Value::Null)
             } else if guild_track(&frozen) {
@@ -194,7 +204,13 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
                 (n::D_NOT_DESK, Value::Null)
             } else if cap_unreadable(&acceptance) {
                 (n::D_CAP_UNREADABLE, Value::Null)
-            } else if let Some(held) = auto_gate(frozen.version().is_some_and(|v| quoted(v, chain, contract, str_at(&e, n::S_CODE_HASH), &token)), open, cap) {
+            } else if let Some(held) = auto_gate(admitted.is_some(), match admitted.map(|v| quote_own(v, &Terms { chain, contract, code_hash: code.unwrap_or_default(), token: &token, quote_hash: str_at(face, galeed_venue::seat::field::QUOTE_HASH).unwrap_or_default() }, || {
+                read::type_strings(&net.wire, &eps, chain, contract).map(|t| t.value.0).map_err(|e| cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![(n::K_CONTRACT, cmd::s(contract))]))
+            })) {
+                Some(Ok(own)) => own,
+                Some(Err(refusal)) => return Ok(stopped(rows, refusal)),
+                None => false,
+            }, open, cap) {
                 (held, Value::Null)
             } else {
                 match seat_write(&net, &eps, chain, contract, &key, &write::Write::Accept { case_id: *case, seat: *seat }, &crate::v3::no_seat_key) {
@@ -312,5 +328,28 @@ mod stopped_tests {
         assert_eq!(v.get(n::K_REASON).and_then(Value::as_str), Some("E_UNREACHABLE"), "{v:?}");
         assert_eq!(cmd::exit_of(&v), crate::codes::Exit::Unanswered, "{v:?}");
         assert_eq!(v.get(n::K_DECISIONS), Some(&Value::Arr(vec![landed])), "victim: told nothing was accepted, accepts again: {v:?}");
+    }
+}
+
+#[cfg(test)]
+mod own_tests {
+    use super::*;
+
+    #[test]
+    fn an_automatic_accept_goes_out_only_on_the_quote_the_named_version_published() {
+        let zero = hexform::encode(&[0u8; 32]);
+        let (venue, token) = (format!("0x{}", "ee".repeat(20)), format!("0x{}", "aa".repeat(20)));
+        let quote = [7u8; 64];
+        let v = Version { entry_id: "0xe1".into(), text_sha256: String::new(), version: Value::Int(1), track: n::TRACK_PERSONAL.into(), quotes: cmd::obj(vec![]), standards: Vec::new() };
+        let v = Version { quotes: Value::Obj(vec![(format!("1:{venue}:{token}"), cmd::s(&hexform::encode(&quote)))]), ..v };
+        let own = |locked: &str, form: Result<String, Value>| quote_own(&v, &Terms { chain: 1, contract: &venue, code_hash: "", token: &token, quote_hash: locked }, || form);
+        let unasked = || -> Result<String, Value> { Err(cmd::s("asked only where the seat froze no quote")) };
+        assert_eq!(own(&keccak_hex(&quote), unasked()), Ok(true));
+        assert_eq!(own(&keccak_hex(&[8u8; 64]), unasked()), Ok(false), "victim: a judge whose command line took terms he never offered");
+        assert_eq!(own("", unasked()), Ok(false), "a seat that says nothing of its quote");
+        assert_eq!(own(&zero, Ok("(bool autoAccept)".into())), Ok(false), "a venue that reads a quote and was given none");
+        assert_eq!(own(&zero, Ok(String::new())), Ok(true), "a venue that reads none");
+        assert_eq!(own(&zero, Err(Value::Null)), Err(Value::Null), "the form not read is said, not guessed");
+        assert_eq!((auto_gate(false, false, 0, None), auto_gate(true, false, 0, None), auto_gate(true, true, 0, None)), (Some(n::D_NOT_QUOTED), Some(n::D_QUOTE_NOT_OWN), None));
     }
 }

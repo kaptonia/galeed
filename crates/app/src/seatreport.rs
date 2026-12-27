@@ -33,7 +33,7 @@ fn snapshot(b: &Board) -> String {
     let rows = [
         (t(Key::WizardStepSeat), b.seats.to_string()),
         (t(Key::PageAudit), labels),
-        (t(Key::BoardLapses), b.lapses.to_string()),
+        (t(Key::BoardLapses), [b.lapses.to_string(), b.lapses_note()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")),
         (t(Key::BoardNear), b.near.map_or_else(|| "—".to_string(), |n| n.to_string())),
         (t(Key::BoardSuccessions), b.successions.map_or_else(|| "—".to_string(), |n| n.to_string())),
         (t(Key::BoardComplaints), format!("{} / {}", b.complaints.0, b.complaints.1)),

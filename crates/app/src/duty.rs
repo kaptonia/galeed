@@ -247,7 +247,7 @@ fn note_case(doc: &Value) -> Option<(String, Option<u64>)> {
 fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
     let mut out = Vec::new();
     let rows: Vec<crate::ledger::Row> = s.ledger.as_ref().and_then(|r| r.rows().ok().map(<[_]>::to_vec)).unwrap_or_default();
-    for r in rows.iter().filter(|r| r.waits()) {
+    for r in rows.iter().filter(|r| s.ledger.as_ref().is_some_and(|l| l.awaits(r))) {
         out.push(Row::new(Item::Unanchored, &r.entry_id, None, 1, source::LEDGER, &r.kind));
     }
     for r in rows.iter().filter(|r| r.kind == galeed_papers::literals::DISPATCH) {

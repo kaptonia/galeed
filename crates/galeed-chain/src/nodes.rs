@@ -1,7 +1,7 @@
 use crate::rpc::{Endpoint, Trouble};
 use crate::wire::W;
 use galeed::json::{self, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 pub const FORMAT_VERSION: u64 = 1;
@@ -125,7 +125,10 @@ impl Endpoints {
     }
 
     pub fn start(&self, chain_id: u64) -> u64 {
-        self.starts.get(&chain_id).copied().unwrap_or(0).max(build_start(chain_id))
+        match self.starts.get(&chain_id) {
+            Some(given) if GIVEN_STANDS.lock().unwrap_or_else(|e| e.into_inner()).contains(&chain_id) => *given,
+            given => given.copied().unwrap_or(0).max(build_start(chain_id)),
+        }
     }
 
     pub fn chain_ids(&self) -> Vec<u64> {
@@ -202,6 +205,12 @@ fn each_node(nodes: Vec<(String, Box<dyn Endpoint + Send>)>, method: &str, param
 
 pub fn build_starts(chain_id: u64, block: u64) {
     BUILD_STARTS.lock().unwrap_or_else(|e| e.into_inner()).insert(chain_id, block);
+}
+
+static GIVEN_STANDS: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+
+pub fn given_start_stands(chain_id: u64) {
+    GIVEN_STANDS.lock().unwrap_or_else(|e| e.into_inner()).insert(chain_id);
 }
 
 static UNDEPLOYED: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
@@ -1178,19 +1187,19 @@ mod tests {
     #[test]
     fn a_question_a_rest_row_does_not_serve_leaves_it_asked_for_the_rest_of_the_round() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let n = Nodes::new(|name| (format!("t146-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(|name| (format!("t163-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
         let eps = crate::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
         let p = Value::Arr(vec![]);
         let _round = crate::phase::open();
         let first = crate::consensus::load_bearing(&n, &eps, 1, "eth_getCode", &p);
         assert!(matches!(&first, crate::consensus::Reading::SingleSource { .. }), "{first:?}");
-        assert!(crate::phase::passed_over("t146-b").is_none(), "不答这一问不算节点有病");
+        assert!(crate::phase::passed_over("t163-b").is_none(), "不答这一问不算节点有病");
         let later = crate::consensus::load_bearing(&n, &eps, 1, "eth_call", &p);
         assert!(later.green(), "它答得了的下一问照问照比:{later:?}");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::NoKey { node: "b".into() })));
-        assert!(crate::phase::passed_over("t146-b").is_none(), "这里没钥的 REST 行不跳过");
+        assert!(crate::phase::passed_over("t163-b").is_none(), "这里没钥的 REST 行不跳过");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() })));
-        assert!(crate::phase::passed_over("t146-b").is_some(), "断了的路照跳过");
+        assert!(crate::phase::passed_over("t163-b").is_some(), "断了的路照跳过");
     }
 
     struct Held3 {

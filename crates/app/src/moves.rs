@@ -1147,10 +1147,12 @@ pub fn carried_of(face: &Value) -> Carried {
 
 
 pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &galeed::cryptox::Privkey, taker: &galeed_cli::v4::Taker<'_>) -> Vec<(u64, Carried)> {
+    let hand = Signer::held(data, key.bytes());
+    let hands: Vec<&Signer> = hand.iter().collect();
     let set = crate::endpoints::home_chains(data, account).unwrap_or_default();
     let one = |chain: u64| -> Result<Carried, String> {
         let (net, eps, w) = book_line(data, account, chain)?;
-        match up_to(data, account, &net, &eps, &w, holder)? {
+        match up_to(data, account, &net, &eps, &w, holder, &hands)? {
             Carried::Landed if published_there(&net, &eps, chain, &w.registry, &taker.to())? => Ok(Carried::Owed(published_said(chain))),
             Carried::Landed => Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, holder, Some(key), taker))),
             stopped => Ok(stopped),
@@ -1163,6 +1165,9 @@ type BookLine = (galeed_cli::net::Net, galeed_chain::endpoints::Endpoints, crate
 
 fn book_line(data: &Path, account: &str, chain: u64) -> Result<BookLine, String> {
     let w = crate::endpoints::press_line(data, account, chain, "")?;
+    if w.endpoint.trim().is_empty() {
+        return Err(crate::align::R_NO_NODE.to_string());
+    }
     let (net, eps) = crate::publish::net_with_wire(&w)?;
     Ok((net, eps, w))
 }
@@ -1206,16 +1211,21 @@ fn left_among(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &gale
     Ok(standing.into_iter().find(|k| known(k) || logs.publications.iter().any(|p| p.emitter.eq_ignore_ascii_case(k))))
 }
 
-fn up_to(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, w: &crate::publish::Wire, to: &str) -> Result<Carried, String> {
+fn in_hand(data: &Path, hands: &[&Signer], key: &str) -> Signer {
+    hands.iter().find(|s| s.handed().is_some() && s.key().eq_ignore_ascii_case(key)).map_or_else(|| Signer::of(data, key), |s| (*s).clone())
+}
+
+fn up_to(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, w: &crate::publish::Wire, to: &str, hands: &[&Signer]) -> Result<Carried, String> {
     let mut keys = keys_on_book(data, account);
     if let Some(at) = keys.iter().position(|k| k.eq_ignore_ascii_case(to)) {
         keys.truncate(at + 1);
     }
     let Some(from) = left_among(data, account, net, eps, w, &keys)? else { return Ok(Carried::Landed) };
     let at = keys.iter().position(|k| *k == from).unwrap_or(0);
-    for hop in keys[at..].windows(2) {
-        let key = crate::publish::key_for(data, &Signer::of(data, &hop[0]), crate::publish::Effect::KeyOwn).map_err(|r| crate::lang::with_detail(&r.name(), &hop[0]))?;
-        let taker = ready(data, &NewKey::Held(Signer::of(data, &hop[1])), w.chain_id).map_err(|why| crate::lang::with_detail(&why, &hop[1]))?;
+    let hops = keys[at..].windows(2);
+    for hop in hops {
+        let key = crate::publish::key_for(data, &in_hand(data, hands, &hop[0]), crate::publish::Effect::KeyOwn).map_err(|r| crate::lang::with_detail(&r.name(), &hop[0]))?;
+        let taker = ready(data, &NewKey::Held(in_hand(data, hands, &hop[1])), w.chain_id).map_err(|why| crate::lang::with_detail(&why, &hop[1]))?;
         match carried_of(&galeed_cli::v4::move_record(net, eps, w.chain_id, &hop[0], Some(&key), &taker.taker())) {
             Carried::Landed => {}
             stopped => return Ok(stopped),
@@ -1225,8 +1235,12 @@ fn up_to(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_ch
 }
 
 pub fn catch_up(data: &Path, account: &str, chain: u64) -> Carried {
+    catch_up_by(data, account, chain, &[])
+}
+
+fn catch_up_by(data: &Path, account: &str, chain: u64, hands: &[&Signer]) -> Carried {
     let last = last_kept(data, &crate::account::root_of(data, account));
-    let got = book_line(data, account, chain).and_then(|(net, eps, w)| up_to(data, account, &net, &eps, &w, &last));
+    let got = book_line(data, account, chain).and_then(|(net, eps, w)| up_to(data, account, &net, &eps, &w, &last, hands));
     let carried = got.unwrap_or_else(Carried::Owed);
     if !matches!(carried, Carried::Owed(_)) {
         let _ = keep_reached(data, account, chain);
@@ -1343,7 +1357,7 @@ pub fn carry_resume(data: &Path, who: &Signer, new: &NewKey) -> Option<Value> {
     if owed.is_empty() && !who.key().eq_ignore_ascii_case(&to) {
         return None;
     }
-    let carried: Vec<(u64, Carried)> = owed.into_iter().map(|chain| (chain, resumed(data, &household, chain, &from, new))).collect();
+    let carried: Vec<(u64, Carried)> = owed.into_iter().map(|chain| (chain, resumed(data, &household, chain, &from, who, new))).collect();
     let _ = keep_carry(data, &household, &from, &to, &carried);
     let face = Value::Obj(vec![
         (n::K_HOLDER.to_string(), Value::Str(from)),
@@ -1362,18 +1376,18 @@ fn stands_apart(data: &Path, household: &str, chain: u64) -> Result<Option<Strin
     left_on_book(data, household, &net, &eps, &w)
 }
 
-fn resumed(data: &Path, household: &str, chain: u64, from: &str, new: &NewKey) -> Carried {
-    if matches!(new, NewKey::Held(_)) {
-        return catch_up(data, household, chain);
+fn resumed(data: &Path, household: &str, chain: u64, from: &str, who: &Signer, new: &NewKey) -> Carried {
+    if let NewKey::Held(s) = new {
+        return catch_up_by(data, household, chain, &[who, s]);
     }
     let last = || -> Result<Carried, String> {
         let (net, eps, w) = book_line(data, household, chain)?;
-        match up_to(data, household, &net, &eps, &w, from)? {
+        match up_to(data, household, &net, &eps, &w, from, &[who])? {
             Carried::Landed => {}
             stopped => return Ok(stopped),
         }
         let taker = ready(data, new, chain)?;
-        let key = crate::publish::key_for(data, &Signer::of(data, from), crate::publish::Effect::KeyOwn).map_err(|r| r.name())?;
+        let key = crate::publish::key_for(data, &in_hand(data, &[who], from), crate::publish::Effect::KeyOwn).map_err(|r| r.name())?;
         Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, from, Some(&key), &taker.taker())))
     };
     last().unwrap_or_else(Carried::Owed)

@@ -1093,6 +1093,9 @@ mod desk_words_and_sheets_tests;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_network_names_tests.rs"]
 mod desk_network_names_tests;
+#[cfg(test)]
+#[path = "../../tests/window_desk/busy_marks_tests.rs"]
+mod busy_marks_tests;
 
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_flow_tests.rs"]

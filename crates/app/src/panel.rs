@@ -233,6 +233,12 @@ pub fn refresh(data: &Path, me: &str, mine: &[String], line: &crate::publish::Li
     }
 }
 
+impl Sub {
+    pub fn read_on(&self, chain: u64, first: u64) -> Option<&Read> {
+        if chain == first { self.read.as_ref() } else { self.on.iter().find(|(c, _)| *c == chain).map(|(_, r)| r) }
+    }
+}
+
 pub fn home_lines(data: &Path, acct: &str, wire: &crate::publish::Wire) -> Vec<(u64, crate::publish::Wire)> {
     let set = crate::endpoints::home_chains(data, acct).unwrap_or_default();
     if set.len() < 2 {
@@ -250,27 +256,39 @@ pub fn refresh_home(data: &Path, me: &str, mine: &[String], wire: &crate::publis
 
 type Reads = (Vec<(String, Read)>, Option<String>);
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EachRead {
+    pub count: usize,
+    pub on: Vec<u64>,
+    pub unread: Vec<(u64, String)>,
+}
+
 pub fn refresh_each(data: &Path, me: &str, mine: &[String], lines: Vec<(u64, crate::publish::Wire)>, first: u64, now: u64) -> Result<usize, String> {
+    let got = read_each(data, me, mine, lines, first, now)?;
+    if got.unread.is_empty() { Ok(got.count) } else { Err(got.unread.iter().map(|(c, why)| crate::lang::with_detail(why, &c.to_string())).collect::<Vec<_>>().join(" ")) }
+}
+
+pub fn read_each(data: &Path, me: &str, mine: &[String], lines: Vec<(u64, crate::publish::Wire)>, first: u64, now: u64) -> Result<EachRead, String> {
     let rows = subs(data, me)?;
     let (r, m) = (rows.clone(), mine.to_vec());
     let got = crate::endpoints::together(lines, move |chain, w: crate::publish::Wire| read_subs(&r, &m, &crate::publish::Line::Wire(&w), chain, &w.registry, now));
     let mut kept: Vec<(u64, Vec<(String, Read)>)> = Vec::new();
-    let mut failed: Vec<String> = Vec::new();
+    let mut unread: Vec<(u64, String)> = Vec::new();
     for (c, g) in got {
         match g {
             crate::endpoints::Got::Read((list, why)) => {
                 if let Some(w) = why {
-                    failed.push(crate::lang::with_detail(&w, &c.to_string()));
+                    unread.push((c, w));
                 }
                 kept.push((c, list));
             }
-            other => failed.push(crate::lang::with_detail(&crate::endpoints::said_of(&other).unwrap_or_default(), &c.to_string())),
+            other => unread.push((c, crate::endpoints::said_of(&other).unwrap_or_default())),
         }
     }
     keep_reads(data, me, &kept, first)?;
     galeed::marks::mark(galeed::marks::Feature::G11);
-    let read: usize = kept.iter().map(|(_, l)| l.len()).sum();
-    if failed.is_empty() { Ok(read) } else { Err(failed.join(" ")) }
+    let on = kept.iter().filter(|(c, l)| !l.is_empty() || !unread.iter().any(|(x, _)| x == c)).map(|(c, _)| *c).collect();
+    Ok(EachRead { count: kept.iter().map(|(_, l)| l.len()).sum(), on, unread })
 }
 
 fn keep_reads(data: &Path, me: &str, got: &[(u64, Vec<(String, Read)>)], first: u64) -> Result<(), String> {
@@ -659,12 +677,44 @@ pub fn engage_now(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &
     engage(data, guild, key, &line, w.chain_id, &logs, &draft.judges, form, now, ask)
 }
 
-pub fn target_addr_of(form: &EngageForm) -> String {
-    canon(if form.book { &form.panel_book } else { &form.venue })
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub at: String,
+    pub standard: Option<String>,
+}
+
+impl Target {
+    pub fn on_book(book: &str, standard: &str) -> Target {
+        Target { at: canon(book), standard: Some(standard.trim().to_ascii_lowercase()) }
+    }
+
+    pub fn of_form(form: &EngageForm) -> Target {
+        if form.book { Target::on_book(&form.panel_book, &form.standard_code_hash) } else { Target { at: canon(&form.venue), standard: None } }
+    }
+
+    fn of_row(r: &Value) -> Target {
+        let text = |k: &str| r.get(k).and_then(Value::as_str);
+        match text(n::K_VENUE) {
+            Some(v) => Target { at: canon(v), standard: None },
+            None => Target::on_book(text(n::K_BOOK).unwrap_or_default(), text(n::K_TERMS_HASH).unwrap_or_default()),
+        }
+    }
+
+    pub fn key(&self) -> String {
+        match self.standard.as_deref().filter(|h| !h.is_empty()) {
+            Some(h) => format!("{}{}{h}", self.at, crate::amanah::KEY_SEP),
+            None => self.at.clone(),
+        }
+    }
+
+    pub fn named(rows: &[Value], key: &str) -> Option<Target> {
+        let all: Vec<Target> = engaged_targets(rows).into_iter().map(|(t, _)| t).collect();
+        all.iter().find(|t| t.key().eq_ignore_ascii_case(key)).or_else(|| all.iter().find(|t| t.at.eq_ignore_ascii_case(key))).cloned()
+    }
 }
 
 pub fn target_on(form: &EngageForm, w: &crate::publish::Wire) -> Result<bool, String> {
-    let at = target_addr_of(form);
+    let at = Target::of_form(form).at;
     let code = crate::publish::venue_code_at(w, &at)?;
     let want = if form.book { "" } else { form.venue_code_hash.trim() };
     Ok(code.is_some_and(|c| want.is_empty() || c.eq_ignore_ascii_case(want)))
@@ -1151,20 +1201,16 @@ fn engage_rows(rows: &[Value]) -> impl Iterator<Item = &Value> {
     rows.iter().filter(|r| r.get(n::K_KIND).and_then(Value::as_str) == Some(n::ENGAGEMENT_ENGAGE))
 }
 
-fn target_addr(r: &Value) -> String {
-    r.get(n::K_VENUE).or_else(|| r.get(n::K_BOOK)).and_then(Value::as_str).map(canon).unwrap_or_default()
+pub fn in_force(rows: &[Value], target: &Target, now: u64) -> bool {
+    engaged_targets(rows).iter().any(|(t, r)| t == target && r.get(key::EXPIRES).and_then(Value::as_int).is_none_or(|e| e > now))
 }
 
-pub fn in_force(rows: &[Value], target: &str, now: u64) -> bool {
-    dispatched_targets(rows).iter().any(|r| str_of(r, key::TARGET).eq_ignore_ascii_case(target) && r.get(key::EXPIRES).and_then(Value::as_int).is_none_or(|e| e > now))
+pub fn latest_row<'a>(rows: &'a [Value], target: &Target) -> Option<&'a Value> {
+    engage_rows(rows).filter(|r| Target::of_row(r) == *target).last()
 }
 
-pub fn latest_row<'a>(rows: &'a [Value], target: &str) -> Option<&'a Value> {
-    engage_rows(rows).filter(|r| target_addr(r).eq_ignore_ascii_case(target)).last()
-}
-
-pub fn latest_on<'a>(rows: &'a [Value], target: &str, chain: u64, first: u64) -> Option<&'a Value> {
-    engage_rows(rows).filter(|r| target_addr(r).eq_ignore_ascii_case(target) && v4::row_chain(r, first) == chain).last()
+pub fn latest_on<'a>(rows: &'a [Value], target: &Target, chain: u64, first: u64) -> Option<&'a Value> {
+    engage_rows(rows).filter(|r| Target::of_row(r) == *target && v4::row_chain(r, first) == chain).last()
 }
 
 pub fn row_chain(r: &Value, first: u64) -> u64 {
@@ -1194,18 +1240,20 @@ pub fn row_handed_out(r: &Value) -> bool {
 }
 
 pub fn pointer_counts(rows: &[Value], members_with_track: usize) -> (usize, usize) {
-    let mut seen: Vec<String> = engage_rows(rows).map(target_addr).collect();
-    seen.sort();
-    seen.dedup();
-    (seen.len(), members_with_track)
+    (engaged_targets(rows).len(), members_with_track)
 }
 
 
 pub fn dispatched_targets(rows: &[Value]) -> Vec<Value> {
-    let mut out: Vec<(String, Value)> = Vec::new();
+    engaged_targets(rows).into_iter().map(|(_, v)| v).collect()
+}
+
+pub fn engaged_targets(rows: &[Value]) -> Vec<(Target, Value)> {
+    let mut out: Vec<(Target, Value)> = Vec::new();
     for r in engage_rows(rows) {
-        let t = target_addr(r);
-        let face = Value::Obj(vec![
+        let t = Target::of_row(r);
+        let standard = t.standard.as_ref().filter(|h| !h.is_empty()).map(|h| (n::K_CODE_HASH.to_string(), s(h)));
+        let face = Value::Obj(standard.into_iter().chain([
             (key::EXPIRES.to_string(), r.get(n::R_EXPIRES).cloned().unwrap_or(Value::Null)),
             (key::KIND.to_string(), s(if r.get(n::K_BOOK).is_some() { n::K_BOOK } else { n::K_VENUE })),
             (key::MEMBERS.to_string(), Value::Int(match r.get(n::K_MEMBERS) {
@@ -1214,15 +1262,15 @@ pub fn dispatched_targets(rows: &[Value]) -> Vec<Value> {
             })),
             (key::ROSTER.to_string(), r.get(n::K_ROSTER_HASH).cloned().unwrap_or(Value::Null)),
             (key::ROUTER.to_string(), r.get(n::K_ROUTER).cloned().unwrap_or(Value::Null)),
-            (key::TARGET.to_string(), s(&t)),
+            (key::TARGET.to_string(), s(&t.at)),
             (key::TX.to_string(), r.get(n::K_TX_HASH).cloned().unwrap_or(Value::Null)),
-        ]);
+        ]).collect());
         match out.iter_mut().find(|(x, _)| *x == t) {
             Some((_, v)) => *v = face,
             None => out.push((t, face)),
         }
     }
-    out.into_iter().map(|(_, v)| v).collect()
+    out
 }
 
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -1301,7 +1349,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t147-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t164-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1311,7 +1359,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t163-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t180-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -2219,14 +2267,45 @@ mod by_chain_tests {
         json_obj(m)
     }
 
+    fn at(venue: &str) -> Target {
+        Target { at: venue.to_string(), standard: None }
+    }
+
+    #[test]
+    fn one_book_engaged_for_two_standards_is_two_engagements_each_with_its_own_expiry() {
+        let (book, earlier, new) = ("0xb0", format!("0x{}", "9f".repeat(32)), format!("0x{}", "23".repeat(32)));
+        let on = |terms: Option<&str>, expires: u64| {
+            let mut m = vec![(n::K_KIND, s(n::ENGAGEMENT_ENGAGE)), (n::K_BOOK, s(book)), (n::R_EXPIRES, Value::Int(expires))];
+            m.extend(terms.map(|h| (n::K_TERMS_HASH, s(h))));
+            json_obj(m)
+        };
+        let (was, now) = (Target::on_book(book, &earlier), Target::on_book(book, &new));
+        let rows = vec![on(Some(&earlier), 50)];
+        assert_eq!((in_force(&rows, &was, 10), in_force(&rows, &now, 10)), (true, false), "victim: a guild told it is engaged where no buyer can choose it");
+        let rows = vec![on(Some(&earlier), 50), on(Some(&new), 20), on(Some(&earlier.to_ascii_uppercase().replace("0X", "0x")), 60)];
+        assert_eq!((in_force(&rows, &was, 30), in_force(&rows, &now, 30)), (true, false), "each ends on its own day");
+        assert_eq!(engaged_targets(&rows).iter().map(|(t, r)| (t.clone(), r.get(key::EXPIRES).cloned())).collect::<Vec<_>>(), [(was.clone(), Some(Value::Int(60))), (now.clone(), Some(Value::Int(20)))]);
+        assert_eq!(latest_row(&rows, &now).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(20)));
+        assert_eq!(pointer_counts(&rows, 3), (2, 3));
+        assert_eq!(dispatched_targets(&rows).iter().map(|r| (str_of(r, key::TARGET).to_string(), str_of(r, n::K_CODE_HASH).to_string())).collect::<Vec<_>>(), [(book.to_string(), earlier.clone()), (book.to_string(), new.clone())]);
+        assert_eq!((Target::named(&rows, &now.key()), Target::named(&rows, book), Target::named(&rows, "0xb1")), (Some(now.clone()), Some(was.clone()), None), "a note that names the book alone is of the standard engaged on it first");
+        let form = EngageForm { book: true, panel_book: book.to_ascii_uppercase().replace("0X", "0x"), standard_code_hash: new.clone(), ..EngageForm::default() };
+        assert_eq!(Target::of_form(&form), now, "what is pressed is what the row says");
+        let digest = format!("0x{}", "5a".repeat(32));
+        for terms in [Some(digest.as_str()), None] {
+            let rows = vec![on(terms, 50)];
+            assert_eq!((in_force(&rows, &was, 10), in_force(&rows, &now, 10), engaged_targets(&rows).len()), (false, false, 1), "a row of no known standard stands for itself and hides neither");
+        }
+    }
+
     #[test]
     fn an_engagement_row_is_held_by_chain_and_one_without_a_chain_reads_as_the_first() {
         let rows = vec![row("0xaa", None, 5), row("0xaa", Some(10), 7), row("0xbb", Some(1), 9)];
         assert_eq!(row_chain(&rows[0], 1), 1, "an old row is the first chain's");
         assert_eq!(engaged_chains(&rows, 1), vec![1, 10]);
-        assert_eq!(latest_on(&rows, "0xaa", 1, 1).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(5)), "the first chain's row, not the newer one on 10");
-        assert_eq!(latest_on(&rows, "0xaa", 10, 1).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(7)));
-        assert!(latest_on(&rows, "0xbb", 10, 1).is_none(), "no engagement on 10 for that target");
+        assert_eq!(latest_on(&rows, &at("0xaa"), 1, 1).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(5)), "the first chain's row, not the newer one on 10");
+        assert_eq!(latest_on(&rows, &at("0xaa"), 10, 1).and_then(|r| r.get(n::R_EXPIRES).cloned()), Some(Value::Int(7)));
+        assert!(latest_on(&rows, &at("0xbb"), 10, 1).is_none(), "no engagement on 10 for that target");
     }
 
     #[test]
@@ -2234,6 +2313,7 @@ mod by_chain_tests {
         let every = |c: u64| crate::background::draw_every(c, None, 1);
         assert_eq!(every(1), galeed_cli::chain::slot_secs(1));
         assert_eq!(every(10), 2, "OP Mainnet's row");
+        assert_eq!(every(8_453), 2, "Base's blocks take a fifth of a second; victim: a guild there whose desk asks its nodes without a pause");
         let kept = Some(galeed_chain::chaintime::Interval { secs: 5, fallback: false });
         assert_eq!(crate::background::draw_every(424242, kept, 1), 5, "a custom chain by the interval read on it");
         assert_eq!(crate::background::draw_every(424242, Some(galeed_chain::chaintime::Interval { secs: 5, fallback: true }), 1), galeed_cli::chain::slot_secs(1), "a guessed interval falls to the first chain's row");

@@ -181,7 +181,7 @@ pub fn board_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) -> f32 {
         fm.row(ui, t(Key::WizardStepSeat), "", galeed_ui::card::Value::Mono(&b.seats.to_string()));
         let labels = if b.labels.is_empty() { t(Key::SetNotRead).to_string() } else { auditing_apart(s, &b.labels).iter().map(|(l, c)| format!("{} {c}", t(label_key(l)))).collect::<Vec<_>>().join(" · ") };
         let _ = fm.info(ui, t(Key::PageAudit), galeed_ui::card::Show::Text(&labels));
-        fm.row(ui, t(Key::BoardLapses), "", galeed_ui::card::Value::Mono(&b.lapses.to_string()));
+        fm.row(ui, t(Key::BoardLapses), &b.lapses_note(), galeed_ui::card::Value::Mono(&b.lapses.to_string()));
         fm.row(ui, t(Key::BoardNear), "", galeed_ui::card::Value::Mono(&b.near.map_or_else(|| unread.clone(), |n| n.to_string())));
         fm.row(ui, t(Key::BoardSuccessions), "", galeed_ui::card::Value::Mono(&b.successions.map_or_else(|| unread.clone(), |n| n.to_string())));
         fm.row(ui, t(Key::BoardComplaints), "", galeed_ui::card::Value::Mono(&format!("{} / {}", b.complaints.0, b.complaints.1)));
@@ -392,6 +392,9 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
         crate::window::desk::kv(ui, &[(t(Key::QualityNear), galeed_ui::kv::Val::mono(&near_count(wv.get(key::NEAR), count)))]);
         crate::window::desk::kv(ui, &[(t(Key::QualityColOverdue), galeed_ui::kv::Val::mono(&count(wv.get(key::OVERDUE))))]);
         crate::window::desk::kv(ui, &[(t(Key::QualityLapsed), galeed_ui::kv::Val::mono(&count(wv.get(key::LAPSED))))]);
+        for (key, n) in [(Key::QualityQuotesApart, quality::quotes_apart(&prof).count()), (Key::QualityQuotesUnread, quality::quotes_unread(&prof))].into_iter().filter(|(_, n)| *n > 0) {
+            galeed_ui::paint::text(ui, &fill1(key, &n.to_string()), galeed_ui::tokens::Type::Small, c(C::Ink2));
+        }
         let seats = wv.get(key::SEATS).and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }).unwrap_or(0);
         let disputed = wv.get(key::DISPUTED).and_then(|v| if let Value::Int(x) = v { Some(*x) } else { None }).unwrap_or(0);
         crate::window::desk::kv(ui, &[(t(Key::QualityDispute), galeed_ui::kv::Val::mono(&format!("{disputed}/{seats}")))]);
@@ -407,6 +410,9 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
             (t(Key::QualityColOverdue).to_string(), raw_of(wv.get(key::OVERDUE))),
             (t(Key::QualityLapsed).to_string(), raw_of(wv.get(key::LAPSED))),
         ];
+        if let Some(apart) = wv.get(key::QUOTES_APART) {
+            raw.push((t(Key::ResolveQuote).to_string(), canon_json(apart)));
+        }
         for r in &prof.carried {
             let why = crate::window::desk::member(crate::lang::Key::of_quality_carried(&(r.get(key::WHY).and_then(Value::as_str).unwrap_or_default())));
             galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Warn, why);

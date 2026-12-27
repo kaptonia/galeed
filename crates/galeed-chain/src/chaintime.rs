@@ -141,6 +141,13 @@ pub fn interval_after(nodes: &Nodes, eps: &Endpoints, chain_id: u64, head: &Head
     }
 }
 
+pub fn span_after(nodes: &Nodes, eps: &Endpoints, chain_id: u64, head: &Head, blocks: u64) -> Option<u64> {
+    let back = blocks.min(head.number);
+    let then = block_time(nodes, eps, chain_id, head.number.checked_sub(back)?);
+    let took = then.seconds.filter(|_| !then.single && back > 0).and_then(|t| head.seconds.checked_sub(t)).filter(|t| *t > 0)?;
+    Some((u128::from(took) * u128::from(blocks) / u128::from(back)) as u64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,6 +217,20 @@ mod tests {
     fn the_window_holds_its_last_second() {
         assert!(window_open(10, 10));
         assert!(!window_open(11, 10));
+    }
+
+    #[test]
+    fn a_span_is_measured_over_its_blocks_and_an_empty_slot_at_the_head_does_not_double_it() {
+        let at = |n: u64, t: u64| format!(r#"{{"method":"eth_getBlockByNumber","params":["0x{n:x}",false],"result":{{"number":"0x{n:x}","timestamp":"0x{t:x}"}}}}"#);
+        let head = Head { number: 1_000, seconds: 100_000 };
+        let (r, e) = setup(&[("a", at(744, 100_000 - 256 * 12 - 12)), ("b", at(744, 100_000 - 256 * 12 - 12))]);
+        assert_eq!(span_after(&r, &e, 1, &head, 256), Some(256 * 12 + 12), "one empty slot adds one slot");
+        let young = Head { number: 10, seconds: 120 };
+        let (r, e) = setup(&[("a", at(0, 100)), ("b", at(0, 100))]);
+        assert_eq!(span_after(&r, &e, 1, &young, 256), Some(512), "a chain shorter than the span is measured over what it has");
+        assert_eq!(span_after(&r, &e, 1, &Head { number: 0, seconds: 100 }, 256), None);
+        let (r, e) = setup(&[("a", at(744, 1))]);
+        assert_eq!(span_after(&r, &e, 1, &head, 256), None, "one node alone is no measure");
     }
 
     #[test]

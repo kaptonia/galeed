@@ -867,7 +867,7 @@ mod tests {
             assert_eq!(unread_of(&e.face()), Unread::Refused, "{}", e.kind());
         }
         assert_eq!(unread_of(&ScanError::Unread { what: "logs" }.face()), Unread::Unreachable, "a question no node answered is a reading");
-        assert_eq!(unread_of(&ScanError::ReceiptUnreadable { tx: "0x1".into() }.face()), Unread::Unreachable);
+        assert_eq!(unread_of(&ScanError::ReceiptUnreadable { chain_id: 1, tx: "0x1".into(), unread: Vec::new() }.face()), Unread::Unreachable);
         assert_eq!(unread_of(&ScanError::NoLabel.face()), Unread::NoLabel);
         for k in galeed_scan::scan::KINDS {
             let filed = SCAN_REFUSALS.contains(&k) || ["unread", "receipt-unreadable", galeed_scan::scan::NO_AUDIT, galeed::audit::NO_LABEL].contains(&k);

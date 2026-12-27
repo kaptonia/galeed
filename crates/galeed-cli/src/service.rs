@@ -121,9 +121,9 @@ fn before_reads(r: &Reading) -> bool {
 }
 
 
-pub(crate) const SERVICE_CHECK: Spec = Spec { single: &[n::O_FILE], multi: &[], dirs: &[] };
-pub(crate) const SERVICE_OF: Spec = Spec { single: &[n::O_START_BLOCK, n::O_ADDRESS, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
-pub(crate) const SERVING: Spec = Spec { single: &[n::O_START_BLOCK, n::O_VERIFIER, n::O_SUBSCRIBER, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
+pub(crate) const SERVICE_CHECK: Spec = Spec { single: &[n::O_FILE], multi: &[], dirs: &[], switches: &[] };
+pub(crate) const SERVICE_OF: Spec = Spec { single: &[n::O_START_BLOCK, n::O_ADDRESS, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
+pub(crate) const SERVING: Spec = Spec { single: &[n::O_START_BLOCK, n::O_VERIFIER, n::O_SUBSCRIBER, n::O_REGISTRY, n::O_CHAIN, n::O_REPLAY, n::O_RECORD, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
 
 pub(crate) fn service_check(o: &Opts) -> Verb {
     let b = cmd::read(o.req(n::O_FILE)?)?;

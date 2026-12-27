@@ -412,6 +412,15 @@ pub const CHECKS: [&str; 9] = [
 
 pub const WARNS: [bool; 9] = [true, false, false, false, true, false, true, true, true];
 
+pub const UNMET: [Option<crate::lang::Key>; 9] = {
+    use crate::lang::Key;
+    [Some(Key::VerdictUnmetCited), None, None, None, Some(Key::VerdictUnmetSigners), None, Some(Key::VerdictUnmetTable), Some(Key::VerdictUnmetSentences), Some(Key::VerdictUnmetGoverning)]
+};
+
+pub fn unmet(check: &str) -> Option<crate::lang::Key> {
+    CHECKS.iter().position(|k| *k == check).and_then(|i| UNMET[i])
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Checkout {
     pub passed: [bool; 9],
@@ -562,6 +571,10 @@ pub fn relabel(md: &str, name_of: &dyn Fn(&str) -> Option<String>) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn named(md: &str, names: &[(String, String)]) -> String {
+    relabel(md, &|m| names.iter().find(|(x, _)| x.eq_ignore_ascii_case(m)).map(|(_, n)| n.clone()))
 }
 
 pub fn verdict_body(d: &Draft<'_>, cites: &[Cite], extra: Option<&[u8]>, dossier_hash: Option<&str>) -> Value {

@@ -37,8 +37,9 @@ pub fn statecard(ui: &mut Ui, id: &str, state: CardState, label: &str, big: &str
     let ink = if state == CardState::Done { c(C::OkInk) } else { c(C::WarnInk) };
     let mut sx = x;
     if state == CardState::Busy {
-        mark::spinner(ui.ctx(), painter, pos2(sx + 5.0, lines[2]), 4.25, 1.5, ink, tokens::CYCLE);
-        sx += 16.0;
+        let bar = Rect::from_min_size(pos2(sx, lines[2] - mark::TRACK.y / 2.0), mark::TRACK);
+        mark::track(ui.ctx(), painter, bar, mix(c(C::Surface), ink, 0.22), ink);
+        sx += mark::TRACK.x + tokens::S2;
     }
     paint::at(painter, ui, pos2(sx, lines[2]), egui::Align2::LEFT_CENTER, sub, Type::Small, ink, r.right() - PAD_X - sx);
     if !open {

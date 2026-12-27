@@ -190,7 +190,7 @@ pub fn pick(listing: &[u8], here: Version, takes_small: bool, name_for: &dyn Fn(
     for r in rows {
         let Some(version) = r.member("tag_name").and_then(W::as_str).and_then(tag_version) else { continue };
         if small(version) {
-            if !takes_small || version <= here || yes(r, "draft") || !yes(r, "prerelease") {
+            if !(takes_small) || version <= here || yes(r, "draft") || !yes(r, "prerelease") {
                 continue;
             }
         } else if version <= here || yes(r, "draft") || yes(r, "prerelease") {

@@ -218,6 +218,16 @@ impl Publisher {
         self.covenants.iter().any(|c| c.word == word && c.names(self.chain, contract, code_hash))
     }
 
+    pub fn covenants_naming(&self, contract: &str, code_hash: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for c in self.covenants.iter().filter(|c| c.names(self.chain, contract, code_hash)) {
+            if !out.contains(&c.word) {
+                out.push(c.word.clone());
+            }
+        }
+        out
+    }
+
     pub fn names_deployment(&self, contract: &str, code_hash: &str) -> bool {
         self.covenants.iter().any(|c| c.names(self.chain, contract, code_hash))
     }

@@ -255,8 +255,8 @@ fn scan_trouble(e: &galeed_scan::scan::ScanError) -> Trouble {
     let code = match e {
         E::NoLabel => Code::AuditInput,
         E::NotBorne { who, .. } if !who.is_empty() => Code::Disagree,
-        E::Unread { .. } | E::NotBorne { .. } => Code::Unreachable,
-        E::ChainMismatch { .. } | E::OutsideBasis | E::ReceiptUnreadable { .. } | E::PastHead { .. } | E::Undeployed { .. } => Code::ScanRefused,
+        E::Unread { .. } | E::NotBorne { .. } | E::ReceiptUnreadable { .. } => Code::Unreachable,
+        E::ChainMismatch { .. } | E::OutsideBasis | E::PastHead { .. } | E::Undeployed { .. } => Code::ScanRefused,
     };
     Trouble::text(code, String::from_utf8_lossy(&galeed::json::canon_bytes(&e.face())))
 }

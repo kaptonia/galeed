@@ -12,7 +12,7 @@ pub fn refused(s: &mut Shell, r: crate::actions::Refusal) {
         _ => None,
     };
     match dues {
-        Some((d, payout)) if r.name() == n::R_PAYOUT_SIGNING_KEY => {
+        Some((d, payout)) if [n::R_PAYOUT_SIGNING_KEY, n::R_PAYOUT_NO_CONTRACT].contains(&r.name().split(crate::lang::DETAIL_JOIN).next().unwrap_or_default()) => {
             s.desk.referral.payout_said = Some((d, payout, super::refusal_sentence(&r)));
             s.refusal = Some(r);
             s.refusal_seq += 1;
@@ -337,26 +337,64 @@ impl Listing {
     }
 }
 
-fn listing_on(data: &std::path::Path, addr: &str, wire: &crate::publish::Wire) -> Result<Listing, String> {
-    let (net, eps) = rr::registry_net(wire)?;
-    let now = crate::publish::chain_now(&net, &eps, wire.chain_id)?;
-    rr::own_or_guild(data, addr, &net, &eps, wire.chain_id, &wire.registry).map(|i| build_listing(&i, now))
-}
-
-pub fn listings_over(data: &std::path::Path, addr: &str, first: &crate::publish::Wire) -> (Result<Listing, String>, Vec<(u64, String)>) {
+pub fn issued_over(data: &std::path::Path, addr: &str, first: &crate::publish::Wire) -> Vec<(u64, Result<(rr::Issued, u64), String>)> {
     let mut lines = vec![(first.chain_id, Ok(first.clone()))];
     let set = crate::endpoints::home_chains(data, addr).filter(|s| s.contains(&first.chain_id)).unwrap_or_default();
     lines.extend(set.into_iter().filter(|c| *c != first.chain_id).map(|c| (c, crate::endpoints::chain_line(data, addr, c).ok_or_else(|| crate::align::R_NO_NODE.to_string()))));
     let (d, a) = (data.to_path_buf(), addr.to_string());
-    let got = crate::endpoints::together(lines, move |_, w: Result<crate::publish::Wire, String>| listing_on(&d, &a, &w?));
+    let got = crate::endpoints::together(lines, move |_, w: Result<crate::publish::Wire, String>| {
+        let w = w?;
+        let (net, eps) = rr::registry_net(&w)?;
+        let now = crate::publish::chain_now(&net, &eps, w.chain_id)?;
+        rr::own_or_guild(&d, &a, &net, &eps, w.chain_id, &w.registry).map(|i| (i, now))
+    });
+    got.into_iter()
+        .map(|(c, g)| match g {
+            crate::endpoints::Got::Read(x) => (c, Ok(x)),
+            other => (c, Err(crate::endpoints::said_of(&other).unwrap_or_default())),
+        })
+        .collect()
+}
+
+pub type Face = Vec<(&'static str, Value)>;
+
+pub fn faces_over(data: &std::path::Path, addr: &str, first: &crate::publish::Wire, face: impl Fn(&rr::Issued, u64, &[&rr::Issued]) -> Face) -> Result<Face, String> {
+    let (mut out, mut unread): (Option<Face>, Vec<(u64, String)>) = (None, Vec::new());
+    let read = issued_over(data, addr, first);
+    let all: Vec<&rr::Issued> = read.iter().filter_map(|(_, got)| got.as_ref().ok().map(|(i, _)| i)).collect();
+    for (c, got) in &read {
+        let c = *c;
+        let (i, now) = match got {
+            Ok(x) => x,
+            Err(why) => {
+                unread.push((c, why.clone()));
+                continue;
+            }
+        };
+        let said = face(i, *now, &all).into_iter().map(|(k, v)| match v {
+            Value::Arr(rows) => (k, Value::Arr(crate::publish::covered::on_chain(rows, c))),
+            v => (k, if c == first.chain_id { v } else { Value::Null }),
+        });
+        let Some(all) = out.as_mut() else {
+            out = Some(said.collect());
+            continue;
+        };
+        for (k, v) in said {
+            if let (Value::Arr(more), Some((_, Value::Arr(rows)))) = (v, all.iter_mut().find(|(x, _)| *x == k)) {
+                rows.extend(more);
+            }
+        }
+    }
+    let Some(mut all) = out else { return Err(unread.into_iter().next().map_or_else(|| crate::publish::CHAIN_UNREAD.to_string(), |(_, why)| why)) };
+    all.push((galeed_cli::names::K_UNREAD_ON, crate::publish::covered::unread_face(&unread)));
+    Ok(all)
+}
+
+pub fn listings_over(data: &std::path::Path, addr: &str, first: &crate::publish::Wire) -> (Result<Listing, String>, Vec<(u64, String)>) {
     let mut root: Result<Listing, String> = Err(crate::publish::CHAIN_UNREAD.to_string());
     let (mut more, mut unread) = (Vec::new(), Vec::new());
-    for (c, g) in got {
-        let read = match g {
-            crate::endpoints::Got::Read(l) => Ok(l),
-            other => Err(crate::endpoints::said_of(&other).unwrap_or_default()),
-        };
-        match read {
+    for (c, got) in issued_over(data, addr, first) {
+        match got.map(|(i, now)| build_listing(&i, now)) {
             got if c == first.chain_id => root = got,
             Ok(l) => more.push(l),
             Err(why) => unread.push((c, why)),

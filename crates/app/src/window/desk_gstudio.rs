@@ -63,7 +63,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
                 venues_save = super::studio::venues_tab(ui, s, &mut draft.terms_draft);
             }
             2 => {
-                super::studio::fees_tab(ui, s, &mut draft.terms_draft);
+                let kept = s.roster_kept.as_ref().map(|k| k.terms_draft.clone());
+                super::studio::fees_tab(ui, s, &mut draft.terms_draft, kept.as_ref());
                 untyped_quotes(ui, s, &draft);
             }
             3 => super::studio::text_tab(ui, s, &mut draft.terms_draft),
@@ -310,12 +311,11 @@ fn confirm_covenant(ctx: &egui::Context, s: &mut Shell, guild: &str, draft: &ros
 
 fn previewed(s: &Shell, guild: &str, draft: &roster::Draft) -> super::covpages::Preview {
     let chain_at = s.guild_chain().unwrap_or_else(|| roster::written_address(guild));
-    let labels = super::cases::party_labels(s).unwrap_or_default();
     let d = &draft.terms_draft;
     let bare = |k: &String| !d.quotes.iter().any(|q| q.key == *k);
     super::covpages::Preview {
         text: d.text_md.clone(),
-        venues: d.items.iter().filter(|i| !i.standard && !i.contract.trim().is_empty()).map(|i| super::covpages::guild_venue_line(&labels, i.chain_id, &i.contract, &i.code_hash)).collect(),
+        venues: super::covpages::guild_venue_lines(s, &d.items),
         quotes: d.quotes.iter().map(|q| (q.key.clone(), Some(q.clone()))).chain(draft.carried_quotes.iter().filter(|(k, _)| bare(k)).map(|(k, _)| (k.clone(), None))).collect(),
         verifiers: verifier_lines(draft),
         raw: vec![
@@ -394,8 +394,9 @@ fn covenant_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
             super::covpages::text_card(ui, &v.covenant.text_md, galeed_ui::tokens::Type::Body.size());
         }
         1 => {
-            let labels = super::cases::party_labels(s).unwrap_or_default();
-            let lines: Vec<(String, String)> = v.covenant.venues.iter().flatten().map(|x| super::covpages::guild_venue_line(&labels, x.chain_id, &x.contract, &x.code_hash)).collect();
+            let mut declared = roster::Draft::default();
+            declared.adopt_covenant(&v.covenant);
+            let lines = super::covpages::guild_venue_lines(s, &declared.terms_draft.items);
             super::covpages::lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &lines);
         }
         2 => {

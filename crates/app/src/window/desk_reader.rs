@@ -124,29 +124,59 @@ fn opened_view(ui: &mut egui::Ui, got: &Result<Opened, String>) {
     }
 }
 
-pub fn checked_name(s: &Shell, case_id: &str) -> String {
-    s.terms_checked.as_ref().filter(|_| s.terms_path == case_id).and_then(|(p, _)| std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default()
+fn checked_here<'a>(s: &'a Shell, venue: &str, case_id: &str) -> Option<&'a governing::Checked> {
+    s.terms_checked.as_ref().filter(|x| x.at.0 == venue && x.at.1 == case_id)
 }
 
-pub fn terms_section(ui: &mut egui::Ui, s: &mut Shell, venue: &str, case_id: &str, ask: bool) {
-    let who = egui::Id::new(("reader.terms-check", case_id.to_string()));
-    if let Some(picked) = crate::window::desk::common::pick_at(ui.ctx(), who, ask.then_some(crate::platform::Pick::File)).filter(|p| !p.is_empty()) {
-        let seats = governing::seats_of(&s.seats, venue, case_id);
-        let got = governing::check_path(&picked, &seats);
-        s.terms_path = case_id.to_string();
-        s.terms_checked = None;
-        match got {
-            Ok(x) => s.terms_checked = Some((picked, x)),
-            Err(why) => s.fail(crate::actions::Refusal::named(why)),
+pub fn terms_row(ui: &mut egui::Ui, fm: &mut galeed_ui::card::Form, s: &Shell, venue: &str, case_id: &str) -> bool {
+    let Some(x) = checked_here(s, venue, case_id) else { return fm.go(ui, t(Key::ReaderCheckFile), "", true, "").clicked() };
+    let name = std::path::Path::new(&x.path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let (said, pill) = match &x.got {
+        Ok((seat, _)) => (fill1(Key::GovOfSeat, &seat.to_string()), Some((t(Key::ReviewLineageMatch), galeed_ui::palette::Tone::Ok))),
+        Err(why) => {
+            let head = why.split(crate::lang::DETAIL_JOIN).next().unwrap_or(why);
+            (super::said(head), (head == governing::R_NO_SEAT).then_some((t(Key::ReviewLineageMismatch), galeed_ui::palette::Tone::Bad)))
         }
+    };
+    fm.line(ui, None, t(Key::ReaderCheckFile), &said, false, true, galeed_ui::palette::c(galeed_ui::palette::C::Ink), |ui| {
+        let room = (ui.available_width() - PILL_ROOM).max(0.0);
+        let _ = galeed_ui::card::file_name(ui, &name, "", &x.path, room);
+        if let Some((words, tone)) = pill {
+            let _ = galeed_ui::mark::pill(ui, words, tone);
+        }
+    }).0.clicked()
+}
+
+const PILL_ROOM: f32 = 120.0;
+
+fn terms_pick(at: &(String, String)) -> egui::Id {
+    egui::Id::new(("reader.terms-check", at))
+}
+
+pub fn terms_ask(ctx: &egui::Context, s: &mut Shell, venue: &str, case_id: &str) {
+    let at = (venue.to_string(), case_id.to_string());
+    let _ = crate::window::desk::common::pick_at(ctx, terms_pick(&at), Some(crate::platform::Pick::File));
+    s.terms_asked.retain(|x| x.at != at);
+    s.terms_asked.push(governing::Asked { seats: governing::seats_of(&s.seats, venue, case_id), at });
+}
+
+pub fn terms_landed(ctx: &egui::Context, s: &mut Shell) {
+    let hit = s.terms_asked.iter().enumerate().find_map(|(i, x)| crate::window::desk::common::pick_at(ctx, terms_pick(&x.at), None).map(|p| (i, p)));
+    if let Some((i, path)) = hit {
+        let asked = s.terms_asked.swap_remove(i);
+        let got = governing::check_path(&path, &asked.seats);
+        s.terms_checked = Some(governing::Checked { at: asked.at, path, got });
     }
-    let Some((_, (seat, shown))) = s.terms_checked.clone().filter(|_| s.terms_path == case_id) else { return };
-    galeed_ui::card::form(ui, |ui, fm| {
-        let _ = fm.info(ui, t(Key::ReviewLineageMatch), galeed_ui::card::Show::Pill(&fill1(Key::GovOfSeat, &seat.to_string()), galeed_ui::palette::Tone::Ok));
-    });
-    if matches!(shown, Ok(Opened::Markdown(_) | Opened::Text(_))) {
-        ui.add_space(galeed_ui::tokens::CARD_GAP);
-        opened_view(ui, &shown);
+}
+
+pub fn terms_section(ui: &mut egui::Ui, s: &mut Shell, venue: &str, case_id: &str) {
+    match checked_here(s, venue, case_id).map(|x| x.got.clone()) {
+        Some(Ok((_, shown @ Ok(Opened::Markdown(_) | Opened::Text(_))))) => opened_view(ui, &shown),
+        Some(Err(why)) => {
+            let Some((_, digest)) = why.split_once(crate::lang::DETAIL_JOIN) else { return };
+            crate::window::common::details_card(ui, "reader.terms-check.raw", &[(t(Key::FileDigest), galeed_ui::kv::Val::mono(digest))]);
+        }
+        _ => return,
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
 }
@@ -204,3 +234,7 @@ pub fn open_reader(s: &mut Shell, key: &str) {
     s.reader_saved = None;
     s.push(Frame::CaseReader(key.to_string()));
 }
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_reader_tests.rs"]
+mod tests;

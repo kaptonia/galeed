@@ -124,23 +124,40 @@ fn read_verify(s: &mut Shell, issuer: String, deployment: String) {
     });
 }
 
-pub fn standards(s: &mut Shell) -> Vec<(u64, Option<crate::publish::payout::Standard>)> {
+pub fn split_due(s: &mut Shell, at: &'static str, frame: u64, on: &[u64]) -> Vec<u64> {
+    use crate::publish::payout::Standard;
+    if s.split_ask.at != at || frame > s.split_ask.frame + 1 {
+        s.split_ask.asked.clear();
+    }
+    (s.split_ask.at, s.split_ask.frame) = (at, frame);
+    let here = |c: &u64| s.split_standards.iter().any(|(x, v)| x == c && *v == Standard::Here);
+    on.iter().copied().filter(|c| !here(c) && !s.split_ask.asked.contains(c)).collect()
+}
+
+pub fn split_landed(s: &mut Shell, got: Vec<(u64, crate::publish::payout::Standard)>) {
+    s.split_standards.retain(|(c, _)| !got.iter().any(|(x, _)| x == c));
+    s.split_standards.extend(got);
+}
+
+pub fn standards(ctx: &egui::Context, s: &mut Shell, at: &'static str) -> Vec<(u64, Option<crate::publish::payout::Standard>)> {
     let first = s.line_first().chain_id;
     let mut on: Vec<u64> = crate::endpoints::listed(&s.data, &s.account().unwrap_or_default()).iter().map(|(c, _)| *c).collect();
     if !on.contains(&first) {
         on.insert(0, first);
     }
-    let of = |s: &Shell, c: u64| s.split_standards.iter().find(|(x, _)| *x == c).map(|(_, v)| v.clone());
-    let left: Vec<u64> = on.iter().copied().filter(|c| of(s, *c).is_none()).collect();
+    let left = split_due(s, at, ctx.cumulative_frame_nr(), &on);
     if !left.is_empty() && !s.reading_now(crate::desk_task::Read::SplitStandard) {
-        let (data, account, over) = (s.data.clone(), s.account().unwrap_or_default(), s.line_first());
-        crate::desk_action::read(s, None, false, crate::desk_task::Read::SplitStandard, move || {
+        let (data, account, over, ask) = (s.data.clone(), s.account().unwrap_or_default(), s.line_first(), left.clone());
+        let started = crate::desk_action::read(s, None, false, crate::desk_task::Read::SplitStandard, move || {
             let line = |c: u64| if c == first { over.clone() } else { crate::endpoints::read_line(&data, &account, c) };
-            let got: Vec<(u64, crate::publish::payout::Standard)> = left.iter().map(|c| (*c, crate::publish::payout::standard_on(&line(*c)))).collect();
-            Box::new(move |s: &mut Shell| s.split_standards.extend(got))
+            let got: Vec<(u64, crate::publish::payout::Standard)> = ask.iter().map(|c| (*c, crate::publish::payout::standard_on(&line(*c)))).collect();
+            Box::new(move |s: &mut Shell| split_landed(s, got))
         });
+        if started {
+            s.split_ask.asked.extend(left);
+        }
     }
-    on.into_iter().map(|c| (c, of(s, c))).collect()
+    on.into_iter().map(|c| (c, s.split_standards.iter().find(|(x, _)| *x == c).map(|(_, v)| v.clone()))).collect()
 }
 
 fn no_standard(s: &Shell, on: u64) -> Option<&'static str> {
@@ -181,7 +198,6 @@ pub fn enter_reads(s: &mut Shell) {
     if s.desk.referral.owner != owner {
         s.desk.referral = Page { owner, ..Page::default() };
     }
-    let _ = standards(s);
     read_again(s);
     if s.desk.referral.local.is_none() {
         let judge = s.seat == crate::state::SEATS[0];
@@ -757,9 +773,21 @@ fn optional(k: Key) -> String {
     format!("{}{DOT}{}", t(k), t(Key::CommonOptional))
 }
 
-fn code_of(s: &mut Shell, on: u64, typed: &str) -> Option<String> {
+fn code_of(s: &mut Shell, on: u64, typed: &str, says: &mut Says) -> Option<String> {
     let p = read_address(typed, true).ok()?;
-    Some(code_words(s, on, &p))
+    let words = code_words(s, on, &p);
+    if !matches!(code_read(s, on, &p.to_ascii_lowercase()), Some(Ok(None))) {
+        return Some(words);
+    }
+    if says.payout.is_none() {
+        says.payout = bad(t(Key::RefNoCode));
+        says.fill();
+    }
+    None
+}
+
+fn code_read<'a>(s: &'a Shell, chain: u64, lower: &str) -> Option<&'a Result<Option<String>, String>> {
+    s.desk.referral.code.iter().find(|(c, a, _)| *c == chain && a == lower).map(|(_, _, r)| r)
 }
 
 fn declaration_form(ui: &mut egui::Ui, s: &mut Shell, judge: bool) -> bool {
@@ -769,7 +797,6 @@ fn declaration_form(ui: &mut egui::Ui, s: &mut Shell, judge: bool) -> bool {
         s.desk.referral.form.own = true;
     }
     let typed = s.desk.referral.form.payout.clone();
-    let code = if s.desk.referral.form.own { code_of(s, s.desk.referral.replacing_on, &typed) } else { None };
     let today_end = crate::clock::day_last(zone, crate::clock::today(zone, super::now())).unwrap_or(0);
     let replacing = s.desk.referral.replacing.clone();
     if judge {
@@ -780,6 +807,7 @@ fn declaration_form(ui: &mut egui::Ui, s: &mut Shell, judge: bool) -> bool {
     let own = s.desk.referral.form.own;
     let named = if own { typed } else { s.desk.referral.form.payee.clone() };
     said_on_payout(&mut s.desk.referral.payout_said, false, own, &named, &mut says);
+    let code = if own { code_of(s, s.desk.referral.replacing_on, &named, &mut says) } else { None };
     let over = crate::amanah::char_count(&s.desk.referral.form.md) > NOTE_MAX;
     let version = if judge { version_now(s) } else { None };
     let touched = s.desk.referral.touched;
@@ -840,6 +868,7 @@ fn declaration_form(ui: &mut egui::Ui, s: &mut Shell, judge: bool) -> bool {
         return false;
     }
     p.touched = true;
+    p.code.retain(|(_, _, r)| matches!(r, Ok(Some(_))));
     if says.left > 0 {
         p.open_until = says.until.is_some();
         return false;
@@ -854,7 +883,7 @@ pub fn read_code_pub(s: &mut Shell, lower: &str) {
 pub fn code_words(s: &mut Shell, chain: u64, addr: &str) -> String {
     let lower = addr.trim().to_ascii_lowercase();
     read_code(s, chain, &lower);
-    match s.desk.referral.code.iter().find(|(c, a, _)| *c == chain && *a == lower).map(|(_, _, r)| r) {
+    match code_read(s, chain, &lower) {
         Some(Ok(Some(h))) => fill1(Key::RefCodeHash, &crate::window::desk::rail::short(h)),
         Some(Ok(None)) => t(Key::RefNoCode).to_string(),
         Some(Err(w)) => crate::window::desk::refusal_sentence(&crate::actions::Refusal::named(w.clone())),
@@ -870,10 +899,10 @@ pub fn dues_form(ui: &mut egui::Ui, s: &mut Shell) -> bool {
     }
     let own = s.desk.referral.dues.own;
     let named = if own { s.desk.referral.dues.payout.clone() } else { s.desk.referral.dues.payee.clone() };
-    let code = if own { code_of(s, 0, &named) } else { None };
     let today_start = crate::clock::day_first(zone, crate::clock::today(zone, super::now())).unwrap_or(0);
     let mut says = judge_form(&s.desk.referral.dues, true, today_start, zone);
     said_on_payout(&mut s.desk.referral.payout_said, true, own, &named, &mut says);
+    let code = if own { code_of(s, 0, &named, &mut says) } else { None };
     let touched = s.desk.referral.dues_touched;
     let p = &mut s.desk.referral;
     crate::window::desk::common::section(ui, t(Key::RefNew), "", |ui| {
@@ -898,6 +927,7 @@ pub fn dues_form(ui: &mut egui::Ui, s: &mut Shell) -> bool {
         return false;
     }
     p.dues_touched = true;
+    p.code.retain(|(_, _, r)| matches!(r, Ok(Some(_))));
     if says.left > 0 {
         p.dues_open_until = says.until.is_some();
         return false;
@@ -930,10 +960,18 @@ fn any_decl(s: &Shell, id: &str) -> Option<(Decl, bool)> {
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     enter_reads(s);
+    let _ = standards(ui.ctx(), s, "declare");
     let judge = s.seat == crate::state::SEATS[0];
     if let Some(crate::desk_nav::Frame::Referral(id)) = s.nav.top(crate::state::Page::Tools).cloned() {
         return match any_decl(s, &id) {
             Some((d, mine)) => detail(ui, s, &d, mine, judge),
+            None => super::gone(ui),
+        };
+    }
+    if let Some(crate::desk_nav::Frame::ReferralClient(at)) = s.nav.top(crate::state::Page::Tools).cloned() {
+        let held = at.split_once('/').and_then(|(d, c)| any_decl(s, d).and_then(|(d, _)| d.clients.iter().find(|x| x.id.eq_ignore_ascii_case(c)).cloned().map(|c| (d, c))));
+        return match held {
+            Some((d, c)) => client_detail(ui, s, &d, &c),
             None => super::gone(ui),
         };
     }
@@ -1236,7 +1274,10 @@ fn detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, judge: bool) {
     client_group(ui, s, d, mine, now);
     if !awaiting {
         ui.add_space(CARD_GAP);
-        clients_table(ui, s, d, now);
+        if let Some(c) = clients_table(ui, s, d, now) {
+            s.push(crate::desk_nav::Frame::ReferralClient(format!("{}/{}", d.id, c.id)));
+            return;
+        }
         ui.add_space(CARD_GAP);
         covered_cases(ui, s, d, !judge);
     }
@@ -1247,8 +1288,70 @@ fn counted(title: Key, n: usize) -> String {
     if n == 0 { t(title).to_string() } else { format!("{} {n}", t(title)) }
 }
 
-fn clients_table(ui: &mut egui::Ui, s: &Shell, d: &Decl, now: u64) {
-    crate::window::desk::common::section(ui, &counted(Key::RefColClients, d.clients.len()), "", |ui| {
+fn client_state(s: &Shell, c: &ClientRow, now: u64) -> (Tone, String) {
+    if c.status == "ended" { (Tone::Grey, t(Key::RefExpired).to_string()) } else { status_words(&c.status, now, s.zone()) }
+}
+
+fn client_until(s: &Shell, c: &ClientRow) -> String {
+    let placed = c.at.is_some() && c.status != rr::STATUS_NOT_STANDING;
+    if placed { c.until.map_or_else(|| t(Key::RefNoEnd).to_string(), |u| day_of(s, u)) } else { String::new() }
+}
+
+pub fn noted_rows(s: &Shell, d: &Decl, c: &ClientRow) -> Vec<(u64, Result<crate::align::Noted, String>)> {
+    let mine = s.desk.referral.mine.as_ref().and_then(|m| m.as_ref().ok());
+    let theirs = s.desk.referral.guilds.as_ref().and_then(|g| g.as_ref().ok()).into_iter().flatten().map(|(_, l)| l);
+    let holds = |l: &&crate::deskcore::referral::Listing| l.decls.iter().any(|x| x.id.eq_ignore_ascii_case(&d.id));
+    let own = mine.filter(holds);
+    let Some(listing) = own.or_else(|| theirs.into_iter().find(holds)) else { return Vec::new() };
+    let all: Vec<&rr::Issued> = listing.issued.iter().map(std::sync::Arc::as_ref).collect();
+    let read = crate::align::noted_on(&all, &d.id, &c.id).into_iter().map(|x| (x.chain, Ok(x)));
+    let unread = own.is_some().then(|| s.desk.referral.mine_unread.iter().map(|(c, why)| (*c, Err(why.clone())))).into_iter().flatten();
+    read.chain(unread).collect()
+}
+
+fn client_detail(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, c: &ClientRow) {
+    use galeed_ui::card::Show;
+    use galeed_ui::tokens::CARD_GAP;
+    let now = page_now(s);
+    let (tone, word) = client_state(s, c, now);
+    galeed_ui::card::hero(ui, &crate::window::addrbook_own::book_name(s, &c.addr), "", false, &[galeed_ui::card::HeroPill { words: word, tone, live: false }]);
+    ui.add_space(CARD_GAP);
+    let until = client_until(s, c);
+    crate::window::desk::common::section(ui, t(Key::RefColClients), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| {
+            let _ = fm.info(ui, t(Key::Address), Show::Copy(&shown(&c.addr)));
+            if !until.is_empty() {
+                let _ = fm.info(ui, t(Key::RefNowSegment), Show::Text(&segment_words(c.segment)));
+                let _ = fm.info(ui, t(Key::RefColUntil), Show::Text(&until));
+            }
+            let _ = fm.info(ui, t(Key::RefId), Show::Copy(&d.id));
+        });
+    });
+    for (chain, got) in noted_rows(s, d, c) {
+        ui.add_space(CARD_GAP);
+        let block = got.as_ref().ok().and_then(|x| x.block).map(|b| b.to_string());
+        let at = got.as_ref().ok().and_then(|x| x.at).map(|a| s.time_text(a));
+        crate::window::desk::common::section(ui, &chain_word(s, chain), "", |ui| {
+            galeed_ui::card::form(ui, |ui, fm| {
+                match (&got, &block) {
+                    (Err(why), _) => drop(fm.info(ui, t(Key::SendTx), Show::Text(&crate::lang::with_detail(t(Key::SetNotRead), super::refusal_sentence(&crate::actions::Refusal::named(why.clone())))))),
+                    (Ok(_), None) => drop(fm.info(ui, t(Key::SendTx), Show::Text(t(Key::U3AuUnanchored)))),
+                    (Ok(x), Some(b)) => {
+                        let _ = match &x.tx {
+                            Some(tx) => fm.info(ui, t(Key::SendTx), Show::Copy(tx)),
+                            None => fm.info(ui, t(Key::SendTx), Show::Text(t(Key::SetNotRead))),
+                        };
+                        let _ = fm.info(ui, t(Key::VerdictBlock), Show::Text(b));
+                        let _ = fm.info(ui, t(Key::RefColAdded), Show::Text(at.as_deref().unwrap_or_default()));
+                    }
+                }
+            });
+        });
+    }
+}
+
+fn clients_table<'a>(ui: &mut egui::Ui, s: &Shell, d: &'a Decl, now: u64) -> Option<&'a ClientRow> {
+    let hit = crate::window::desk::common::section(ui, &counted(Key::RefColClients, d.clients.len()), "", |ui| {
         let cols = [Col::new(t(Key::Address)), Col::new(t(Key::RefColAdded)), Col::new(t(Key::RefNowSegment)), Col::new(t(Key::RefColUntil)), Col::pill(t(Key::ColState)), Col::new(t(Key::QualityColSeats))];
         let cases = cases_of(s, d);
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
@@ -1256,15 +1359,16 @@ fn clients_table(ui: &mut egui::Ui, s: &Shell, d: &Decl, now: u64) {
             .clients
             .iter()
             .map(|c| {
-                let (tone, word) = if c.status == "ended" { (Tone::Grey, t(Key::RefExpired).to_string()) } else { status_words(&c.status, now, s.zone()) };
+                let (tone, word) = client_state(s, c, now);
                 let n_cases = cases.as_ref().map_or_else(|| "\u{2014}".to_string(), |cs| cs.iter().filter(|x| x.client.eq_ignore_ascii_case(&c.addr)).count().to_string());
                 let placed = c.at.is_some() && c.status != rr::STATUS_NOT_STANDING;
-                let until = if placed { c.until.map_or_else(|| t(Key::RefNoEnd).to_string(), |u| day_of(s, u)) } else { String::new() };
-                vec![named_cell(&labels, &c.addr), Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Text(if placed { segment_words(c.segment) } else { String::new() }), Cell::Mono(until), Cell::Pill(tone, word), Cell::Text(n_cases)]
+                let until = client_until(s, c);
+                vec![named_cell(&labels, &c.addr), Cell::Mono(c.at.map(|a| s.time_text(a)).unwrap_or_default()), Cell::Text(if placed { segment_words(c.segment) } else { String::new() }), Cell::Mono(until), Cell::Pill(tone, word), Cell::Text(n_cases), Cell::Empty]
             })
             .collect();
-        galeed_ui::own::table::stacked_wide(ui, "referral.clients", &cols, &rows, true, false, t(Key::RefNoClients));
+        galeed_ui::own::table::stacked_wide(ui, "referral.clients", &cols, &rows, true, true, t(Key::RefNoClients))
     });
+    hit.and_then(|i| d.clients.get(i))
 }
 
 fn covered_cases(ui: &mut egui::Ui, s: &Shell, d: &Decl, with_judge: bool) {
@@ -1376,7 +1480,7 @@ fn client_group(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, now: u64
         }
         let today = crate::clock::today(zone, now.max(1));
         let p = &mut s.desk.referral;
-        let says: Say = address_says(&p.client).err().filter(|_| !p.client.trim().is_empty() || p.client_touched).and_then(bad);
+        let says: Say = case_address_says(&p.client).err().filter(|_| !p.client.trim().is_empty() || p.client_touched).and_then(bad);
         galeed_ui::card::form(ui, |ui, fm| {
             box_row(fm, ui, t(Key::RefClientAddr), &mut p.client, "0x…", true, &says, p.client_touched, None);
             let Some(days) = days else { return };
@@ -1397,11 +1501,11 @@ fn client_group(ui: &mut egui::Ui, s: &mut Shell, d: &Decl, mine: bool, now: u64
             return false;
         }
         p.client_touched = true;
-        address_says(&p.client).is_ok()
+        case_address_says(&p.client).is_ok()
     });
     if pressed {
         let until = days.and_then(|_| galeed_ui::datepick::parse(&s.desk.referral.client_until)).and_then(|u| crate::clock::day_last(zone, u));
-        let ask = ClientAsk { declaration: d.id.clone(), client: s.desk.referral.client.trim().to_string(), until, strict: true };
+        let ask = ClientAsk { declaration: d.id.clone(), client: s.desk.referral.client.trim().to_string(), until };
         open_card_on(s, d.chain, Draft::Client(ask));
     }
 }
@@ -1697,8 +1801,17 @@ fn declaration_asked(s: &mut Shell, a: &DeclarationAsk, moved: &[galeed_payout::
     Asked { title: if replacing { Key::RefCardReplace } else { Key::RefCardPublish }, go: if replacing { Key::RefReplace } else { Key::RefPublish }, note: note.join("\n"), rows }
 }
 
+fn stands_on(s: &Shell, id: &str) -> Vec<u64> {
+    let at = s.line_on(s.desk.referral.ask_on).chain_id;
+    let all = s.desk.referral.mine.iter().flatten().flat_map(|l| l.decls.iter()).filter(|d| d.replaced_by.is_none() && d.replaces.is_none() && d.status == rr::STATUS_LIVE);
+    let terms = |d: &Decl| Decl { broker: d.broker.clone(), schedule: d.schedule.clone(), payout: d.payout.clone(), split: d.split, guild: d.guild.clone(), from: d.from, until: d.until, ..Decl::default() };
+    let Some(mine) = all.clone().find(|d| d.id.eq_ignore_ascii_case(id)).map(terms) else { return vec![at] };
+    let set: Vec<u64> = home_set(s).into_iter().filter(|c| all.clone().any(|d| d.chain == *c && terms(d) == mine)).collect();
+    if set.first() == Some(&s.line_first().chain_id) { set } else { vec![at] }
+}
+
 fn client_asked(s: &Shell, a: &ClientAsk, notes: &[galeed_payout::law::Running], judge: bool) -> Asked {
-    let mut rows: Vec<(String, String)> = vec![(t(Key::SetChain).to_string(), chain_word(s, s.desk.referral.ask_on))];
+    let mut rows: Vec<(String, String)> = vec![(t(Key::SetChain).to_string(), s.chain_words(&stands_on(s, &a.declaration)))];
     let mut put = |k: Key, v: String| rows.push((t(k).to_string(), v));
     let here = match cases_here(s, &a.client) {
         Some(0) => String::new(),

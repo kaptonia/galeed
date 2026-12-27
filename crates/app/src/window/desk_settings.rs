@@ -55,7 +55,7 @@ pub fn standard_words(x: Option<&crate::publish::payout::Standard>) -> &'static 
 
 fn split_rows(ui: &mut egui::Ui, s: &mut Shell) {
     let account = s.account().unwrap_or_default();
-    let all = crate::window::desk::referral::standards(s);
+    let all = crate::window::desk::referral::standards(ui.ctx(), s, "network");
     crate::window::desk::common::section(ui, t(Key::RefSplitWord), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             for (chain, x) in &all {
@@ -170,16 +170,7 @@ fn fill_pending(ui: &egui::Ui, s: &mut Shell, set: &[u64]) {
     s.tokens_filled_at = now;
     let (data, lines) = (s.data.clone(), pending.iter().map(|c| chain_wire(s, *c)).collect::<Vec<_>>());
     crate::desk_action::read(s, Some(ui.ctx()), false, READ_TOKEN_FILL, move || {
-        let mut n: Result<usize, String> = Ok(0);
-        for w in &lines {
-            match crate::tokens::fill_pending(&data, w.chain_id, &|address| crate::tokens::read_chain(w, address)) {
-                Ok(k) => n = n.map(|x| x + k),
-                Err(why) => {
-                    n = Err(why);
-                    break;
-                }
-            }
-        }
+        let n = crate::tokens::fill_each(&data, &lines).map(|(n, _)| n);
         Box::new(move |s: &mut Shell| match n {
             Ok(0) => {}
             Ok(_) => s.refresh(),

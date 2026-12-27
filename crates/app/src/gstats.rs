@@ -239,7 +239,7 @@ pub fn read_guild(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Win
     let data = s.data.clone();
     crate::desk_action::read(s, ctx, pressed, crate::desk_task::Read::GuildFigures, move || {
         let others = crate::quality::other_lines(&data, &acct, wire.chain_id);
-        let got = guild_now(&data, &acct, &wire, &pointer, &guild, &others);
+        let got = guild_now(&data, &acct, &wire, &pointer, &guild, &others).counted(&data, &acct);
         Box::new(move |s: &mut crate::state::Shell| land_guild(s, acct, got))
     });
 }
@@ -257,6 +257,13 @@ pub struct GuildReading {
     pub profiles: Vec<crate::quality::Profile>,
     pub got: Result<(Vec<Fact>, Vec<String>), String>,
     pub known: crate::blocktime::Known,
+}
+
+impl GuildReading {
+    pub fn counted(mut self, data: &std::path::Path, acct: &str) -> (GuildReading, crate::quality::Counted) {
+        let read = std::mem::take(&mut self.profiles);
+        (self, crate::quality::counted(data, acct, read))
+    }
 }
 
 pub fn guild_now(data: &std::path::Path, acct: &str, wire: &crate::publish::Wire, pointer: &str, guild: &str, others: &[crate::publish::Wire]) -> GuildReading {
@@ -305,10 +312,10 @@ pub fn guild_now_of(data: &std::path::Path, acct: &str, wire: &crate::publish::W
     GuildReading { who: who.to_vec(), profiles, got, known }
 }
 
-pub fn land_guild(s: &mut crate::state::Shell, acct: String, r: GuildReading) {
+pub fn land_guild(s: &mut crate::state::Shell, acct: String, (r, profiles): (GuildReading, crate::quality::Counted)) {
     s.moments.merge(r.known);
     if r.got.is_ok() {
-        s.quality.profiles = crate::quality::landed(&s.quality.profiles, r.profiles);
+        s.quality.profiles = crate::quality::landed(&s.quality.profiles, profiles);
     }
     match r.got {
         Ok((facts, unread)) => {

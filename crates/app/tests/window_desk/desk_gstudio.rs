@@ -115,6 +115,36 @@ fn the_version_to_publish_is_worked_out_from_the_record_and_a_typed_one_wins() {
 }
 
 #[test]
+fn the_covenant_cannot_be_published_until_the_record_has_been_read() {
+    let (_turn, mut s, me, mut draft) = guild_on(0x73, 0);
+    let mut pressed = |s: &mut Shell| {
+        s.roster.covenant_confirming = false;
+        let ctx = egui::Context::default();
+        let _ = galeed_ui::skin::dress(&ctx);
+        let mut at = None;
+        for i in 0..8 {
+            let b = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            let events = match (i, at) {
+                (6, Some(p)) => vec![egui::Event::PointerMoved(p), b(p, true)],
+                (7, Some(p)) => vec![b(p, false)],
+                _ => Vec::new(),
+            };
+            let raw = egui::RawInput { time: Some(f64::from(i) * 0.1), screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1080.0, 2400.0))), events, ..Default::default() };
+            let out = ctx.run_ui(raw, |ui| publish_tab(ui, s, &me, &mut draft));
+            at = crate::window::faces::texts_of(&out).into_iter().filter(|d| d.text == t(Key::GstudioCovenantPublish)).map(|d| d.rect.center()).last();
+        }
+        assert!(at.is_some(), "the key is on the page");
+        s.roster.covenant_confirming
+    };
+    assert!(!pressed(&mut s), "victim: a guild whose covenant goes out for good under a number worked out from nothing");
+    s.roster.read_says = Some("E_UNREACHABLE".into());
+    assert!(!pressed(&mut s), "victim: a guild whose record could not be read, publishing all the same");
+    s.roster.read_says = None;
+    s.roster.logs = Some(Default::default());
+    assert!(pressed(&mut s), "the record read, the key answers");
+}
+
+#[test]
 fn the_preview_reads_as_the_published_page_even_with_a_quote_half_filled() {
     let (_turn, mut s, me, mut draft) = guild_on(0x72, 2);
     let venue = "0x00000000000000000000000000000000000000aa";
@@ -131,4 +161,39 @@ fn the_preview_reads_as_the_published_page_even_with_a_quote_half_filled() {
     let size = s.scroll.size;
     s.scroll.larger();
     assert_eq!(s.scroll.size, size + 1, "the size keys still act");
+}
+
+#[test]
+fn the_preview_and_the_published_page_list_the_standard_venues_declared() {
+    let (_turn, s, me, mut draft) = guild_on(0x73, 2);
+    let p = amanah::kinds::presets().iter().find(|p| p.standard && p.on(1).is_some()).expect("a standard on the first chain");
+    let hash = p.on(1).expect("its code").0.to_string();
+    let venue = "0x00000000000000000000000000000000000000aa";
+    draft.terms_draft.items = vec![amanah::Item { chain_id: 1, code_hash: hash.clone(), standard: true, ..Default::default() }, amanah::Item { chain_id: 31337, contract: venue.into(), code_hash: hash.clone(), ..Default::default() }];
+    draft.terms_draft.quotes = vec![amanah::Quote::blank(&amanah::quote_key(1, &hash, None), "(uint256 rulingWindow,bool autoAccept)")];
+    let kinds: Vec<String> = previewed(&s, &me, &draft).venues.into_iter().map(|(_, k)| k).collect();
+    assert_eq!(kinds, [t(Key::StudioItemStandard), t(Key::StudioItemAddress)], "victim: a guild told its covenant names no venue");
+    let logs = published(&me, &draft);
+    let covenant = roster::covenant_history(&logs, 31337, &me).pop().expect("the version published").covenant;
+    let mut again = roster::Draft::default();
+    again.adopt_covenant(&covenant);
+    let out = super::super::covpages::guild_venue_lines(&s, &again.terms_draft.items);
+    assert!(out.iter().any(|(_, k)| k == t(Key::StudioItemStandard)), "the published page reads the same: {out:?}");
+}
+
+#[test]
+fn a_short_offer_window_is_told_by_the_network_of_each_quote() {
+    let (_turn, mut s, _, _) = guild_on(0x74, 1);
+    let quote = |chain: u64, secs: &str| amanah::Quote { key: amanah::quote_key(chain, "0x00000000000000000000000000000000000000aa", None), type_string: "(uint256 offerWindow,bool autoAccept)".into(), cells: vec![secs.into(), "true".into()] };
+    let said = |secs: u64| fill1(Key::GuildOfferWindowShort, &s.duration_text(secs));
+    let (slow, quick) = (said(256 * 12), said(256 * 2));
+    let lines = |s: &Shell, q: &[amanah::Quote]| super::super::studio::offer_lines(s, q);
+    s.block_interval = Some(galeed_chain::chaintime::Interval { secs: 24, fallback: false });
+    assert!(lines(&s, &[quote(11_155_111, "3600")]).is_empty(), "victim: a guild told that an hour on Sepolia is under 1 h 42 min");
+    assert!(lines(&s, &[quote(11_155_111, "3000"), quote(10, "400")]).iter().map(|l| (l.contains(&slow), l.contains(&quick))).eq([(true, false), (false, true)]), "{:?}", lines(&s, &[quote(11_155_111, "3000"), quote(10, "400")]));
+    assert!(lines(&s, &[quote(84_532, "400")]).is_empty(), "victim: a guild given the first network's time for one not measured yet");
+    s.offer_spans = vec![(84_532, 512)];
+    assert_eq!(lines(&s, &[quote(84_532, "400"), quote(84_532, "300")]).len(), 1);
+    assert!(lines(&s, &[quote(84_532, "600")]).is_empty());
+    assert_eq!(s.interval_on(84_532).map(|i| i.secs), Some(24), "the gate that turns away what cannot land in time reads what it read");
 }

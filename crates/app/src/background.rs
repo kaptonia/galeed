@@ -27,9 +27,11 @@ pub const POST_EVERY: u64 = 60;
 
 pub const DRAW_EVERY: u64 = galeed_cli::chain::ROWS[0].slot_secs;
 
+pub const DRAW_FLOOR: u64 = 2;
+
 pub fn draw_every(chain: u64, kept: Option<galeed_chain::chaintime::Interval>, first: u64) -> u64 {
     match galeed_cli::chain::row(chain) {
-        Some(r) => r.slot_secs,
+        Some(r) => r.slot_secs.max(DRAW_FLOOR),
         None => kept.filter(|i| !i.fallback && i.secs > 0).map_or_else(|| galeed_cli::chain::slot_secs(first), |i| i.secs),
     }
 }

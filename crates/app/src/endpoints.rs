@@ -465,6 +465,11 @@ pub struct Typed {
     pub registry: String,
 }
 
+fn kept_without_nodes(data: &Path, addr: &str, chain: u64) -> bool {
+    home_chains(data, addr).is_some_and(|set| set.contains(&chain))
+}
+
+
 type RowOf = (u64, Vec<String>, Option<u64>, bool, Vec<String>);
 
 fn row_of(data: &Path, addr: &str, chain: u64) -> Option<RowOf> {
@@ -476,7 +481,7 @@ fn row_of(data: &Path, addr: &str, chain: u64) -> Option<RowOf> {
     };
     let unlisted = |c: &&Value| id_of(c).is_some_and(|n| galeed_cli::chain::row(n).is_none());
     let lone_unlisted = match chains.as_slice() {
-        [only] => Some(only).filter(unlisted),
+        [only] => Some(only).filter(unlisted).filter(|c| id_of(c) == Some(chain) || !kept_without_nodes(data, addr, chain)),
         _ if !held => chains.iter().find(unlisted),
         _ => None,
     };
@@ -487,6 +492,7 @@ fn row_of(data: &Path, addr: &str, chain: u64) -> Option<RowOf> {
         _ => Vec::new(),
     };
     let start = match (row.get(a5::KEY_START_BLOCK), galeed_cli::chain::row(*chain_id)) {
+        (Some(Value::Int(n)), Some(p)) if galeed_cli::chain::FIXED && p.own_record => Some(*n),
         (_, Some(p)) if galeed_cli::chain::FIXED => Some(p.from_block).filter(|n| *n > 0),
         (Some(Value::Int(n)), _) => Some(*n),
         _ => None,
@@ -623,7 +629,7 @@ pub fn registry_read(data: &Path, addr: &str) -> Result<Option<(u64, String)>, S
 fn registry_or_refuse(data: &Path, addr: &str) -> Result<Option<(u64, String)>, String> {
     let saved = saved_registry(data, addr)?;
     Ok(match saved {
-        Some((chain, _)) if galeed_cli::chain::FIXED && galeed_cli::chain::row(chain).is_some() => Some((chain, crate::amanah::canon_addr(galeed_cli::chain::REGISTRY))),
+        Some((chain, _)) if galeed_cli::chain::FIXED && galeed_cli::chain::row(chain).is_some_and(|p| !p.own_record) => Some((chain, crate::amanah::canon_addr(galeed_cli::chain::REGISTRY))),
         other => other,
     })
 }

@@ -20,8 +20,8 @@ fn alike(page: &str, (grounds, texts): &(Vec<egui::Rect>, rules::Texts), titles:
 
 #[test]
 fn the_room_over_every_section_title_of_the_publish_page_is_the_same() {
-    rules::stations();
-    let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x19u8; 16], "judge");
+    let (turn, _d, _me) = crate::desk_port::bench::vault(&[0x19u8; 16], "judge");
+    crate::desk_port::bench::no_station(&turn);
     let ctx = egui::Context::default();
     let mut p = Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     crate::lang::set(crate::lang::Lang::Zh);
@@ -38,8 +38,8 @@ fn the_room_over_every_section_title_of_the_publish_page_is_the_same() {
 
 #[test]
 fn the_guilds_publish_pages_keep_the_same_room() {
-    rules::stations();
-    let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x1au8; 16], "guild");
+    let (turn, _d, _me) = crate::desk_port::bench::vault(&[0x1au8; 16], "guild");
+    crate::desk_port::bench::no_station(&turn);
     let ctx = egui::Context::default();
     let mut p = Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
     crate::lang::set(crate::lang::Lang::Zh);

@@ -65,7 +65,7 @@ pub struct Case {
     pub basis: Option<Value>,
     pub declared: Option<Value>,
     pub report: Option<Value>,
-    pub lapses: Option<(u64, u64)>,
+    pub lapses: Option<v4::MemberSeats>,
     pub conclusion: String,
     pub file: Option<Value>,
     pub hash: Option<String>,
@@ -74,6 +74,7 @@ pub struct Case {
     pub resolved: String,
     pub registry: String,
     pub asked: Vec<String>,
+    pub no_ledger: bool,
 }
 
 fn s(x: &str) -> Value {
@@ -268,7 +269,7 @@ pub fn review_file(c: &Case, guild: &str, at: u64) -> Value {
     let (history, venues) = c.ledger.as_ref().map(|(d, _)| amanah_history(d)).unwrap_or((Vec::new(), Value::Null));
     let codes = Value::Arr(c.code_now.iter().map(|(k, h)| obj(vec![(key::ADDRESS, s(k)), (key::HAS_CODE, h.map_or(Value::Null, Value::Bool))])).collect());
     let report = c.report.clone().unwrap_or(Value::Null);
-    obj(vec![
+    let face = obj(vec![
         (key::AMANAH, Value::Arr(history)),
         (key::AT, Value::Int(at)),
         (key::BASIS, c.basis.clone().unwrap_or(Value::Null)),
@@ -280,14 +281,15 @@ pub fn review_file(c: &Case, guild: &str, at: u64) -> Value {
         (key::GUILD, s(&canon(guild))),
         (key::KEYS, strs(&c.keys)),
         (key::LABEL, report.get(key::LABEL).cloned().unwrap_or(Value::Null)),
-        (key::LAPSES, c.lapses.map_or(Value::Null, |(_, l)| Value::Int(l))),
+        (key::LAPSES, c.lapses.map_or(Value::Null, |x| Value::Int(x.lapses))),
         (key::REPORT, report.clone()),
-        (key::SEATS, c.lapses.map_or(Value::Null, |(n_, _)| Value::Int(n_))),
+        (key::SEATS, c.lapses.map_or(Value::Null, |x| Value::Int(x.seats))),
         (key::SOURCE, c.ledger.as_ref().map_or(Value::Null, |(_, root)| s(root))),
         (key::LINEAGE, c.lineage.clone().unwrap_or(Value::Null)),
         (key::VENUES, venues),
         (key::VOID, Value::Arr(void_rows(&report, &c.code_now))),
-    ])
+    ]);
+    c.lapses.into_iter().flat_map(v4::MemberSeats::quotes).fold(face, |f, (k, n)| galeed_cli::cmd::with(f, k, Value::Int(n)))
 }
 
 pub fn review_hash(file: &Value) -> String {
@@ -416,7 +418,7 @@ pub fn step_audit_on(c: &mut Case, net: &Net, eps: &Endpoints, chain: u64, by: v
     }
     c.declared = c.docs.last().and_then(galeed_cli::basisgen::doc_basis);
     let venues: Vec<String> = galeed_cli::basisgen::SeatMaterial::of(&m.root, &m.entries).venues.get(&chain).cloned().unwrap_or_default().into_iter().collect();
-    c.lapses = galeed_cli::v4::member_seats(net, eps, chain, &c.keys, &venues);
+    c.lapses = galeed_cli::v4::member_seats(net, eps, chain, &c.keys, &venues, &galeed_cli::v7::versions_of(&m.entries), &logs);
     c.basis = Some(m.basis);
     c.report = Some(m.report);
     c.ledger = Some((m.entries, m.root));
@@ -427,12 +429,16 @@ pub fn step_audit_on(c: &mut Case, net: &Net, eps: &Endpoints, chain: u64, by: v
 pub fn step_entries_fast(c: &mut Case, net: &Net, eps: &Endpoints, chain: u64) -> Result<(), String> {
     fresh(c)?;
     (c.ledger, c.basis, c.declared, c.report, c.lapses, c.file, c.hash) = (None, None, None, None, None, None, None);
+    c.no_ledger = false;
     let logs = c.logs.clone().unwrap_or_default();
     let listed = canon(&c.candidate);
     let id = ro::resolve_identity(&logs, &listed);
     let f = match v4::member_fast(net, &logs, chain, &c.registry, &listed, &id, std::rc::Rc::new(|_: &str, _: Option<&[u8]>| false)) {
         Ok(Ok(f)) => f,
-        Ok(Err(face)) => return Err(crate::roster::reason_of(&face)),
+        Ok(Err(face)) => {
+            c.no_ledger = v4::no_lineage(&face);
+            return Err(crate::roster::reason_of(&face));
+        }
         Err(e) => return Err(e.text()),
     };
     let lineage: Vec<String> = f.ledger.lineage.iter().cloned().collect();
@@ -455,7 +461,7 @@ pub fn step_entries_fast(c: &mut Case, net: &Net, eps: &Endpoints, chain: u64) -
     c.declared = c.docs.last().and_then(galeed_cli::basisgen::doc_basis);
     let seen = f.seen();
     let venues: Vec<String> = galeed_cli::basisgen::SeatMaterial::of(&f.ledger.root, &seen).venues.get(&chain).cloned().unwrap_or_default().into_iter().collect();
-    c.lapses = galeed_cli::v4::member_seats(net, eps, chain, &c.keys, &venues);
+    c.lapses = galeed_cli::v4::member_seats(net, eps, chain, &c.keys, &venues, &galeed_cli::v7::versions_of(&seen), &logs);
     c.latest = match v4::member_latest(net, &logs, chain, &c.registry, &listed, &id, &f) {
         Ok(Ok(t)) => t,
         Ok(Err(face)) => return Err(crate::roster::reason_of(&face)),

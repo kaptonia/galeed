@@ -121,7 +121,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let complaints = gcases::complaints_on(&book, &r.seat.case_id).len();
         let tag = if complaints > 0 { Cell::Tag(fill1(Key::GcasesComplaints, &complaints.to_string())) } else { Cell::Empty };
         let a = crate::window::desk::cases::amount_line(s, r.item.chain_id, &r.seat);
-        vec![Cell::Text(names.at(*at)), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), { let (tone, word) = state_said(s, r.item.chain_id, &r.seat); Cell::Pill(tone, word) }, tag]
+        vec![names.cell(*at), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), { let (tone, word) = state_said(s, r.item.chain_id, &r.seat); Cell::Pill(tone, word) }, tag]
     };
     let empty = t(if s.quality.profiles.is_empty() || !unread.is_empty() { Key::U4ChainUnread } else { Key::CasesTableNone });
     let generation = crate::window::desk::common::gen_of(s, (at, mine.len(), book.len()));

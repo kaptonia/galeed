@@ -163,6 +163,17 @@ pub fn publication(l: &Value) -> Option<ro::Publication> {
     Some(ro::Publication { emitter: address_in(t.get(1)?)?, block_number, log_index, document: one_bytes(&bytes_of(l.get("data")?)?)?, word: hexform::encode(t.get(2)?) })
 }
 
+pub fn standing(l: &Value) -> Option<ro::Status> {
+    let (block_number, log_index) = position(l)?;
+    let t = topics(l)?;
+    let active = match small(&bytes_of(l.get("data")?)?)? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    Some(ro::Status { emitter: address_in(t.get(1)?)?, block_number, log_index, active })
+}
+
 pub fn declared(l: &Value) -> Option<ro::Declaration> {
     let (block_number, log_index) = position(l)?;
     let t = topics(l)?;

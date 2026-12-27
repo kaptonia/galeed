@@ -226,6 +226,19 @@ pub fn check_file(bytes: &[u8], seats: &[(u64, String)]) -> Result<u64, String> 
 }
 
 
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub at: (String, String),
+    pub seats: Vec<(u64, String)>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Checked {
+    pub at: (String, String),
+    pub path: String,
+    pub got: Result<(u64, Result<Opened, String>), String>,
+}
+
 pub fn check_path(path: &str, seats: &[(u64, String)]) -> Result<(u64, Result<Opened, String>), String> {
     let bytes = std::fs::read(path).map_err(|_| R_GONE.to_string())?;
     let seat = check_file(&bytes, seats)?;

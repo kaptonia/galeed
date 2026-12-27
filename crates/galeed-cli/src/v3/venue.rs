@@ -51,7 +51,7 @@ pub(crate) fn venue_check(o: &Opts) -> Verb {
         (n::K_ROUTE_GAS, gas),
         (n::K_SUCCESSION_BOOK, book),
     ]);
-    let out = crate::units::when_asked(o, out, token.as_deref(), &net, &eps, chain);
+    let out = crate::units::when_asked(o, out, token.as_deref(), &net, &eps, chain)?;
     if let Some(p) = o.get(n::O_OUT) {
         cmd::write(p, &cmd::canon(&out)?)?;
     }
@@ -294,7 +294,7 @@ mod coverage_tests {
         let _ = std::fs::create_dir_all(&dir);
         let file = dir.join("coverage.replay.json");
         std::fs::write(&file, format!(r#"{{"rpc":{{"rpc-1":[{exchanges}],"rpc-2":[{exchanges}]}}}}"#)).unwrap();
-        let spec = cmd::Spec { single: &[n::O_REPLAY, n::O_PROXY], multi: &[n::O_RPC], dirs: &[] };
+        let spec = cmd::Spec { single: &[n::O_REPLAY, n::O_PROXY], multi: &[n::O_RPC], dirs: &[], switches: &[] };
         let args: Vec<OsString> = vec!["--replay".into(), file.into_os_string(), "--rpc".into(), "rpc-1".into(), "--rpc".into(), "rpc-2".into()];
         let net = Net::from(&cmd::Opts::parse(&args, &spec).unwrap()).unwrap();
         let eps = net.endpoints(&[31337]).unwrap();

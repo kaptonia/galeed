@@ -37,7 +37,7 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
             (false, true) => (Mark::Todo, Key::AuditRunning),
             (false, false) => (Mark::Ok, Key::LedgerHealthOk),
         };
-        let on_chain = match crate::ledger::on_chain(rows, s.chain_checked()) {
+        let on_chain = match crate::ledger::on_chain(read, s.chain_checked()) {
             crate::ledger::OnChain::All => t(Key::LedgerHealthAllAnchored).to_string(),
             crate::ledger::OnChain::Unchecked => t(Key::HomeChainUnchecked).to_string(),
             crate::ledger::OnChain::Waiting(n) => fill1(Key::HomeJudgeRecentUnanchored, &n.to_string()),
@@ -78,7 +78,7 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
             None if broken => (Mark::Bad, t(Key::GreyBrokenChain).to_string()),
             None => (Mark::Ok, t(Key::LedgerCheckChain).to_string()),
         },
-        match crate::ledger::on_chain(rows, s.chain_checked()) {
+        match crate::ledger::on_chain(read, s.chain_checked()) {
             crate::ledger::OnChain::All => (Mark::Ok, t(Key::LedgerHealthAllAnchored).to_string()),
             crate::ledger::OnChain::Unchecked => (Mark::Todo, t(Key::HomeChainUnchecked).to_string()),
             crate::ledger::OnChain::Waiting(n) => (Mark::Warn, fill1(Key::HomeJudgeRecentUnanchored, &n.to_string())),

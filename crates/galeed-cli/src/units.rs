@@ -254,19 +254,19 @@ pub fn annotate(v: Value, default_token: Option<&str>, decimals: &mut dyn FnMut(
     }
 }
 
-pub fn when_asked(o: &crate::cmd::Opts, answer: Value, token: Option<&str>, net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64) -> Value {
-    if !o.on(crate::names::O_UNITS_TEXT) {
-        return answer;
+pub fn when_asked(o: &crate::cmd::Opts, answer: Value, token: Option<&str>, net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64) -> crate::cmd::Verb {
+    if !o.on(crate::names::O_UNITS_TEXT)? {
+        return Ok(answer);
     }
     let mut known: Vec<(String, Option<u8>)> = Vec::new();
-    annotate(answer, token, &mut |t: &str| match known.iter().find(|(k, _)| k.eq_ignore_ascii_case(t)) {
+    Ok(annotate(answer, token, &mut |t: &str| match known.iter().find(|(k, _)| k.eq_ignore_ascii_case(t)) {
         Some((_, d)) => *d,
         None => {
             let d = decimals_on(net, eps, chain, t);
             known.push((t.to_string(), d));
             d
         }
-    })
+    }))
 }
 
 #[cfg(test)]

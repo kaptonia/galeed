@@ -208,6 +208,7 @@ mod tests {
         assert_eq!(track_of(&word, &versions, Some(&[before.to_string()])), Track::Guild, "交接前那一份,池持有即本会");
         assert_eq!(track_of(&word, &versions, Some(&[])), Track::OtherGuild);
         assert_eq!(track_of(&word, &versions, None), Track::Unknown, "池没读成不猜");
+        assert_eq!((track_of("0x01", &versions, Some(&[before.to_string()])), track_of("0x01", &versions, Some(&[])), track_of("0x02", &versions, Some(&[]))), (Track::Guild, Track::OtherGuild, Track::Unknown), "a seat named by the copy's own entry id is that guild's too");
     }
 
     #[test]

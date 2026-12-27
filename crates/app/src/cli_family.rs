@@ -1,4 +1,5 @@
 use crate::action::{Action, Applied};
+use crate::task::Kind;
 use galeed::json::Value;
 use galeed_cli::cmd::{self, Misuse, Opts, Verb};
 use galeed_cli::codes::Reason;
@@ -120,7 +121,7 @@ fn read(verb: &str, o: &Opts) -> Result<Action, Misuse> {
         n::A_RECONCILE => Action::Reconcile,
         n::A_CHAIN_READ => Action::ReadChain,
         n::A_AUDIT_EVERY => Action::SetAuditEvery { secs: int(n::O_SECS)? },
-        n::A_AUTO_ANCHOR => Action::SetAutoAnchor { on: o.on(n::O_AUTO) },
+        n::A_AUTO_ANCHOR => Action::SetAutoAnchor { on: o.on(n::O_AUTO)? },
         n::A_ANCHOR_ESTIMATE => Action::EstimateGas { count: 0 },
         n::A_ANCHOR_RESUME => Action::Resume,
         n::A_ANCHOR_BUMP => Action::BumpFee { tx: text(n::O_TX)?, cap: int(n::O_CAP)? },
@@ -132,11 +133,11 @@ fn read(verb: &str, o: &Opts) -> Result<Action, Misuse> {
         n::A_TAIL_CHECK => Action::CheckTail { every: false },
         n::A_TAKE_WRITER => Action::TakeWriter,
         n::A_CLI_PATH => match o.get(n::O_OPEN) {
-            Some(_) => Action::SetCliPath { on: o.on(n::O_OPEN) },
+            Some(_) => Action::SetCliPath { on: o.on(n::O_OPEN)? },
             None => Action::ReadCliPath,
         },
         n::A_PROXY_SET => Action::SetProxy { choice: text(n::O_WAY)? },
-        n::A_REST_MODE => Action::SetRestMode { on: o.on(n::O_STATE) },
+        n::A_REST_MODE => Action::SetRestMode { on: o.on(n::O_STATE)? },
         n::A_REST_ADD => Action::AddRest {
             chain: said_chain(o)?,
             base: text(n::O_BASE)?,
@@ -286,7 +287,7 @@ pub fn fill(shell: &crate::shell::Shell, a: Action) -> Result<Action, crate::fau
 pub fn fault_answer(f: &crate::fault::Fault) -> Value {
     let code = f.which().map_or_else(|| f.class().as_str(), |k| k.as_str());
     let (reason, token) = galeed_cli::codes_own::desk_reason(code).map_or((Reason::DeskRule, code), |(r, t)| (r, t.unwrap_or(code)));
-    cmd::refused_by(reason, token, vec![(n::K_DETAIL, cmd::s(f.tail()))])
+    cmd::refused_by(reason, token, vec![(n::K_DETAIL, cmd::s(f.tail_in(crate::lang::Lang::En)))])
 }
 
 pub fn answer_of(verb: &str, shell: &crate::shell::Shell, got: &Applied) -> Value {
@@ -377,8 +378,10 @@ fn audit_basis(verb: &'static str, o: &Opts) -> Verb {
     let mut shell = crate::shell::Shell::boot(galeed_ui::skin::Dressed { found: galeed_ui::fonts::Found::none(), missing: Vec::new() });
     shell.opened = crate::desk_port::take_opened();
     crate::action::start(&mut shell);
-    let _ = wait_out(&mut shell, &mut Vec::new());
-    Ok(basis_answer(verb, &mut shell, &chain, &registry, &from))
+    let _ = wait_out(&mut shell, &mut Vec::new(), |_| true);
+    let answer = basis_answer(verb, &mut shell, &chain, &registry, &from);
+    let _ = wait_out(&mut shell, &mut Vec::new(), Kind::writes_local);
+    Ok(answer)
 }
 
 pub fn basis_answer(verb: &str, shell: &mut crate::shell::Shell, chain: &str, registry: &str, from: &str) -> Value {
@@ -408,7 +411,7 @@ pub fn run(verb: &'static str, o: &Opts) -> Option<Verb> {
     shell.opened = crate::desk_port::take_opened();
     crate::action::start(&mut shell);
     let faults = shell.faults.len();
-    let landed = wait_out(&mut shell, &mut Vec::new());
+    let landed = wait_out(&mut shell, &mut Vec::new(), |_| true);
     let before = shell.settings.role;
     if let Some(to) = entered_first(verb, o) {
         let to = match to {
@@ -442,7 +445,7 @@ pub fn run(verb: &'static str, o: &Opts) -> Option<Verb> {
     let got = apply_waiting(&mut shell, a, Some(Started { landed: &landed, faults }));
     let answer = answer_taken(verb, &shell, &got);
     if verb == n::A_TAKE_WRITER && matches!(got, Taken::Said(Applied::Homed { .. })) {
-        if shell.unfetched.is_some() {
+        if shell.unfetched.is_some() && shell.tasks.landed_at(Kind::Fetch).is_none() {
             let _ = apply_waiting(&mut shell, Action::CheckTail { every: false }, None);
         }
         return Some(Ok(crate::cli_build::told_over(answer, shell.unfetched.as_ref())));
@@ -538,7 +541,7 @@ pub struct Started<'a> {
     pub faults: usize,
 }
 
-fn wait_out(shell: &mut crate::shell::Shell, kinds: &mut Vec<crate::task::Kind>) -> Vec<crate::task::Outcome> {
+fn wait_out(shell: &mut crate::shell::Shell, kinds: &mut Vec<Kind>, waits: impl Fn(Kind) -> bool) -> Vec<crate::task::Outcome> {
     let mut landed: Vec<crate::task::Outcome> = Vec::new();
     loop {
         for k in shell.tasks.flying() {
@@ -546,14 +549,12 @@ fn wait_out(shell: &mut crate::shell::Shell, kinds: &mut Vec<crate::task::Kind>)
                 kinds.push(k);
             }
         }
-        if shell.tasks.flying().is_empty() {
-            break;
-        }
         landed.extend(shell.drain());
+        if !shell.tasks.flying().into_iter().any(&waits) {
+            return landed;
+        }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    landed.extend(shell.drain());
-    landed
 }
 
 fn answer_from(shell: &mut crate::shell::Shell, kinds: &[crate::task::Kind], landed: &[crate::task::Outcome], faults: usize) -> Taken {
@@ -591,7 +592,6 @@ pub fn resumed(got: Applied) -> Applied {
 }
 
 pub fn apply_waiting(shell: &mut crate::shell::Shell, a: Action, started: Option<Started>) -> Taken {
-    use crate::task::Kind;
     let faults = shell.faults.len();
     let resuming = a == Action::Resume;
     let first = resumed(crate::action::apply(shell, a));
@@ -601,10 +601,14 @@ pub fn apply_waiting(shell: &mut crate::shell::Shell, a: Action, started: Option
             Some(s) if s.landed.iter().any(|o| o.kind == Kind::Anchor) => return answer_from(shell, &[Kind::Anchor], s.landed, s.faults),
             _ => return Taken::Said(first),
         },
-        other => return Taken::Said(other),
+        Applied::Refused(_) => return Taken::Said(first),
+        other => {
+            let _ = wait_out(shell, &mut Vec::new(), Kind::writes_local);
+            return Taken::Said(other);
+        }
     };
     let mut kinds = vec![kind];
-    let landed = wait_out(shell, &mut kinds);
+    let landed = wait_out(shell, &mut kinds, |_| true);
     answer_from(shell, &kinds, &landed, faults)
 }
 

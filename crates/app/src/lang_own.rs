@@ -117,7 +117,8 @@ pub const DETAIL_JOIN: &str = ":";
 
 pub fn who_detail(who: &[(String, String)]) -> String {
     let plain = |s: &str| s.chars().map(|c| if [WHO_SAID, WHO_JOIN, DETAIL_JOIN].iter().any(|j| j.starts_with(c)) { ' ' } else { c }).collect::<String>();
-    who.iter().map(|(e, s)| format!("{e}{WHO_SAID}{}", plain(s))).collect::<Vec<_>>().join(WHO_JOIN)
+    let message = |s: &str| galeed_chain::wire::parse(s.as_bytes()).and_then(|v| v.member("message").and_then(galeed_chain::wire::W::as_str).map(str::to_string));
+    who.iter().map(|(e, s)| format!("{e}{WHO_SAID}{}", plain(&message(s).unwrap_or_else(|| s.clone())))).collect::<Vec<_>>().join(WHO_JOIN)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -388,7 +389,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 577] = [
+const REFUSAL: [(&str, Key); 579] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -842,6 +843,7 @@ const REFUSAL: [(&str, Key); 577] = [
     ("wallet.nothing-claimable", Key::RefusalWalletNothingClaimable),
     ("who.endpoint", Key::RefusalWhoEndpoint),
     ("who.node", Key::RefusalWhoNode),
+    ("who.no-receipt", Key::RefusalWhoNoReceipt),
     ("word-count", Key::RefusalWordCount),
     ("words-check", Key::RefusalWordsCheck),
     ("worker-busy", Key::RefusalWorkerBusy),
@@ -958,6 +960,7 @@ const REFUSAL: [(&str, Key); 577] = [
     ("nothing-to-split", Key::RefusalNothingToSplit),
     ("key-published-of-its-own", Key::RefusalKeyPublished),
     ("referral-company", Key::RefusalReferralCompany),
+    ("payout-no-contract", Key::RefusalPayoutNoContract),
     ("referral-expired", Key::RefusalReferralExpired),
     ("referral-not-standing", Key::RefusalReferralVoid),
     ("referral-awaiting-consent", Key::RefusalReferralAwaiting),
@@ -1460,7 +1463,7 @@ const SETTINGS_HOME: [(&str, Key); 9] = [
     ("zikaron", Key::SettingsHomeZikaron),
 ];
 
-const SAID: [(&str, Key); 149] = [
+const SAID: [(&str, Key); 152] = [
     (crate::deskcore::tools::SECTIONS[1], Key::ArchiveTitle),
     (crate::audit::BROKE, Key::AuditBroke),
     (crate::deskcore::BROKEN_BAR, Key::AuditBrokenBar),
@@ -1507,6 +1510,8 @@ const SAID: [(&str, Key); 149] = [
     (crate::ledger::REFUSED_KEY, Key::LedgerRefused),
     (crate::offers::SAYS_BY_HAND, Key::OffersByHand),
     (crate::offers::SAYS_CAP, Key::OffersCap),
+    (crate::offers::SAYS_QUOTE_APART, Key::OffersQuoteApart),
+    (crate::offers::SAYS_QUOTE_UNPROVEN, Key::OffersQuoteUnproven),
     (crate::offers::LITIGATION_READ, Key::OffersLitigationRead),
     (crate::offers::LITIGATION_UNREAD, Key::OffersLitigationUnread),
     (crate::offers::SAYS_NO_QUOTE, Key::OffersNoQuote),
@@ -1530,6 +1535,7 @@ const SAID: [(&str, Key); 149] = [
     (crate::resolve::SAYS_NO_HIT, Key::ResolveNoHit),
     (crate::resolve::SAYS_GUILD_COPY, Key::RefusalGuildCopyNotOffered),
     (crate::resolve::SAYS_NOT_OFFERED, Key::ResolveNotOffered),
+    (crate::resolve::SAYS_COPY_BEHIND, Key::VersionCopyBehind),
     (crate::resolve::SAYS_NO_SHARE, Key::ResolveNoShare),
     (crate::resolve::SAYS_QUOTE, Key::ResolveQuote),
     (crate::deskcore::tools::GUILD_SECTIONS[1], Key::SeatreportTitle),

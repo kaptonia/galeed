@@ -89,6 +89,11 @@ impl Reader<'_> {
         Ok((ro::Logs { publications: self.rows(item, &logs, reads::publication)?, ..ro::Logs::default() }, reads::txs(&logs)))
     }
 
+    pub fn standing(&self, of: &str) -> Result<Vec<ro::Status>, Stop> {
+        let logs = self.logs(Item::Documents, Some(&self.place.registry), registry::STATUS_CHANGED, vec![topic(of)])?;
+        self.rows(Item::Documents, &logs, reads::standing)
+    }
+
     pub fn seated_by(&self, keys: &[String], contract: Option<&str>) -> Result<Vec<(String, Seated)>, Stop> {
         let more = if keys.is_empty() { Vec::new() } else { vec![any_of(keys)] };
         if keys.is_empty() && contract.is_none() {

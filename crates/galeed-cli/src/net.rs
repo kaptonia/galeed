@@ -725,7 +725,7 @@ impl Net {
     }
 
     pub fn of_rows_with(rows: &[Row], indexes: &[String]) -> Result<Net, Misuse> {
-        const SPEC: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_LOG_INDEX, names::O_RPC], dirs: &[] };
+        const SPEC: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_LOG_INDEX, names::O_RPC], dirs: &[], switches: &[] };
         let mut urls: Vec<&str> = Vec::new();
         for n in rows.iter().flat_map(|r| r.nodes.iter()) {
             if !urls.contains(&n.as_str()) {
@@ -2378,7 +2378,7 @@ mod acting_tests {
         }
     }
 
-    const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_KEY, names::O_AS, names::O_ROOT, names::O_RECORD], multi: &[names::O_RPC], dirs: &[] };
+    const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_KEY, names::O_AS, names::O_ROOT, names::O_RECORD], multi: &[names::O_RPC], dirs: &[], switches: &[] };
 
     fn net(args: &[&str]) -> Net {
         let mut all: Vec<std::ffi::OsString> = vec!["--rpc".into(), "http://127.0.0.1:9".into()];
@@ -2388,7 +2388,7 @@ mod acting_tests {
 
     #[test]
     fn the_log_index_nodes_given_ride_on_the_read_and_a_read_with_no_action_holds_its_own() {
-        const BARE: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_RPC], dirs: &[] };
+        const BARE: cmd::Spec = cmd::Spec { single: &[], multi: &[names::O_RPC], dirs: &[], switches: &[] };
         let parse = |args: &[&str]| Opts::parse(&args.iter().map(std::ffi::OsString::from).collect::<Vec<_>>(), &BARE).expect("parses");
         let refused = Net::from(&parse(&["--rpc", "http://127.0.0.1:9", "--log-index", "http://127.0.0.1:10/logs"])).err().expect("a log index node with no chain is refused");
         assert_eq!(refused.lines().1, crate::out::Said::LogIndexShape.text(), "named by its flag and the shape wanted said; victim: one whose log index node would be dropped unsaid");
@@ -2494,7 +2494,7 @@ mod kept_tests {
     use super::*;
 
     #[cfg(unix)]
-    const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_AS, names::O_CHAIN, names::O_START_BLOCK], multi: &[names::O_RPC], dirs: &[] };
+    const SPEC: cmd::Spec = cmd::Spec { single: &[names::O_DATA, names::O_AS, names::O_CHAIN, names::O_START_BLOCK], multi: &[names::O_RPC], dirs: &[], switches: &[] };
     #[cfg(unix)]
     fn home() -> std::path::PathBuf {
         std::env::temp_dir().join("kept-home")

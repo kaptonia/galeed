@@ -43,7 +43,9 @@ mod tests {
     #[test]
     fn a_venue_is_named_by_the_note_then_the_preset_then_short() {
         let eravon = "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f";
-        let preset = crate::amanah::kinds::presets()[0].name().to_string();
+        let (new, preset) = (crate::amanah::kinds::presets()[0].name().to_string(), crate::amanah::kinds::presets()[1].name().to_string());
+        assert_eq!(name_of(&[], 11155111, "0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519"), new);
+        assert_ne!(new, preset, "victim: a judge who cannot tell which contract a case is on");
         assert_eq!(name_of(&[], 11155111, eravon), preset);
         assert_eq!(name_of(&[(crate::roster::written_address(eravon), "我的担保".into())], 11155111, eravon), "我的担保");
         assert_eq!(name_of(&[], 11155420, eravon), preset, "the code names the venue on a chain outside the table too");

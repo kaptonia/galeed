@@ -35,7 +35,7 @@ fn the_engagements_tab_engages_and_keeps() {
     w.idle(2);
     assert_eq!(crate::actions::router_of(&d, &me).as_deref(), Some(router.as_str()), "重开之后还在");
     let file = crate::panel::papers(&d, &me).expect("文书目录").join(crate::panel::ENGAGEMENTS_FILE);
-    let row = format!(r#"{{"engagements":[{{"book":"{book}","expires":1900000000,"kind":"engage","members":["0x{m}"],"router":"{router}","route":"eoa"}}]}}"#, m = "7e".repeat(20));
+    let row = format!(r#"{{"engagements":[{{"book":"{book}","expires":1900000000,"kind":"engage","members":["0x{m}"],"router":"{router}","route":"eoa","termsHash":"{h}"}}]}}"#, m = "7e".repeat(20), h = preset.chains[0].1);
     galeed_store::local::write(&file, row.as_bytes()).expect("写承接档");
     crate::kept::forget();
     w.go(crate::state::Page::Guild);
@@ -114,7 +114,7 @@ fn the_engaged_page_says_when_it_landed_and_nothing_without_a_block() {
     for (block, shown) in [(Some(4321u64), true), (None, false)] {
         let receipt = block.map(|b| galeed::json::read_open(format!(r#"{{"blockNumber":"0x{b:x}","status":"0x1"}}"#).as_bytes()).expect("a receipt as a node gives it"));
         let at = format!(r#""block":{},"#, galeed::json::canonical_text(&galeed_cli::v4::landed_block(receipt.as_ref())));
-        let row = format!(r#"{{"engagements":[{{{at}"book":"{book}","expires":1900000000,"kind":"engage","members":["0x{m}"],"route":"eoa"}}]}}"#, m = "7e".repeat(20));
+        let row = format!(r#"{{"engagements":[{{{at}"book":"{book}","expires":1900000000,"kind":"engage","members":["0x{m}"],"route":"eoa","termsHash":"{h}"}}]}}"#, m = "7e".repeat(20), h = preset.chains[0].1);
         galeed_store::local::write(&file, row.as_bytes()).expect("写承接档");
         crate::kept::forget();
         w.p.shell().desk.push(crate::desk_nav::Frame::Engaged(book.clone()));
@@ -123,6 +123,72 @@ fn the_engaged_page_says_when_it_landed_and_nothing_without_a_block() {
         let when = crate::clock::time_text(secs, w.p.shell().desk.zone());
         assert_eq!(w.shows(t(Key::PanelEngagedAt)), shown, "有区块才有承接时间一行:{:?}", w.painted());
         assert_eq!(w.shows(&when), shown, "写成那一块的时刻:{:?}", w.painted());
+        w.p.shell().desk.nav = Default::default();
+        w.idle(2);
+    }
+}
+
+#[test]
+fn the_engagement_sheet_shows_the_whole_date_it_ends_on_in_both_languages() {
+    let book = crate::amanah::kinds::presets()[0].panel_on(galeed_cli::chain::first().id).expect("预置的账簿").to_string();
+    for (seed, lang) in [(0x3c, crate::lang::Lang::Zh), (0x3d, crate::lang::Lang::En)] {
+        let (_turn, _d, mut w) = guild_walk(seed);
+        crate::lang::set(lang);
+        let p = &mut w.p.shell().desk.panel;
+        p.form = panel::EngageForm { book: true, panel_book: book.clone(), expires: "1798329600".into(), ..panel::EngageForm::default() };
+        p.confirming = true;
+        w.idle(4);
+        let day = crate::clock::moment_of(w.p.shell().desk.zone(), 1_798_329_600).day;
+        assert!(w.shows(&day), "victim: a guild that cannot see its engagement ends the next day: {day} {:?}", w.painted());
+        let card = galeed_ui::probe::sheets(&w.ctx).into_iter().last().expect("the sheet").card.width();
+        assert!(card < 700.0, "the sheet keeps its width: {card}");
+    }
+    crate::lang::set(crate::lang::Lang::Zh);
+}
+
+pub(super) fn engaged_row(book: &str, standard: &str, expires: u64) -> String {
+    format!(r#"{{"amanahHashes":["0x{w}"],"book":"{book}","chain":1,"codeHash":"{standard}","expires":{expires},"kind":"engage","members":["0x{m}"],"route":"eoa","termsHash":"{standard}"}}"#, w = "5a".repeat(32), m = "7e".repeat(20))
+}
+
+#[test]
+fn a_guild_engaged_on_the_earlier_contract_still_has_the_new_one_to_engage() {
+    let first = galeed_cli::chain::first().id;
+    let on: Vec<(&crate::amanah::kinds::Preset, String)> = crate::amanah::kinds::presets().iter().filter_map(|p| Some((p, p.on(first)?.0.to_string()))).collect();
+    let [(new, _), (earlier, code)] = on.as_slice() else { panic!("both generations are listed: {on:?}") };
+    let book = new.panel_on(first).expect("the book").to_string();
+    assert_eq!(Some(book.as_str()), earlier.panel_on(first), "one book serves both");
+    let (_turn, d, mut w) = guild_walk(0x3e);
+    for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+        crate::lang::set(lang);
+        let me = w.p.shell().desk.account().expect("the seat");
+        let file = crate::panel::papers(&d, &me).expect("papers").join(crate::panel::ENGAGEMENTS_FILE);
+        galeed_store::local::write(&file, format!(r#"{{"engagements":[{}]}}"#, engaged_row(&book, code, 1_900_000_000)).as_bytes()).expect("written");
+        crate::kept::forget();
+        w.idle(4);
+        let keys = w.painted().iter().filter(|x| x.as_str() == t(Key::PanelFormGo)).count();
+        assert_eq!(keys, 1, "victim: a guild no buyer on the new contract can choose, told it is engaged there: {:?}", w.painted());
+        w.press_on_row(t(Key::PanelFormGo), new.name());
+        let f = w.p.shell().desk.panel.form.clone();
+        assert!(f.book && f.standard_code_hash.eq_ignore_ascii_case(new.on(first).expect("on it").0), "it engages the new one: {f:?}");
+        w.press(t(Key::CfBack), 0);
+    }
+    crate::lang::set(crate::lang::Lang::Zh);
+    let me = w.p.shell().desk.account().expect("the seat");
+    let file = crate::panel::papers(&d, &me).expect("papers").join(crate::panel::ENGAGEMENTS_FILE);
+    let both = [engaged_row(&book, code, 1_900_000_000), engaged_row(&book, new.on(first).expect("on it").0, 1_910_000_000)].join(",");
+    galeed_store::local::write(&file, format!(r#"{{"engagements":[{both}]}}"#).as_bytes()).expect("written");
+    crate::kept::forget();
+    w.idle(4);
+    assert!(!w.shows(t(Key::PanelFormGo)), "both are engaged now: {:?}", w.painted());
+    for p in [new, earlier] {
+        let hash = p.on(first).expect("on it").0.to_string();
+        w.p.shell().desk.push(crate::desk_nav::Frame::Engaged(panel::Target::on_book(&book, &hash).key()));
+        w.idle(4);
+        assert!(w.shows(p.name()), "each opens its own page: {:?}", w.painted());
+        w.press(t(Key::PanelReengage), 0);
+        let f = w.p.shell().desk.panel.form.clone();
+        assert!(w.p.shell().desk.panel.confirming && f.standard_code_hash.eq_ignore_ascii_case(&hash), "victim: a guild that renews one and sends the other: {f:?}");
+        w.press(t(Key::CfBack), 0);
         w.p.shell().desk.nav = Default::default();
         w.idle(2);
     }

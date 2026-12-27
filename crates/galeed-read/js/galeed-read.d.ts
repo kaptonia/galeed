@@ -151,18 +151,29 @@ export interface SplitView {
 
 export interface PrecheckQuery {
   chainId: number; table: ChainTable; publisher: Publisher;
-  broker: Hex; note: Hex; covenant: Hex;
+  broker: Hex; note: Hex;
+  /** Left out: every covenant this publisher has placed on this chain that names the venue is checked, a superseded one too, since a case can still be opened under it. */
+  covenant?: Hex;
   venue: { contract: Hex } | { standard: Hex };
-  judges: Hex[]; parties: Hex[];
+  /** Left out: the key now in office of a judge publisher, or of each judge on a guild's roster in force. An empty array is refused. */
+  judges?: Hex[];
+  parties: Hex[];
+}
+export type PrecheckSay = 'yes' | 'not-yet' | 'no' | 'unread' | 'after-deploy';
+export interface PrecheckItem {
+  item: 'venue-named' | 'my-note' | 'breach-visible' | 'no-earlier-note' | 'stable' | 'every-judge';
+  pass: boolean | null;
+  why?: 'split-absent' | 'earlier-seat' | 'not-covered' | 'not-settled' | 'one-key-only';
+  args?: Record<string, string>;
 }
 export interface PrecheckReport {
-  say: 'yes' | 'not-yet' | 'no' | 'unread' | 'after-deploy';
-  items: {
-    item: 'venue-named' | 'my-note' | 'breach-visible' | 'no-earlier-note' | 'stable' | 'every-judge';
-    pass: boolean | null;
-    why?: 'split-absent' | 'earlier-seat' | 'not-covered' | 'not-settled' | 'one-key-only';
-    args?: Record<string, string>;
-  }[];
+  /** Over several covenants, the worst of their answers; each item likewise. */
+  say: PrecheckSay;
+  items: PrecheckItem[];
+  /** Present when the query left out `covenant` or `judges`. The covenants checked, each with its own answer; empty where none names the venue; null while they are not read or could not be. */
+  covenants?: { covenant: Hex; say: PrecheckSay; items: PrecheckItem[] }[] | null;
+  /** Present when the query left out `covenant` or `judges`. The judges checked; empty where the guild has no roster in force; null while they are not read or could not be. */
+  judges?: Hex[] | null;
   earlierNotes: { note: Hex; client: Hex }[];
   failures: Failure[];
   basis: Basis | null; export: Uint8Array;

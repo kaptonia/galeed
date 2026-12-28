@@ -50,7 +50,8 @@ fn seat_write_as(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &P
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     let Ready { to, before, current, held } = ready(net, eps, chain, contract, key, call, seat_key)?;
     let key = held.as_ref().unwrap_or(key);
-    let (plan, fees) = net.plan_fees(eps, chain, &key.address(), &to, &call.data(), &mut weakest)?;
+    let fees = net.plan_fees(eps, chain, &key.address(), &to, &call.data(), &mut weakest)?;
+    let plan = crate::net::plan_of(chain, net.next_nonce(eps, chain, &key.address(), &mut weakest)?, &fees);
     let receipt: RefCell<Option<Value>> = RefCell::new(None);
     let unsent: RefCell<Option<Value>> = RefCell::new(None);
     let as_call = galeed_anchor::tx::Call::Venue { venue: to, data: call.data() };

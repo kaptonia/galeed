@@ -37,6 +37,7 @@ pub struct RouteViewIn {
     pub seed: [u8; 32],
     pub terms: [u8; 32],
     pub members: Vec<[u8; 20]>,
+    pub seated: Vec<[u8; 20]>,
     pub block_time: u64,
     pub chain_id: u64,
     pub venue: [u8; 20],
@@ -49,7 +50,10 @@ pub fn call_route(v: &RouteViewIn) -> Vec<u8> {
     for m in &v.members {
         members_tail.extend_from_slice(&word(m));
     }
-    let seated_tail = word_u64(0).to_vec();
+    let mut seated_tail = word_u64(v.seated.len() as u64).to_vec();
+    for a in &v.seated {
+        seated_tail.extend_from_slice(&word(a));
+    }
     let mut tuple = Vec::new();
     for w in [v.case_id, word_u64(0), v.terms, [0u8; 32], [0u8; 32], word_u64(0)] {
         tuple.extend_from_slice(&w);
@@ -197,6 +201,7 @@ pub fn call_engage(terms: &[u8; 32], members: &[[u8; 20]], amanahs: &[[u8; 32]],
 
 
 pub const STATUS: &str = "status()";
+pub const PANEL: &str = "panel()";
 pub const REDRAW: &str = "redraw(address[],bytes32[])";
 pub const PANEL_FROZEN: &str = "PanelFrozen(address,address,uint256,bytes32,address)";
 pub const DRAW_ARMED: &str = "DrawArmed(uint64,uint64)";

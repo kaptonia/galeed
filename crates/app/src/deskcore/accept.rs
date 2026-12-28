@@ -32,8 +32,7 @@ pub(crate) struct OfferReading {
 }
 
 pub fn seat_standard(s: &Shell, i: usize) -> bool {
-    let quote_type = s.resolved.get(i).and_then(|r| r.quote_type.as_deref());
-    s.seats.get(i).is_some_and(|x| crate::seat_desk::eravon_standard(quote_type, &x.parties))
+    s.seats.get(i).is_some_and(|x| crate::standards::of(&x.code).is_some_and(|k| k.lapse_split && k.fits(&x.parties)))
 }
 
 pub fn frozen_lapse(s: &Shell, i: usize) -> Option<String> {
@@ -67,7 +66,7 @@ pub(crate) fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
         crate::resolve::mode_of(&body, &contract, &code, standard)
     };
     let cap = crate::resolve::cap_of(&body, &contract, &code, standard);
-    let open = it.as_ref().map_or(0, |x| offers::open_on_item(&s.seats, &s.seat_items, x));
+    let open = it.as_ref().map_or(0, |x| offers::open_on_item(&s.seats, &s.seat_items, x, seat));
     let guild_copy = s.resolved.get(i).is_some_and(|r| r.guild_copy);
     let now = s.now_on(chain);
     let clock = offers::Clock { now, block_secs: s.interval_on(chain).map(|i| i.secs) };

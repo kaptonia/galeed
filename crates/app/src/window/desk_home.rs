@@ -74,10 +74,11 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     let names = crate::window::desk::cases::CaseNames::of(s, &labels);
     let on = |shelf: Shelf| (0..s.seats.len()).filter(|i| s.stage_at(*i).shelf() == shelf).collect::<Vec<usize>>();
     let (in_hand, offers) = (on(Shelf::InHand), on(Shelf::Offers));
+    let cases = crate::case_seats::count(in_hand.iter().map(|i| crate::case_seats::case_of(s, *i)));
     let first = if in_hand.is_empty() && !offers.is_empty() { Shelf::Offers } else { Shelf::InHand };
-    let (tile, count) = if first == Shelf::Offers { (Key::WatchGroupOffers, offers.len()) } else { (Key::HomeJudgeInFlight, in_hand.len()) };
+    let (tile, count) = if first == Shelf::Offers { (Key::WatchGroupOffers, offers.len()) } else { (Key::HomeJudgeInFlight, cases) };
     let offers_said = format!("{} {}", t(Key::WatchGroupOffers), offers.len());
-    let cases_title = match (in_hand.len(), offers.len()) {
+    let cases_title = match (cases, offers.len()) {
         (0, n) if n > 0 => offers_said,
         (n, 0) => fill1(Key::HomeJudgeCases, &n.to_string()),
         (n, _) => format!("{} · {offers_said}", fill1(Key::HomeJudgeCases, &n.to_string())),
@@ -113,13 +114,14 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         return;
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::DispatchDeadlineAt)), Col::new(t(Key::ColAmount)), Col::new(t(Key::ColStage))];
+    let amounts = crate::window::desk::cases::Amounts::over(open.iter().map(|i| (s.seats[*i].code.as_str(), s.seats[*i].rungs)));
+    let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::DispatchDeadlineAt)), Col::new(amounts.head()), Col::new(t(Key::ColStage))];
     let table_rows: Vec<Vec<Cell>> = open.iter().map(|i| {
         let x = &s.seats[*i];
         let deadline = if x.window_end == 0 { "—".to_string() } else { s.time_text(x.window_end) };
-        let amount = { let a = crate::window::desk::cases::amount_line(s, s.seat_items.get(*i).map_or(0, |it| it.chain_id), x); Cell::Money(a.shown, a.whole) };
+        let amount = amounts.cell(crate::window::desk::cases::amount_line(s, s.seat_items.get(*i).map_or(0, |it| it.chain_id), x), &x.code, x.rungs);
         let (tone, state) = crate::window::desk::cases::state_said(x, s.stage_at(*i));
-        vec![Cell::Text(names.at(*i)), Cell::Mono(deadline), amount, Cell::Pill(tone, state), Cell::Empty]
+        vec![names.cell(*i), Cell::Mono(deadline), amount, Cell::Pill(tone, state), Cell::Empty]
     }).collect();
     let empty = if read { t(Key::HomeJudgeCasesNone) } else { t(Key::U4ChainUnread) };
     let hit = crate::window::desk::common::section(ui, &cases_title, "", |ui| galeed_ui::own::table::stacked(ui, "home.cases", &cols, &table_rows, true, true, empty));

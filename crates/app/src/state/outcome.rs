@@ -108,6 +108,7 @@ impl Shell {
         use crate::amanah::StepState;
         use crate::work::SignedKind;
         self.outcomes.clear();
+        crate::venue_data::stale(self);
         if step.ok && matches!(what, SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::AcceptSeat | SignedKind::RuleSeat | SignedKind::ResignSeat | SignedKind::AdvanceSeat | SignedKind::SetStatus | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::SplitRelease | SignedKind::Anchor(_)) {
             self.key_sent();
         }

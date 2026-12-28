@@ -1,5 +1,7 @@
+const READER: &str = "../vendor/zikaron-crates/crates/zikaron-anchor";
+
 fn holds_the_doors(file: &str) -> bool {
-    file.rsplit(['/', '\\']).take(3).eq(["action.rs", "src", "galeed-chain"])
+    file.rsplit(['/', '\\']).take(3).eq(["action.rs", "src", "zikaron-anchor"])
 }
 
 #[test]
@@ -8,7 +10,7 @@ fn every_read_of_logs_by_several_nodes_goes_through_the_one_entry() {
     const ASKS_AT_ONCE: [&str; 2] = ["until_enough(", "each_node("];
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    let mut stack: Vec<std::path::PathBuf> = ["galeed-chain", "galeed-send", "galeed-cli", "app"].iter().map(|c| crates.join(c).join("src")).collect();
+    let mut stack: Vec<std::path::PathBuf> = ["galeed-chain", "galeed-send", "galeed-cli", "app", READER].iter().map(|c| crates.join(c).join("src")).collect();
     while let Some(at) = stack.pop() {
         for e in std::fs::read_dir(&at).expect("a source folder").filter_map(Result::ok) {
             let p = e.path();
@@ -24,7 +26,7 @@ fn every_read_of_logs_by_several_nodes_goes_through_the_one_entry() {
     let mut red = Vec::new();
     for f in &files {
         let text = code(&std::fs::read_to_string(f).expect("a source file"));
-        let here = f.ends_with("galeed-chain/src/action.rs");
+        let here = holds_the_doors(&f.display().to_string());
         for word in ["cut_again(", "split_widths("] {
             if !here && text.contains(word) {
                 red.push(format!("{}: {word}", f.display()));
@@ -67,7 +69,7 @@ fn every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_name
     const DOORS: [&str; 2] = ["after_a_beat", "step_aside"];
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
-    let mut stack: Vec<std::path::PathBuf> = ["galeed-chain", "galeed-send"].iter().map(|c| crates.join(c).join("src")).collect();
+    let mut stack: Vec<std::path::PathBuf> = ["galeed-chain", "galeed-send", READER].iter().map(|c| crates.join(c).join("src")).collect();
     while let Some(at) = stack.pop() {
         for e in std::fs::read_dir(&at).expect("a source folder").filter_map(Result::ok) {
             let p = e.path();
@@ -141,7 +143,7 @@ fn every_wait_in_the_reading_and_sending_crates_goes_through_one_of_the_two_name
 fn the_reading_crates_start_threads_in_one_place() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut found: Vec<(String, &str)> = Vec::new();
-    for krate in ["galeed-chain", "galeed-send", "galeed-anchor", "galeed-scan", "galeed-venue", "galeed-cli"] {
+    for krate in ["galeed-chain", "galeed-send", "galeed-anchor", "galeed-scan", "galeed-venue", "galeed-cli", READER] {
         let mut stack = vec![root.join(krate).join("src")];
         while let Some(dir) = stack.pop() {
             for e in std::fs::read_dir(&dir).expect("the source").flatten() {
@@ -159,7 +161,7 @@ fn the_reading_crates_start_threads_in_one_place() {
                 let code: String = shipped.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
                 for needle in ["thread::spawn", "thread::Builder", "thread::scope", "spawn_scoped"] {
                     for _ in code.matches(needle) {
-                        found.push((format!("{krate}/{name}"), needle));
+                        found.push((format!("{}/{name}", krate.rsplit('/').next().unwrap_or(krate)), needle));
                     }
                 }
             }
@@ -167,23 +169,23 @@ fn the_reading_crates_start_threads_in_one_place() {
     }
     found.sort();
     let want: Vec<(String, &str)> = vec![
-        ("galeed-chain/ahead.rs".to_string(), "spawn_scoped"),
-        ("galeed-chain/ahead.rs".to_string(), "thread::Builder"),
-        ("galeed-chain/ahead.rs".to_string(), "thread::scope"),
-        ("galeed-chain/endpoints.rs".to_string(), "thread::Builder"),
         ("galeed-chain/tasks.rs".to_string(), "thread::spawn"),
         ("galeed-cli/mcp.rs".to_string(), "thread::spawn"),
         ("galeed-cli/mcp.rs".to_string(), "thread::spawn"),
+        ("zikaron-anchor/ahead.rs".to_string(), "spawn_scoped"),
+        ("zikaron-anchor/ahead.rs".to_string(), "thread::Builder"),
+        ("zikaron-anchor/ahead.rs".to_string(), "thread::scope"),
+        ("zikaron-anchor/endpoints.rs".to_string(), "thread::Builder"),
     ];
     assert_eq!(found, want, "a thread started outside the one place");
 }
 
 #[test]
 fn the_file_of_the_two_doors_is_known_by_its_parts_whichever_way_a_system_writes_a_path() {
-    for its in ["/w/crates/galeed-chain/../galeed-chain/src/action.rs", r"D:\w\crates\galeed-chain\..\galeed-chain\src\action.rs", r"\\?\D:\w\crates\galeed-chain/src\action.rs"] {
+    for its in ["/w/crates/galeed-chain/../../vendor/zikaron-crates/crates/zikaron-anchor/src/action.rs", r"D:\w\crates\galeed-chain\..\..\vendor\zikaron-crates\crates\zikaron-anchor\src\action.rs", r"\\?\D:\w\vendor\zikaron-crates\crates\zikaron-anchor/src\action.rs"] {
         assert!(holds_the_doors(its), "{its}; victim: a build on Windows, where the two doors are told as waits outside them");
     }
-    for other in ["/w/crates/galeed-send/src/action.rs", r"D:\w\crates\galeed-chain\src\scan\action.rs", r"D:\w\crates\not-galeed-chain\src\action.rs", "/w/crates/galeed-chain/src/transaction.rs", "action.rs"] {
+    for other in ["/w/crates/galeed-send/src/action.rs", r"D:\w\vendor\zikaron-crates\crates\zikaron-anchor\src\scan\action.rs", r"D:\w\crates\not-zikaron-anchor\src\action.rs", "/w/vendor/zikaron-crates/crates/zikaron-anchor/src/transaction.rs", "action.rs"] {
         assert!(!holds_the_doors(other), "{other}; victim: a wait in another file that passes as a door");
     }
 }

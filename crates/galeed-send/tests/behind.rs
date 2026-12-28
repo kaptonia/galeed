@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc::{Endpoint, Trouble};
 use galeed_chain::wire::W;
 use galeed_send::behind::{Audits, Job, Key, Prelude, State, Store};

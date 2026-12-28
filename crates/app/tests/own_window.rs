@@ -421,7 +421,7 @@ fn a_send_through_the_homes_funnel_that_lands_voids_that_chains_gas_and_the_wind
     use galeed_seal::ground::{Chain, Standing};
     struct Landed;
     impl galeed_chain::rpc::Endpoint for Landed {
-        fn call(&mut self, m: &str, _: &galeed::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
+        fn call(&mut self, m: &str, _: &galeed_chain::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
             let t: &[u8] = match m {
                 "eth_getTransactionReceipt" => br#"{"status":"0x1","blockNumber":"0x20"}"#,
                 _ => b"\"0x20\"",

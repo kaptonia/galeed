@@ -61,7 +61,7 @@ fn receive(s: &mut Shell, guild: &str, ctx: &egui::Context) {
 }
 
 pub(crate) fn preview_rows(f: &complaints::file::Filed) -> Vec<(String, String)> {
-    let role = t(if f.role == complaints::file::ROLE_BUYER { Key::RoleBuyer } else { Key::RoleSeller });
+    let role = crate::standards::role_words(&f.role);
     let mut rows = vec![
         (t(Key::ComplaintsComplainant).to_string(), format!("{} · {}", crate::window::desk::rail::short(&f.complainant), role)),
         (t(Key::IdSeatAuthor).to_string(), crate::window::desk::rail::short(&f.judge)),
@@ -144,7 +144,7 @@ pub fn complaints_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
 }
 
 fn case_words(s: &Shell, r: &crate::gcases::Row) -> String {
-    super::gcases::parties_words(s, &r.seat.parties, &r.seat.case_id)
+    super::gcases::parties_words(s, &r.seat.code, &r.seat.parties, &r.seat.case_id)
 }
 
 pub fn disposition_words(d: &str) -> String {
@@ -202,7 +202,7 @@ fn handle_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, c: &Complaint) {
         galeed_ui::card::form(ui, |ui, fm| {
             crate::window::addrbook_own::party_line(ui, fm, s, t(Key::IdSeatAuthor), &c.judge);
             if !c.complainant.is_empty() {
-                let role = t(if c.role == complaints::file::ROLE_BUYER { Key::RoleBuyer } else { Key::RoleSeller });
+                let role = crate::standards::role_words(&c.role);
                 crate::window::addrbook_own::party_line(ui, fm, s, &format!("{} · {role}", t(Key::ComplaintsComplainant)), &c.complainant);
             }
             let _ = fm.info(ui, t(Key::ComplaintsColAt), galeed_ui::card::Show::Text(&s.time_text(c.at)));

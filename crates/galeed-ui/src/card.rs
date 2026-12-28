@@ -528,6 +528,61 @@ fn title_tag(ui: &egui::Ui, at: egui::Pos2, s: &str, quiet: bool) {
     p.galley(pos2(r.left() + 10.0, r.center().y - g.size().y / 2.0), g, c(C::AccentInk));
 }
 
+fn text_h(ui: &egui::Ui, s: &str, font: egui::FontId, one: f32) -> f32 {
+    if !s.contains('\n') {
+        return one;
+    }
+    ui.painter().layout_no_wrap(s.to_string(), font, c(C::Ink)).size().y.max(one)
+}
+
+fn each_line(s: &str, fit: impl Fn(&str) -> String) -> String {
+    s.split('\n').map(fit).collect::<Vec<_>>().join("\n")
+}
+
+fn no_blank_ends(s: &str) -> &str {
+    if s.contains('\n') { s.trim_end().trim_start_matches(['\n', '\r']) } else { s }
+}
+
+fn sub_font(mono: bool) -> egui::FontId {
+    if mono { Type::MonoSub.font() } else { Type::Small.font() }
+}
+
+#[derive(Clone, Copy)]
+struct WordsH {
+    title: f32,
+    sub: f32,
+}
+
+impl WordsH {
+    fn of(ui: &egui::Ui, title: &str, sub: &str, sub_mono: bool) -> WordsH {
+        WordsH { title: text_h(ui, title, title_font(), TITLE_LINE), sub: if sub.is_empty() { 0.0 } else { SUB_GAP + text_h(ui, sub, sub_font(sub_mono), Type::Small.line()) } }
+    }
+
+    fn all(self) -> f32 {
+        self.title + self.sub
+    }
+}
+
+fn drawn_text_h(ui: &egui::Ui, start: usize) -> Option<f32> {
+    fn reach(s: &egui::Shape, all: &mut egui::Rangef) {
+        match s {
+            egui::Shape::Text(t) if !t.galley.job.text.is_empty() => {
+                all.min = all.min.min(t.pos.y + t.galley.rect.top());
+                all.max = all.max.max(t.pos.y + t.galley.rect.bottom());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|x| reach(x, all)),
+            _ => {}
+        }
+    }
+    let mut all = egui::Rangef::NOTHING;
+    ui.ctx().graphics(|g| {
+        if let Some(l) = g.get(ui.layer_id()) {
+            l.all_entries().skip(start).filter(|cs| cs.clip_rect == ui.clip_rect()).for_each(|cs| reach(&cs.shape, &mut all));
+        }
+    });
+    (all.max > all.min).then(|| all.span())
+}
+
 #[derive(Clone, Copy, Default)]
 struct SheetRows {
     pass: u64,
@@ -654,15 +709,17 @@ impl Form {
         self.next_trail_h = Some(h);
     }
 
-    fn height(&self, sub: &str) -> f32 {
-        let pad = if self.sheet { 8.0 } else { 10.0 };
-        let least = if self.sheet { SHEET_ROW_H } else { ROW_H };
-        let words = TITLE_LINE + if sub.is_empty() { 0.0 } else { SUB_GAP + Type::Small.line() };
-        (words.max(self.next_trail_h.unwrap_or(0.0)) + pad * 2.0).max(least)
+    fn pad_y(&self) -> f32 {
+        if self.sheet { 8.0 } else { 10.0 }
     }
 
-    fn lit_height(&self, ui: &egui::Ui, sub: &str) -> f32 {
-        let own = self.height(sub);
+    fn height(&self, words: f32) -> f32 {
+        let least = if self.sheet { SHEET_ROW_H } else { ROW_H };
+        (words.max(self.next_trail_h.unwrap_or(0.0)) + self.pad_y() * 2.0).max(least)
+    }
+
+    fn lit_height(&self, ui: &egui::Ui, words: f32) -> f32 {
+        let own = self.height(words);
         if self.sheet { SheetRows::of(ui, own) } else { own }
     }
 
@@ -672,18 +729,19 @@ impl Form {
         let p = ui.painter();
         let font = title_font();
         let tag_w = tag.map(|(s, quiet)| title_tag_w(ui, s, quiet)).unwrap_or(0.0);
-        let ty = if sub.is_empty() { rect.center().y - TITLE_LINE / 2.0 } else { rect.center().y - (TITLE_LINE + SUB_GAP + Type::Small.line()) / 2.0 };
-        let fit = crate::width::elide_to(ui, title, font.clone(), (room - tag_w).max(0.0));
-        let tr = p.text(pos2(x, ty + TITLE_LINE / 2.0), egui::Align2::LEFT_CENTER, fit, font, ink);
+        let h = WordsH::of(ui, title, sub, sub_mono);
+        let ty = rect.center().y - h.all() / 2.0;
+        let fit = each_line(title, |l| crate::width::elide_to(ui, l, font.clone(), (room - tag_w).max(0.0)));
+        let tr = p.text(pos2(x, ty + h.title / 2.0), egui::Align2::LEFT_CENTER, fit, font, ink);
         if let Some((s, quiet)) = tag {
-            title_tag(ui, pos2(tr.right(), ty + TITLE_LINE / 2.0), s, quiet);
+            title_tag(ui, pos2(tr.right(), ty + h.title / 2.0), s, quiet);
         }
         if sub.is_empty() {
             return;
         }
-        let sy = ty + TITLE_LINE + SUB_GAP + Type::Small.line() / 2.0;
-        let sfont = if sub_mono { Type::MonoSub.font() } else { Type::Small.font() };
-        let sfit = if sub_mono { crate::width::elide_mid(ui, sub, sfont.clone(), room) } else { crate::width::elide_to(ui, sub, sfont.clone(), room) };
+        let sy = ty + h.title + (SUB_GAP + h.sub) / 2.0;
+        let sfont = sub_font(sub_mono);
+        let sfit = each_line(sub, |l| if sub_mono { crate::width::elide_mid(ui, l, sfont.clone(), room) } else { crate::width::elide_to(ui, l, sfont.clone(), room) });
         p.text(pos2(x, sy), egui::Align2::LEFT_CENTER, sfit, sfont, c(C::Ink2));
     }
 
@@ -693,7 +751,7 @@ impl Form {
             return 0.0;
         }
         let tag_w = tag.map(|(s, quiet)| title_tag_w(ui, s, *quiet)).unwrap_or(0.0);
-        let sfont = if sub_mono { Type::MonoSub.font() } else { Type::Small.font() };
+        let sfont = sub_font(sub_mono);
         let want = (crate::width::width_in(ui, title, title_font()) + tag_w).max(if sub.is_empty() { 0.0 } else { crate::width::width_in(ui, sub, sfont) });
         (want + WORDS_GAP).min((room - TRAIL_FLOOR).max(0.0))
     }
@@ -718,7 +776,12 @@ impl Form {
 
     #[allow(clippy::too_many_arguments)]
     fn line_as<R>(&mut self, ui: &mut egui::Ui, lead: Option<Lead>, title: &str, sub: &str, sub_mono: bool, open: bool, nav: bool, ink: egui::Color32, trail: impl FnOnce(&mut egui::Ui) -> R) -> (egui::Response, R) {
-        let h = if open { self.lit_height(ui, sub) } else { self.height(sub) };
+        let words_h = WordsH::of(ui, title, sub, sub_mono).all();
+        let told = self.height(words_h);
+        let tall_id = ui.next_auto_id().with("galeed-row-trail-text");
+        let kept = ui.data(|d| d.get_temp::<f32>(tall_id)).unwrap_or(0.0);
+        self.next_trail_h = Some(self.next_trail_h.unwrap_or(0.0).max(kept));
+        let h = if open { self.lit_height(ui, words_h) } else { self.height(words_h) };
         self.next_trail_h = None;
         let (rect, resp) = self.place(ui, h, if open { egui::Sense::click() } else { egui::Sense::hover() });
         let hot = self.lit(ui, resp.id, rect, &resp, open);
@@ -748,9 +811,18 @@ impl Form {
         if open {
             child.style_mut().interaction.selectable_labels = false;
         }
+        let start = crate::flow::mark(ui.ctx(), ui.layer_id());
         let r = self.known(ui.ctx(), "trail", || trail(&mut child));
         let used = child.min_rect();
-        let words_h = TITLE_LINE + if sub.is_empty() { 0.0 } else { SUB_GAP + Type::Small.line() };
+        let text = if ui.is_rect_visible(rect) { drawn_text_h(ui, start).unwrap_or(0.0) } else { kept };
+        let tall = if text + self.pad_y() * 2.0 > told + 0.5 { text } else { 0.0 };
+        if (tall - kept).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(tall_id, tall));
+            ui.ctx().request_discard("a row is as tall as the text drawn in it");
+            if !ui.ctx().will_discard() {
+                ui.ctx().request_repaint();
+            }
+        }
         self.tail = if open { 0.0 } else { ((rect.height() - words_h.max(used.height())) / 2.0).max(0.0) };
         let title_room = ((if used.width() > 1.0 { used.left() - 16.0 } else { rx }) - x).max(0.0);
         let tag = self.next_tag.take();
@@ -788,6 +860,12 @@ impl Form {
     }
 
     pub fn info(&mut self, ui: &mut egui::Ui, title: &str, show: Show) -> Option<String> {
+        let show = match show {
+            Show::Text(v) => Show::Text(no_blank_ends(v)),
+            Show::Empty(v) => Show::Empty(no_blank_ends(v)),
+            Show::Mark(m, v) => Show::Mark(m, no_blank_ends(v)),
+            show => show,
+        };
         if title.trim().is_empty() || crate::sheet::echoes_title(ui.ctx(), title) {
             match show {
                 Show::Text(v) => return self.alone(ui, v, c(C::Ink)),
@@ -799,27 +877,30 @@ impl Form {
             return self.alone(ui, title, c(C::Ink));
         }
         let room = self.value_room(ui, title, 0.0);
-        if self.sheet {
-            match show {
-                Show::Text(v) if !self.words_fit(ui, v, room) => return self.words_under(ui, title, v, None),
-                Show::Mark(m, v) if !v.is_empty() && !self.words_fit(ui, v, room - tokens::MARK - TRAIL_GAP) => return self.words_under(ui, title, v, Some(m)),
-                Show::MarkAmount(m, a) if !self.words_fit(ui, &a.shown, room - tokens::MARK - TRAIL_GAP) => return self.words_under(ui, title, &a.shown, Some(m)),
-                _ => {}
-            }
+        let (words, mark, ink) = match show {
+            Show::Text(v) => (v, None, c(C::Ink2)),
+            Show::Empty(v) => (v, None, c(C::Ink3)),
+            Show::Mark(m, v) => (v, Some(m), c(C::Ink2)),
+            Show::MarkAmount(m, a) => (a.shown.as_str(), Some(m), c(C::Ink2)),
+            _ => ("", None, c(C::Ink2)),
+        };
+        let beside = if mark.is_some() { room - tokens::MARK - TRAIL_GAP } else { room };
+        if !words.is_empty() && (words.contains('\n') || (self.sheet && !self.words_fit(ui, words, beside))) {
+            return self.words_under(ui, title, words, mark, ink);
         }
         self.line(ui, None, title, "", false, false, c(C::Ink), |ui| show_value(ui, show, room)).1
     }
 
     fn alone(&mut self, ui: &mut egui::Ui, words: &str, ink: egui::Color32) -> Option<String> {
         let room = (self.width - self.pad_x() * 2.0).max(40.0);
-        if !self.sheet || crate::width::width_in(ui, words, title_font()) <= room {
+        if !words.contains('\n') && (!self.sheet || crate::width::width_in(ui, words, title_font()) <= room) {
             return self.line(ui, None, words, "", false, false, ink, |_| None).1;
         }
-        let pad = 8.0;
         let g = crate::paint::wrapped(ui, words, title_font(), ink, TITLE_LINE, room);
         let body = g.size().y;
-        let (rect, resp) = self.place(ui, (body + pad * 2.0).max(SHEET_ROW_H), egui::Sense::hover());
+        let (rect, resp) = self.place(ui, self.height(body), egui::Sense::hover());
         let _ = self.lit(ui, resp.id, rect, &resp, false);
+        self.next_trail_h = None;
         let top = rect.top() + (rect.height() - body) / 2.0;
         ui.painter().galley(pos2(rect.left() + self.pad_x(), top), g, ink);
         self.tail = 0.0;
@@ -830,34 +911,37 @@ impl Form {
         crate::width::width_in(ui, words, trail_font()) <= room
     }
 
-    fn words_under(&mut self, ui: &mut egui::Ui, title: &str, words: &str, mark: Option<Mark>) -> Option<String> {
-        let pad = if self.sheet { 8.0 } else { 10.0 };
+    fn words_under(&mut self, ui: &mut egui::Ui, title: &str, words: &str, mark: Option<Mark>, ink: egui::Color32) -> Option<String> {
         let w = (self.width - self.pad_x() * 2.0).max(40.0);
         let g = crate::paint::wrapped(ui, words, trail_font(), egui::Color32::PLACEHOLDER, Type::Note.line(), w);
         let body = TITLE_LINE + SUB_GAP + g.size().y;
-        let least = if self.sheet { SHEET_ROW_H } else { ROW_H };
-        let (rect, resp) = self.place(ui, (body + pad * 2.0).max(least), egui::Sense::hover());
+        let (rect, resp) = self.place(ui, self.height(body), egui::Sense::hover());
         let _ = self.lit(ui, resp.id, rect, &resp, false);
+        self.next_trail_h = None;
         let x = rect.left() + self.pad_x();
         let top = rect.top() + (rect.height() - body) / 2.0;
         let shown = if crate::sheet::echoes_title(ui.ctx(), title) { "" } else { title };
-        ui.painter().text(pos2(x, top + TITLE_LINE / 2.0), egui::Align2::LEFT_CENTER, shown, title_font(), c(C::Ink));
+        let tr = ui.painter().text(pos2(x, top + TITLE_LINE / 2.0), egui::Align2::LEFT_CENTER, shown, title_font(), c(C::Ink));
+        if let Some((s, quiet)) = self.next_tag.take() {
+            title_tag(ui, pos2(tr.right(), top + TITLE_LINE / 2.0), &s, quiet);
+        }
         let turned = mark.and_then(|m| self.known(ui.ctx(), "trail", || mark::turn(ui.ctx(), m)));
         if let Some(m) = mark {
             mark::paint_turn(ui.ctx(), ui.painter(), pos2(rect.right() - self.pad_x() - tokens::MARK / 2.0, top + TITLE_LINE / 2.0), m, tokens::MARK, turned);
         }
-        ui.painter().galley(pos2(x, top + TITLE_LINE + SUB_GAP), g, c(C::Ink2).gamma_multiply(mark::come(turned)));
+        ui.painter().galley(pos2(x, top + TITLE_LINE + SUB_GAP), g, ink.gamma_multiply(mark::come(turned)));
         self.tail = 0.0;
         None
     }
 
     pub fn info_words(&mut self, ui: &mut egui::Ui, title: &str, words: &str) {
+        let words = no_blank_ends(words);
         let room = self.value_room(ui, title, 0.0);
-        if self.words_fit(ui, words, room) {
+        if !words.contains('\n') && self.words_fit(ui, words, room) {
             let _ = self.line(ui, None, title, "", false, false, c(C::Ink), |ui| show_value(ui, Show::Text(words), room));
             return;
         }
-        let _ = self.words_under(ui, title, words, None);
+        let _ = self.words_under(ui, title, words, None, c(C::Ink2));
     }
 
     pub fn act(&mut self, ui: &mut egui::Ui, title: &str, sub: &str, k: crate::button::Key) -> egui::Response {
@@ -1025,7 +1109,7 @@ impl Form {
     }
 
     pub fn add_row(&mut self, ui: &mut egui::Ui, title: &str) -> egui::Response {
-        let h = self.lit_height(ui, "");
+        let h = self.lit_height(ui, TITLE_LINE);
         let (rect, resp) = self.place(ui, h, egui::Sense::click());
         let _ = self.lit(ui, resp.id, rect, &resp, true);
         let x = rect.left() + self.pad_x();
@@ -1034,7 +1118,7 @@ impl Form {
     }
 
     pub fn add_glyph(&mut self, ui: &mut egui::Ui, glyph: Glyph, title: &str) -> egui::Response {
-        let h = self.lit_height(ui, "");
+        let h = self.lit_height(ui, TITLE_LINE);
         let (rect, resp) = self.place(ui, h, egui::Sense::click());
         let _ = self.lit(ui, resp.id, rect, &resp, true);
         let x = rect.left() + self.pad_x();
@@ -1070,7 +1154,7 @@ impl Form {
 
     pub fn fold_from<R>(&mut self, ui: &mut egui::Ui, id_salt: &str, title: &str, summary: &str, open_first: bool, add: impl FnOnce(&mut egui::Ui, &mut Form) -> R) -> Option<R> {
         let id = self.id.with(("fold", id_salt));
-        let h = self.height("");
+        let h = self.height(TITLE_LINE);
         let (rect, resp) = self.place(ui, h, egui::Sense::click());
         let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(open_first);
         if resp.clicked() {
@@ -1247,13 +1331,10 @@ impl Form {
         let tx = tile.right() + 14.0;
         let room = ((if used.width() > 1.0 { used.left() - 14.0 } else { right }) - tx).max(0.0);
         let font = egui::FontId::new(17.0, crate::fonts::strong());
+        let state_font = egui::FontId::new(15.0, crate::fonts::strong());
         let ty = rect.center().y - words / 2.0;
-        let state_w = state.map(|(_, w)| {
-            let dot = p.layout_no_wrap(" \u{b7} ".to_string(), font.clone(), c(C::Ink)).size().x;
-            let sw = p.layout_no_wrap(w.to_string(), egui::FontId::new(15.0, crate::fonts::strong()), c(C::Ink)).size().x;
-            dot + 16.0 + 6.0 + sw
-        });
-        let fit = crate::width::elide_to(ui, title, font.clone(), (room - state_w.unwrap_or(0.0)).max(0.0));
+        let lead_w = if state.is_some() { crate::width::width_in(ui, " \u{b7} ", font.clone()) + 16.0 + 6.0 } else { 0.0 };
+        let fit = crate::width::elide_to(ui, title, font.clone(), (room - lead_w).max(0.0));
         let g = p.layout_no_wrap(fit, font.clone(), c(C::Ink));
         let tw = g.size().x;
         p.galley(pos2(tx, ty + 12.0 - g.size().y / 2.0), g, c(C::Ink));
@@ -1263,8 +1344,14 @@ impl Form {
             let dw = dot.size().x;
             p.galley(pos2(sx, ty + 12.0 - dot.size().y / 2.0), dot, c(C::Ink));
             mark::paint_mark(ui.ctx(), &p, pos2(sx + dw + 8.0, ty + 12.0), m, 16.0);
-            let sw = p.layout_no_wrap(w.to_string(), egui::FontId::new(15.0, crate::fonts::strong()), c(C::Ink));
-            p.galley(pos2(sx + dw + 16.0 + 6.0, ty + 12.0 - sw.size().y / 2.0), sw, c(C::Ink));
+            let said = crate::width::elide_to(ui, w, state_font.clone(), room - tw - lead_w);
+            let cut = said != w;
+            let sw = p.layout_no_wrap(said, state_font, c(C::Ink));
+            let at = Rect::from_min_size(pos2(sx + dw + 16.0 + 6.0, ty + 12.0 - sw.size().y / 2.0), sw.size());
+            p.galley(at.min, sw, c(C::Ink));
+            if cut {
+                let _ = crate::layer::tip(ui.interact(at.with_min_x(sx + dw), self.id.with(("summary-state", self.rows)), egui::Sense::hover()), w);
+            }
         }
         if !sub.is_empty() {
             paint::at(&p, ui, pos2(tx, ty + 24.0 + Type::Small.line() / 2.0), egui::Align2::LEFT_CENTER, sub, Type::Small, c(C::Ink2), room);
@@ -1340,7 +1427,7 @@ impl Form {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(pos2(cx, ctl_top), vec2(w, 4096.0))).layout(egui::Layout::top_down(egui::Align::Min)));
         let r = add(&mut child, w);
         let ch = child.min_rect().height().max(tokens::INPUT_H);
-        let rect = Rect::from_min_size(pos2(left, top), vec2(self.width, (ch + 18.0).max(self.height(""))));
+        let rect = Rect::from_min_size(pos2(left, top), vec2(self.width, (ch + 18.0).max(self.height(TITLE_LINE))));
         ui.allocate_rect(rect, egui::Sense::hover());
         crate::probe::part(ui.ctx(), ui.layer_id(), rect);
         self.bottom = rect.bottom();
@@ -1364,7 +1451,7 @@ impl Form {
         let label_g = paint::galley(ui, label, Type::Body, c(C::Ink));
         let opt_w = optional.map(|o| tokens::S1 + paint::galley(ui, o, Type::Small, c(C::Ink3)).size().x).unwrap_or(0.0);
         let col = (label_g.size().x + opt_w).ceil().clamp(tokens::LABEL_W - tokens::FORM_PAD_X, tokens::LABEL_MAX_W);
-        let h = (tokens::INPUT_H + 18.0).max(self.height(""));
+        let h = (tokens::INPUT_H + 18.0).max(self.height(TITLE_LINE));
         let (rect, _) = self.place(ui, h, egui::Sense::hover());
         let x = rect.left() + self.pad_x();
         let right = rect.right() - self.pad_x();
@@ -1411,7 +1498,7 @@ impl Form {
         self.rule(ui, top);
         let shown = egui::Frame::new().inner_margin(egui::Margin::symmetric(self.pad_x() as i8, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.set_min_height(self.height("") - 20.0);
+            ui.set_min_height(self.height(TITLE_LINE) - 20.0);
             add(ui)
         });
         self.bottom = shown.response.rect.bottom();
@@ -1434,7 +1521,7 @@ impl Form {
     }
 
     pub fn note(&mut self, ui: &mut egui::Ui, s: &str) {
-        let least = self.height("");
+        let least = self.height(TITLE_LINE);
         let top = ui.cursor().min.y;
         self.rule(ui, top);
         let left = ui.max_rect().left();

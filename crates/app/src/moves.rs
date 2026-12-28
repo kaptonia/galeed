@@ -462,6 +462,10 @@ pub fn record_of(data: &Path, household: &str) -> Vec<String> {
     keys
 }
 
+pub fn sender_of(data: &Path, household: &str, tx: &str) -> Option<String> {
+    record_of(data, household).into_iter().find(|k| galeed_cli::net::in_flight_at(data, k).iter().any(|(_, h)| h.eq_ignore_ascii_case(tx.trim())))
+}
+
 pub fn last_kept(data: &Path, household: &str) -> String {
     galeed_store::identity::record_keys(data, household).last().cloned().unwrap_or_else(|| household.to_ascii_lowercase())
 }
@@ -727,6 +731,17 @@ pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u
     Ok(settled)
 }
 
+pub fn follow(l: &galeed_cli::net::Landing<'_>) {
+    let (Some(rest), Some((data, account))) = (l.rest, galeed_cli::net::acting_now()) else { return };
+    let of_send = |r: &Kept| r.of.0 == l.chain && r.of.1.eq_ignore_ascii_case(l.sender) && matches!(&r.settled, Settled::Sent { tx, .. } if l.hashes.iter().any(|h| h.eq_ignore_ascii_case(tx)));
+    let household = crate::account::root_of(&data, &account);
+    for r in read_swept(&data, &household).into_iter().filter(of_send) {
+        let Settled::Sent { to, .. } = r.settled else { continue };
+        let settled = Settled::Sent { value: rest.value, to, tx: l.landed.to_ascii_lowercase() };
+        let _ = keep_settled(&data, &household, Kept { settled, rest: rest.kept_back, landed: true, ..r });
+    }
+}
+
 fn still_out(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx: &str) -> Result<(), String> {
     use galeed_chain::{send::Confirm, settle::{confirm, tx_seen, Seen}};
     if let (Confirm::Included { .. }, _) = confirm(&net.wire, eps, chain, &[tx.to_string()], std::time::Duration::ZERO, &[], None) {
@@ -861,7 +876,7 @@ fn transfer_cost(w: &crate::publish::Wire, to: &[u8; 20], held: u128) -> Result<
     let (net, eps) = crate::publish::net_with_wire(w).map_err(|_| unread())?;
     let latest = Value::Arr(vec![Value::Str(settle::LATEST.into()), Value::Bool(false)]);
     let block = settle::first_answer(&net.wire, &eps, w.chain_id, settle::BLOCK_METHOD, &latest).map_err(|_| unread())?;
-    let fees = send::Fees { gas_limit: TRANSFER_GAS, ..send::Fees::of(Some(send::base_fee_of(&block).ok_or_else(unread)?), None) };
+    let fees = send::Fees { gas_limit: TRANSFER_GAS, ..send::fees_of(Some(galeed_chain::settle::base_fee_of(&block).ok_or_else(unread)?), None) };
     let data = settle::data_fee_of(&net.wire, &eps, w.chain_id, &fees.draft(w.chain_id, *to, held, &[])).ok_or_else(unread)?;
     Ok(fees.with_data(data).cap_wei())
 }
@@ -1123,7 +1138,19 @@ impl Carried {
     }
 }
 
+pub const R_REQUEST_GAP: &str = "request-gap";
+pub const GAP_OF: &str = ":to=";
+
+fn request_gap(face: &Value) -> Option<String> {
+    let detail = face.get(n::K_DETAIL).and_then(Value::as_str).filter(|d| crate::publish::gap_said(d).is_some())?;
+    let to = face.get(n::RD_TO).and_then(Value::as_str)?;
+    (galeed::answer::name_of(face).as_deref() == Some(galeed_cli::codes::Reason::NonceGap.as_str())).then(|| crate::lang::with_detail(R_REQUEST_GAP, format!("{detail}{GAP_OF}{to}")))
+}
+
 pub(crate) fn short_of(face: &Value) -> Option<String> {
+    if let Some(said) = request_gap(face) {
+        return Some(said);
+    }
     [(n::K_ACCEDE, n::RD_TO), (n::K_DECLARE, n::K_HOLDER)].into_iter().find_map(|(part, who)| {
         let said = face.get(part)?;
         let (need, have) = (said.get(n::K_NEED)?.as_str()?, said.get(n::K_HAVE)?.as_str()?);

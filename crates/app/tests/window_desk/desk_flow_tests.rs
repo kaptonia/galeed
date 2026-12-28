@@ -41,7 +41,7 @@ fn a_network_refusal_is_said_where_it_was_started() {
 fn a_rows_reason_is_said_on_its_second_line() {
     let (_turn, _) = crate::desk_port::bench::empty();
     crate::lang::set(crate::lang::Lang::Zh);
-    let row = |item, detail: &str| crate::duty::Row { item, subject: "0x01".into(), due: None, count: 0, source: "chain", detail: detail.into(), amount: None, key: String::new(), case: None, chain: None };
+    let row = |item, detail: &str| crate::duty::Row { item, subject: "0x01".into(), due: None, count: 0, source: "chain", detail: detail.into(), amount: None, key: String::new(), case: None, chain: None, quote_apart: false };
     let r = row(crate::duty::Item::Disagreement, crate::publish::R_POOL_NO_REGISTRY);
     assert_eq!(crate::window::desk::alerts::with_reason("某案".into(), &r), format!("某案 · {}", t(Key::RefusalPoolNoRegistry)));
     let wrapped = format!("{}:1:{}", galeed_cli::names::R_SUCCESSION_REFUSED, galeed_cli::names::R_OWED_ANCHORS);
@@ -230,13 +230,14 @@ fn a_resignations_split_says_where_its_figures_come_from() {
 
 #[test]
 fn a_cases_parties_are_named_by_role_or_not_at_all() {
-    use crate::seat_desk::{party_roles, PartyRole, ERAVON_QUOTE_TYPE};
+    use crate::standards::parties_named;
+    let eravon = &crate::amanah::kinds::presets()[0].chains[0].1;
     let p: Vec<String> = (1..=5).map(|i| format!("0x{i:040x}")).collect();
-    let roles = party_roles(Some(ERAVON_QUOTE_TYPE), &p).expect("标准的案读得出角色");
-    assert_eq!(roles.iter().map(|(r, _)| *r).collect::<Vec<_>>(), vec![PartyRole::BuyerKey, PartyRole::SellerKey, PartyRole::SellerFund, PartyRole::BuyerPayout, PartyRole::SellerPayout]);
+    let roles = parties_named(eravon, &p).expect("标准的案读得出角色");
+    assert_eq!(roles.iter().map(|(r, _)| *r).collect::<Vec<_>>(), vec![Key::PartyBuyerKey, Key::PartySellerKey, Key::PartySellerFund, Key::PartyBuyerPayout, Key::PartySellerPayout]);
     assert_eq!(roles[3].1, p[3], "第四位是买家收款址");
-    assert_eq!(party_roles(Some(ERAVON_QUOTE_TYPE), &p[..2]), None, "两位当事人不猜");
-    assert_eq!(party_roles(Some("(address token,bool autoAccept)"), &p), None, "别的类型串不猜");
+    assert_eq!(parties_named(eravon, &p[..2]), None, "两位当事人不猜");
+    assert_eq!(parties_named(&format!("0x{}", "ab".repeat(32)), &p), None, "别的码不猜");
 }
 
 fn guild_read(judges: &[&str], version: u64, sha: &str) -> galeed_cli::v4::GuildRead {

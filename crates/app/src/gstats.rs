@@ -34,6 +34,8 @@ pub struct Fact {
     pub pointer: String,
     pub parties: Vec<String>,
     pub fees: Option<Fees>,
+    pub code: String,
+    pub rungs: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -100,10 +102,11 @@ pub struct Cases {
 }
 
 impl Cases {
-    fn of(last: &std::collections::HashMap<(u64, String, String), &Fact>) -> Cases {
-        let mut c = Cases { all: last.len(), ..Cases::default() };
-        for f in last.values() {
-            match f.class() {
+    fn of(seats: std::collections::HashMap<crate::case_seats::Case, Vec<(u64, Class)>>) -> Cases {
+        let mut c = Cases { all: seats.len(), ..Cases::default() };
+        for (_, mut of_case) in seats {
+            of_case.sort_by_key(|(seat, _)| *seat);
+            match crate::case_seats::whole(of_case.into_iter().map(|(_, class)| class)) {
                 Class::Offered => c.offered += 1,
                 Class::InFlight => c.in_flight += 1,
                 Class::Disputed => c.disputed += 1,
@@ -150,13 +153,10 @@ impl Period {
 
 pub fn tally<'a>(facts: impl IntoIterator<Item = &'a Fact>) -> Tally {
     let mut t = Tally::default();
-    let mut last: std::collections::HashMap<(u64, String, String), &Fact> = std::collections::HashMap::new();
+    let mut seats: std::collections::HashMap<crate::case_seats::Case, Vec<(u64, Class)>> = std::collections::HashMap::new();
     for f in facts {
         t.seated += 1;
-        let kept = last.entry((f.chain, f.venue.to_ascii_lowercase(), f.case_id.to_ascii_lowercase())).or_insert(f);
-        if f.seat > kept.seat {
-            *kept = f;
-        }
+        seats.entry(crate::case_seats::case(f.chain, &f.venue, &f.case_id)).or_default().push((f.seat, f.class()));
         t.offered += usize::from(f.offered);
         match class_of(&f.state_name) {
             Class::InFlight | Class::Offered => t.in_flight += 1,
@@ -179,7 +179,7 @@ pub fn tally<'a>(facts: impl IntoIterator<Item = &'a Fact>) -> Tally {
         cell.2 = cell.2.saturating_add(fees.standby.unwrap_or(0));
         cell.3 = cell.3.saturating_add(fees.litigation.unwrap_or(0));
     }
-    t.cases = Cases::of(&last);
+    t.cases = Cases::of(seats);
     t
 }
 
@@ -229,6 +229,8 @@ pub fn facts_on(chains: &[u64], pool: &galeed_cli::v7::Pool, member: &str, entri
                 pointer,
                 parties: seat.parties.clone(),
                 fees,
+                code: seat.code.clone(),
+                rungs: seat.rungs,
             }
         })
         .collect()

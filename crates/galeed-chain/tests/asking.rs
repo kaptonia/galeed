@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::endpoints;
 use galeed_chain::judge::{self, Missing, NoReading, Rule};
 use galeed_chain::patience::{self, Class};
@@ -421,7 +421,7 @@ fn within_a_wait_a_split_is_asked_again_until_the_deadline() {
 }
 
 fn logs_over(from: u64, to: u64) -> Value {
-    Value::Arr(vec![galeed::json::parse(format!("{{\"fromBlock\":\"0x{from:x}\",\"toBlock\":\"0x{to:x}\"}}").as_bytes()).expect("a filter")])
+    Value::Arr(vec![galeed_chain::json::parse(format!("{{\"fromBlock\":\"0x{from:x}\",\"toBlock\":\"0x{to:x}\"}}").as_bytes()).expect("a filter")])
 }
 
 #[test]
@@ -513,7 +513,7 @@ fn one_place_giving_beside_a_null_waits_for_every_question_and_settles_as_before
     for (method, params) in [("eth_getBlockByNumber", pinned()), ("eth_getBlockByHash", by_hash())] {
         let settled = |a: Vec<(String, Result<W, Trouble>)>| judge::judge_settled(method, &params, a.into_iter().map(|(n, g)| (n, g.map_err(judge::Missing::from))).collect());
         let j = settled(one_has(BLOCK)).unwrap_or_else(|e| panic!("{method}: {e:?}"));
-        assert_eq!((j.sources, j.single_source, j.value), (vec!["http://a".to_string()], true, galeed::json::parse(BLOCK.as_bytes()).unwrap()), "{method}");
+        assert_eq!((j.sources, j.single_source, j.value), (vec!["http://a".to_string()], true, galeed_chain::json::parse(BLOCK.as_bytes()).unwrap()), "{method}");
         let j = settled(answers(&[("http://a", Ok(BLOCK)), ("http://b", Ok("null"))])).unwrap();
         assert_eq!((j.sources.len(), j.single_source), (1, true), "{method}: a table of two");
     }

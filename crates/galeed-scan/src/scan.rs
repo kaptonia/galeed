@@ -973,10 +973,10 @@ fn proven_tx(rpc: &Ask<'_>, eps: &Endpoints, chain_id: u64, tx_hash: &str, param
     let mut value: Option<Value> = None;
     let got = galeed_chain::action::proven(chain_id, &hash, || -> Result<Option<galeed_chain::tx::Tx>, ()> {
         for (_, mut ep) in rpc.nodes.channels(bearing(eps, chain_id).of(chain_id)) {
-            let Ok(w) = galeed_chain::patience::ask(ep.as_mut(), TX_METHOD, params) else { continue };
+            let Ok(w) = galeed_chain::patience::ask(ep.as_mut(), TX_METHOD, &galeed_chain::form::core(params)) else { continue };
             let Ok(t) = galeed_chain::tx::read(&w) else { continue };
             if t.hash == hash && !t.raw.is_empty() {
-                value = galeed_chain::judge::read_as_decided(TX_METHOD, params, &w);
+                value = galeed_chain::judge::read_as_decided(TX_METHOD, &galeed_chain::form::core(params), &w).map(galeed_chain::form::own);
                 return Ok(Some(t));
             }
         }
@@ -1039,22 +1039,22 @@ mod tests {
         );
         struct One(String, Arc<AtomicUsize>);
         impl Endpoint for One {
-            fn call(&mut self, method: &str, _: &Value) -> Result<galeed_chain::wire::W, Trouble> {
+            fn call(&mut self, method: &str, _: &galeed_chain::json::Value) -> Result<galeed_chain::wire::W, Trouble> {
                 if method == TX_METHOD {
                     self.1.fetch_add(1, Ordering::SeqCst);
                 }
                 Ok(galeed_chain::wire::parse(self.0.as_bytes()).expect("json"))
             }
             fn name(&self) -> String {
-                "t142".into()
+                "t147".into()
             }
             fn place(&self) -> String {
-                "t142".into()
+                "t147".into()
             }
         }
         let asked = Arc::new(AtomicUsize::new(0));
         let (o, a2) = (object.clone(), asked.clone());
-        let n = Nodes::new(move |name| (format!("t142-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(move |name| (format!("t147-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
         (n, asked, hexform::encode(&hash))
     }
 
@@ -1160,7 +1160,7 @@ mod ahead_tests {
     fn a_windows_candidates_are_read_ahead_in_batches_and_a_class_emitters_code_with_them() {
         struct Batches(String, Arc<Mutex<Vec<(String, String, usize)>>>);
         impl Endpoint for Batches {
-            fn call(&mut self, _: &str, _: &Value) -> Result<W, Trouble> {
+            fn call(&mut self, _: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
                 Ok(wire::parse(b"null").unwrap())
             }
             fn call_batch(&mut self, asks: &[galeed_chain::rpc::Ask<'_>]) -> Option<Result<Batched, Trouble>> {
@@ -1241,7 +1241,7 @@ mod receipt_logged_tests {
     struct Node(String, Arc<Mutex<Vec<String>>>);
 
     impl Endpoint for Node {
-        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
             if method == RECEIPT_METHOD {
                 self.1.lock().unwrap().push(self.0.clone());
             }

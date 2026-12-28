@@ -1,9 +1,9 @@
 use crate::gate;
 use crate::keep;
 use crate::node::{self, Endpoint, Next, NodeAddr};
-use crate::{Code, End, Note, Trouble, Why};
+use crate::{Code, End, Note, Refused, Trouble, Why};
 use std::collections::BTreeMap;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc;
 use galeed_chain::send::{Confirm, Fees};
 use galeed_seal::queue::{Queue, Queued, Step, RESENDS_MAX};
@@ -16,14 +16,20 @@ pub trait Signer {
     fn sign(&self, chain: u64, registry: Option<[u8; 20]>, entries: &[Vec<u8>], input: Option<Vec<u8>>, fees: Fees, nonce: u64) -> Result<(Vec<u8>, [u8; 32]), rpc::Trouble>;
 }
 
-pub fn entries_of(pile: &[Vec<u8>], hashes: &[[u8; 32]]) -> Result<Vec<Vec<u8>>, Trouble> {
+fn own_out<E: End>(end: &E, q: &Queue) -> Vec<galeed_chain::nonce::Own> {
+    let mut own = gate::out_in(q);
+    own.extend(end.sent_beside());
+    galeed_chain::nonce::joined(own)
+}
+
+pub fn entries_of(pile: &[Vec<u8>], hashes: &[[u8; 32]]) -> Result<Vec<Vec<u8>>, Refused> {
     hashes
         .iter()
-        .map(|h| pile.iter().find(|e| galeed::cryptox::sha256(e) == *h).cloned().ok_or_else(|| Trouble::text(Code::EntryMissing, galeed::hexform::encode(h))))
+        .map(|h| pile.iter().find(|e| galeed::cryptox::sha256(e) == *h).cloned().ok_or_else(|| Refused::EntryMissing(galeed::hexform::encode(h))))
         .collect()
 }
 
-pub fn key_gate(urls: &[NodeAddr], from: &[u8; 20]) -> Result<(), Trouble> {
+pub fn key_gate(urls: &[NodeAddr], from: &[u8; 20]) -> Result<(), Refused> {
     let mut answers = Vec::new();
     for u in urls {
         match node::endpoint_at(u.for_transport()) {
@@ -36,8 +42,8 @@ pub fn key_gate(urls: &[NodeAddr], from: &[u8; 20]) -> Result<(), Trouble> {
     }
     match galeed_chain::delegation::may_send(&answers) {
         Ok(()) => Ok(()),
-        Err(r @ galeed_chain::delegation::Refusal::Unread { .. }) => Err(Trouble::text(Code::Unreachable, r.evidence())),
-        Err(r) => Err(Trouble::text(Code::KeyHasCode, format!("{}: {}", r.name(), r.evidence()))),
+        Err(r @ galeed_chain::delegation::Refusal::Unread { .. }) => Err(Trouble::text(Code::Unreachable, r.evidence()).into()),
+        Err(r) => Err(Refused::KeyHasCode(format!("{}: {}", r.name(), r.evidence()))),
     }
 }
 
@@ -110,7 +116,7 @@ pub fn estimate(a: &GasAsk) -> Result<Estimate, Trouble> {
     let head_time = node::head_time(eps, chain).ok().map(|(time, _, _)| time);
     let (fees, more_left) = node::fees(eps, chain);
     let fees_left: Vec<Why> = left.into_iter().chain(more_left).collect();
-    let fees = fees.with_estimate(gas);
+    let fees = galeed_chain::send::with_estimate(fees, gas);
     let to = call.member("to").and_then(Value::as_str).and_then(galeed::hexform::decode).and_then(|b| <[u8; 20]>::try_from(b).ok()).ok_or_else(|| Trouble::new(Code::ChainShape, Why::Text(format!("{call:?}"))))?;
     let fees = fees.with_data(data_fee(eps, &fees.draft(chain, to, 0, data))?);
     Ok(Estimate { gas, calldata: galeed::hexform::encode(data), fees, fees_left, head_time })
@@ -464,7 +470,10 @@ pub fn out_on(q: &Queue, ids: &[String], chain: u64) -> Option<(Vec<String>, u64
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn anchor<E: End>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, fees: Fees, ask: gate::Ask) -> Result<Sent, E::Fail> {
+pub fn anchor<E: End>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, fees: Fees, ask: gate::Ask) -> Result<Sent, E::Fail>
+where
+    E::Fail: From<Refused>,
+{
     let mut b = b;
     let chain = b.chain;
     let refused = |f: E::Fail, ids: &[String]| -> E::Fail {
@@ -481,7 +490,7 @@ pub fn anchor<E: End>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, 
     let pass = ready(end, &mut b, &from, signer, fees, &ask, start, Some(&disk)).map_err(|f| refused(f, &b.ids))?;
     let entries = end.pile().and_then(|pile| entries_of(&pile, &b.hashes).map_err(Into::into)).map_err(|f| refused(f, &b.ids))?;
     end.note(Note::Stage(0));
-    let (raw, hash, nonce) = sign_new(signer, &b, &entries, fees).map_err(|t| refused(t.into(), &b.ids))?;
+    let (raw, hash, nonce) = sign_new(signer, &b, &entries, fees, &own_out(end, &disk)).map_err(|t| refused(t.into(), &b.ids))?;
     let tx = galeed::hexform::encode(&hash);
     let (out, queue) = keep::amend(end, |q| match out_on(q, &b.ids, b.chain) {
         Some(out) => Some(out),
@@ -509,7 +518,10 @@ pub fn anchor<E: End>(end: &E, b: Batch, signer: &dyn Signer, gas: Option<u64>, 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ready<E: End>(end: &E, b: &mut Batch, from: &[u8; 20], signer: &dyn Signer, fees: Fees, ask: &gate::Ask, start: u64, fence: Option<&Queue>) -> Result<gate::Pass, E::Fail> {
+fn ready<E: End>(end: &E, b: &mut Batch, from: &[u8; 20], signer: &dyn Signer, fees: Fees, ask: &gate::Ask, start: u64, fence: Option<&Queue>) -> Result<gate::Pass, E::Fail>
+where
+    E::Fail: From<Refused>,
+{
     crate::shut::check(end)?;
     b.urls = serving_urls(&b.urls, b.chain)?.0;
     key_gate(&b.urls, from)?;
@@ -552,7 +564,7 @@ fn earlier((txs, chain, ids): (Vec<String>, u64, Vec<String>), b: &Batch, gas: O
     Sent { tx: txs.last().cloned().unwrap_or_default(), chain, url, ids, gas, queue, earlier: true }
 }
 
-fn sign_new(signer: &dyn Signer, b: &Batch, entries: &[Vec<u8>], fees: Fees) -> Result<(Vec<u8>, [u8; 32], u64), Trouble> {
+fn sign_new(signer: &dyn Signer, b: &Batch, entries: &[Vec<u8>], fees: Fees, own: &[galeed_chain::nonce::Own]) -> Result<(Vec<u8>, [u8; 32], u64), Trouble> {
     let urls = &b.urls;
     let first = urls.first().map(NodeAddr::said).unwrap_or_default();
     let open = |url: &NodeAddr| node::endpoint_at(url.for_transport()).ok_or_else(|| Trouble::new(Code::SettingsShape, node::address_said(url.for_transport())));
@@ -560,6 +572,14 @@ fn sign_new(signer: &dyn Signer, b: &Batch, entries: &[Vec<u8>], fees: Fees) -> 
     let Some(from) = signer.from() else {
         return Err(last.unwrap_or_else(|| Trouble::text(Code::NoEndpoint, first)));
     };
+    let sign = |nonce: u64, taker: &str| match signer.sign(b.chain, Some(b.registry), entries, None, fees, nonce) {
+        Ok((raw, hash)) => Ok((raw, hash, nonce)),
+        Err(t) => Err(node::said_trouble(taker, &t)),
+    };
+    let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(b.chain, u.clone())).collect();
+    if let Some(nonce) = galeed_chain::nonce::pick(&eps, b.chain, &from, own) {
+        return sign(nonce, urls.first().map(NodeAddr::for_transport).unwrap_or_default());
+    }
     let params = galeed_chain::send::nonce_params(&from);
     let mut nodes: Vec<(String, Box<dyn rpc::Endpoint + Send>)> = Vec::new();
     let mut words: Vec<(usize, Trouble)> = Vec::new();
@@ -574,10 +594,7 @@ fn sign_new(signer: &dyn Signer, b: &Batch, entries: &[Vec<u8>], fees: Fees) -> 
         Ok(j) => {
             let taker = j.sources.first().cloned().unwrap_or_default();
             match j.value.as_str().and_then(node::wei).and_then(|n| u64::try_from(n).ok()) {
-                Some(nonce) => match signer.sign(b.chain, Some(b.registry), entries, None, fees, nonce) {
-                    Ok((raw, hash)) => return Ok((raw, hash, nonce)),
-                    Err(t) => return Err(node::said_trouble(&taker, &t)),
-                },
+                Some(nonce) => return sign(nonce, &taker),
                 None => last = Some(nonce_unread(&taker)),
             }
         }
@@ -681,7 +698,7 @@ impl Stuck {
         let same = Some(raw.to_vec());
         match self.offer {
             Offer::Unheld { fees, base_now } => match galeed_chain::send::again(old, Some(base_now), self.need, fees) {
-                galeed_chain::send::Again::Same(sent) => Stuck { sent, replay: same, offer: Offer::Unheld { fees: Fees { gas_limit: old.gas_limit.max(fees.gas_limit), ..Fees::replacing(old, fees) }, base_now }, ..self },
+                galeed_chain::send::Again::Same(sent) => Stuck { sent, replay: same, offer: Offer::Unheld { fees: Fees { gas_limit: old.gas_limit.max(fees.gas_limit), ..galeed_chain::send::replacing(old, fees) }, base_now }, ..self },
                 galeed_chain::send::Again::Anew(fees) => Stuck { sent: old, offer: Offer::Unheld { fees, base_now }, ..self },
             },
             Offer::PriceUnread | Offer::Spent => Stuck { sent: old, replay: same, ..self },
@@ -717,14 +734,13 @@ pub enum Offer {
     Unheld { fees: Fees, base_now: u64 },
 }
 
-pub fn again<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
+pub fn again<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail>
+where
+    E::Fail: From<Refused>,
+{
     let Some(raw) = stuck.replay.clone() else { return resend(end, b, stuck, fees, signer, ask) };
     let mut b = b;
-    let start = ask.from_block_of(b.chain).ok_or_else(|| Trouble::text(Code::NoRegistry, b.chain.to_string()))?;
-    let pass = ready(end, &mut b, &stuck.from, signer, fees, &ask, start, None)?;
-    if signer.from() != Some(stuck.from) {
-        return Err(Trouble::text(Code::AddressMismatch, galeed::hexform::encode(&stuck.from)).into());
-    }
+    let pass = may_go_again(end, &mut b, &stuck, fees, signer, &ask)?;
     let hash = galeed::cryptox::keccak256(&raw);
     let tx = galeed::hexform::encode(&hash);
     end.note(Note::Stage(0));
@@ -736,13 +752,28 @@ pub fn again<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn S
     Ok(Sent { tx, chain: b.chain, url, ids: b.ids, gas: None, queue: keep::read(end)?, earlier: false })
 }
 
-pub fn resend<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail> {
-    let mut b = b;
+fn may_go_again<E: End>(end: &E, b: &mut Batch, stuck: &Stuck, fees: Fees, signer: &dyn Signer, ask: &gate::Ask) -> Result<gate::Pass, E::Fail>
+where
+    E::Fail: From<Refused>,
+{
     let start = ask.from_block_of(b.chain).ok_or_else(|| Trouble::text(Code::NoRegistry, b.chain.to_string()))?;
-    let pass = ready(end, &mut b, &stuck.from, signer, fees, &ask, start, None)?;
+    let pass = ready(end, b, &stuck.from, signer, fees, ask, start, None)?;
     if signer.from() != Some(stuck.from) {
         return Err(Trouble::text(Code::AddressMismatch, galeed::hexform::encode(&stuck.from)).into());
     }
+    let eps: Vec<Endpoint> = b.urls.iter().map(|u| Endpoint::at(b.chain, u.clone())).collect();
+    if let Some(gap) = galeed_chain::nonce::gap(&eps, b.chain, &stuck.from, &own_out(end, &keep::read(end)?), stuck.nonce) {
+        return Err(gap.trouble().into());
+    }
+    Ok(pass)
+}
+
+pub fn resend<E: End>(end: &E, b: Batch, stuck: Stuck, fees: Fees, signer: &dyn Signer, ask: gate::Ask) -> Result<Sent, E::Fail>
+where
+    E::Fail: From<Refused>,
+{
+    let mut b = b;
+    let pass = may_go_again(end, &mut b, &stuck, fees, signer, &ask)?;
     end.note(Note::Stage(0));
     let first = b.urls.first().map(|u| u.for_transport().to_string()).unwrap_or_default();
     let (raw, hash) = signer.sign(stuck.chain, Some(stuck.to), &[], Some(stuck.input.clone()), fees, stuck.nonce).map_err(|t| node::said_trouble(&first, &t))?;
@@ -997,7 +1028,7 @@ fn unheld(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce: 
         Err(code) if code == Code::NoEndpoint || code.another_chain() => {
             let why = Unpriced::of(urls, Err(code));
             return match Queue::hashes(ids) {
-                Ok(h) if galeed_chain::send::hashes_of(&who.entries) == h => Unheld::Unserved(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce: nonce.unwrap_or_default(), to: who.registry, input: galeed_chain::send::registry_calldata(&who.entries), sent: Fees::fallback(), offer: Offer::PriceUnread, left: Vec::new(), unpriced: Some(why), need: None, replay: None }),
+                Ok(h) if galeed_chain::send::hashes_of(&who.entries) == h => Unheld::Unserved(Stuck { txs: txs.to_vec(), chain, from: who.from, nonce: nonce.unwrap_or_default(), to: who.registry, input: galeed_chain::send::registry_calldata(&who.entries), sent: galeed_chain::send::fallback(), offer: Offer::PriceUnread, left: Vec::new(), unpriced: Some(why), need: None, replay: None }),
                 _ => Unheld::Wait,
             };
         }
@@ -1108,7 +1139,7 @@ fn again_of(urls: &[NodeAddr], chain: u64, txs: &[String], ids: &[String], nonce
     .ok();
     let offer = match (txs.len() > RESENDS_MAX, now.base, gas) {
         (true, _, _) => Offer::Spent,
-        (false, Some(base_now), Some(gas)) => match resent_with_data(&eps, chain, who.registry, nonce, &input, now.fees.with_estimate(gas)) {
+        (false, Some(base_now), Some(gas)) => match resent_with_data(&eps, chain, who.registry, nonce, &input, galeed_chain::send::with_estimate(now.fees, gas)) {
             Some(fees) => Offer::Unheld { fees, base_now },
             None => Offer::PriceUnread,
         },
@@ -1144,7 +1175,7 @@ fn stuck_of(urls: &[NodeAddr], chain: u64, txs: &[String], held: &Value) -> Opti
         let eps: Vec<Endpoint> = urls.iter().map(|u| Endpoint::at(chain, u.clone())).collect();
         let now = node::fee_reading(&eps, chain);
         let offer = match now.base {
-            Some(base_now) if base_now > sent.max_fee => match resent_with_data(&eps, chain, to, nonce, &input, Fees::replacing(sent, now.fees)) {
+            Some(base_now) if base_now > sent.max_fee => match resent_with_data(&eps, chain, to, nonce, &input, galeed_chain::send::replacing(sent, now.fees)) {
                 Some(fees) => Offer::Resend { fees, base_now },
                 None => Offer::PriceUnread,
             },

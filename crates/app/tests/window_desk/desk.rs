@@ -118,7 +118,7 @@ fn a_read_failure_and_a_face_that_came_up_as_text_are_said_by_their_names() {
     let face = galeed::json::canonical_text(&galeed::json::read_open(br#"{"ok":false,"refused":"send","send":[]}"#).unwrap());
     let said = say(&face);
     assert!(said.starts_with(t(Key::RefusalSend)) && !said.contains(other), "{said}");
-    let why = crate::publish::CommittedRefused { name: crate::publish::COMMITTED_DISAGREED, who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())] };
+    let why = crate::publish::CommittedRefused { name: crate::publish::COMMITTED_DISAGREED, who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())], said: None };
     let said = say(&why.says());
     assert!(said.starts_with(t(Key::VerdictCommittedDisagreed)) && said.contains("端点 1 答 [1]") && said.contains("端点 2 答 [0]"), "{said}");
     let face = galeed_scan::scan::ScanError::NotBorne { chain_id: 11_155_111, what: "logs", reading: "disagreed".into(), who: vec![("rpc-1".into(), "[1]".into()), ("rpc-2".into(), "[0]".into())], unread: Vec::new() }.face();

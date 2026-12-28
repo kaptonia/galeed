@@ -195,7 +195,7 @@ mod tests {
         let answer = hexform::encode(&answer_of(&[Some(vec![0x11; 32]), None]));
         struct Node(String, String, String, Arc<AtomicUsize>, bool);
         impl Endpoint for Node {
-            fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+            fn call(&mut self, method: &str, params: &galeed_chain::json::Value) -> Result<W, Trouble> {
                 if method == "eth_call" {
                     self.3.fetch_add(1, Ordering::SeqCst);
                 }
@@ -204,7 +204,7 @@ mod tests {
                     "eth_blockNumber" => Ok(q("0x9")),
                     "eth_getCode" if self.4 => Ok(q(&self.1)),
                     "eth_getCode" => Ok(q("0x6001")),
-                    "eth_call" if galeed::json::canonical_text(params).contains(ADDRESS) => Ok(q(&self.2)),
+                    "eth_call" if galeed::json::canonical_text(&galeed_chain::form::own(params.clone())).contains(ADDRESS) => Ok(q(&self.2)),
                     _ => Err(Trouble::Node("{\"code\":-32000,\"message\":\"not on the tape\"}".into())),
                 }
             }

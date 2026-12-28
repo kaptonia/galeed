@@ -1,8 +1,8 @@
-# GALEED's wiring manifest for the read-only ZIKARON core snapshot (see README.md). Not a member of the root workspace
+# GALEED's wiring manifest for the read-only ZIKARON snapshot (see README.md). Not a member of the root workspace
 # (the root `Cargo.toml` excludes `vendor`); building here on its own is for checking the snapshot, see README.md.
 [workspace]
 resolver = "3"
-members = ["crates/zikaron"]
+members = ["crates/zikaron", "crates/zikaron-anchor", "crates/zikaron-net", "crates/zikaron-os", "crates/zikaron-together"]
 
 [profile.release]
 strip = "symbols"

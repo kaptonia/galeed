@@ -15,7 +15,7 @@ impl Reads for Chain2 {
     fn code_hash(&self, at: &str) -> Result<Option<String>, String> {
         self.codes.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map_or(Ok(None), |(_, r)| r.clone())
     }
-    fn first_code(&self, _: &str, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+    fn first_code(&self, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
         Err(galeed_venue::deployment::NoFirst::Head)
     }
     fn quote_type(&self, _: &str) -> Option<String> {
@@ -40,6 +40,12 @@ fn eravon() -> (&'static amanah::kinds::Preset, String) {
 
 fn usdc_sepolia() -> String {
     crate::tokens::factory_here(SEPOLIA).find(|(l, ..)| *l == "USDC").map(|(_, a, _)| a.to_ascii_lowercase()).unwrap()
+}
+
+fn laid() -> Vec<(String, Result<Option<String>, String>)> {
+    let p = eravon().0;
+    let own = |b: &str| Ok(Some(format!("0x{}", b.repeat(32))));
+    vec![(p.panels.first().expect("a panel").1.clone(), own("91")), (p.logic.clone(), own("e9"))]
 }
 
 fn draft_with_eravon() -> (Draft, String, String) {
@@ -70,8 +76,8 @@ fn a_start_block_cell_takes_one_to_the_largest_json_integer_and_nothing_else() {
     for (typed, fill) in [
         ("", Fill::Empty),
         ("   ", Fill::Empty),
-        ("1", Fill::Ok),
-        (" 7 ", Fill::Ok),
+        ("1", Fill::Checking),
+        (" 7 ", Fill::Checking),
         ("0", Fill::Bad(Said::Form)),
         ("+5", Fill::Bad(Said::Form)),
         ("-5", Fill::Bad(Said::Form)),
@@ -82,7 +88,7 @@ fn a_start_block_cell_takes_one_to_the_largest_json_integer_and_nothing_else() {
         assert_eq!(from_fill(typed), fill, "{typed:?}");
     }
     let max = galeed::json::INT_MAX;
-    assert_eq!(from_fill(&max.to_string()), Fill::Ok);
+    assert_eq!(from_fill(&max.to_string()), Fill::Checking);
     assert_eq!(from_block(&max.to_string()).map(FromBlock::get), Some(max));
     assert_eq!(from_fill(&(max + 1).to_string()), Fill::Bad(Said::Form), "one past the largest JSON integer");
 }
@@ -179,7 +185,7 @@ fn a_standard_venue_off_the_table_is_asked_for_its_start_block_then_its_token_an
     let (draft, _, code) = draft_with_eravon();
     let src = Src::Body(draft.body());
     let new = format!("0x{}", "c1".repeat(20));
-    let reads = Chain2 { tokens: vec![(new.clone(), Reading::Decimals(6, true))], ..Chain2::default() };
+    let reads = Chain2 { codes: laid(), tokens: vec![(new.clone(), Reading::Decimals(6, true))] };
     let first = need_eval(&d, &reads, &src, OP_SEPOLIA, &[], &[], true);
     let rows = first.seed.clone().expect("seeded");
     assert_eq!(rows.iter().map(|v| (v.chain, v.part.as_str(), v.standard, v.quotes, v.fill.clone())).collect::<Vec<_>>(), vec![(SEPOLIA, code.as_str(), true, 1, Fill::Bad(Said::Unfound(crate::own::start_said(&galeed_venue::deployment::NoFirst::Head))))], "one row: the venue whose start block was looked for and not found, the reason said and the cell left to fill, with its one quote");
@@ -192,6 +198,7 @@ fn a_standard_venue_off_the_table_is_asked_for_its_start_block_then_its_token_an
     assert_eq!(second.tokens.iter().map(|t| (t.chain, t.address.clone(), t.label.as_str(), t.decimals)).collect::<Vec<_>>(), vec![(SEPOLIA, usdc_sepolia(), "USDC", 6)], "the venue goes: its quote's token, missing here, is asked");
     assert_eq!(second.carried, vec![(code.clone(), 0)], "carried, its quote not yet");
     assert_eq!(second.given, Given { from_blocks: vec![(code.clone(), FromBlock::of(9).unwrap())], ..Given::default() });
+    v[0].fill = second.venues[0].2.clone();
     let mut tk = second.tokens.clone();
     tk[0].typed = new.clone();
     tk[0].fill = check_start(&new);
@@ -201,10 +208,34 @@ fn a_standard_venue_off_the_table_is_asked_for_its_start_block_then_its_token_an
     assert_eq!(third.given.tokens, vec![(usdc_sepolia(), new.clone())]);
     let plan_like = crate::align::carry_venues(&d, &reads, &draft.body(), OP_SEPOLIA, &third.given).expect("the same solve the carry runs");
     assert!(plan_like.left.is_empty() && plan_like.quotes_left.is_empty(), "the given composed here is the one the carry takes whole");
-    let refused = Chain2 { tokens: vec![(new.clone(), Reading::NoCode)], ..Chain2::default() };
+    let refused = Chain2 { codes: laid(), tokens: vec![(new.clone(), Reading::NoCode)] };
     tk[0].fill = Fill::Checking;
     let fourth = need_eval(&d, &refused, &src, OP_SEPOLIA, &v, &tk, false);
     assert_eq!((fourth.tokens[0].fill.clone(), fourth.carried.clone()), (Fill::Bad(Said::NoCode), vec![(code.clone(), 0)]), "a token refused is not given; its quote stays");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_start_block_typed_is_taken_only_where_the_contract_is_on_that_chain() {
+    let d = room("there");
+    let (draft, _, code) = draft_with_eravon();
+    let src = Src::Body(draft.body());
+    let (at, book) = (eravon().0.logic.clone(), eravon().0.panels.first().expect("a panel").1.clone());
+    let own = |b: &str| Ok(Some(format!("0x{}", b.repeat(32))));
+    let rows = need_eval(&d, &Chain2::default(), &src, OP_SEPOLIA, &[], &[], true).seed.expect("seeded");
+    let v = vec![NeedVenue { typed: "9".into(), fill: from_fill("9"), ..rows[0].clone() }];
+    for (form, codes, fill) in [
+        ("there", laid(), Fill::Ok),
+        ("nothing of it there", Vec::new(), Fill::Bad(Said::NoCode)),
+        ("only the panel book it shares with the other contract of its name", vec![(book, own("91"))], Fill::Bad(Said::NoCode)),
+        ("the nodes do not answer", vec![(at, Err("chain-unread".to_string()))], Fill::Bad(Said::Unread(crate::align::R_STANDARD_UNREAD.to_string()))),
+    ] {
+        let reads = Chain2 { codes, ..Chain2::default() };
+        let out = need_eval(&d, &reads, &src, OP_SEPOLIA, &v, &[], false);
+        assert_eq!(out.venues, vec![(code.clone(), "9".to_string(), fill.clone())], "{form}");
+        assert_eq!(out.given.from_blocks.len(), usize::from(fill == Fill::Ok), "{form} · victim: a judge told the venue goes along to a chain where it does not exist");
+        assert_eq!(out.carried, if fill == Fill::Ok { vec![(code.clone(), 0)] } else { Vec::new() }, "{form}");
+    }
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -220,7 +251,7 @@ fn a_draft_venue_off_the_table_needs_its_own_cell_before_it_goes() {
     let mut v = rows;
     v[0].typed = "12".into();
     v[0].fill = from_fill("12");
-    let second = need_eval(&d, &Chain2::default(), &src, OP_SEPOLIA, &v, &[], false);
+    let second = need_eval(&d, &Chain2 { codes: laid(), ..Chain2::default() }, &src, OP_SEPOLIA, &v, &[], false);
     assert_eq!((second.carried.clone(), second.tokens.len()), (vec![(code.clone(), 0)], 1), "{second:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -255,25 +286,39 @@ fn a_result_lands_only_on_the_row_it_was_checked_for_and_the_sheet_then_rests() 
 
 #[test]
 fn the_preset_rows_are_one_per_home_chain_where_the_preset_is_found_or_already_held() {
-    let (p, _) = eravon();
-    let set = [SEPOLIA, OP_SEPOLIA];
-    let mine = |d: &Draft| preset_rows(d, &set).into_iter().filter(|(x, ..)| std::ptr::eq(*x, p)).map(|(_, c, added)| (c, added)).collect::<Vec<_>>();
-    let on: Vec<(u64, bool)> = set.iter().filter(|c| p.on(**c).is_some()).map(|c| (*c, false)).collect();
-    assert_eq!(mine(&Draft::default()), on, "nothing held: the chains of the built-in table");
-    let mut d = Draft::default();
-    assert!(add_preset_to(&mut d, SEPOLIA, p));
-    assert!(p.on(OP_SEPOLIA).is_none(), "OP Sepolia is off the built-in table");
-    assert_eq!(mine(&d), vec![(SEPOLIA, true), (OP_SEPOLIA, false)], "held once: a row on every home chain, added where it is");
-    let rows = |d: &Draft, set: &[u64]| preset_rows(d, set).into_iter().map(|(p, c, added)| (p.name_en.as_str(), c, added)).collect::<Vec<_>>();
+    let rows = |d: &Draft, set: &[u64], used: &[(u64, String)]| preset_rows(d, set, used).into_iter().map(|(p, c, added)| (p.name_en.as_str(), c, added)).collect::<Vec<_>>();
     let (new, earlier) = ("ERAVON - Escrow", "ERAVON - Escrow (earlier contract)");
-    assert_eq!(rows(&Draft::default(), &[1]), [(new, 1, false), (earlier, 1, false)], "both contracts are listed, the new one first");
-    assert_eq!(rows(&Draft::default(), &[8453]), [(new, 8453, false), (earlier, 8453, false)], "victim: a judge who added Base and finds no venue to quote on there");
+    let (_, code) = eravon();
+    let all = [1, SEPOLIA, OP_SEPOLIA, 8453];
+    assert_eq!(rows(&Draft::default(), &all, &[]), all.map(|c| (new, c, false)), "victim: a new judge who takes the earlier contract for one to add");
     let mut d = Draft::default();
-    for p in amanah::kinds::presets() {
-        assert!(add_preset_to(&mut d, 1, p), "one covenant holds both");
-    }
-    assert_eq!(rows(&d, &[1]), [(new, 1, true), (earlier, 1, true)]);
+    assert!(add_preset_to(&mut d, 1, &amanah::kinds::presets()[0]));
+    assert_eq!(rows(&d, &all, &[]), all.map(|c| (new, c, c == 1)), "held once: a row on every home chain, added where it is");
+    let used = [(SEPOLIA, code.clone())];
+    assert_eq!(rows(&d, &all, &used), [(new, 1, true), (new, SEPOLIA, false), (new, OP_SEPOLIA, false), (new, 8453, false), (earlier, SEPOLIA, false)], "victim: a judge who removed the earlier contract by mistake: on the chain his published version declares it on, and no other");
+    let (e, _) = eravon();
+    assert!(add_preset_to(&mut d, SEPOLIA, e), "one covenant holds both");
+    let back = d.items.last().unwrap();
+    assert_eq!((back.from_block, back.views.len(), d.quotes.last().unwrap().type_string.as_str()), (12010682, 2, e.quote_type.as_str()), "it comes back with its first block, its declarations and its quote's form");
+    assert_eq!(rows(&d, &all, &used), [(new, 1, true), (new, SEPOLIA, false), (new, OP_SEPOLIA, false), (new, 8453, false)], "in the draft again: the table above names it, the list does not");
     assert_eq!(d.quotes.len(), 2, "each has its own price");
+}
+
+#[test]
+fn a_standard_deployed_on_no_chain_yet_is_offered_nowhere_and_one_added_by_hand_keeps_its_own_page() {
+    let set = [1, SEPOLIA, OP_SEPOLIA];
+    let p = amanah::kinds::presets().iter().find(|p| !p.deployed()).expect("a standard waiting for its deployment");
+    let rows = |d: &Draft| preset_rows(d, &set, &[]).into_iter().filter(|(x, _, _)| *x == p).map(|(_, c, added)| (c, added)).collect::<Vec<_>>();
+    assert_eq!(rows(&Draft::default()), [], "victim: a judge who presses Add for a venue that is on no chain");
+    let item = amanah::Item { chain_id: SEPOLIA, code_hash: p.code_hash.clone(), from_block: 7, standard: true, ..Default::default() };
+    let d = Draft { items: vec![item], ..Default::default() };
+    assert_eq!(rows(&d), [(SEPOLIA, true)], "held by hand: where it is, and no key for the chains it is not on");
+    let q = amanah::Quote::blank(&amanah::quote_key(SEPOLIA, &p.code_hash, None), &p.quote_type);
+    crate::lang::set(crate::lang::Lang::Zh);
+    assert_eq!((q.words("amountCap").map(t), q.words("premiumBps").map(t)), (Some("期费上限"), Some("待命费（基点，按每期期费）")), "victim: a judge who writes the cap of a whole deal and takes on a contract of that much every month");
+    let (e, code) = eravon();
+    let q = amanah::Quote::blank(&amanah::quote_key(SEPOLIA, &code, None), &e.quote_type);
+    assert_eq!((q.words("amountCap").map(t), q.words("premiumBps").map(t)), (Some("标的上限"), Some("待命费（基点）")));
 }
 
 #[test]
@@ -376,14 +421,14 @@ fn values_kept_from_a_stopped_add_are_back_in_their_cells_and_checked_again() {
     let (draft, _, code) = draft_with_eravon();
     let src = Src::Body(draft.body());
     let new = format!("0x{}", "c1".repeat(20));
-    let reads = Chain2 { tokens: vec![(new.clone(), Reading::Decimals(6, true))], ..Chain2::default() };
+    let reads = Chain2 { codes: laid(), tokens: vec![(new.clone(), Reading::Decimals(6, true))] };
     let kept = Given { from_blocks: vec![(code.to_ascii_uppercase().replacen("0X", "0x", 1), FromBlock::of(9).unwrap())], venues: Vec::new(), tokens: vec![(usdc_sepolia(), new.clone())] };
     let out = need_seeded(&d, &reads, &src, OP_SEPOLIA, &kept);
     let rows = out.seed.clone().expect("seeded");
     assert_eq!(rows.iter().map(|v| (v.typed.as_str(), v.fill.clone())).collect::<Vec<_>>(), vec![("9", Fill::Ok)]);
     assert_eq!(out.tokens.iter().map(|t| (t.typed.clone(), t.fill.clone())).collect::<Vec<_>>(), vec![(new.clone(), Fill::Ok)], "the kept token address is checked again on the new chain");
     assert_eq!((out.carried.clone(), out.given.tokens.clone()), (vec![(code.clone(), 1)], vec![(usdc_sepolia(), new.clone())]));
-    let gone = Chain2::default();
+    let gone = Chain2 { codes: laid(), ..Chain2::default() };
     let again = need_seeded(&d, &gone, &src, OP_SEPOLIA, &kept);
     assert_eq!(again.tokens.iter().map(|t| t.fill.clone()).collect::<Vec<_>>(), vec![Fill::Bad(Said::NoCode)], "a kept value that no longer checks is shown refused, not given");
     let none = need_seeded(&d, &reads, &src, OP_SEPOLIA, &Given::default());
@@ -431,7 +476,7 @@ fn values_kept_then_all_cleared_go_out_as_none_in_the_confirm_sheet_the_press_an
     s.carry = Some(c);
     let body = crate::amanah::versions(&crate::ledger::read(&d, &root).rows().map(|r| r.to_vec()).unwrap_or_default()).into_iter().max_by_key(|v| v.seq).map(|v| v.body).expect("the version");
     let src = Src::Body(body);
-    let out = need_seeded(&d, &Chain2::default(), &src, OP_SEPOLIA, &kept);
+    let out = need_seeded(&d, &Chain2 { codes: laid(), ..Chain2::default() }, &src, OP_SEPOLIA, &kept);
     s.need = Some(Need::new(OP_SEPOLIA, "OP Sepolia".into(), NeedFor::Carry, String::new(), src));
     need_landed(&mut s, OP_SEPOLIA, &NeedFor::Carry, out);
     assert_eq!(crate::window::own::carry_asked(&s), Some(kept.clone()), "the kept values back in their cells go as given");
@@ -496,4 +541,42 @@ fn the_counterpart_step_says_a_token_without_decimals_apart_from_a_chain_out_of_
     for r in [Reading::NoDecimals, Reading::Unreachable] {
         assert_eq!(said(r), crate::lang::both_of(|| super::super::settings::reading_words(&r)), "{r:?}: the add and detail sheets' words");
     }
+}
+
+#[test]
+fn an_earlier_contract_removed_by_mistake_is_put_back_from_the_list_and_a_new_judge_never_sees_it() {
+    let (e, code) = eravon();
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5f; 16], "judge");
+    let mut w = crate::window::desk_frames::walk::Walk::new(crate::roles::Role::Judge);
+    w.genesis();
+    crate::lang::set(crate::lang::Lang::Zh);
+    let chain = w.p.shell().desk.seat_chain().expect("the home's chain");
+    let venues = |w: &mut crate::window::desk_frames::walk::Walk| {
+        w.go(crate::state::Page::Studio);
+        w.p.shell().desk.studio_tab = 1;
+        w.idle(4);
+    };
+    venues(&mut w);
+    assert!(w.shows(amanah::kinds::presets()[0].name()) && !w.shows(e.name()), "victim: a new judge who takes the earlier contract for one to add: {:?}", w.painted());
+    let mut both = Draft { version: 1, text_md: "terms".into(), anchor_chain_id: chain, ..Default::default() };
+    assert!(add_preset_to(&mut both, chain, e));
+    both.items[0].views.truncate(1);
+    both.quotes.clear();
+    let key = crate::publish::signing_key(&d, &crate::account::Signer::of(&d, &me)).expect("the seat's key");
+    let step = crate::publish::mint_amanah(&d, &me, key, &both, None);
+    assert!(step.ok, "{}", step.says);
+    let without = Draft { items: Vec::new(), quotes: Vec::new(), ..both.clone() };
+    for (held, listed) in [(&both, 1), (&without, 1)] {
+        held.write(&d, &me).expect("the draft");
+        let s = &mut w.p.shell().desk;
+        s.reread_judge_draft();
+        s.read_ledger();
+        venues(&mut w);
+        assert_eq!(w.all(e.name()).len(), listed, "declared: the table names it; removed: the list offers it: {:?}", w.painted());
+    }
+    w.press_on_row(t(Key::ReadNetAdd), e.name());
+    let kept = Draft::read(&d, &me).expect("a draft");
+    let it = kept.items.iter().find(|i| i.code_hash == code).unwrap_or_else(|| panic!("victim: a judge who cannot put back what he removed: {:?}", kept.items));
+    assert_eq!((it.from_block, it.views.len()), (e.on(chain).unwrap().1, 2));
+    assert!(kept.quotes.iter().any(|q| q.type_string == e.quote_type), "and a quote can be written for it: {:?}", kept.quotes);
 }

@@ -22,6 +22,8 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 | Linux 服务器（只有命令行，x86_64 / aarch64） | [`galeed-0.1.5-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-x86_64-musl.tar.gz) · [`galeed-0.1.5-linux-aarch64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-aarch64-musl.tar.gz) |
 | 源码 | [`galeed-0.1.5-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-src.tar.gz) |
 
+最新预览版 [`0.1.5.1`](https://github.com/kaptonia/galeed/releases/tag/v0.1.5.1)（未锚定）。
+
 下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
 ## 平台
@@ -163,7 +165,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/galeed-evidence` | `courtevidence/2`：证据清单与摘要（两种字面都读）、后量子混合收件钥、收件钥的挑选、age 加密 |
 | `crates/galeed-face` | 身份之面：名字、面形与钥之同意（建在随附的 ZIKARON 核上） |
 | `crates/galeed-store` | 账本的盘上存储 |
-| `crates/galeed-net` | 传输：到节点与 REST API 的 HTTP/HTTPS 问答（TLS 配置只此一处）、代理与代理配置脚本 |
+| `crates/galeed-net` | 传输：到节点与 REST API 的 HTTP/HTTPS 问答、代理与代理配置脚本，经随附快照里的 ZIKARON 传输收发（TLS 配置只在那一处） |
 | `crates/galeed-chain` | 链访问：JSON-RPC 与 REST API、多节点一致读、日志扫描、交易与回执 |
 | `crates/galeed-scan` | 扫描：按依据扫锚、判词、重放、节点一致性 |
 | `crates/galeed-anchor` | 登记合约的客户端与锚、判决证明包、codeHash 核对 |
@@ -179,7 +181,7 @@ macOS 与 Linux 的包落在 `dist/`，各附一份 `SHA256SUMS-<系统>-<架构
 | `crates/galeed-pack` | 打包件：第三方许可声明生成器、让包里不带构建机信息的几步、Windows 包的构建与排布、Windows 安装包与它的安装自检、AppImage 运行时的核对 |
 | `crates/galeed-ui` | 组件库与外观 |
 | `crates/app` | 桌面应用 `app` 与命令行程序 `galeed`：三个席位的各页、密钥库与本机数据、设置 |
-| `vendor/zikaron-crates` | 身份之面所依的 ZIKARON 核心 crate 的冻结快照 |
+| `vendor/zikaron-crates` | ZIKARON 核心与读链层五个 crate 的冻结快照:身份之面、记录包与读链都建在它上面 |
 | `base/docs/` | 产品实现的法文本 |
 | `base/galeed-core/contracts/src/` | 登记合约 `GaleedRegistry`、换钥簿 `GaleedSuccessionBook` 与公共分账合约 `GaleedSplit` 的 Solidity 源码 |
 | `packaging/` | macOS 与 Linux 的打包脚本与图标 |

@@ -132,6 +132,14 @@ impl Drop for DirLock {
     }
 }
 
+pub fn from_outside(file: &Path, now: u64) -> std::io::Result<()> {
+    imp::from_outside(file, now).map_err(|e| named("mark as from outside", file.display(), e))
+}
+
+pub fn is_from_outside(file: &Path) -> std::io::Result<bool> {
+    imp::is_from_outside(file).map_err(|e| named("read the mark of", file.display(), e))
+}
+
 pub fn keep_owner_only(dir: &Path) -> std::io::Result<()> {
     imp::keep_owner_only(dir).map_err(|e| named("owner-only", dir.display(), e))
 }

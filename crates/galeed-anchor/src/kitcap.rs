@@ -74,7 +74,7 @@ pub fn method_of(what: &str) -> Option<&'static str> {
 pub const OF_THE_LANDED_BLOCK: [&str; 4] = [BLOCK_METHOD, BLOCK_RECEIPTS_METHOD, PROOF_METHOD, RAW_TX_METHOD];
 
 fn read(rpc: &Nodes, eps: &Endpoints, chain: u64, method: &str, params: Value, what: &'static str, weakest: &mut &'static str) -> Result<Value, CaptureError> {
-    let mut pauses = if OF_THE_LANDED_BLOCK.contains(&method) { galeed_chain::judge::not_yet_pauses() } else { Vec::new() }.into_iter();
+    let mut pauses = if OF_THE_LANDED_BLOCK.contains(&method) { galeed_chain::judge_own::not_yet_pauses() } else { Vec::new() }.into_iter();
     loop {
         let reading = load_bearing(rpc, eps, chain, method, &params);
         let got = match (reading.agreed_value(), reading.single_source_value()) {
@@ -304,7 +304,7 @@ fn ahead_of_landed(rpc: &Nodes, eps: &Endpoints, chain_id: u64, number: u64, sen
 }
 
 fn whole_block(rpc: &Nodes, names: &[String], number: u64) -> Option<galeed_chain::wire::W> {
-    rpc.channels(names).into_iter().find_map(|(_, mut ep)| galeed_chain::patience::ask(ep.as_mut(), BLOCK_METHOD, &block_params(number, true)).ok().filter(|w| !w.is_null()))
+    rpc.channels(names).into_iter().find_map(|(_, mut ep)| galeed_chain::patience::ask(ep.as_mut(), BLOCK_METHOD, &galeed_chain::form::core(&block_params(number, true))).ok().filter(|w| !w.is_null()))
 }
 
 pub const DEPOSIT_TYPE: u8 = 0x7e;
@@ -342,7 +342,7 @@ fn block_raws(rpc: &Nodes, eps: &Endpoints, chain_id: u64, block_hash: &[u8; 32]
             break;
         }
         for part in left.chunks(galeed_chain::ahead::BATCH_MAX) {
-            let asks: Vec<galeed_chain::rpc::Ask<'_>> = part.iter().map(|i| (RAW_TX_METHOD, by_hash(&hashes[*i]))).collect();
+            let asks: Vec<galeed_chain::rpc::Ask<'_>> = part.iter().map(|i| (RAW_TX_METHOD, galeed_chain::form::core(&by_hash(&hashes[*i])))).collect();
             let Some(Ok(got)) = ep.call_batch(&asks) else { break };
             for (i, a) in part.iter().zip(got) {
                 if let Some(bytes) = a.and_then(Result::ok).and_then(|w| w.as_str().and_then(hex_bytes)).filter(|b| cryptox::keccak256(b) == hashes[*i]) {
@@ -486,7 +486,7 @@ mod tests {
         let hashes: Vec<[u8; 32]> = txs.iter().map(|t| super::hex_of(t, "hash").and_then(|b| super::pad32(&b)).unwrap()).collect();
         let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":10,"endpoints":["alpha","beta"]}]}"#).unwrap();
         let none = Nodes::answering("kitraw", &[("alpha", vec![]), ("beta", vec![])]);
-        let whole = |txs: &[super::Value]| Some(galeed_chain::wire::from_core(&super::Value::Obj(vec![("hash".into(), super::Value::Str(format!("0x{}", "07".repeat(32)))), ("transactions".into(), super::Value::Arr(txs.to_vec()))])));
+        let whole = |txs: &[super::Value]| Some(galeed_chain::wire::written(&super::Value::Obj(vec![("hash".into(), super::Value::Str(format!("0x{}", "07".repeat(32)))), ("transactions".into(), super::Value::Arr(txs.to_vec()))])));
         let raws = super::block_raws(&none, &eps, 10, &[7; 32], &hashes, whole(&txs)).expect("victim: a judge on OP whose ruling landed and whose evidence kit waits on the one node that serves original transactions");
         assert!(raws.iter().zip(&hashes).all(|(r, h)| galeed::cryptox::keccak256(r) == *h));
         let mut forged = txs.clone();

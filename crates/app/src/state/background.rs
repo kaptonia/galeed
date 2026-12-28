@@ -189,7 +189,7 @@ impl Shell {
         let data = self.data.clone();
         crate::desk_action::read(self, crate::work::of(&wake), false, crate::desk_task::Read::GuildDraw, move || {
             let (d, a) = (data.clone(), acct.clone());
-            let got = crate::endpoints::together(lines, move |chain, wire: crate::publish::Wire| crate::panel::draw_now(&d, &a, &crate::publish::Line::Wire(&wire), chain, &wire.registry, None, None));
+            let got = crate::endpoints::together(lines, move |chain, wire: crate::publish::Wire| crate::panel::draw_now(&d, &a, &crate::publish::Line::Wire(&wire), chain, None, None));
             Box::new(move |s: &mut Shell| {
                 if s.seat != SEATS[1] || s.account().as_deref() != Some(acct.as_str()) {
                     return;

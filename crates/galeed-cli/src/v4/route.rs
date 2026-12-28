@@ -300,17 +300,15 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
             poor = true;
             continue;
         }
-        let estimate = net.estimate(eps, chain, galeed_chain::send::estimate_call(&sender, case, data), &mut weakest)?;
+        let estimate = net.estimate(eps, chain, galeed_chain::settle::estimate_call(&sender, case, data), &mut weakest)?;
         let gas = draw_gas(estimate, route_gas)?;
-        let nonce = net.read_value(eps, chain, n::M_NONCE, galeed_chain::send::nonce_params(&sender), &mut weakest)?;
-        let nonce = nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, nonce.clone())]))?;
-        let fees = galeed_chain::send::Fees { gas_limit: gas, ..galeed_chain::settle::fee_reading(&net.wire, eps, chain).fees.with_estimate(estimate) };
+        let fees = galeed_chain::send::Fees { gas_limit: gas, ..galeed_chain::send::with_estimate(galeed_chain::settle::fee_reading(&net.wire, eps, chain).fees, estimate) };
         let fees = fees.with_data(net.data_fee(eps, chain, &fees.draft(chain, *case, 0, data), &mut weakest)?);
-        let plan = crate::net::plan_of(chain, nonce, &fees);
         if !draw_funded(have, fees.cap_wei()) {
             poor = true;
             continue;
         }
+        let plan = crate::net::plan_of(chain, net.next_nonce(eps, chain, &sender, &mut weakest)?, &fees);
         let call = tx::Call::Venue { venue: *case, data: data.to_vec() };
         let signed = tx::sign_and_encode(key, &plan, &call).ok_or_else(|| cmd::refused(crate::codes::Reason::SendRefused, vec![]))?;
         let (_, receipt) = net.settle(eps, chain, key, &plan, fees, &call, &signed.raw_hex())?;

@@ -248,7 +248,7 @@ pub struct Seat {
     pub judge: String,
     pub sourcing: Option<&'static str>,
     pub read: galeed_venue::seat::Seat,
-    pub quote: Option<String>,
+    pub code: String,
 }
 
 impl Seat {
@@ -279,7 +279,7 @@ impl Seat {
             judge: read.judge.to_ascii_lowercase(),
             sourcing: None,
             read: read.clone(),
-            quote: None,
+            code: String::new(),
         }
     }
 

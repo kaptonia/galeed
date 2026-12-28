@@ -124,7 +124,7 @@ mod locked;
 pub use locked::*;
 mod auto;
 use auto::*;
-pub use auto::{accept_clock, cap_reached, cap_unreadable, lands_late, max_open};
+pub use auto::{accept_clock, cap_reached, cap_unreadable, lands_late, max_open, open_beside};
 mod economy;
 pub use economy::*;
 mod records;

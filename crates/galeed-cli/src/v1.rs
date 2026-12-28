@@ -648,7 +648,7 @@ pub(crate) fn kit_dir_of(o: &Opts, dir: &std::path::Path) -> Result<Option<OsStr
 
 pub fn entries_for(dir: &std::path::PathBuf, hashes: &[[u8; 32]]) -> Result<Vec<Vec<u8>>, Value> {
     let pile = ledger::pile(dir).map_err(ledger::store_refused)?;
-    galeed_send::batch::entries_of(&pile.entries, hashes).map_err(|t| cmd::refused(crate::codes::Reason::Entry, vec![(n::K_HASH, cmd::s(&crate::sealedsend::said(&t.why)))]))
+    galeed_send::batch::entries_of(&pile.entries, hashes).map_err(|t| cmd::refused(crate::codes::Reason::Entry, vec![(n::K_HASH, cmd::s(&t.tail()))]))
 }
 
 pub(crate) fn anchor_form(registry: Option<[u8; 20]>, want: Option<[u8; 32]>) -> Result<([u8; 20], Option<[u8; 32]>), Misuse> {

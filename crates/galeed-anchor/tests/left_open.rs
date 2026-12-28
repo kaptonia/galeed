@@ -1,4 +1,3 @@
-use galeed::json::Value;
 use galeed_anchor::codehash::{verify, CodeCheck, CODE_METHOD};
 use galeed_chain::consensus::{self, CHAIN_ID_METHOD, HEAD_METHOD};
 use galeed_chain::nodes::{Endpoints, Nodes};
@@ -18,7 +17,7 @@ struct Told {
 struct Node(String, Arc<Told>);
 
 impl Endpoint for Node {
-    fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
         if method == CHAIN_ID_METHOD {
             let mut held = self.1.chain_held.lock().unwrap();
             while *held {

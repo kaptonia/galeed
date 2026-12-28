@@ -1,4 +1,4 @@
-use galeed::json::Value;
+use galeed_chain::json::Value;
 
 #[test]
 fn a_log_index_node_on_a_replayed_run_is_read_from_the_tape_and_never_dialled() {

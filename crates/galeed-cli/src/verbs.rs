@@ -259,6 +259,13 @@ pub(crate) fn too_early(detail: &str) -> Answer {
     ))
 }
 
+pub(crate) fn nonce_gap(detail: &str) -> Answer {
+    out::denied(Reason::NonceGap, vec![(Key::Detail, s(detail))]).telling(out::pick(
+        "此账户在这条链上更早的一个交易序号还空着,这一笔暂时上不了链,本次未发送;请先用此账户在这条链上发送任意一笔交易,再重发这一笔".to_string(),
+        "An earlier transaction nonce of this account on this chain is still empty, so this one cannot go on chain yet; nothing was sent. Send any transaction from this account on this chain first, then send this one again".to_string(),
+    ))
+}
+
 pub(crate) fn fence_detail(chain: u64, head_time: u64, after: u64) -> String {
     galeed_send::said(&galeed_send::Why::TooEarly { chain, head_time, after })
 }

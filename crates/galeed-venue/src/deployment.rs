@@ -125,6 +125,33 @@ pub fn contract_hash(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str)
     Ok(matches!(key_code(&code), KeyCode::Other).then(|| hexform::encode(&cryptox::keccak256(&code))))
 }
 
+const PROXY_CREATES: [u8; 10] = [0x3d, 0x60, 0x2d, 0x80, 0x60, 0x0a, 0x3d, 0x39, 0x81, 0xf3];
+pub const PROXY_RUNS: [u8; 10] = [0x36, 0x3d, 0x3d, 0x37, 0x3d, 0x3d, 0x3d, 0x36, 0x3d, 0x73];
+pub const PROXY_ENDS: [u8; 15] = [0x5a, 0xf4, 0x3d, 0x82, 0x80, 0x3e, 0x90, 0x3d, 0x91, 0x60, 0x2b, 0x57, 0xfd, 0x5b, 0xf3];
+
+fn minimal_proxy(code: &[u8]) -> bool {
+    code.len() == PROXY_RUNS.len() + 20 + PROXY_ENDS.len() && code.starts_with(&PROXY_RUNS) && code.ends_with(&PROXY_ENDS)
+}
+
+pub fn stands_under(code: &[u8], case_id: &[u8; 32], address: &str) -> bool {
+    let Some(deployer) = code_bytes(galeed_anchor::chelek::DEPLOYER).and_then(|b| <[u8; 20]>::try_from(b).ok()) else { return false };
+    let init: Vec<u8> = PROXY_CREATES.iter().chain(code).copied().collect();
+    hexform::encode(&galeed_anchor::deploy::create2(&deployer, case_id, &init)).eq_ignore_ascii_case(address)
+}
+
+pub fn case_stands(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, opened_at: u64) -> Result<bool, crate::read::ReadError> {
+    let code = match code_at_head(rpc, eps, chain_id, address) {
+        Ok((code, _)) => code,
+        Err(Recognised::Unavailable { reading, who }) => return Err(crate::read::ReadError::Unread { what: CODE_METHOD, reading, who }),
+        Err(_) => return Ok(false),
+    };
+    if !minimal_proxy(&code) {
+        return Ok(true);
+    }
+    Ok(crate::read::cases_said(rpc, eps, chain_id, address, opened_at)?.iter().any(|id| stands_under(&code, id, address)))
+}
+
+
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoFirst {

@@ -147,7 +147,7 @@ mod tests {
     }
 
     fn build(coded: bool) -> Chain {
-        build_with(coded, b"entry t159")
+        build_with(coded, b"entry t164")
     }
 
     fn build_with(coded: bool, entry: &[u8]) -> Chain {
@@ -318,9 +318,9 @@ mod tests {
     struct Node(String, Arc<Chain>, Arc<Mutex<Vec<String>>>);
 
     impl Endpoint for Node {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &galeed_chain::json::Value) -> Result<W, Trouble> {
             self.2.lock().unwrap().push(method.to_string());
-            Ok(wire::from_core(&self.1.answer(method, params)))
+            Ok(wire::written(&self.1.answer(method, &galeed_chain::form::own(params.clone()))))
         }
         fn call_batch(&mut self, asks: &[galeed_chain::rpc::Ask<'_>]) -> Option<Result<galeed_chain::rpc::Batched, Trouble>> {
             Some(Ok(asks.iter().map(|(m, p)| Some(self.call(m, p))).collect()))
@@ -345,7 +345,7 @@ mod tests {
     fn scan(c: &Arc<Chain>, basis: &Value, kits: Option<&Held>) -> (Vec<u8>, usize, Vec<String>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (cc, aa) = (c.clone(), asked.clone());
-        let nodes = Nodes::new(move |name| (format!("t159#{name}"), Ok(Box::new(Node(format!("t159#{name}"), cc.clone(), aa.clone())) as Box<dyn Endpoint + Send>)));
+        let nodes = Nodes::new(move |name| (format!("t164#{name}"), Ok(Box::new(Node(format!("t164#{name}"), cc.clone(), aa.clone())) as Box<dyn Endpoint + Send>)));
         let eps = Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":{CHAIN},"endpoints":["alpha","beta"]}}]}}"#).as_bytes()).unwrap();
         let got = crate::scan::scan_from(&nodes, &eps, basis, None, kits.map(|k| k as &dyn Kits)).expect("扫得成");
         let after: Vec<String> = asked.lock().unwrap().iter().filter(|m| !["eth_chainId", "eth_blockNumber", "eth_getLogs"].contains(&m.as_str())).cloned().collect();

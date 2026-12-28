@@ -478,6 +478,17 @@ pub fn view_of(body: &Value, contract: &str, code_hash: &str, standard: bool, ro
     Some((galeed_venue::read::view_decl(v)?, at))
 }
 
+pub fn views_of(body: &Value, chain: u64, contract: &str, code_hash: &str, standard: bool) -> Vec<crate::venue_data::Declared> {
+    use galeed_cli::names as n;
+    let (list, key, want) = if standard { (amanah::member::STANDARDS, amanah::member::CODE_HASH, code_hash) } else { (amanah::member::VENUES, amanah::member::CONTRACT, contract) };
+    let Some(Value::Arr(items)) = body.get(list) else { return Vec::new() };
+    let here = |it: &&Value| it.get(amanah::member::CHAIN_ID) == Some(&Value::Int(chain)) && it.get(key).and_then(Value::as_str).unwrap_or_default().eq_ignore_ascii_case(want);
+    let Some(Value::Arr(views)) = items.iter().find(here).and_then(|it| it.get(n::S_VIEWS)) else { return Vec::new() };
+    let on_case = |v: &&Value| v.get(n::S_TARGET).and_then(Value::as_str).unwrap_or(n::S_TARGET_VENUE) == n::S_TARGET_VENUE;
+    let named = |v: &Value| v.get(galeed_venue::read::view_key::FUNCTION).and_then(Value::as_str).unwrap_or_default().to_string();
+    views.iter().filter(on_case).map(|v| crate::venue_data::Declared { function: named(v), decl: galeed_venue::read::view_decl(v) }).collect()
+}
+
 pub fn cap_of(body: &Value, contract: &str, code_hash: &str, standard: bool) -> Option<u64> {
     let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
     let Some(Value::Arr(items)) = body.get(key) else { return None };

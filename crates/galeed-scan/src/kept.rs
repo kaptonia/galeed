@@ -158,7 +158,7 @@ mod tests {
                 m.push(("rpc".into(), Value::Obj(doubled)));
             }
         }
-        (crate::replay::read(&galeed_chain::wire::from_core(&v)).unwrap(), v.get("basis").cloned().unwrap())
+        (crate::replay::read(&galeed_chain::wire::written(&v)).unwrap(), v.get("basis").cloned().unwrap())
     }
 
     fn after_log(asked: &[(String, String)]) -> usize {
@@ -215,7 +215,7 @@ mod tests {
     #[test]
     fn a_single_source_fact_is_never_kept() {
         let v = json::read_open(FIXTURE.as_bytes()).unwrap();
-        let rec = crate::replay::read(&galeed_chain::wire::from_core(&v)).unwrap();
+        let rec = crate::replay::read(&galeed_chain::wire::written(&v)).unwrap();
         let record = InMemory::default();
         crate::scan::scan_kept(&rec.nodes, &rec.endpoints, v.get("basis").unwrap(), &record).unwrap();
         assert!(record.facts.borrow().is_empty());

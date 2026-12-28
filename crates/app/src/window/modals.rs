@@ -286,7 +286,7 @@ impl Win {
         }
         let asking = self.ux.u3.send_after_estimate == Some(count);
         let gas = self.shell.gas.filter(|(n, _)| *n == count && !asking).map(|(_, g)| g);
-        let cap_say = self.fee_words(self.shell.gas_lane.as_ref().map(|(c, _)| *c).or(self.shell.settings.chain_id()), self.shell.fees.unwrap_or_else(galeed_chain::send::Fees::fallback).cap_wei());
+        let cap_say = self.fee_words(self.shell.gas_lane.as_ref().map(|(c, _)| *c).or(self.shell.settings.chain_id()), self.shell.fees.unwrap_or_else(galeed_chain::send::fallback).cap_wei());
         let fees_now = self.shell.fees;
         let fees_left = self.shell.fees_left.clone();
         let phase = if sending {

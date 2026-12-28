@@ -43,6 +43,8 @@ mod node_words_cli;
 #[cfg(unix)]
 #[path = "../passcode_file_cli.rs"]
 mod passcode_file_cli;
+#[path = "../answered_seats_cli.rs"]
+mod answered_seats_cli;
 #[path = "../data_folder.rs"]
 mod data_folder;
 #[path = "../data_var_cli.rs"]

@@ -150,6 +150,37 @@ pub(super) fn engaged_row(book: &str, standard: &str, expires: u64) -> String {
     format!(r#"{{"amanahHashes":["0x{w}"],"book":"{book}","chain":1,"codeHash":"{standard}","expires":{expires},"kind":"engage","members":["0x{m}"],"route":"eoa","termsHash":"{standard}"}}"#, w = "5a".repeat(32), m = "7e".repeat(20))
 }
 
+fn covenant_quoting(w: &mut Walk, codes: &[&str]) {
+    let s = &mut w.p.shell().desk;
+    let (chain, me) = (s.wire.chain_id, s.account().expect("the guild"));
+    let mut draft = roster::Draft::default();
+    draft.terms_draft.text_md = "本会约法".into();
+    draft.terms_draft.version = 1;
+    draft.terms_draft.quotes = codes.iter().map(|c| crate::amanah::Quote { key: crate::amanah::quote_key(chain, c, None), type_string: "(uint256 fee,bool autoAccept)".into(), cells: vec!["7".into(), "false".into()] }).collect();
+    let bytes = draft.covenant_bytes(&me, chain, 1_790_000_000).expect("a covenant");
+    s.roster.logs = Some(galeed_roster::Logs { publications: vec![galeed_roster::Publication::of(&me, 7, 0, &bytes)], ..Default::default() });
+    w.idle(4);
+}
+
+#[test]
+fn the_earlier_contract_is_offered_to_a_guild_whose_covenant_quotes_it_and_to_no_other() {
+    let first = galeed_cli::chain::first().id;
+    let [new, earlier] = [0, 1].map(|i| &crate::amanah::kinds::presets()[i]);
+    let codes = [new, earlier].map(|p| p.on(first).expect("on it").0.to_string());
+    let (_turn, _d, mut w) = guild_walk(0x3f);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let seen = |w: &mut Walk| (w.shows(new.name()), w.shows(earlier.name()));
+    assert_eq!(w.p.shell().desk.seat_chain(), Some(first));
+    assert_eq!(seen(&mut w), (true, false), "nothing published or not read: {:?}", w.painted());
+    covenant_quoting(&mut w, &[&codes[0]]);
+    assert_eq!(seen(&mut w), (true, false), "victim: a new guild that takes the earlier contract for one to engage on");
+    covenant_quoting(&mut w, &[&codes[0], &codes[1]]);
+    assert_eq!(seen(&mut w), (true, true), "victim: a guild on another machine whose covenant quotes the earlier contract, with no way to engage: {:?}", w.painted());
+    w.press_on_row(t(Key::PanelFormGo), earlier.name());
+    let f = w.p.shell().desk.panel.form.clone();
+    assert!(w.p.shell().desk.panel.confirming && f.standard_code_hash == codes[1] && Some(f.panel_book.as_str()) == earlier.panel_on(first), "{f:?}");
+}
+
 #[test]
 fn a_guild_engaged_on_the_earlier_contract_still_has_the_new_one_to_engage() {
     let first = galeed_cli::chain::first().id;
@@ -158,6 +189,7 @@ fn a_guild_engaged_on_the_earlier_contract_still_has_the_new_one_to_engage() {
     let book = new.panel_on(first).expect("the book").to_string();
     assert_eq!(Some(book.as_str()), earlier.panel_on(first), "one book serves both");
     let (_turn, d, mut w) = guild_walk(0x3e);
+    covenant_quoting(&mut w, &[new.on(first).expect("on it").0, code]);
     for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
         crate::lang::set(lang);
         let me = w.p.shell().desk.account().expect("the seat");

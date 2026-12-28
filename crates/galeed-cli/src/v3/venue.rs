@@ -117,6 +117,7 @@ pub(crate) fn venue_discover(o: &Opts) -> Verb {
         return Err(Misuse::flags(&[n::O_AMANAH, n::O_CODE_HASH], crate::out::Said::AtLeastOne));
     }
     let mut rows = Vec::new();
+    let mut owed = Vec::new();
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     for (source, item, e) in sources {
         let row = if item == n::ITEM_ADDRESS {
@@ -131,6 +132,7 @@ pub(crate) fn venue_discover(o: &Opts) -> Verb {
             match got {
                 Ok(d) => {
                     weakest = read::weaker(weakest, d.sourcing);
+                    owed.extend(d.value.unread.iter().map(|u| (format!("{}/{}", u.case_id, u.seat), cmd::read_refused(crate::codes::Reason::VenueRead, &u.why, vec![]))));
                     cmd::obj(vec![(n::S_CODE_HASH, cmd::s(&code_hash)), (n::K_DISCOVERED, discovered_face(&d.value)), (n::K_ITEM, cmd::s(item)), (n::K_SOURCE, cmd::s(source))])
                 }
                 Err(e) => return Ok(cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![])),
@@ -138,11 +140,12 @@ pub(crate) fn venue_discover(o: &Opts) -> Verb {
         };
         rows.push(row);
     }
-    Ok(cmd::obj(vec![(n::K_ROWS, Value::Arr(rows)), (n::K_SOURCING, cmd::s(weakest)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))]))
+    let found = cmd::obj(vec![(n::K_ROWS, Value::Arr(rows)), (n::K_SOURCING, cmd::s(weakest)), (n::K_UNREAD, crate::net::unread_face(&net.wire, &eps, chain))]);
+    Ok(crate::codes_own::undone(owed, found))
 }
 
 pub(super) fn discovery_clean(d: &read::Discovered) -> Result<(), Value> {
-    if d.malformed == 0 && d.not_ours == 0 {
+    if d.not_ours == 0 {
         return Ok(());
     }
     Err(cmd::refused(crate::codes::Reason::VenueRead, vec![(n::K_ERROR, cmd::s(n::DISCOVERY_DROPPED)), (n::K_MALFORMED, Value::Int(d.malformed as u64)), (n::K_NOT_OURS, Value::Int(d.not_ours as u64))]))
@@ -158,6 +161,15 @@ pub(super) fn discovered_face(d: &read::Discovered) -> Value {
                 d.instances
                     .iter()
                     .map(|i| cmd::obj(vec![(n::K_CASE, cmd::s(&i.case_id)), (n::K_CONTRACT, cmd::s(&i.address)), (n::K_RECOGNISED, i.recognised.face()), (n::K_SEAT, Value::Int(i.seat))]))
+                    .collect(),
+            ),
+        ),
+        (
+            n::K_UNREAD,
+            Value::Arr(
+                d.unread
+                    .iter()
+                    .map(|u| cmd::obj(vec![(n::K_CASE, cmd::s(&u.case_id)), (n::K_CONTRACT, cmd::s(&u.address)), (n::K_ERROR, u.why.face()), (n::K_SEAT, Value::Int(u.seat))]))
                     .collect(),
             ),
         ),

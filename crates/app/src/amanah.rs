@@ -454,6 +454,10 @@ impl Quote {
         t.filter(|x| !is_zero_address(x))
     }
 
+    pub fn words(&self, field: &str) -> Option<crate::lang::Key> {
+        crate::standards::field_words(crate::venues::key_parts(&self.key).map_or("", |(_, v)| v), field)
+    }
+
     pub fn chain(&self) -> u64 {
         self.key.split(KEY_SEP).next().and_then(|c| c.parse().ok()).unwrap_or(0)
     }

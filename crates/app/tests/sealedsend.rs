@@ -33,7 +33,7 @@ fn the_senders_evidence_is_said_in_the_command_lines_words() {
 }
 
 fn landed(receipt: galeed_send::batch::Receipt, offer: Option<galeed_send::batch::Offer>, voided: bool) -> galeed_send::batch::Landed {
-    use galeed_chain::send::Fees;
+    
     let stuck = offer.map(|offer| galeed_send::batch::Stuck {
         txs: vec!["0xaa".into()],
         chain: 31337,
@@ -41,7 +41,7 @@ fn landed(receipt: galeed_send::batch::Receipt, offer: Option<galeed_send::batch
         nonce: 4,
         to: [2; 20],
         input: vec![3],
-        sent: Fees::fallback(),
+        sent: galeed_chain::send::fallback(),
         unpriced: (offer == galeed_send::batch::Offer::PriceUnread).then_some(galeed_send::batch::Unpriced::Unread),
         need: None,
         replay: None,

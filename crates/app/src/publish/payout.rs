@@ -261,7 +261,7 @@ impl<'a> Sources<'a> {
             r.save_said();
         }
         let unread = || said(&Unread::said(Item::Seats, CHAIN_UNREAD));
-        if got.value.unread > 0 {
+        if !got.value.unread.is_empty() {
             return Err(unread());
         }
         let mut seated: Vec<pr::Seated> = Vec::new();

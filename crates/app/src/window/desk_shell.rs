@@ -23,7 +23,7 @@ fn say_failures(ctx: &egui::Context, s: &mut Shell) {
     }
     for (case, seat, why) in std::mem::take(&mut s.unsaid_accept) {
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-        let name = s.seats.iter().position(|x| x.case_id == case && x.seat == seat).map_or_else(|| crate::window::desk::rail::short(&case), |i| crate::window::desk::cases::case_name(s, &labels, i));
+        let name = s.seats.iter().position(|x| x.case_id == case && x.seat == seat).map_or_else(|| crate::window::desk::rail::short(&case), |i| crate::window::desk::cases::seat_name(s, &labels, i));
         s.toast.say_bad(crate::lang::fill2(Key::AcceptAutoFailed, &name, &crate::window::desk::refusal_parts(&why).0), next_of(&why, true), crate::window::desk::refusal_details(&why));
     }
     say_trace(s);

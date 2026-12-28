@@ -588,7 +588,7 @@ pub fn finds_start(from_cell: &str) -> bool {
 
 pub fn registry_start(record: &galeed_seal::ground::Chain) -> Result<u64, galeed_venue::deployment::NoFirst> {
     let w = crate::endpoints::record_line(record).ok_or(galeed_venue::deployment::NoFirst::Head)?;
-    crate::publish::first_code_at(&w, &galeed::hexform::encode(&record.registry), None)
+    crate::publish::first_code_at(&w, &galeed::hexform::encode(&record.registry))
 }
 
 fn mark_indexes(c: &mut galeed_seal::ground::Chain, all: bool) {

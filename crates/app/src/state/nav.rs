@@ -185,7 +185,7 @@ impl Shell {
                 return Err(crate::actions::Refusal::named(crate::desk_action::drafts::R_COVENANT_MOVED.to_string()));
             }
             let Some(mut draft) = self.draft.clone() else { return Ok(()) };
-            draft = draft.by_acceptance().draft;
+            draft = draft.by_acceptance().draft.with_shipped_views();
             settled(self, &mut draft)?;
             crate::desk_action::save_judge_draft(self, addr.clone(), draft.clone()).map_err(crate::actions::Refusal::named)?;
             self.draft = Some(draft.clone());

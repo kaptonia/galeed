@@ -103,7 +103,7 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
     let auto_anchor = shell.settings.auto_anchor;
     let seated = shell.identities.as_ref().and_then(crate::identity::now_row).map(|(row, _)| crate::roles::Role::ALL.map(|s| row.address(s).is_some()));
     let rekeying = shell.tasks.in_flight(crate::task::Kind::Vault);
-    let lock_pending = shell.lock_pending;
+    let lock_waits = shell.lock_waits();
     let unfetched = shell.unfetched.is_some();
     let lacking = match &shell.unfetched {
         Some(crate::restorex::State::NewerElsewhere { missing, .. }) => Some(*missing),
@@ -120,7 +120,7 @@ pub(crate) fn follow_held(shell: &mut crate::shell::Shell) {
     d.seated = seated;
     d.auto_anchor = auto_anchor;
     if !open {
-        if lock_pending {
+        if lock_waits {
             d.seat = seat;
             return;
         }

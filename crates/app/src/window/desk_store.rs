@@ -11,14 +11,27 @@ pub fn tab_at(k: Key) -> u8 {
     TABS.iter().position(|x| *x == k).unwrap_or(0) as u8
 }
 
-fn stamp(s: &Shell) -> u64 {
+pub(crate) fn stamp(s: &Shell) -> u64 {
     crate::window::desk::chat::stamp(s)
 }
 
 pub fn shown(s: &Shell, key: &str) -> Option<Vec<ex::Row>> {
     match &s.post.store {
-        Some((k, _, Ok(v))) if k == key => Some(v.get("rows").and_then(Value::as_arr).map(|a| a.iter().filter_map(ex::Row::of).collect()).unwrap_or_default()),
+        Some((k, _, Ok(rows))) if k == key => Some(rows.clone()),
         _ => None,
+    }
+}
+
+pub enum Held {
+    Reading,
+    Unread(String),
+    Rows(Vec<ex::Row>),
+}
+
+pub fn held(s: &Shell, key: &str) -> Held {
+    match &s.post.store {
+        Some((k, _, Err(why))) if k == key => Held::Unread(why.clone()),
+        _ => shown(s, key).map_or(Held::Reading, Held::Rows),
     }
 }
 
@@ -42,7 +55,7 @@ pub fn load(s: &mut Shell, h: &Here, me: &str) {
     s.post.store_loading = Some(want.clone());
     let (data, me) = (s.data.clone(), me.to_string());
     let started = crate::desk_action::read(s, None, false, cp::READ, move || {
-        let got = ex::list(&data, &me, &c).map_err(|e| cp::said_text(&e));
+        let got = ex::rows_on(&data, &me, &c).map_err(|e| cp::said_text(&e));
         Box::new(move |s: &mut Shell| {
             if s.post.store_loading.as_ref() == Some(&want) {
                 s.post.store_loading = None;
@@ -122,17 +135,10 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, _parties: &str) {
         return;
     };
     load(s, h, &me);
-    let rows = match &s.post.store {
-        Some((k, _, Err(e))) if *k == h.key => {
-            let e = e.clone();
-            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
-            return;
-        }
-        _ => shown(s, &h.key),
-    };
-    let Some(rows) = rows else {
-        galeed_ui::card::form(ui, |ui, f| f.note(ui, t(Key::PeekReading)));
-        return;
+    let rows = match held(s, &h.key) {
+        Held::Rows(rows) => rows,
+        Held::Unread(why) => return super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why))),
+        Held::Reading => return galeed_ui::card::form(ui, |ui, f| f.note(ui, t(Key::PeekReading))),
     };
     if cp::last_round().is_some_and(|r| cp::all_down(&r)) {
         super::fault(ui, super::Unread::headed(Key::MsgRelaysDown, &crate::actions::Refusal::named(galeed_casepost::refuse::RELAY_DOWN.to_string())));

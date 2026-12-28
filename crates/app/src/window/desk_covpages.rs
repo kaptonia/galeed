@@ -342,7 +342,7 @@ fn cells_section(ui: &mut egui::Ui, s: &Shell, title: &str, q: &Quote) {
                 shown.push(i);
                 let name = fields[i].1.as_str();
                 let cell = q.cells.get(i).map(String::as_str).unwrap_or_default();
-                let Some(label) = amanah::field_words(name) else { continue };
+                let Some(label) = q.words(name) else { continue };
                 let said = if cell.trim().is_empty() {
                     "—".to_string()
                 } else if name == amanah::field::TOKEN || amanah::field::is(name, &amanah::field::FEE_UNIT) || amanah::field::is(name, &amanah::field::FEED_TOKEN) || amanah::field::is(name, &amanah::field::FEED_UNIT) {

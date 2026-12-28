@@ -245,9 +245,44 @@ fn the_desktop_reads_the_queue_file_again_when_only_it_changed() {
 
 #[test]
 fn the_senders_codes_are_spelled_as_the_desktop_spells_them() {
+    let mut unsaid = 0;
     for c in galeed_send::Code::ALL {
-        assert_eq!(app::fault::known_of_sent(c).as_str(), c.as_str(), "{c:?}");
+        match app::fault::known_of_sent(c) {
+            Some(k) => assert_eq!(k.as_str(), c.as_str(), "{c:?}"),
+            None => unsaid += 1,
+        }
     }
+    assert_eq!(unsaid, 9, "the codes only the snapshot's own notices and succession book give");
+    for (r, k) in [(galeed_send::Refused::KeyHasCode("x".into()), app::fault::Known::KeyHasCode), (galeed_send::Refused::EntryMissing("x".into()), app::fault::Known::EntryMissing)] {
+        assert_eq!((k.as_str(), app::fault::Fault::from(r.clone()).which()), (r.code(), Some(k)), "the sender's own two refusals");
+    }
+}
+
+#[test]
+fn an_empty_number_is_said_in_one_sentence_for_a_batch_a_press_and_a_change_of_key() {
+    super::vault_open();
+    use galeed::json::Value;
+    let gap = galeed_chain::nonce::Gap { next: 5, nonce: 6 };
+    let face = galeed_cli::net::gap_refused(gap);
+    assert_eq!((face.get("reason").and_then(Value::as_str), face.get("detail").and_then(Value::as_str)), (Some("E_NONCE_GAP"), Some("nextNonce=5 nonce=6")));
+    let asked = galeed_cli::cmd::with(face.clone(), "to", Value::Str(format!("0x{}", "b2".repeat(20))));
+    let was = app::lang::lang();
+    for (lang, what, fill, again) in [
+        (app::lang::Lang::Zh, "交易序号 5 还空着,序号 6 的这一笔暂时上不了链,本次未发送。", "请先用此账户在这条链上发送任意一笔交易,再重发这一笔。", "请让新密钥重新导出一份接手申请,再导入。"),
+        (app::lang::Lang::En, "Transaction nonce 5 is still empty, so this one, nonce 6, cannot go on chain yet; nothing was sent.", "Send any transaction from this account on this chain first, then send this one again.", "Have the new key export its take-up request again, then import it."),
+    ] {
+        app::lang::set(lang);
+        let f = app::fault::Fault::from(gap.trouble());
+        assert_eq!((f.human(), f.next().as_str(), f.tail()), (what, fill, "nextNonce=5 nonce=6"), "victim: one told only that a send was refused, with no word of which number is empty or how to go on");
+        let said = |says: String| {
+            let r = app::actions::Refusal::named(says.clone());
+            (app::deskcore::refusal_parts(&r), app::desk_fault::Fault::of(says).which().map(|k| app::lang::t(k.next().key()).to_string()))
+        };
+        assert_eq!(said(app::publish::says_of(&face)), ((what.to_string(), None), Some(fill.to_string())), "a press");
+        let app::moves::Carried::Owed(why) = app::moves::carried_of(&asked) else { panic!("the change of key stops") };
+        assert_eq!(said(why), ((what.to_string(), None), Some(again.to_string())), "a change of key: the new key signs again");
+    }
+    app::lang::set(was);
 }
 
 #[test]

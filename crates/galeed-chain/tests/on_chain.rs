@@ -1,4 +1,4 @@
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc::{Endpoint, Trouble};
 use galeed_chain::send;
 use galeed_chain::wire::{self, W};

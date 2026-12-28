@@ -3,7 +3,7 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::node::{self, AsHeld, Endpoint, NodeAddr};
 use galeed_chain::trouble::{said, Code, Why};
 use galeed_chain::{action, patience, rpc};
@@ -131,7 +131,7 @@ fn the_chain_is_read_through_this_crate_alone() {
 fn every_node_is_opened_in_the_one_place_a_given_way_reaches() {
     let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found: Vec<String> = Vec::new();
-    let mut stack = vec![src.clone()];
+    let mut stack = vec![src.clone(), src.join("../../../vendor/zikaron-crates/crates/zikaron-anchor/src")];
     while let Some(dir) = stack.pop() {
         for e in std::fs::read_dir(&dir).expect("the source").flatten() {
             let path = e.path();
@@ -159,5 +159,5 @@ fn every_node_is_opened_in_the_one_place_a_given_way_reaches() {
     }
     found.sort();
     found.dedup();
-    assert_eq!(found, ["body.rs open", "node.rs opened_at"], "a node opened past the given way; `body::open` is this product's own reader, which gives no way");
+    assert_eq!(found, ["lib.rs open", "node.rs by_address", "node.rs https", "node.rs opened_at", "zka.rs main"], "a node opened past the given way; `rest::open` and `node::https` say who this product is first, `node::by_address` is the way this product gives, and `zka` a program of the snapshot's own that this product neither builds nor ships");
 }

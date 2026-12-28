@@ -1,5 +1,5 @@
 use crate::node;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

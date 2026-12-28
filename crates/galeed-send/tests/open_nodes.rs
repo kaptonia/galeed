@@ -2,7 +2,7 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::wire::W;
 use galeed_chain::{action, patience, rpc, scan};
 use galeed_send::node::{self, Endpoint, NodeAddr};

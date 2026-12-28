@@ -13,7 +13,7 @@ pub fn code_at(chain: u64, who: &[u8; 20], number: u64) -> Option<bool> {
 pub type Ask = (String, galeed::json::Value);
 
 pub fn lent(asks: &[Ask]) -> Vec<crate::rpc::Ask<'_>> {
-    asks.iter().map(|(m, p)| (m.as_str(), p.clone())).collect()
+    asks.iter().map(|(m, p)| (m.as_str(), crate::form::core(p))).collect()
 }
 
 pub fn ask_ahead(nodes: &crate::endpoints::Nodes, names: &[String], asks: &[Ask]) {
@@ -53,7 +53,7 @@ fn read_ahead_all(eps: Vec<Box<dyn crate::rpc::Endpoint + Send>>, chain: u64, wa
 }
 
 #[cfg(test)]
-mod t172_tests {
+mod t177_tests {
     use crate::endpoints::{Endpoints, Nodes};
     use crate::rpc::{Ask, Batched, Endpoint, Trouble};
     use crate::wire::{self, W};
@@ -75,13 +75,14 @@ mod t172_tests {
         batches: Arc<AtomicUsize>,
     }
     impl Endpoint for Scripted {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+            let params = &crate::form::own(params.clone());
             self.singles.fetch_add(1, Ordering::SeqCst);
             (self.rule)(method, params)
         }
         fn call_batch(&mut self, asks: &[Ask<'_>]) -> Option<Result<Batched, Trouble>> {
             self.batches.fetch_add(1, Ordering::SeqCst);
-            Some(Ok(asks.iter().map(|(m, p)| Some((self.rule)(m, p))).collect()))
+            Some(Ok(asks.iter().map(|(m, p)| Some((self.rule)(m, &crate::form::own(p.clone())))).collect()))
         }
         fn name(&self) -> String {
             self.name.clone()
@@ -129,7 +130,7 @@ mod t172_tests {
 
     struct Counted(Scripted, Arc<AtomicUsize>);
     impl Endpoint for Counted {
-        fn call(&mut self, m: &str, p: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, m: &str, p: &crate::json::Value) -> Result<W, Trouble> {
             self.1.fetch_add(1, Ordering::SeqCst);
             self.0.call(m, p)
         }
@@ -170,7 +171,7 @@ mod t172_tests {
 }
 
 #[cfg(test)]
-mod t175_tests {
+mod t180_tests {
     use crate::rpc::{Batched, Endpoint, Trouble};
     use crate::wire::{self, W};
     use galeed::json::Value;
@@ -200,14 +201,15 @@ mod t175_tests {
     }
 
     impl Endpoint for Stub {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+            let params = &crate::form::own(params.clone());
             self.took.singles.fetch_add(1, Ordering::SeqCst);
             (self.rule)(method, params, usize::MAX).unwrap_or_else(|| Err(limited()))
         }
         fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<Batched, Trouble>> {
             let n = {
                 let mut b = self.took.batches.lock().unwrap();
-                b.push((asks.first().map_or(String::new(), |(m, _)| m.to_string()), asks.iter().map(|(_, p)| p.clone()).collect()));
+                b.push((asks.first().map_or(String::new(), |(m, _)| m.to_string()), asks.iter().map(|(_, p)| crate::form::own(p.clone())).collect()));
                 b.len() - 1
             };
             let now = self.took.inflight.fetch_add(1, Ordering::SeqCst) + 1;
@@ -216,7 +218,7 @@ mod t175_tests {
             self.took.inflight.fetch_sub(1, Ordering::SeqCst);
             let mut out = Vec::new();
             for (method, p) in asks {
-                match (self.rule)(method, p, n) {
+                match (self.rule)(method, &crate::form::own(p.clone()), n) {
                     Some(a) => out.push(Some(a)),
                     None => return Some(Err(limited())),
                 }
@@ -239,7 +241,7 @@ mod t175_tests {
     const CHAIN: u64 = 31337;
 
     fn leaf_root() -> ([u8; 32], Vec<u8>) {
-        let other = galeed::cryptox::keccak256(b"t159 someone");
+        let other = galeed::cryptox::keccak256(b"t164 someone");
         let mut path = vec![0x20];
         path.extend_from_slice(&other);
         let leaf = galeed::rlp::encode(&galeed::rlp::Rlp::List(vec![galeed::rlp::Rlp::Bytes(&path), galeed::rlp::Rlp::Bytes(b"x")]));
@@ -301,7 +303,7 @@ mod t175_tests {
         let wants = wants_of(&chain, who);
         let rule = chain_rule(chain.clone(), false);
         let (nodes, tape) = crate::endpoints::Nodes::taped(move |name| (name.to_string(), Ok(Box::new(Stub { place: name.into(), rule: rule.clone(), took: Arc::new(Took::default()), opens: true }) as Box<dyn Endpoint + Send>)));
-        let names = vec!["t160-a".to_string(), "t160-b".to_string()];
+        let names = vec!["t165-a".to_string(), "t165-b".to_string()];
         {
             let _a = crate::action::open(None);
             let mut eps: Vec<Box<dyn Endpoint + Send>> = nodes.channels(&names).into_iter().map(|(_, e)| e).collect();
@@ -309,7 +311,7 @@ mod t175_tests {
             assert!(settled(&chain, &wants), "真链那一趟证成");
         }
         let recording = tape.settled().expect("带上有话");
-        let replayed = crate::endpoints::Nodes::replay("t160", &recording).expect("回放");
+        let replayed = crate::endpoints::Nodes::replay("t165", &recording).expect("回放");
         let _a = crate::action::open(None);
         let mut eps: Vec<Box<dyn Endpoint + Send>> = replayed.channels(&names).into_iter().map(|(_, e)| e).collect();
         super::read_ahead_all(std::mem::take(&mut eps), CHAIN, &wants, std::sync::Arc::new(|_, _| {}));
@@ -363,7 +365,8 @@ mod t175_tests {
     }
 
     impl Endpoint for Narrow {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+            let params = &crate::form::own(params.clone());
             self.singles.lock().unwrap().push(method.to_string());
             (self.rule)(method, params, usize::MAX).unwrap_or_else(|| Err(limited()))
         }
@@ -372,7 +375,7 @@ mod t175_tests {
             if self.width == 0 || asks.len() > self.width {
                 return Some(Err(limited()));
             }
-            Some(Ok(asks.iter().map(|(m, p)| (self.rule)(m, p, 0)).collect()))
+            Some(Ok(asks.iter().map(|(m, p)| (self.rule)(m, &crate::form::own(p.clone()), 0)).collect()))
         }
         fn name(&self) -> String {
             self.place.clone()

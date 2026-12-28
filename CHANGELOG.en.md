@@ -2,6 +2,81 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.5.1
+
+A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.5.
+
+Most of what this version mends is sending: a transaction no longer steps past an empty nonce, each one is recorded on this machine before it goes out, and the one that moves an old key's balance can be sent again. Files received from others are marked as coming from outside when they are saved, a message a party hides from the judge shows as one line, and a message record handed in as evidence is checked message by message.
+
+### Upgrading from 0.1.5
+
+- Install over the old version; local data is used as it is, and nothing has to be done by hand. No document or record has changed its format. With "Receive preview releases" on, checking for updates in 0.1.5 offers this version. If you come from an earlier version, read the upgrade notes of the versions below as well.
+- **The earlier ERAVON contract is no longer listed under "Add venue" and "Engage a venue"; those who already use it go on as before.** Cases in progress on it are finished as usual, and a covenant that declares it can still change its quotes and publish new versions. If your published covenant has it and you removed it from the draft by mistake, "Add venue" still has its row; its quotes have to be written again. A guild whose covenant has quotes for it still has its row under "Engage a venue".
+- **When you leave an ERAVON case before a dispute, the "How the case money is split" row of the confirmation now says "By the venue's own rules" instead of giving amounts.** The contract still decides the split, as before. To have the amounts back, change the covenant, press "Save draft" and publish a new version; cases taken after that show them. For a case you were drawn for by a guild, the row always has this general sentence, and publishing again does not change it.
+- Saving a covenant draft in the window adds the app's own data declarations to the built-in venues; declarations you wrote stay as they are. The preview before publishing shows them.
+- The succession books on OP Sepolia and Base Sepolia are now built in; an address you entered yourself is no longer used.
+- Going back to 0.1.5: the data still opens, and drafts saved and covenants published by this version still work. A transaction that moves an old key's balance and is not on chain yet cannot be sent again in 0.1.5, and a message hidden from the judge shows there as the two lines it was sent as. Do not let both versions write the same data at the same time.
+
+### Sending transactions
+
+- When the network had dropped a transaction and one node still counted it, the next one used to skip that nonce and never got on chain; it now takes the empty one. This holds for registering, withdrawing, moving an old key's balance, draws, key changes and pending entries.
+- Before a transaction is sent again, as it was or with higher fees, the app checks that no earlier nonce of the account is empty. If one is, nothing is sent, and it says which one and what to do. A take-up request imported for a key change is checked the same way, before anything is declared.
+- Each transaction is recorded on this machine before a node is given it, so after a power cut it can still be found and sent again. One that no node takes leaves no record, and one that cannot be written to disk is not sent.
+- A transaction that moves an old key's balance and does not get on chain can now be sent again, with its amount reckoned anew at the current fee. Other transactions the old key sent before a key change can be sent again after it too, as long as that key is on this machine.
+
+### Files received, and evidence
+
+- Files saved from case messages, evidence and the case file are marked as coming from outside, so the system asks before they are first opened; one that cannot be marked is not saved. On Linux they are saved without permission to run.
+- For a message record handed in as evidence, the details page has a "Messages" part. For each message it says whether the signature is a member's of this case, whether this machine had received it, and whether the file it names is in the evidence. A record that was changed says "Message record failed verification".
+- While you write a ruling, "Evidence" now tells apart being read, why it could not be read, and "No evidence yet".
+- When this machine's own record of the messages cannot be read, evidence says "Cannot be checked yet" and no longer "Not received".
+- When another address had registered the same evidence manifest first, the evidence line of a ruling named that address; fixed: it names the party.
+
+### Case messages
+
+- A party can hide a message to everyone from the judge, if the party's app supports it. The judge's conversation, list of conversations and system notification have one line for it, such as "Sent address information · Hidden from the judge"; when a party later hands in the original as evidence, it is checked against that line.
+- Case messages work at every venue whose contract names its parties' roles, no longer at ERAVON alone.
+- When you close or open receiving for a case and the others were not notified, that line says so and the notice can be sent again.
+- A message that has arrived is no longer marked as not delivered because another attempt to send it failed.
+
+### Cases and accepting them
+
+- An account someone made with a copy of the contract's code, naming you as judge, is no longer taken for a case. It no longer leaves the page saying that some seats were not read, and no longer stops automatic acceptance on the command line as a whole. A guild does not pay for draws in such an account either.
+- A case whose locked quote is not the one you published brings no reminder until you accept it; after that, the top of its page and its reminders say so.
+- The case table and Home name the venue under the parties.
+- Where your covenant declares data for a custom venue, the case page has a "Venue data" group that lists it as the contract has it now; a figure that could not be read says why.
+
+### Guilds and networks
+
+- A guild draws judges for the venues it has engaged: once engaged, a venue is still drawn for after its quotes are taken out of the covenant.
+- When engaging a venue, the expiry of the earlier roster is read from the chain, so it is right on a new computer too; if it cannot be read, nothing is engaged.
+- The estimate of a draw made before engaging also allows for cases that change judges many times.
+- When you add a network the app has no built-in deployment for, the start block of an ERAVON venue is now found by itself; it used to be left for you to enter. If the contract is not on that network, a start block you enter is not written into the covenant either.
+- When entries are put on chain on Arbitrum One, or the ledger is checked there, nodes less than two minutes behind no longer count as disagreeing.
+
+### Command line
+
+- New reason `E_NONCE_GAP` (exit 1): an earlier nonce is still empty; `detail` has `nextNonce= nonce=`, and nothing was sent.
+- New tokens: `send-unkept` (`E_STORE`), this machine could not record the transaction and it was not sent; `received-unmarked`, the file could not be marked as coming from outside and was not saved; `align.standard-absent` and `align.standard-unread`, a standard venue given a start block whose contract is not on the new network, or could not be checked there.
+- `venue-rule` checks the locked quote and the acceptance before it signs, and refuses `resolve.quote`, `resolve.no-share` or `resolve.accept`, as the window does.
+- `venue-discover` lists only seats their contracts answer for; if some were not read, they are in `unread` and the answer is `E_VENUE_READ`. `venue-accept-auto` answers `seat-unread` for a seat it could not read and still decides the others; `venue-withdraw --all` and `venue-payout --all` give each one not read a row of its own, with `ok` `false`.
+- `panel-engage` on a panel book judges `expires-before-panel-in-force` by the chain; when that cannot be read it answers `E_VENUE_READ`.
+- `judge-message-list` and `judge-message-inbox` have `hidden` on a hidden message. Each item of `judge-evidence-list` has `letters` and `unverified`; when this machine's record of the messages cannot be read, `state` is `unread`, where it used to be `missing`.
+- `judge-message-fetch` answers `E_EV_UNSAVED` when the folder cannot be written to; it used to answer `E_MSG_FILE_NAME`.
+
+### Not verified yet
+
+- Messages hidden from the judge have been tried once with ERAVON 0.1.6.1 itself, on one machine: the judge's side showed only the one line, as it should. Checking the original message by message after it was handed in as evidence did not work; see the first item under "Known limitations".
+- Marking received files as coming from outside has been tried on macOS; on Windows and Linux it has only passed automated tests, not a trial on a real machine.
+- The other changes have been tested in a local test environment only, not yet on a public testnet or on mainnet.
+- What 0.1.5 lists still holds.
+
+### Known limitations
+
+- **With ERAVON 0.1.6.1 itself, a message record a party hands in shows "Message record failed verification", for ordinary messages too. The cause is being looked into. It does not mean the record was changed.**
+- The app already knows the MIKNAH service contract, but it is not available on any network yet, so "Add venue" and "Engage a venue" do not list it for now.
+- What 0.1.5 lists still holds, with one change: case messages are no longer limited to standard venues.
+
 ## 0.1.5
 
 In this version the case page sends and receives case messages, checks and stores evidence, and reads the case file; broker shares and dues use a new form, and a public split contract can pay each party; with several networks in use, whatever was not read or not sent is named and can be made up; and ETH can be withdrawn from OP Mainnet and Base to mainnet. There are also fixes to key changes, withdrawals, reading the chain and the command line. It includes every change up to preview 0.1.4.3 and the fixes made after it; everything below is relative to 0.1.4.

@@ -31,6 +31,13 @@ pub fn quoted_target(quotes: Option<&Value>, chain: u64, address: &str, code_has
 
 
 
+pub const ROUTE_SEATS: usize = 32;
+
+pub fn seats_before(members: &[[u8; 20]]) -> Vec<[u8; 20]> {
+    let gone = (0..=u8::MAX).map(|b| [b; 20]).find(|a| *a != [0u8; 20] && !members.contains(a)).unwrap_or([0xff; 20]);
+    vec![gone; ROUTE_SEATS]
+}
+
 pub fn router_code_hash() -> Option<[u8; 32]> {
     let text = galeed::literals::datum_text(galeed::literals::DATA_ROUTER_CODE_HASH)?;
     hexform::decode(&text).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
@@ -86,6 +93,17 @@ pub fn expires_early(prior: &[Value], target: &str, terms_hex: &str, expires: u6
         .max()
 }
 
+pub fn book_expires_early(net: &Net, eps: &Endpoints, chain: u64, target: &str, root: &str, terms: &[u8; 32], expires: u64) -> Result<Option<u64>, Value> {
+    let unread = |e: read::ReadError| cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![]);
+    let count = read::panel_count(&net.wire, eps, chain, target, root, terms).map_err(unread)?.value;
+    read::panels_at_ahead(&net.wire, eps, chain, target, root, terms, count);
+    let mut last = 0;
+    for i in 0..count {
+        last = last.max(read::panel_at(&net.wire, eps, chain, target, root, terms, i).map_err(unread)?.value.expires());
+    }
+    Ok(Some(last).filter(|e| expires < *e))
+}
+
 pub fn row_chain(r: &Value, first: u64) -> u64 {
     int_at(r, n::K_CHAIN).filter(|c| *c != 0).unwrap_or(first)
 }
@@ -130,7 +148,7 @@ pub const DRAW_PANEL_UNKNOWN: &str = "draw-panel-unknown";
 pub const DRAW_NO_FUNDS: &str = "draw-no-funds";
 
 pub fn draw_held(s: &read::DrawStatus, root: &str, head_block: u64, head_secs: u64, interval: u64) -> Option<&'static str> {
-    if s.phase >= read::DRAW_PHASE_ENDED {
+    if s.ended {
         Some(DRAW_ENDED)
     } else if !s.root.eq_ignore_ascii_case(root) {
         Some(DRAW_OTHER_ROOT)
@@ -198,7 +216,7 @@ mod draw_tests {
     use super::*;
 
     fn status(pending: bool, draw_block: u64, deadline: u64) -> read::DrawStatus {
-        read::DrawStatus { phase: 1, pending, deadline, draw_block, panel_index: 0, panel_hash: [0u8; 32], root: "0xaa".into(), router: format!("0x{}", "00".repeat(20)) }
+        read::DrawStatus { phase: 1, ended: false, pending, deadline, draw_block, panel_index: 0, panel_hash: [0u8; 32], root: "0xaa".into(), router: format!("0x{}", "00".repeat(20)) }
     }
 
     #[test]
@@ -210,7 +228,7 @@ mod draw_tests {
         assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 988, 12), None, "落在期限那一秒仍算");
         assert_eq!(draw_held(&status(true, 10, 1000), "0xbb", 11, 900, 12), Some(DRAW_OTHER_ROOT));
         let mut over = status(true, 10, 1000);
-        over.phase = read::DRAW_PHASE_ENDED;
+        over.ended = true;
         assert_eq!(draw_held(&over, "0xaa", 11, 900, 12), Some(DRAW_ENDED));
     }
 

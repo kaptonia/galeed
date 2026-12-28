@@ -1,6 +1,7 @@
 use crate::node::Endpoint;
 use crate::{Code, End, Trouble, Why};
 use std::path::PathBuf;
+use galeed_chain::nonce::Own;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Exit {
@@ -42,6 +43,20 @@ impl<E: End> Held for E {
     fn placed(&self) -> Vec<Placed> {
         End::read_queue(self).map(|q| placed_in(&q)).unwrap_or_default()
     }
+}
+
+pub fn out_in(q: &galeed_seal::queue::Queue) -> Vec<Own> {
+    let mut out: Vec<Own> = Vec::new();
+    for step in q.items.iter().map(|i| &i.step) {
+        let (Some((txs, chain)), Some(nonce)) = (step.awaited(), step.nonce()) else { continue };
+        for tx in txs {
+            let Some(hash) = galeed::hexform::decode(&tx).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { continue };
+            if !out.iter().any(|o| o.tx == hash) {
+                out.push(q.raw_of(&tx).and_then(Own::of_raw).unwrap_or(Own { chain: Some(chain), from: None, nonce, tx: hash }));
+            }
+        }
+    }
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]

@@ -33,7 +33,7 @@ struct Noted {
 }
 
 impl Endpoint for Noted {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &galeed_chain::json::Value) -> Result<W, Trouble> {
         self.asked.lock().unwrap_or_else(|e| e.into_inner()).push((self.inner.name(), method.to_string()));
         self.inner.call(method, params)
     }

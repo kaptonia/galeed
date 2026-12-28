@@ -1,6 +1,6 @@
 use std::io::{Read, Write};
 use std::sync::Arc;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc::{self, Endpoint};
 
 const KEY: &str = "K-ASKS-OUT-SECRET";
@@ -69,7 +69,7 @@ fn result_of(method: &str) -> &'static str {
 }
 
 fn answered(body: &str) -> Says {
-    let v = galeed::json::parse(body.as_bytes()).expect("a JSON body");
+    let v = galeed_chain::json::parse(body.as_bytes()).expect("a JSON body");
     let one = |q: &Value| format!("{{\"id\":{},\"jsonrpc\":\"2.0\",\"result\":{}}}", q.member("id").and_then(Value::as_int).unwrap_or(1), result_of(q.member("method").and_then(Value::as_str).unwrap_or("")));
     match &v {
         Value::Arr(qs) => Says::Http(200, format!("[{}]", qs.iter().map(one).collect::<Vec<_>>().join(","))),

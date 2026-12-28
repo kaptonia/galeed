@@ -336,7 +336,7 @@ impl crate::align::Reads for Known {
         Ok(self.0.clone())
     }
 
-    fn first_code(&self, _: &str, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+    fn first_code(&self, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
         Err(galeed_venue::deployment::NoFirst::Head)
     }
 
@@ -436,7 +436,7 @@ pub(crate) fn venues_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) ->
     let mut flip = false;
     let chain = s.seat_chain().unwrap_or(0);
     let set = home_set(s, chain);
-    let rows = preset_rows(draft, &set);
+    let rows = preset_rows(draft, &set, &in_use(s));
     let words: Vec<String> = rows.iter().map(|(p, c, _)| if set.len() > 1 { format!("{} \u{b7} {}", p.name(), chain_named(s, *c)) } else { p.name().to_string() }).collect();
     crate::window::desk::common::section(ui, t(Key::StudioVenueAdd), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
@@ -606,15 +606,26 @@ fn chains_section(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft, it: &amanah::
     }
 }
 
-pub fn preset_rows(draft: &Draft, set: &[u64]) -> Vec<(&'static amanah::kinds::Preset, u64, bool)> {
+pub fn in_use(s: &Shell) -> Vec<(u64, String)> {
+    if s.seat == crate::state::SEATS[1] {
+        let guild = s.account().unwrap_or_default();
+        return s.guild_covenant(s.wire.chain_id, &guild).covenant().map(|c| amanah::kinds::declared_in(&crate::align::covenant_body(c))).unwrap_or_default();
+    }
+    amanah::personal(&s.all_versions()).last().map(|v| amanah::kinds::declared_in(&v.body)).unwrap_or_default()
+}
+
+pub fn preset_rows(draft: &Draft, set: &[u64], in_use: &[(u64, String)]) -> Vec<(&'static amanah::kinds::Preset, u64, bool)> {
     let mut out = Vec::new();
     for p in amanah::kinds::presets() {
         let held = draft.items.iter().any(|it| it.standard && p.is_code(&it.code_hash));
         for c in set {
-            if p.on(*c).is_none() && !held {
+            let added = draft.items.iter().any(|it| it.standard && it.chain_id == *c && p.is_code(&it.code_hash));
+            if !p.offered(*c, in_use) || (p.earlier && added) {
                 continue;
             }
-            let added = draft.items.iter().any(|it| it.standard && it.chain_id == *c && p.is_code(&it.code_hash));
+            if !added && (!p.deployed() || (p.on(*c).is_none() && !held)) {
+                continue;
+            }
             out.push((p, *c, added));
         }
     }
@@ -659,8 +670,7 @@ pub fn add_preset_to(draft: &mut Draft, chain: u64, p: &amanah::kinds::Preset) -
     if preset_in(draft, chain, hash) {
         return false;
     }
-    let views = amanah::kinds::all().into_iter().find(|k| k.name == p.kind).map(|k| k.views).unwrap_or_default();
-    let item = amanah::Item { chain_id: chain, code_hash: hash.to_string(), from_block: first, standard: p.standard, views, ..amanah::Item::default() };
+    let item = amanah::Item { chain_id: chain, code_hash: hash.to_string(), from_block: first, standard: p.standard, views: p.views(), ..amanah::Item::default() };
     draft.quotes.push(amanah::Quote::blank(&amanah::quote_key(item.chain_id, item.key_part(), None), &p.quote_type));
     draft.items.push(item);
     true
@@ -811,7 +821,7 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
     galeed_ui::card::hero(ui, &venue_name(s, &it), &format!("{kind} · {}", quotes_say(quotes.len())), false, &[]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let held = quotes.first().map(|q| &draft.quotes[*q]);
-    let preset = it.standard && amanah::kinds::by_code(&it.code_hash).is_some();
+    let preset = it.standard && amanah::kinds::by_code(&it.code_hash).is_some_and(amanah::kinds::Preset::deployed);
     let (mut drop, mut save) = (false, false);
     if preset {
         s.venue_edit = None;
@@ -1215,7 +1225,7 @@ fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]
             }
             let used: Vec<String> = tokens.iter().map(|(_, x)| x.clone()).collect();
             let free: Vec<&galeed_store::global::TokenRow> = listed.iter().filter(|x| !used.contains(&x.address.to_ascii_lowercase())).collect();
-            fm.row_with(ui, None, t(Key::StudioCurrencyThese), "", galeed_ui::card::Value::None, |ui| {
+            fm.row_with(ui, None, t(Key::StudioCurrencyThese), t(Key::StudioTokenWhole), galeed_ui::card::Value::None, |ui| {
                 if at == 0 {
                     let now = tokens.first().map_or_else(|| token_name(""), |(_, x)| token_name(x));
                     let items: Vec<(String, String)> = listed.iter().map(|x| (x.label.clone(), crate::window::desk::rail::short(&x.address))).collect();
@@ -1246,7 +1256,7 @@ fn venue_card(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, idx: &[usize]
             let Some(i) = fields.iter().position(|(_, n)| amanah::field::is(n, family)) else { continue };
             shown.push(i);
             let name = fields[i].1.clone();
-            let Some(label) = amanah::field_words(&name) else { continue };
+            let Some(label) = draft.quotes[lead].words(&name) else { continue };
             if amanah::per_token(form, &name) && tokens.len() > 1 {
                 for (qi, tok) in &tokens {
                     let words = format!("{} · {}", t(label), token_name(tok));
@@ -1703,7 +1713,7 @@ pub(crate) fn code_words(got: Option<&Result<Option<String>, String>>, typed: &s
 }
 
 fn cell_words(q: &Quote, cell: usize, why: &str) -> String {
-    let field = q.fields().get(cell).map(|(_, n)| amanah::field_words(n).map_or_else(|| n.clone(), |k| t(k).to_string())).unwrap_or_default();
+    let field = q.fields().get(cell).map(|(_, n)| q.words(n).map_or_else(|| n.clone(), |k| t(k).to_string())).unwrap_or_default();
     if field.is_empty() {
         super::said(why).to_string()
     } else {
@@ -1859,7 +1869,7 @@ pub fn from_fill(typed: &str) -> Fill {
     if typed.trim().is_empty() {
         Fill::Empty
     } else if from_block(typed).is_some() {
-        Fill::Ok
+        Fill::Checking
     } else {
         Fill::Bad(Said::Form)
     }
@@ -1903,6 +1913,18 @@ pub fn venue_check(reads: &dyn crate::align::Reads, typed: &str, code: &str) -> 
         Ok(Some(_)) => Fill::Bad(Said::OtherCode),
         Ok(None) => Fill::Bad(Said::NoCode),
         Err(why) => Fill::Bad(Said::Unread(why)),
+    }
+}
+
+pub fn standard_check(reads: &dyn crate::align::Reads, typed: &str, code: &str, to: u64) -> Fill {
+    use galeed_venue::deployment::NoFirst;
+    if from_block(typed).is_none() {
+        return from_fill(typed);
+    }
+    match crate::align::standard_there(reads, code, to) {
+        Ok(()) => Fill::Ok,
+        Err(NoFirst::NoCode) => Fill::Bad(Said::NoCode),
+        Err(_) => Fill::Bad(Said::Unread(crate::align::R_STANDARD_UNREAD.to_string())),
     }
 }
 
@@ -2043,7 +2065,7 @@ pub fn need_eval(data: &std::path::Path, reads: &dyn crate::align::Reads, src: &
         out.seed = Some(venues.clone());
     }
     for v in venues.iter_mut().filter(|v| v.fill == Fill::Checking) {
-        v.fill = venue_check(reads, &v.typed, &v.code);
+        v.fill = if v.standard { standard_check(reads, &v.typed, &v.code, to) } else { venue_check(reads, &v.typed, &v.code) };
         out.venues.push((v.part.clone(), v.typed.clone(), v.fill.clone()));
     }
     let mut tokens = tokens.to_vec();
@@ -2216,6 +2238,8 @@ fn venue_field(ui: &mut egui::Ui, v: &mut NeedVenue, to: &str, carried: &[(Strin
         (Fill::Ok, true) => counted(Key::NeedCarried),
         (Fill::Ok, false) => counted(Key::NeedSameCode),
         (Fill::Bad(Said::Unfound(why)), true) => Some((why.clone(), false)),
+        (Fill::Bad(Said::NoCode | Said::OtherCode), true) => Some((t(Key::RefusalAlignStandardAbsent).to_string(), true)),
+        (Fill::Bad(Said::Unread(_)), true) => Some((t(Key::RefusalAlignStandardUnread).to_string(), true)),
         (Fill::Bad(_), true) => Some((t(Key::NeedFromBad).to_string(), true)),
         (Fill::Empty | Fill::Typed, false) => Some((crate::lang_own::fill_chain(Key::NeedNotSame, to), false)),
         (Fill::Checking, _) => Some((t(Key::NeedChecking).to_string(), false)),
@@ -2233,6 +2257,7 @@ fn venue_field(ui: &mut egui::Ui, v: &mut NeedVenue, to: &str, carried: &[(Strin
             let resp = st.field(ui, &v.name, Some(&opt), line, |ui, w| galeed_ui::fields::line(ui, &mut v.typed, &hint, w, look));
             if resp.changed() {
                 v.fill = from_fill(&v.typed);
+                go = v.fill == Fill::Checking;
             }
         } else {
             go = address_field(ui, st, &v.name, &opt, line, &mut v.typed, &mut v.fill, &crate::lang_own::fill_chain(Key::NeedAddrHint, to));

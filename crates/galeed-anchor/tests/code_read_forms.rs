@@ -1,4 +1,3 @@
-use galeed::json::Value;
 use galeed_anchor::codehash::{self, CodeCheck};
 use galeed_chain::endpoints::{Endpoints, Nodes};
 use galeed_chain::rpc::{Broke, Endpoint, Trouble};
@@ -19,7 +18,7 @@ struct Fake {
 }
 
 impl Endpoint for Fake {
-    fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
         let n = if method == codehash::CODE_METHOD { self.asked.fetch_add(1, Ordering::SeqCst) } else { 0 };
         (self.rule)(method, n).map(|s| galeed_chain::wire::parse(s.as_bytes()).expect("a fake answer reads"))
     }

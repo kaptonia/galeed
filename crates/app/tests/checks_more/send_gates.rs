@@ -182,7 +182,7 @@ pub(super) fn nothing_broadcast(form: &str, nodes: &[&Node]) {
 
 fn signed_once(form: &str, nodes: &[&Node]) -> String {
     for n in nodes {
-        assert_eq!(n.asked("eth_getTransactionCount").len(), 1, "{form}: the nonce asked once, one round, at {}", n.url);
+        assert!((1..=2).contains(&n.asked("eth_getTransactionCount").len()), "{form}: the nonce asked in one round, the count in blocks beside the count with the pool, at {}", n.url);
     }
     let mut raws: Vec<String> = nodes.iter().flat_map(|n| n.raws()).collect();
     assert!(!raws.is_empty(), "{form}: something was handed over");

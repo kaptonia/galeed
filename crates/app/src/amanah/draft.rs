@@ -132,6 +132,18 @@ impl Draft {
         ByAcceptance { draft: self, set }
     }
 
+    pub fn with_shipped_views(mut self) -> Draft {
+        for it in self.items.iter_mut().filter(|it| it.standard) {
+            for v in super::kinds::by_code(&it.code_hash).map(super::kinds::Preset::views).unwrap_or_default() {
+                let has = |x: &ViewDecl| x.function == v.function || (x.role == v.role && !galeed_cli::names::ROLE_MANY.contains(&v.role.as_str()));
+                if !it.views.iter().any(has) {
+                    it.views.push(v);
+                }
+            }
+        }
+        self
+    }
+
     pub fn path(data: &Path, addr: &str) -> Option<PathBuf> {
         galeed_store::places::papers_dir(data, addr).map(|p| p.join(DRAFT_FILE))
     }

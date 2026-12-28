@@ -47,6 +47,6 @@ fn each_landing_of_a_request_has_its_own_reply() {
     s.door_doing = Some(Doing::Estimate { answer: tx, count: 1, serial: 8 });
     let stale = app::fault::Fault::known(app::fault::Known::GasNotShown, app::lang::t(app::lang::Key::TailGasBehind).to_string());
     s.said.insert(Kind::Gas, app::action::Applied::Trouble(stale));
-    s.door_turn(&[landed(Kind::Gas, 8, Ok(Done::Gas { count: 1, gas: 1, calldata: String::new(), fees: galeed_chain::send::Fees::fallback(), fees_left: Vec::new(), head_time: None, lane: (0, Vec::new()) }))]);
+    s.door_turn(&[landed(Kind::Gas, 8, Ok(Done::Gas { count: 1, gas: 1, calldata: String::new(), fees: galeed_chain::send::fallback(), fees_left: Vec::new(), head_time: None, lane: (0, Vec::new()) }))]);
     assert!(matches!(replied(&rx), Some(Reply::Refused { code, .. }) if code == "GAS_NOT_ESTIMATED"));
 }

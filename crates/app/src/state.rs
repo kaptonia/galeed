@@ -645,6 +645,7 @@ pub struct Shell {
     pub precedent_venue: String,
 
     pub outcomes: Vec<(String, Result<crate::outcome::Read, crate::outcome::Miss>)>,
+    pub venue_data: Vec<crate::venue_data::Kept>,
     pub wallet_rows: Vec<crate::wallet::Row>,
     pub wallet_unwritten: Option<String>,
     pub wallet_sent: Vec<String>,
@@ -1104,6 +1105,7 @@ impl Shell {
             fees_before: None,
             precedent_venue: String::new(),
             outcomes: Vec::new(),
+            venue_data: Vec::new(),
             wallet_rows: Vec::new(),
             wallet_unwritten: None,
             wallet_sent: Vec::new(),

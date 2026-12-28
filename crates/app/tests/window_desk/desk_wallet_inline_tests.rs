@@ -69,7 +69,7 @@ fn two_seats_and_an_offer() -> (wallet::Row, String, String) {
 #[test]
 fn an_offer_on_a_deployment_does_not_speak_for_the_seats_already_taken() {
     crate::lang::set(crate::lang::Lang::Zh);
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t194-seats-{}", std::process::id())));
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t199-seats-{}", std::process::id())));
     let (r, ..) = two_seats_and_an_offer();
     let said: Vec<String> = seats_of(&r).iter().map(|(c, n)| seat_status(&s, &r, c, *n).1).collect();
     assert_eq!(said, ["已登记 · 按声明", "已登记 · 按声明", "待接单"], "victim: a judge told by the last seat, a mere offer, that no declaration covers the deployment");
@@ -79,7 +79,7 @@ fn an_offer_on_a_deployment_does_not_speak_for_the_seats_already_taken() {
 #[test]
 fn money_in_a_split_is_listed_by_its_address_with_every_case_it_serves() {
     crate::lang::set(crate::lang::Lang::Zh);
-    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-t194-splits-{}", std::process::id())));
+    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-t199-splits-{}", std::process::id())));
     let (r, at, broker) = two_seats_and_an_offer();
     let other = wallet::Row { contract: format!("0x{}", "c1".repeat(20)), seats: vec![(format!("0x{}", "0d".repeat(32)), 0, "ruled".into())], taken: vec![(format!("0x{}", "0d".repeat(32)), 0)], ..r.clone() };
     let own = format!("0x{}", "e1".repeat(20));
@@ -108,7 +108,7 @@ fn the_steps_of_a_first_withdrawal_are_told_apart_with_the_fee_of_each() {
 #[test]
 fn a_settlement_whose_amounts_were_not_read_is_shown_neither_as_paid_nothing_nor_as_kept_back() {
     crate::lang::set(crate::lang::Lang::Zh);
-    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-t194-settled-unread-{}", std::process::id())));
+    let mut s = Shell::new(std::env::temp_dir().join(format!("gd-t199-settled-unread-{}", std::process::id())));
     let (at, token) = (format!("0x{}", "f1".repeat(20)), format!("0x{}", "70".repeat(20)));
     let x = Split { chain: 1, at: at.clone(), token: token.clone(), ..Split::default() };
     let (broker, own) = (format!("0x{}", "b1".repeat(20)), format!("0x{}", "e1".repeat(20)));

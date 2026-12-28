@@ -1,6 +1,12 @@
 use super::*;
 
-pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str) -> Result<Result<Vec<(String, String)>, Value>, Misuse> {
+#[derive(Default)]
+pub struct Deployments {
+    pub held: Vec<(String, String)>,
+    pub unread: Vec<(String, String, Value)>,
+}
+
+pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str) -> Result<Result<Deployments, Value>, Misuse> {
     if o.on(n::O_ALL)? {
         let code = cmd::word(o.req(n::O_CODE_HASH)?)?;
         let from = cmd::int(o.req(n::O_FROM_BLOCK)?)?;
@@ -8,7 +14,7 @@ pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str
             Ok(k) => k,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let mut out: Vec<(String, String)> = Vec::new();
+        let mut out = Deployments::default();
         read::discover_ahead(&net.wire, eps, chain, &judges.iter().map(|j| (j.as_str(), None, from)).collect::<Vec<_>>());
         for judge in &judges {
             let record = net.record_for(judge);
@@ -19,10 +25,16 @@ pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str
             if let Err(refusal) = discovery_clean(&d.value) {
                 return Ok(Err(refusal));
             }
+            let holder = judge.to_ascii_lowercase();
             for i in d.value.instances {
-                let row = (i.address, judge.to_ascii_lowercase());
-                if !out.contains(&row) {
-                    out.push(row);
+                let row = (i.address, holder.clone());
+                if !out.held.contains(&row) {
+                    out.held.push(row);
+                }
+            }
+            for u in d.value.unread {
+                if !out.held.iter().any(|(c, h)| *c == u.address && *h == holder) && !out.unread.iter().any(|(c, h, _)| *c == u.address && *h == holder) {
+                    out.unread.push((u.address, holder.clone(), cmd::read_refused(crate::codes::Reason::VenueRead, &u.why, vec![])));
                 }
             }
         }
@@ -32,7 +44,7 @@ pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str
             Some(h) => cmd::address(h)?,
             None => String::new(),
         };
-        Ok(Ok(vec![(cmd::address(o.req(n::O_CONTRACT)?)?, holder)]))
+        Ok(Ok(Deployments { held: vec![(cmd::address(o.req(n::O_CONTRACT)?)?, holder)], unread: Vec::new() }))
     }
 }
 

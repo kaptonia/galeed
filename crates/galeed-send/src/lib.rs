@@ -14,6 +14,36 @@ pub mod shut;
 
 pub use galeed_chain::trouble::{node_said, said, Code, Trouble, Why};
 
+#[derive(Clone, PartialEq, Debug)]
+pub enum Refused {
+    KeyHasCode(String),
+    EntryMissing(String),
+    Sent(Trouble),
+}
+
+impl Refused {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Refused::KeyHasCode(_) => "KEY_HAS_CODE",
+            Refused::EntryMissing(_) => "ENTRY_MISSING",
+            Refused::Sent(t) => t.code.as_str(),
+        }
+    }
+
+    pub fn tail(&self) -> String {
+        match self {
+            Refused::KeyHasCode(tail) | Refused::EntryMissing(tail) => tail.clone(),
+            Refused::Sent(t) => said(&t.why),
+        }
+    }
+}
+
+impl From<Trouble> for Refused {
+    fn from(t: Trouble) -> Refused {
+        Refused::Sent(t)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Note {
     Stage(u8),
@@ -36,6 +66,9 @@ pub trait End {
     fn mark(&self) -> Result<Option<galeed_seal::unfetched::State>, Self::Fail>;
     fn lift(&self) -> Result<(), Self::Fail>;
     fn machine(&self) -> Result<std::path::PathBuf, Self::Fail>;
+    fn sent_beside(&self) -> Vec<galeed_chain::nonce::Own> {
+        Vec::new()
+    }
     fn tail(&self) -> Result<(), Self::Fail> {
         Ok(())
     }

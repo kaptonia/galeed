@@ -23,15 +23,29 @@ pub fn case_key(chain: u64, venue: &str, case_id: &str, seat: u64) -> String {
     gcases::on_chain(&gcases::key(venue, case_id, seat), chain)
 }
 
-pub(super) fn parties_words(s: &Shell, parties: &[String], case_id: &str) -> String {
-    if parties.is_empty() {
-        return crate::window::desk::rail::short(case_id);
+pub(super) fn parties_words(s: &Shell, code: &str, parties: &[String], case_id: &str) -> String {
+    let named = |all: Vec<&str>| all.into_iter().map(|a| crate::window::addrbook_own::book_name(s, a)).collect::<Vec<_>>().join(" × ");
+    match crate::standards::sides(code, parties) {
+        Some(sides) => named(sides.into_iter().map(|(_, a)| a).collect()),
+        None if parties.is_empty() => crate::window::desk::rail::short(case_id),
+        None => named(parties.iter().map(String::as_str).collect()),
     }
-    parties.iter().map(|a| crate::window::addrbook_own::book_name(s, a)).collect::<Vec<_>>().join(" × ")
 }
 
-pub fn case_words(s: &Shell, f: &crate::gstats::Fact) -> String {
-    parties_words(s, &f.parties, &f.case_id)
+pub fn case_cell(s: &Shell, f: &crate::gstats::Fact) -> Cell {
+    let who = parties_words(s, &f.code, &f.parties, &f.case_id);
+    match crate::standards::seat_words(&f.code, f.seat, f.rungs) {
+        Some(kind) => Cell::Two(who, kind),
+        None => Cell::Text(who),
+    }
+}
+
+pub fn amounts_of(facts: &[crate::gstats::Fact]) -> crate::window::desk::cases::Amounts {
+    crate::window::desk::cases::Amounts::over(facts.iter().map(|f| (f.code.as_str(), f.rungs)))
+}
+
+pub fn amount_cell(s: &Shell, amounts: crate::window::desk::cases::Amounts, f: &crate::gstats::Fact) -> Cell {
+    amounts.cell(crate::money::amount(&s.tokens_on(f.chain), &f.token, &f.amount), &f.code, f.rungs)
 }
 
 fn track_words(t_: Track) -> &'static str {
@@ -115,13 +129,14 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if tab == Tab::Ended {
         mine.truncate(galeed_ui::own::more::shown(ui, ENDED_MORE, total, ENDED_FIRST));
     }
-    let cols = [Col::new(t(Key::ColParties)), Col::new(t(Key::IdSeatAuthor)), Col::new(t(Key::GcasesColTrack)), Col::new(t(Key::ColAmount)), Col::new(t(Key::ColState)), Col::new("")];
+    let amounts = crate::window::desk::cases::Amounts::over(mine.iter().map(|(_, r)| (r.seat.code.as_str(), r.seat.rungs)));
+    let cols = [Col::new(t(Key::ColParties)), Col::new(t(Key::IdSeatAuthor)), Col::new(t(Key::GcasesColTrack)), Col::new(amounts.head()), Col::new(t(Key::ColState)), Col::new("")];
     let row_of = |i: usize| {
         let (at, r) = &mine[i];
         let complaints = gcases::complaints_on(&book, &r.seat.case_id).len();
         let tag = if complaints > 0 { Cell::Tag(fill1(Key::GcasesComplaints, &complaints.to_string())) } else { Cell::Empty };
         let a = crate::window::desk::cases::amount_line(s, r.item.chain_id, &r.seat);
-        vec![names.cell(*at), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), Cell::Money(a.shown, a.whole), { let (tone, word) = state_said(s, r.item.chain_id, &r.seat); Cell::Pill(tone, word) }, tag]
+        vec![names.cell(*at), Cell::Note(super::gstats::member_name(s, &r.member)), Cell::Note(track_words(r.track).to_string()), amounts.cell(a, &r.seat.code, r.seat.rungs), { let (tone, word) = state_said(s, r.item.chain_id, &r.seat); Cell::Pill(tone, word) }, tag]
     };
     let empty = t(if s.quality.profiles.is_empty() || !unread.is_empty() { Key::U4ChainUnread } else { Key::CasesTableNone });
     let generation = crate::window::desk::common::gen_of(s, (at, mine.len(), book.len()));
@@ -140,7 +155,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let rows = gcases::rows(&s.quality.profiles);
     let Some(i) = rows.iter().position(|r| r.is(key)) else { return crate::window::desk::gone(ui) };
-    let title = crate::window::desk::cases::CaseNames::of_members(s, &rows).at(i);
+    let title = crate::window::desk::cases::CaseNames::of_members(s, &rows).seat(i);
     let r = &rows[i];
     let venue = r.venue();
     let (tone, words) = state_said(s, r.item.chain_id, &r.seat);
@@ -156,7 +171,7 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
             let named = crate::window::desk::cases::venue_named(s, r.item.chain_id, item_key).unwrap_or_else(|| crate::window::desk::rail::short(&venue));
             let _ = fm.info(ui, t(Key::PrecedentVenue), galeed_ui::card::Show::Text(&named));
             let _ = fm.info(ui, t(Key::GcasesColTrack), galeed_ui::card::Show::Text(track_words(r.track)));
-            let _ = fm.info(ui, t(Key::ColAmount), galeed_ui::card::Show::Text(&amount));
+            let _ = fm.info(ui, t(crate::standards::amount_words(&r.seat.code, r.seat.rungs)), galeed_ui::card::Show::Text(&amount));
             let _ = fm.info(ui, t(Key::GcasesSeatedAt), galeed_ui::card::Show::Text(&seated));
             let _ = fm.info(ui, t(Key::DispatchDeadlineAt), galeed_ui::card::Show::Text(&deadline));
         });

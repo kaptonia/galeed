@@ -4,6 +4,7 @@ use crate::scan::{Asked, LogFilter, Shape, Topic};
 use crate::endpoints::{Endpoints, Nodes};
 use crate::errors::ChainError;
 use crate::wire::{Body, W};
+use crate::json::Value as Core;
 use galeed::json::Value;
 
 pub const LOGS_METHOD: &str = "eth_getLogs";
@@ -168,7 +169,7 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
     let missed: Vec<ChainError> = index_missed(chain_id);
     let indexed = !head_single && got.by_index;
     let unread = |refused: Vec<(String, Trouble)>, kept_out: Vec<(String, Trouble)>| -> Vec<ChainError> { refused.into_iter().chain(kept_out).map(|(n, t)| ChainError::of(&n, crate::judge::Missing::Trouble(t))).chain(gave_way.iter().cloned()).chain(missed.iter().cloned()).collect() };
-    let logs_of = |logs: Vec<W>| logs.iter().map(|l| crate::wire::to_core(l).ok_or(())).collect::<Result<Vec<Value>, ()>>();
+    let logs_of = |logs: Vec<W>| logs.iter().map(|l| crate::wire::value_of(l).ok_or(())).collect::<Result<Vec<Value>, ()>>();
     let unshaped = || LogsError::Unread { from, to, reading: Reading::Unavailable { errors: Vec::new() } };
     if got.answered == 0 {
         return Err(LogsError::Unread { from, to, reading: Reading::Unavailable { errors: unread(refused, kept_out) } });
@@ -187,7 +188,7 @@ pub fn logs(nodes: &Nodes, eps: &Endpoints, chain_id: u64, filter: &[(String, Va
         return Ok(Got { logs, sourcing: SOURCING_SINGLE, unread: crate::fates::with_unread(nodes, urls, unread(refused, kept_out)), logs_only, indexed });
     }
     let answered: Vec<(String, Vec<Value>)> = told.answers(urls).into_iter().filter(|(n, _)| !refused.iter().any(|(r, _)| r == n) && !kept_out.iter().any(|(k, _)| k == n) && !gave_way.iter().any(|g| g.endpoint == *n)).collect();
-    let behind: Vec<String> = answered.iter().filter(|(n, l)| crate::rest::of_lane(n).is_some() && answered.iter().any(|(m, o)| m != n && crate::endpoints::only_behind(l, o, block_number))).map(|(n, _)| n.clone()).collect();
+    let behind: Vec<String> = answered.iter().filter(|(n, l)| crate::rest::of_lane(n).is_some() && answered.iter().any(|(m, o)| m != n && only_behind(l, o))).map(|(n, _)| n.clone()).collect();
     let rest: Vec<&(String, Vec<Value>)> = answered.iter().filter(|(n, _)| !behind.contains(n)).collect();
     if !behind.is_empty() && rest.len() == 1 {
         let mut more = unread(refused, kept_out);
@@ -213,6 +214,11 @@ fn logs_alone(kept_out: &[(String, Trouble)], refused: &[crate::scan::Refusal]) 
     kept_out.is_empty() && !refused.is_empty() && refused.iter().all(crate::scan::Refusal::logs_unread)
 }
 
+
+fn only_behind(row: &[Value], more: &[Value]) -> bool {
+    let cores = |logs: &[Value]| logs.iter().map(crate::form::core).collect::<Vec<Core>>();
+    crate::endpoints::only_behind(&cores(row), &cores(more), |l| l.member("blockNumber").and_then(Core::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()))
+}
 
 fn block_number(log: &Value) -> Option<u64> {
     log.get("blockNumber").and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())
@@ -310,11 +316,11 @@ impl crate::nodes::Fronts for Told {
     fn front_ref<R>(&self, f: impl FnOnce(&dyn Endpoint) -> R) -> R {
         f(self.ep.as_ref())
     }
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         let got = self.ep.call(method, params);
         self.heard(method, params, got)
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &Core, within: std::time::Duration) -> Result<W, Trouble> {
         let got = self.ep.call_within(method, params, within);
         self.heard(method, params, got)
     }
@@ -324,15 +330,15 @@ impl crate::nodes::Fronts for Told {
 }
 
 impl Told {
-    fn heard(&self, method: &str, params: &Value, got: Result<W, Trouble>) -> Result<W, Trouble> {
+    fn heard(&self, method: &str, params: &Core, got: Result<W, Trouble>) -> Result<W, Trouble> {
         if method != LOGS_METHOD {
             return got;
         }
-        let at = |k: &str| params.as_arr().and_then(|a| a.first()).and_then(|f| f.get(k)).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok());
+        let at = |k: &str| params.as_arr().and_then(|a| a.first()).and_then(|f| f.member(k)).and_then(Core::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok());
         let got = declined_as_none(got);
         if let (Some(f), Some(t)) = (at(FROM_BLOCK), at(TO_BLOCK)) {
             let logs = match &got {
-                Ok(w) => crate::wire::to_core(w).and_then(|v| match v {
+                Ok(w) => crate::wire::value_of(w).and_then(|v| match v {
                     Value::Arr(a) => Some(a),
                     _ => None,
                 }).ok_or(None),
@@ -343,6 +349,8 @@ impl Told {
         got
     }
 }
+
+crate::nodes::fronted!(Told);
 
 fn declined_as_none(got: Result<W, Trouble>) -> Result<W, Trouble> {
     got
@@ -533,7 +541,8 @@ mod tests {
         let n = Nodes::new(move |name| {
             struct Node(String, Arc<Rule>, Arc<Mutex<Vec<(String, u64, u64)>>>);
             impl Endpoint for Node {
-                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+                    let params = &crate::form::own(params.clone());
                     if method == consensus::CHAIN_ID_METHOD {
                         return Ok(w("\"0x1\""));
                     }
@@ -823,7 +832,8 @@ mod tests {
     }
 
     impl Endpoint for IndexNode {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+            let params = &crate::form::own(params.clone());
             match method {
                 consensus::CHAIN_ID_METHOD => Ok(w(self.chain)),
                 consensus::HEAD_METHOD => Ok(w("\"0x64\"")),
@@ -1024,7 +1034,7 @@ mod tests {
             }
         }
         hits.sort();
-        assert_eq!(hits, vec!["app/src/publish.rs:Wide::WholeCase".to_string(), "galeed-anchor/src/company.rs:Wide::OwnProposal".to_string(), "galeed-cli/src/v4/payout.rs:Wide::OneEvent".to_string()], "不点名主体的问只在具名的三处");
+        assert_eq!(hits, vec!["app/src/publish.rs:Wide::WholeCase".to_string(), "galeed-anchor/src/company.rs:Wide::OwnProposal".to_string(), "galeed-cli/src/v4/payout.rs:Wide::OneEvent".to_string(), "galeed-venue/src/read.rs:Wide::WholeCase".to_string()], "不点名主体的问只在具名的四处");
     }
 
     struct StartingIndex {
@@ -1033,7 +1043,8 @@ mod tests {
     }
 
     impl Endpoint for StartingIndex {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+            let params = &crate::form::own(params.clone());
             match method {
                 consensus::CHAIN_ID_METHOD => Ok(w("\"0x238d\"")),
                 consensus::HEAD_METHOD => Ok(w("\"0x2000\"")),
@@ -1074,7 +1085,8 @@ mod tests {
         let n = Nodes::new(|name| {
             struct Public(String);
             impl Endpoint for Public {
-                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+                    let params = &crate::form::own(params.clone());
                     match method {
                         consensus::CHAIN_ID_METHOD => Ok(w("\"0x238d\"")),
                         consensus::HEAD_METHOD => Ok(w("\"0x2000\"")),
@@ -1137,7 +1149,8 @@ mod tests {
         let n = Nodes::new(move |name| {
             struct Node(String);
             impl Endpoint for Node {
-                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+                    let params = &crate::form::own(params.clone());
                     let bad = self.0.starts_with("bad");
                     match method {
                         consensus::CHAIN_ID_METHOD if bad => {
@@ -1163,7 +1176,7 @@ mod tests {
                     self.0.clone()
                 }
             }
-            (format!("t156-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
+            (format!("t161-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
         });
         let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["good-a","good-b","bad-c","bad-d"]}]}"#).unwrap();
         let got = logs(&n, &eps, 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
@@ -1182,7 +1195,8 @@ mod tests {
         let n = Nodes::new(move |name| {
             struct Node(String, bool, u64, Arc<Mutex<Vec<String>>>);
             impl Endpoint for Node {
-                fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+                    let params = &crate::form::own(params.clone());
                     match method {
                         consensus::CHAIN_ID_METHOD => Ok(w("\"0x1\"")),
                         LOGS_METHOD => {
@@ -1250,7 +1264,8 @@ mod tests {
             let n = Nodes::new(move |name| {
                 struct Node(String, usize, bool, Arc<Mutex<Vec<(String, u64, u64)>>>);
                 impl Endpoint for Node {
-                    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+                    fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+                        let params = &crate::form::own(params.clone());
                         match method {
                             consensus::CHAIN_ID_METHOD => Ok(w("\"0x1\"")),
                             LOGS_METHOD => {
@@ -1275,7 +1290,7 @@ mod tests {
                 (format!("pre-{name}-{sealed_first}"), Ok(crate::endpoints::remembering(&format!("pre-{name}-{sealed_first}"), Box::new(Node(name.to_string(), 0, sealed_first, l2.clone())))))
             });
             let q = Value::Arr(vec![Value::Str(format!("0x{:064x}", 27))]);
-            let just_sent: Vec<String> = eps().of(1).iter().map(|u| crate::rpc::Endpoint::call(&mut n.node(u), crate::chaintime::RECEIPT_METHOD, &q).map(|x| crate::wire::write(&x).chars().take(90).collect()).unwrap_or_default()).collect();
+            let just_sent: Vec<String> = eps().of(1).iter().map(|u| crate::rpc::Endpoint::call(&mut n.node(u), crate::chaintime::RECEIPT_METHOD, &crate::form::core(&q)).map(|x| crate::wire::write(&x).chars().take(90).collect()).unwrap_or_default()).collect();
             let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
             assert_eq!(index.lock().unwrap().clone(), vec![(1, 30)]);
             assert_eq!(got.logs.len(), 10, "{just_sent:?}");
@@ -1361,7 +1376,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t174_tests {
+mod t179_tests {
     use super::*;
     use crate::rpc::{Ask, Batched};
     use crate::wire;
@@ -1432,7 +1447,8 @@ mod t174_tests {
     }
 
     impl Endpoint for Node {
-        fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
+            let params = &crate::form::own(params.clone());
             if counted(method) {
                 self.posts.fetch_add(1, Ordering::SeqCst);
             }
@@ -1442,7 +1458,7 @@ mod t174_tests {
             if asks.iter().any(|(m, _)| counted(m)) {
                 self.posts.fetch_add(1, Ordering::SeqCst);
             }
-            Some(Ok(asks.iter().map(|(m, p)| Some(self.answer(m, p))).collect()))
+            Some(Ok(asks.iter().map(|(m, p)| Some(self.answer(m, &crate::form::own(p.clone())))).collect()))
         }
         fn name(&self) -> String {
             self.name.clone()
@@ -1476,7 +1492,7 @@ mod t174_tests {
         let (pa, pb) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (fl, a2, b2) = (flip.clone(), pa.clone(), pb.clone());
         let n = Nodes::new(move |name| {
-            let place = format!("t158-{run}-{name}");
+            let place = format!("t163-{run}-{name}");
             let posts = if name == "a" { a2.clone() } else { b2.clone() };
             let node = Box::new(Node { name: name.to_string(), place: place.clone(), b, replaced: fl.clone(), posts }) as Box<dyn Endpoint + Send>;
             (place.clone(), Ok(crate::endpoints::remembering(&place, node)))

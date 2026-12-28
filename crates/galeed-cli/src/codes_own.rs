@@ -140,6 +140,7 @@ pub enum Reason {
     Handoff,
     OnChain,
     TooEarly,
+    NonceGap,
     SendRefused,
     ReadOnly,
 }
@@ -476,12 +477,13 @@ impl Reason {
             Reason::Handoff => "E_HANDOFF",
             Reason::OnChain => "E_ON_CHAIN",
             Reason::TooEarly => "E_TOO_EARLY",
+            Reason::NonceGap => "E_NONCE_GAP",
             Reason::SendRefused => "E_SEND_REFUSED",
             Reason::ReadOnly => "E_READ_ONLY",
         }
     }
 
-    const OWN: [Reason; 139] = [
+    const OWN: [Reason; 140] = [
         Reason::Args,
         Reason::Unreadable,
         Reason::Key,
@@ -619,19 +621,20 @@ impl Reason {
         Reason::Handoff,
         Reason::OnChain,
         Reason::TooEarly,
+        Reason::NonceGap,
         Reason::SendRefused,
         Reason::ReadOnly,
     ];
 
-    pub const ALL: [Reason; 139 + 188] = {
-        let mut all = [Reason::Args; 139 + 188];
+    pub const ALL: [Reason; 140 + 188] = {
+        let mut all = [Reason::Args; 140 + 188];
         let mut i = 0;
-        while i < 139 {
+        while i < 140 {
             all[i] = Reason::OWN[i];
             i += 1;
         }
-        while i < 139 + 188 {
-            all[i] = Reason::Desk((i - 139) as u16);
+        while i < 140 + 188 {
+            all[i] = Reason::Desk((i - 140) as u16);
             i += 1;
         }
         all
@@ -1298,6 +1301,7 @@ impl Reason {
             Reason::Amount => Exit::Denied,
             Reason::GateRefused => Exit::Denied,
             Reason::TooEarly => Exit::Unanswered,
+            Reason::NonceGap => Exit::Denied,
             Reason::BackupPasswordShort => Exit::Denied,
             Reason::BackupEntry => Exit::Denied,
             Reason::Interrupted => Exit::Denied,
@@ -1441,6 +1445,7 @@ impl Reason {
             Reason::Amount => "amount",
             Reason::GateRefused => "gate-refused",
             Reason::TooEarly => "too-early",
+            Reason::NonceGap => crate::names::R_NONCE_GAP,
             Reason::BackupPasswordShort => crate::names::R_BACKUP_PASSWORD_SHORT,
             Reason::BackupEntry => crate::names::R_BACKUP_ENTRY,
             Reason::Interrupted => crate::names::R_INTERRUPTED,

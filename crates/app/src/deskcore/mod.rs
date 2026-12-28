@@ -85,6 +85,9 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
                 if let Some(said) = crate::scanx::receipt_said(named, &rest) {
                     return said;
                 }
+                if let Some((next, nonce)) = rest.iter().find_map(|d| crate::publish::gap_said(d)) {
+                    return (crate::lang::fill2(Key::NonceGapSaid, &next.to_string(), &nonce.to_string()), None);
+                }
                 if let Some(said) = unread_on(named, &rest) {
                     return (said, None);
                 }

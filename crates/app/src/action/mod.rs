@@ -725,7 +725,7 @@ pub fn vault_landed(shell: &mut Shell, got: Result<crate::task::Vault, crate::fa
         }
         Ok(Vault::Gate(a)) => {
             shell.reread_vault();
-            if shell.lock_pending {
+            if shell.lock_waits() {
                 return shell.trouble(crate::fault::Fault::known(crate::fault::Known::Locked, String::new()));
             }
             if let Some(k) = held_back(shell, &a) {

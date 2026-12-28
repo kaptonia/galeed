@@ -127,14 +127,14 @@ fn a_node_serving_another_chain_is_left_out_of_balance_and_fees_and_named() {
     assert_eq!(wei, 0x2a, "the other chain's balance never enters");
     assert!(r.unanswered.iter().map(app::chainx::said_of).any(|u| u.contains(&other) && u.contains(&app::lang::filln(app::lang::Key::TailWrongChainNode, &[&other, "1", "31337"]))), "named: {:?}", r.unanswered);
     let (fees, left) = chainx::fees(&eps(&[&other, &good]), 31337);
-    assert_ne!(fees, galeed_chain::send::Fees::fallback());
+    assert_ne!(fees, galeed_chain::send::fallback());
     assert!(left.len() == 1 && left[0].contains(&other) && left[0].contains(&app::lang::filln(app::lang::Key::TailWrongChainNode, &[&other, "1", "31337"])), "named: {left:?}");
     let other2 = rpc_node(node_of_chain_1);
     let f = chainx::balance(&eps(&[&other2]), 31337, &app::key::Address([0x11; 20])).expect_err("wrong chain");
     assert_eq!(f.which(), Some(Known::WrongChain));
     assert!(f.tail().contains(&other2), "{}", f.tail());
     let (fees, left) = chainx::fees(&eps(&[&other2]), 31337);
-    assert_eq!(fees, galeed_chain::send::Fees::fallback());
+    assert_eq!(fees, galeed_chain::send::fallback());
     assert!(left.iter().any(|w| w.contains(&other2)), "named: {left:?}");
 }
 
@@ -419,7 +419,7 @@ fn the_questions_outside_a_read_still_ask_a_node_it_passed_over() {
     assert!(chainx::head_block(&eps(&[&flaky, &good]), 31337).is_ok());
     assert_eq!(times(&asked, "eth_blockNumber"), 2);
     let nodes: Vec<(String, Box<dyn galeed_chain::rpc::Endpoint + Send>)> = vec![(flaky.clone(), chainx::endpoint_at(&flaky).expect("opens"))];
-    let _ = galeed_chain::endpoints::ask_each(nodes, "eth_blockNumber", &galeed::json::Value::Arr(Vec::new()), galeed_chain::endpoints::every_answer);
+    let _ = galeed_chain::endpoints::ask_each(nodes, "eth_blockNumber", &galeed_chain::json::Value::Arr(Vec::new()), galeed_chain::endpoints::every_answer);
     assert_eq!(times(&asked, "eth_blockNumber"), 3);
     assert!(chainx::tx_as_held(&[app::chainx::NodeAddr::new(flaky.clone())], 31337, &format!("0x{}", "ab".repeat(32))).held().is_some());
     assert_eq!(times(&asked, "eth_getTransactionByHash"), 1);
@@ -470,4 +470,12 @@ fn a_rest_row_with_no_key_here_is_asked_nothing_and_named_once_in_each_reading()
         assert_eq!(named.len(), 1, "{:?}", r.unanswered);
         assert!(named[0].contains("https://api.etherscan.io") && !named[0].contains("/v2/api") && !named[0].contains("#rest"), "said by its service alone: {}", named[0]);
     }
+}
+
+#[test]
+fn a_send_behind_an_empty_nonce_names_both_nonces_and_how_to_go_on() {
+    let f = app::fault::Fault::from(galeed_chain::nonce::Gap { next: 5, nonce: 6 }.trouble());
+    assert_eq!((f.which(), f.tail()), (Some(Known::NonceGap), "nextNonce=5 nonce=6"));
+    assert!(f.human().contains('5') && f.human().contains('6') && !f.human().contains('{'), "victim: one told only that it was refused: {}", f.human());
+    assert_eq!(f.next(), app::lang::t(app::lang::Key::FaultNextNonceGap));
 }

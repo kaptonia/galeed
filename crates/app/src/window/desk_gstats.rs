@@ -156,7 +156,8 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
         let _ = fm.info(ui, t(Key::WalletExpectedLitigation), galeed_ui::card::Show::Text(&litigation));
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::ColAmount)), Col::new(t(Key::WalletExpectedStandby)), Col::new(t(Key::WalletExpectedLitigation)), Col::new(t(Key::ColState))];
+    let amounts = super::gcases::amounts_of(&mine);
+    let cols = [Col::new(t(Key::ColCase)), Col::new(amounts.head()), Col::new(t(Key::WalletExpectedStandby)), Col::new(t(Key::WalletExpectedLitigation)), Col::new(t(Key::ColState))];
     let rows: Vec<Vec<Cell>> = mine
         .iter()
         .map(|f| {
@@ -166,7 +167,7 @@ fn member_page(ui: &mut egui::Ui, s: &mut Shell, who: &str) {
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, super::gcases::state_cell(s, f)]
+            vec![super::gcases::case_cell(s, f), super::gcases::amount_cell(s, amounts, f), standby, litigation, super::gcases::state_cell(s, f)]
         })
         .collect();
     let open = crate::window::desk::common::section(ui, t(Key::GstatsByCase), "", |ui| galeed_ui::own::table::stacked(ui, "gstats.cases", &cols, &rows, true, true, t(Key::GuildIncomeNone)));

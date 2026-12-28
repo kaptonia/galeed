@@ -46,7 +46,7 @@ impl Own {
     }
 }
 
-pub const DESK: [(&str, &str, Option<&str>); 213] = [
+pub const DESK: [(&str, &str, Option<&str>); 214] = [
     ("FONT_MISSING", "E_FONT_MISSING", None),
     ("FILE_MISSING", "E_FILE_MISSING", None),
     ("DENIED", "E_DENIED", None),
@@ -84,6 +84,7 @@ pub const DESK: [(&str, &str, Option<&str>); 213] = [
     ("MACHINE_SHAPE", "E_MACHINE_SHAPE", None),
     ("INSUFFICIENT_FUNDS", "E_INSUFFICIENT_FUNDS", None),
     ("NONCE_USED", "E_NONCE_USED", None),
+    ("NONCE_GAP", "E_NONCE_GAP", None),
     ("ALREADY_PENDING", "E_ALREADY_PENDING", None),
     ("UNDERPRICED", "E_UNDERPRICED", None),
     ("GAS_TOO_LOW", "E_GAS_TOO_LOW", None),

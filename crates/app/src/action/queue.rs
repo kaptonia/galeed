@@ -144,7 +144,7 @@ pub(super) fn send_batch(shell: &mut Shell, count: usize) -> Result<Spawned, cra
         .as_ref()
         .map(|h| h.root().to_path_buf())
         .ok_or_else(|| crate::fault::Fault::known(crate::fault::Known::NoHome, String::new()))?;
-    let fees = shell.fees.unwrap_or_else(galeed_chain::send::Fees::fallback);
+    let fees = shell.fees.unwrap_or_else(galeed_chain::send::fallback);
     let ask = crate::exitgate::ask_of(shell)?;
     Ok(shell.tasks.spawn(Kind::Anchor, move || anchor_batch(b, secret, root, gas, fees, ask)))
 }

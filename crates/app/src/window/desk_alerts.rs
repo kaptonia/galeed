@@ -144,7 +144,8 @@ fn subject_words(s: &Shell, r: &crate::duty::Row, _labels: &[(String, String)], 
         return super::refusal_sentence(&crate::actions::Refusal::named(r.detail.clone()));
     }
     if let Some((i, x)) = seat_of(s, r).and_then(|i| Some((i, s.seats.get(i)?))) {
-        return format!("{} · {}", names.at(i), fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string()));
+        let named = format!("{} · {}", names.at(i), crate::window::desk::cases::seat_word(x));
+        return if r.quote_apart { format!("{}{STATUS_JOIN}{named}", t(Key::QuoteNotOwn)) } else { named };
     }
     let head = r.subject.split(':').next().unwrap_or_default();
     if !head.starts_with("0x") {

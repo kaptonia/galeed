@@ -86,7 +86,7 @@ mod tests {
         Nodes::new(move |name| {
             struct One(String, fn(&str) -> Result<W, Trouble>);
             impl Endpoint for One {
-                fn call(&mut self, _m: &str, _p: &Value) -> Result<W, Trouble> {
+                fn call(&mut self, _m: &str, _p: &galeed_chain::json::Value) -> Result<W, Trouble> {
                     (self.1)(&self.0)
                 }
                 fn name(&self) -> String {

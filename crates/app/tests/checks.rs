@@ -22,7 +22,7 @@ fn src() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")
 }
 
-const SENDER_AND_READER: [(&str, &str); 10] = [
+const SENDER_AND_READER: [(&str, &str); 11] = [
     ("galeed-send", "lib.rs"),
     ("galeed-send", "node.rs"),
     ("galeed-send", "agree.rs"),
@@ -32,11 +32,16 @@ const SENDER_AND_READER: [(&str, &str); 10] = [
     ("galeed-send", "sent.rs"),
     ("galeed-send", "scanx.rs"),
     ("galeed-chain", "node.rs"),
-    ("galeed-chain", "trouble.rs"),
+    (READER, "node.rs"),
+    (READER, "trouble.rs"),
 ];
 
+const READER: &str = "../vendor/zikaron-crates/crates/zikaron-anchor/src";
+
 fn read_crate_file(krate: &str, name: &str) -> std::io::Result<String> {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(krate).join("src").join(name))
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let src = if krate == READER { crates.join(READER) } else { crates.join(krate).join("src") };
+    std::fs::read_to_string(src.join(name))
 }
 
 const DRAWN_BY_A_COMPONENT: [&str; 1] = ["window/chatcard.rs"];
@@ -933,6 +938,9 @@ fn shipped_crate_files() -> Vec<(PathBuf, String)> {
     for e in std::fs::read_dir(&crates).expect("crates/ reads").flatten() {
         walk(&e.path().join("src"), &mut out);
     }
+    for snapshot in ["zikaron", "zikaron-anchor", "zikaron-net", "zikaron-together"] {
+        walk(&crates.join("../vendor/zikaron-crates/crates").join(snapshot).join("src"), &mut out);
+    }
     out
 }
 
@@ -974,7 +982,7 @@ fn an_l2_transactions_cost_is_reckoned_only_in_the_one_fee_formula() {
     assert!(!gas_times_fee("Fees { max_fee: base.saturating_mul(2).saturating_add(priority), priority, gas_limit: GAS_LIMIT, from_chain: true, data: 0 }"));
     assert!(!gas_times_fee("(\"insufficient funds for gas * price + value\", Refusal::Funds),"));
     const TEST_TOOLING: &str = "galeed-campaign";
-    let formula = Path::new("galeed-chain").join("src").join("send.rs");
+    let formula = Path::new(READER).join("send.rs");
     let mut found = Vec::new();
     for (path, text) in shipped_crate_files() {
         if path.components().any(|c| c.as_os_str() == TEST_TOOLING) {
@@ -1180,7 +1188,7 @@ fn the_pen_is_granted_only_by_the_cores_own_label() {
 
 #[test]
 fn the_single_source_column_comes_from_the_endpoint_law() {
-    let text = read_crate_file("galeed-chain", "node.rs").expect("读不出读链的 node.rs");
+    let text = read_crate_file(READER, "node.rs").expect("读不出读链的 node.rs");
     let code = code_only(&text);
     assert!(code.contains("single_source: r.single_source"), "单源那一栏要照抄端点法给的");
     for (name, text) in [("node.rs", text.clone()), ("galeed-send/node.rs", read_crate_file("galeed-send", "node.rs").expect("读不出发送器 node.rs")), ("chainx.rs", read_src_file("chainx.rs").expect("读不出 chainx.rs"))] {
@@ -1618,7 +1626,7 @@ fn a_failed_proxy_leg_is_said_as_the_proxys() {
 #[test]
 fn the_send_card_says_when_its_cap_is_the_fallback() {
     use galeed_chain::send::Fees;
-    let fallback = Fees::fallback();
+    let fallback = galeed_chain::send::fallback();
     assert_eq!(app::chainx::fee_source_line(None), Some(app::lang::Key::U3FeeFallback), "no fees read");
     assert_eq!(app::chainx::fee_source_line(Some(&fallback)), Some(app::lang::Key::U3FeeFallback), "the fallback pair");
     let same_numbers = Fees { from_chain: true, ..fallback };
@@ -2426,10 +2434,10 @@ fn what_the_node_said_is_dispatched_in_one_place() {
             .map(|(n, _)| n)
             .collect();
         assert!(uses.is_empty(), "Known::{k} 只许由发送器那一处分派给出,应用里出现在 {uses:?}");
-        let given: Vec<&str> = sources.iter().filter(|(n, _)| n != "galeed-chain/trouble.rs").filter(|(_, t)| t.contains(&format!("Code::{k}"))).map(|(n, _)| n.as_str()).collect();
-        assert_eq!(given, vec!["galeed-chain/node.rs"], "Code::{k} 只许由 node::said_trouble 那一处分派给出");
+        let given: Vec<&str> = sources.iter().filter(|(n, _)| *n != format!("{READER}/trouble.rs")).filter(|(_, t)| t.contains(&format!("Code::{k}"))).map(|(n, _)| n.as_str()).collect();
+        assert_eq!(given, vec![format!("{READER}/node.rs")], "Code::{k} 只许由 node::said_trouble 那一处分派给出");
     }
-    let node = code_only(&read_crate_file("galeed-chain", "node.rs").expect("读不出读链的 node.rs"));
+    let node = code_only(&read_crate_file(READER, "node.rs").expect("读不出读链的 node.rs"));
     let settings = code_only(&read_crate_file("galeed-send", "node.rs").expect("读不出发送器 node.rs"));
     let chainx = code_only(&read_src_file("chainx.rs").expect("读不出 chainx.rs"));
     assert!(node.contains("rpc::ask_node("), "那一扇 https 端点经共用那一处问与读");
@@ -2493,7 +2501,7 @@ fn what_the_node_said_reads_by_one_table_for_the_app_and_the_command_line() {
     assert_eq!(Known::NETWORK.len(), 19);
     assert_eq!(galeed_send::Code::NETWORK.len(), Known::NETWORK.len());
     for c in galeed_send::Code::NETWORK {
-        assert!(Known::NETWORK.contains(&app::fault::known_of_sent(c)), "{c:?}");
+        assert!(app::fault::known_of_sent(c).is_some_and(|k| Known::NETWORK.contains(&k)), "{c:?}");
     }
 }
 
@@ -2682,7 +2690,7 @@ fn every_fetched_byte_goes_through_the_one_tls_client() {
         assert!(!t.contains("rustls::"), "{name} 自己碰了 TLS");
         assert!(!t.contains("drive_trust_root"), "{name} calls the trust root reserved for the test driver");
     }
-    let net = code_only(&std::fs::read_to_string(src().join("../../galeed-net/src/lib.rs")).expect("读不出 galeed-net"));
+    let net = code_only(&std::fs::read_to_string(src().join("../../../vendor/zikaron-crates/crates/zikaron-net/src/lib.rs")).expect("the transport's source"));
     assert_eq!(net.matches("ClientConfig::builder").count(), 1, "TLS 配置只建一处");
 }
 
@@ -2816,10 +2824,20 @@ fn every_exit_effect_takes_the_gates_pass() {
     let anchor = &batch[batch.find("pub fn anchor<").expect("发送那一口")..];
     let anchor = &anchor[..anchor.find("\n}\n").expect("发送那一口的尾")];
     let at = |needle: &str| anchor.find(needle).unwrap_or_else(|| panic!("发送那一口里没有 {needle}"));
-    let order = [at("ready(end, &mut b"), at("sign_new(signer, &b, &entries, fees)"), at("Step::Submitted {"), at("cast(&pass,")];
+    let order = [at("ready(end, &mut b"), at("sign_new(signer, &b, &entries, fees, "), at("Step::Submitted {"), at("cast(&pass,")];
     assert!(order.windows(2).all(|w| w[0] < w[1]), "发交易:就绪、签名、落在途、广播,依次:{order:?}");
-    let resend = &batch[batch.find("pub fn resend<").expect("重发那一口")..];
-    assert!(resend[..resend.find("\n}\n").expect("重发那一口的尾")].contains("ready(end, &mut b"), "重发与新发同一道就绪");
+    let body = |sig: &str| {
+        let from = &batch[batch.find(sig).unwrap_or_else(|| panic!("没有 {sig}"))..];
+        &from[..from.find("\n}\n").expect("那一口的尾")]
+    };
+    for sig in ["pub fn again<", "pub fn resend<"] {
+        let b = body(sig);
+        assert!(b.find("may_go_again(end, &mut b").is_some_and(|at| b.find("cast(&pass,").is_some_and(|cast| at < cast)), "{sig}:原样再交与加价重签先过同一道核,再广播");
+    }
+    let may = body("fn may_go_again<");
+    let at = |needle: &str| may.find(needle).unwrap_or_else(|| panic!("再交那一道核里没有 {needle}"));
+    let order = [at("ready(end, b"), at("signer.from() != Some(stuck.from)"), at("nonce::gap("), at("Ok(pass)")];
+    assert!(order.windows(2).all(|w| w[0] < w[1]), "再交与新发同一道就绪,再核签者与空着的序号:{order:?}");
 }
 
 #[test]
@@ -2850,9 +2868,9 @@ fn the_desktop_says_the_connection_layers_before_it_reaches_the_sender() {
     let at = action.find("pub(super) fn estimate_on(").expect("the estimate");
     let estimate = &action[at..at + action[at..].find("\n}\n").expect("its end")];
     assert!(estimate.contains("crate::chainx::speak();"), "the estimate says the layers first");
-    let node = code_only(&read_crate_file("galeed-chain", "node.rs").expect("node.rs"));
+    let node = code_only(&read_crate_file(READER, "node.rs").expect("node.rs"));
     assert_eq!(node.matches("LAYER_WORDS.set(").count(), 1, "the words are set in one place");
-    for (c, f) in [("galeed-chain", "node.rs"), ("galeed-send", "node.rs")] {
+    for (c, f) in [(READER, "node.rs"), ("galeed-chain", "node.rs"), ("galeed-send", "node.rs")] {
         assert!(!code_only(&read_crate_file(c, f).expect("a source file")).contains("lang::"), "{c}/{f}: the reader and the sender hold no sentence");
     }
 }

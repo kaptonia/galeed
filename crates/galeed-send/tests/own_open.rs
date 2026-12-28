@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::patience;
 use galeed_send::node::{self, Endpoint, NodeAddr};
 use galeed_send::{Code, Why};

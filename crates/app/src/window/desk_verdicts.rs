@@ -1,4 +1,5 @@
 #[allow(unused_imports)]
+use crate::window::desk::store::Held;
 use galeed_ui::palette::{c, C};
 use galeed_ui::own::table::{Cell, Col};
 use crate::lang::{t, fill1, Key};
@@ -28,7 +29,7 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
     let row_of = |k: usize| {
         let (i, seat) = waiting[k];
         let n = s.submissions.iter().filter(|c| c.case_id == seat.case_id && s.seat_items.get(i).is_some_and(|it| c.at.eq_ignore_ascii_case(seat.venue_at(it))) && c.produced).count();
-        vec![Cell::Text(names.at(i)), Cell::Note(fill1(Key::VerdictSubmissionsCount, &(n).to_string())), Cell::Empty]
+        vec![names.cell(i), Cell::Note(fill1(Key::VerdictSubmissionsCount, &(n).to_string())), Cell::Empty]
     };
     let waiting_ix: Vec<usize> = waiting.iter().map(|(i, _)| *i).collect();
     let generation = crate::window::desk::common::gen_of(s, ());
@@ -152,6 +153,103 @@ fn committed_for(s: &Shell, at: &str, case: &str) -> Vec<verdict::Committed> {
     s.submissions.iter().filter(|c| c.case_id == case && c.at == at).cloned().collect()
 }
 
+fn signer_words(h: &crate::exhibits::Handed) -> String {
+    match &h.role {
+        Some((class, role)) => crate::exhibits::role_text(class, role),
+        None => crate::window::desk::chat::short(&h.from),
+    }
+}
+
+fn received_at(s: &Shell, h: &crate::exhibits::Handed, got: u64) -> String {
+    let (sent, got) = (s.time_text(h.at), s.time_text(got));
+    match got.split_once(' ') {
+        Some((day, time)) if sent.starts_with(day) => time.to_string(),
+        _ => got,
+    }
+}
+
+fn checks_of(s: &Shell, h: &crate::exhibits::Handed) -> Vec<(galeed_ui::mark::Mark, String)> {
+    use crate::exhibits::{Attached, Seen, CLASS_SEAT};
+    use galeed_ui::mark::Mark;
+    let who = signer_words(h);
+    let mut out = vec![match &h.role {
+        Some(_) => (Mark::Ok, fill1(Key::EvSigned, &who)),
+        None => (Mark::Warn, fill1(Key::EvSigned, t(Key::EvNotMember))),
+    }];
+    let own = h.role.as_ref().is_some_and(|(class, _)| *class == CLASS_SEAT);
+    match h.seen {
+        None => out.push((Mark::Warn, t(Key::EvOtherCase).to_string())),
+        Some(_) if own => {}
+        Some(Seen::Hidden(at)) => out.push((Mark::Ok, fill1(Key::EvHidSame, &received_at(s, h, at)))),
+        Some(Seen::Same(at)) => out.push((Mark::Ok, fill1(Key::EvSeen, &received_at(s, h, at)))),
+        Some(Seen::None) => {
+            let by = if h.role.is_some() && crate::lang::lang() == crate::lang::Lang::En { format!("the {}", who.to_lowercase()) } else { who };
+            out.push((Mark::Todo, fill1(Key::EvNotSeen, &by)));
+        }
+        Some(Seen::Unread) => out.push((Mark::Todo, t(Key::EvUnread).to_string())),
+    }
+    out.extend(h.attached.map(|a| match a {
+        Attached::Matched => (Mark::Ok, t(Key::EvFileSame).to_string()),
+        Attached::Missing => (Mark::Warn, t(Key::EvFileLeft).to_string()),
+        Attached::NotReceived => (Mark::Todo, t(Key::GovNotReceived).to_string()),
+    }));
+    out
+}
+
+fn messages(ui: &mut egui::Ui, s: &mut Shell, c: &verdict::Committed) {
+    let Some(root) = s.account().filter(|a| crate::exhibits::has_records(&s.data, a, &c.case_id, &c.manifest)) else { return };
+    let here = {
+        let i = seat_at(s, c);
+        let pick = i.map(|i| verdict::Pick::of(&s.seats[i], s.seat_items.get(i))).unwrap_or_else(|| verdict::Pick { at: c.at.clone(), case_id: c.case_id.clone(), seat: 0, chain: s.case_chain(&c.case_id, &c.at) });
+        crate::window::desk::chat::Here { key: pick.key(), chain: pick.chain, venue: pick.at.to_ascii_lowercase(), case: pick.case_id.clone(), seat: pick.seat }
+    };
+    let me = crate::window::desk::chat::owner(s).unwrap_or(root);
+    crate::window::desk::store::load(s, &here, &me);
+    let held = crate::window::desk::store::held(s, &here.key);
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+    crate::window::desk::common::section(ui, t(Key::MsgTab), "", |ui| {
+        let rows = match held {
+            Held::Rows(rows) => rows,
+            Held::Reading => return galeed_ui::card::form(ui, |ui, fm| fm.note(ui, t(Key::PeekReading))),
+            Held::Unread(why) => {
+                super::fault(ui, super::Unread::headed(Key::EvUnread, &crate::actions::Refusal::named(why)));
+                Vec::new()
+            }
+        };
+        let Some(r) = rows.into_iter().find(|r| r.manifest.eq_ignore_ascii_case(&c.manifest)) else {
+            return galeed_ui::card::form(ui, |ui, fm| fm.note(ui, t(Key::EvUnread)));
+        };
+        galeed_ui::card::card(ui, |ui| {
+            let mut first = true;
+            let mut gap = |ui: &mut egui::Ui| {
+                if !std::mem::take(&mut first) {
+                    galeed_ui::paint::rule(ui, galeed_ui::tokens::S2);
+                }
+            };
+            for h in &r.letters {
+                gap(ui);
+                ui.horizontal(|ui| {
+                    galeed_ui::paint::text(ui, &signer_words(h), galeed_ui::tokens::Type::Strong, c_ink());
+                    galeed_ui::paint::text(ui, &s.time_text(h.at), galeed_ui::tokens::Type::MonoSmall, galeed_ui::palette::c(C::Ink3));
+                });
+                galeed_ui::paint::text(ui, &h.words, galeed_ui::tokens::Type::Body, c_ink());
+                for (mark, words) in checks_of(s, h) {
+                    galeed_ui::states::okline(ui, mark, &words);
+                }
+            }
+            for name in &r.unverified {
+                gap(ui);
+                galeed_ui::paint::text(ui, name, galeed_ui::tokens::Type::Strong, c_ink());
+                galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Bad, t(Key::EvPaperBad));
+            }
+        });
+    });
+}
+
+fn c_ink() -> egui::Color32 {
+    galeed_ui::palette::c(C::Ink)
+}
+
 fn submission(ui: &mut egui::Ui, s: &mut Shell) {
     let Some(c) = s.submission_at.and_then(|i| s.submissions.get(i)).cloned() else {
         return crate::window::desk::gone(ui);
@@ -220,6 +318,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
     });
+    messages(ui, s, &c);
     let zk_found = crate::zikaron::found_for(&s.data, &s.account().unwrap_or_default());
     if checked {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -370,7 +469,7 @@ fn submission(ui: &mut egui::Ui, s: &mut Shell) {
         crate::desk_trace::mark(galeed::marks::Feature::J8);
     }
     if write {
-        let key = (0..s.seats.len()).find(|i| s.seats[*i].case_id == c.case_id && s.seat_items.get(*i).is_some_and(|it| s.seats[*i].venue_at(it).eq_ignore_ascii_case(&c.at))).map(|i| verdict::Pick::of(&s.seats[i], s.seat_items.get(i)).key());
+        let key = crate::case_seats::to_rule(s, &c.at, &c.case_id).map(|i| verdict::Pick::of(&s.seats[i], s.seat_items.get(i)).key());
         match key {
             Some(k) => {
                 s.verdict_tab = 0;
@@ -393,7 +492,7 @@ fn verdict_page(ui: &mut egui::Ui, s: &mut Shell) {
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
         let sub = format!("{} · {}", t(Key::VerdictPaper), crate::lang::fill1(Key::CasesDetailSeatN, &(seat.seat as usize).to_string()));
         let pill = if got.ok() { (galeed_ui::palette::Tone::Ok, t(Key::VerdictReady)) } else { (galeed_ui::palette::Tone::Warn, t(Key::RailStatusNotReady)) };
-        galeed_ui::card::hero(ui, &crate::window::desk::cases::case_name(s, &labels, i), &sub, false, &[galeed_ui::card::HeroPill { words: pill.1.to_string(), tone: pill.0, live: false }]);
+        galeed_ui::card::hero(ui, &crate::window::desk::cases::seat_name(s, &labels, i), &sub, false, &[galeed_ui::card::HeroPill { words: pill.1.to_string(), tone: pill.0, live: false }]);
         hit = super::head_as(ui, s, &[(t(Key::StudioSave), galeed_ui::button::Role::Secondary), (t(Key::VerdictSignOutAsk), galeed_ui::button::Role::Guide)]);
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
@@ -448,10 +547,18 @@ fn evidence_tab(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(me) = crate::window::desk::chat::owner(s) {
         crate::window::desk::store::load(s, &here, &me);
     }
-    let rows: Vec<crate::exhibits::Row> = crate::window::desk::store::shown(s, &here.key).unwrap_or_default().into_iter().filter(|r| r.state != crate::exhibits::ROW_WAITING).collect();
+    let (held, unheld) = match crate::window::desk::store::held(s, &here.key) {
+        Held::Rows(rows) => (Some(rows), String::new()),
+        Held::Reading => (None, t(Key::PeekReading).to_string()),
+        Held::Unread(why) => (None, super::refusal_sentence(&crate::actions::Refusal::named(why))),
+    };
+    if held.is_none() {
+        galeed_ui::card::form(ui, |ui, fm| fm.note(ui, &unheld));
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
     let mut cite_row: Option<crate::exhibits::Row> = None;
-    for (class, head) in crate::window::desk::store::GROUPS {
-        let mine_rows: Vec<&crate::exhibits::Row> = rows.iter().filter(|r| r.class == class).collect();
+    for ((class, head), rows) in held.iter().flat_map(|rows| crate::window::desk::store::GROUPS.map(|g| (g, rows))) {
+        let mine_rows: Vec<&crate::exhibits::Row> = rows.iter().filter(|r| r.class == class && r.state != crate::exhibits::ROW_WAITING).collect();
         crate::window::desk::common::section(ui, t(head), "", |ui| galeed_ui::card::form(ui, |ui, fm| {
             if mine_rows.is_empty() {
                 fm.note(ui, t(Key::StoreNone));
@@ -793,7 +900,7 @@ fn checkout_tab(ui: &mut egui::Ui, s: &mut Shell) {
         }
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
         let seat = picked(s).and_then(|i| Some((i, s.seats.get(i)?)));
-        let rows: Vec<(String, String)> = seat.map(|(i, _)| (t(Key::ColCase).to_string(), crate::window::desk::cases::case_name(s, &labels, i))).into_iter().collect();
+        let rows: Vec<(String, String)> = seat.map(|(i, _)| (t(Key::ColCase).to_string(), crate::window::desk::cases::seat_name(s, &labels, i))).into_iter().collect();
         let raw: Vec<(String, String)> = seat.map(|(_, x)| (t(Key::ColCase).to_string(), x.case_id.clone())).into_iter().collect();
         let c = crate::window::desk::sheets::Confirm { id: "verdict.sign-out", title: t(Key::VerdictTabCheckout), body: &body, rows: &rows, raw: &raw, details: t(Key::ToastDetail), whole: Some((t(Key::VerdictToPublish), &text)), cancel: t(Key::CfBack), go: t(Key::VerdictTabCheckout), enabled: got.ok() && settled && !s.worker.busy(), ..Default::default() };
         match crate::window::desk::sheets::confirm(ui.ctx(), &c) {
@@ -909,6 +1016,10 @@ pub fn pack_hash_row(produced: bool, says: Option<&'static str>) -> (String, gal
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_verdicts_sealed_tests.rs"]
 mod sealed_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_handed_tests.rs"]
+mod handed_tests;
 
 #[cfg(test)]
 mod pack_tests {

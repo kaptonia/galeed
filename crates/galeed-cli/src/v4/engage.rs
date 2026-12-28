@@ -12,10 +12,10 @@ pub struct EngageIn {
     pub logs: ro::Logs,
     pub chain: u64,
     pub first: u64,
+    pub record_rows: Vec<Value>,
     pub chains: Vec<u64>,
     pub registry: String,
     pub book_file: OsString,
-    pub record_rows: Vec<Value>,
 }
 
 pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], registry: &str, g: &ro::Guild, sha: &str) -> Result<Result<Seats, Value>, Misuse> {
@@ -142,15 +142,24 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
             (book.clone(), n::K_BOOK, standard.clone())
         }
     };
-    let in_record: Vec<Value> = prior.iter().filter(|r| super::panel::row_chain(r, a.first) == chain).chain(&a.record_rows).cloned().collect();
-    if let Some(in_force) = expires_early(&in_record, &target_addr, &terms_hex, expires, now) {
+    let early = match target {
+        Target::Book { .. } => match crate::v4::chain_record_keys(&net, &eps, chain, &g.guild).and_then(|keys| book_expires_early(&net, &eps, chain, &target_addr, &keys.into_iter().next().unwrap_or_else(|| lower(&g.guild)), &terms, expires)) {
+            Ok(early) => early,
+            Err(refusal) => return Ok(refusal),
+        },
+        Target::Venue { .. } => {
+            let in_record: Vec<Value> = prior.iter().filter(|r| super::panel::row_chain(r, a.first) == chain).chain(&a.record_rows).cloned().collect();
+            expires_early(&in_record, &target_addr, &terms_hex, expires, now)
+        }
+    };
+    if let Some(in_force) = early {
         return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::R_EXPIRES, Value::Int(in_force)), (n::K_WHY, cmd::s(n::PANEL_EXPIRES_EARLY))]));
     }
     if !quoted_target(g.current_covenant().and_then(|c| c.quotes.as_ref()), chain, &target_addr, target_code.as_deref()) && quote_wanted(&net, &eps, chain, &target_addr, target_key) {
         return Ok(cmd::refused(crate::codes::Reason::TargetNotQuoted, vec![(n::K_GUILD, cmd::s(&g.guild)), (target_key, cmd::s(&target_addr))]));
     }
     let target_bytes: [u8; 20] = hexform::decode_form(&target_addr).try_into().map_err(|_| Misuse::flags(&[n::O_VENUE, n::O_PANEL_BOOK], crate::out::Said::NotHex20))?;
-    let view = galeed_venue::abi::RouteViewIn { terms, members: members.clone(), block_time: now, chain_id: chain, venue: target_bytes, ..Default::default() };
+    let view = galeed_venue::abi::RouteViewIn { terms, members: members.clone(), seated: seats_before(&members), block_time: now, chain_id: chain, venue: target_bytes, ..Default::default() };
     let warnings = match router_gate(&net, &eps, chain, &a.router, &target_addr, &view) {
         Ok(w) => w,
         Err(refusal) => return Ok(refusal),

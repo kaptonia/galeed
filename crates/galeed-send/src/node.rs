@@ -2,7 +2,7 @@ pub use galeed_chain::node::{
     address_said, AGAIN_AFTER, already_held, already_taken, AsHeld, ask, ask_ahead, ask_call, ask_named,
     ask_named_within, balance, block_time, broadcast_heard, came, caught_up, Endpoint, endpoint_at,
     enough_for, FEE_FACTS, fee_reading, FeeReading, fees, FLOOR_TICK, FLOOR_TICKS, forget_serving, Got,
-    head_block, head_lag, HEAD_LAG_MS, head_time, head_time_now, HEAVY_ASK, Https, index_at, index_said,
+    head_block, head_lag, HEAD_LAG_MS, head_time, head_time_now, HEAVY_ASK, https, Https, index_at, index_said,
     IndexTable, Kind, Layer, MAX_HEAD_LAG, Next, next_after, node_why, NodeAddr, on_floor, ONE_ASK, one_ask,
     one_read, OneRead, open_each, open_nodes_with, read_index_table, read_index_table_by_default,
     read_logs_at, Reading, Refusal, refusal_of, Said, said, said_trouble, say_layers, sayable_all,

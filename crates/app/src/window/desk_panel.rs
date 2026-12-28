@@ -202,12 +202,13 @@ fn engage_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Dr
     let failed = s.panel.pool.iter().find(|(_, c, _)| *c == chain).and_then(|(_, _, r)| r.as_ref().err().cloned());
     let items = panel::standard_items(&s.data, guild, draft, covenant.as_ref(), chain);
     uncounted(ui, s, guild, draft);
+    let in_use = super::studio::in_use(s);
     let declared = |hash: &str| items.iter().any(|(_, it)| str_of(it, n::S_CODE_HASH).eq_ignore_ascii_case(hash));
     let mut pick: Option<(String, String)> = None;
     let mut flip = false;
     crate::window::desk::common::section(ui, t(Key::PanelForm), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            for p in crate::amanah::kinds::presets() {
+            for p in crate::amanah::kinds::presets().iter().filter(|p| p.offered(s.seat_chain().unwrap_or(0), &in_use)) {
                 let (Some((hash, _)), Some(book)) = (p.on(s.seat_chain().unwrap_or(0)), p.panel_on(s.seat_chain().unwrap_or(0))) else { continue };
                 let said = match (&now, &failed) {
                     (panel::CovenantNow::Unread, Some(why)) => super::refusal_sentence(&crate::actions::Refusal::named(why.clone())),

@@ -136,7 +136,7 @@ fn every_named_refusal_below_is_said_or_registered_as_not_reaching_the_window() 
     names.extend(r_literals(include_str!("../../../galeed-cli/src/v4/panel.rs")).into_iter().filter(|n| n.starts_with("draw-")));
     names.extend(include_str!("../../../galeed-cli/src/v4/panel.rs").lines().filter_map(|l| l.trim().strip_prefix("pub const DRAW_")).filter_map(|r| r.split_once(": &str = \"")).filter_map(|(_, v)| v.split_once("\";").map(|(v, _)| v.to_string())));
     names.extend(arm_words(include_str!("../../../galeed-chain/src/delegation.rs"), "pub fn name(&self)"));
-    names.extend(arm_words(include_str!("../../../galeed-chain/src/scan.rs"), "pub fn code(&self)"));
+    names.extend(arm_words(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../vendor/zikaron-crates/crates/zikaron-anchor/src/scan.rs")).expect("the snapshot's log scan"), "pub fn code(&self)"));
     names.extend(galeed_chain::body::URL_REFUSALS.iter().map(|s| s.to_string()));
     names.push(galeed_chain::logs::UNDEPLOYED.to_string());
     names.push(galeed_chain::tasks::IN_FLIGHT.to_string());

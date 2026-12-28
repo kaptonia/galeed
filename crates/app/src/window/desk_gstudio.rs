@@ -58,6 +58,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         match s.roster.tab {
             0 => allocation_tab(ui, s, &mut draft),
             1 => {
+                history_read(s);
                 super::panel::venues_card(ui, s, &guild);
                 ui.add_space(galeed_ui::tokens::CARD_GAP);
                 venues_save = super::studio::venues_tab(ui, s, &mut draft.terms_draft);
@@ -335,10 +336,14 @@ fn past(s: &Shell) -> Vec<roster::PastCovenant> {
     s.roster.logs.as_ref().map(|l| roster::covenant_history(l, s.wire.chain_id, &at)).unwrap_or_default()
 }
 
-fn versions_section(ui: &mut egui::Ui, s: &mut Shell) {
+fn history_read(s: &mut Shell) {
     if s.roster.logs.is_none() && s.roster.read_says.is_none() && !s.reading_now(crate::desk_task::Read::RosterHistory) {
         s.read_roster_history(false);
     }
+}
+
+fn versions_section(ui: &mut egui::Ui, s: &mut Shell) {
+    history_read(s);
     let versions = past(s);
     let n = versions.len();
     let shown = galeed_ui::own::more::shown(ui, "gstudio.versions", n, crate::window::desk::common::PAST_FIRST);

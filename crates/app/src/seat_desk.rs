@@ -267,40 +267,6 @@ mod tests {
     }
 }
 
-pub const ERAVON_QUOTE_TYPE: &str = "(address token,uint16 premiumBps,address feeUnit,address feedToken,address feedUnit,uint32 maxStale,uint256 feeFixed,uint16 feeBps,uint256 feeMin,uint256 feeMax,uint256 amountCap,uint32 rulingWindow,uint32 offerWindow,uint8 lapseDefault,bool autoAccept)";
-
-pub fn eravon_standard(quote_type: Option<&str>, parties: &[String]) -> bool {
-    quote_type == Some(ERAVON_QUOTE_TYPE) && parties.len() == ERAVON_ROLES.len()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PartyRole {
-    BuyerKey,
-    SellerKey,
-    SellerFund,
-    BuyerPayout,
-    SellerPayout,
-}
-
-pub const ERAVON_ROLES: [PartyRole; 5] = [PartyRole::BuyerKey, PartyRole::SellerKey, PartyRole::SellerFund, PartyRole::BuyerPayout, PartyRole::SellerPayout];
-
-impl PartyRole {
-    pub fn key(self) -> crate::lang::Key {
-        use crate::lang::Key;
-        match self {
-            PartyRole::BuyerKey => Key::PartyBuyerKey,
-            PartyRole::SellerKey => Key::PartySellerKey,
-            PartyRole::SellerFund => Key::PartySellerFund,
-            PartyRole::BuyerPayout => Key::PartyBuyerPayout,
-            PartyRole::SellerPayout => Key::PartySellerPayout,
-        }
-    }
-}
-
-pub fn party_roles<'a>(quote_type: Option<&str>, parties: &'a [String]) -> Option<Vec<(PartyRole, &'a str)>> {
-    eravon_standard(quote_type, parties).then(|| ERAVON_ROLES.iter().copied().zip(parties.iter().map(String::as_str)).collect())
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Split {
     Refund { buyer: u128 },
@@ -345,11 +311,6 @@ mod split_tests {
 
     #[test]
     fn a_resignations_split_is_the_standards() {
-        let p: Vec<String> = (1..=5).map(|i| format!("0x{i:040x}")).collect();
-        assert!(eravon_standard(Some(ERAVON_QUOTE_TYPE), &p));
-        assert!(!eravon_standard(Some(ERAVON_QUOTE_TYPE), &p[..2]), "两位当事人不是标准");
-        assert!(!eravon_standard(Some("(uint256 fee)"), &p));
-        assert!(!eravon_standard(None, &p), "类型串没读到不认");
         assert_eq!(split_of(true, Some("1"), 1_001, VENUE_FORMS[3], Some(3)), Split::Lapse { buyer: 500, seller: 501 }, "买家份额向下取整,余归卖家");
         assert_eq!(split_of(true, Some("2"), 1_000, VENUE_FORMS[3], None), Split::Lapse { buyer: 1_000, seller: 0 });
         assert_eq!(split_of(true, Some("0"), 1_000, VENUE_FORMS[3], None), Split::Lapse { buyer: 0, seller: 1_000 });

@@ -31,11 +31,31 @@ fn arr<'a>(v: &'a Value, k: &str) -> &'a [Value] {
 
 pub fn role_word(role: &str) -> String {
     match role {
-        "buyer" => t(Key::RoleBuyer).to_string(),
-        "seller" => t(Key::RoleSeller).to_string(),
-        "judge" => t(Key::IdSeatAuthor).to_string(),
-        _ => String::new(),
+        cp::SEAT_WORD => t(Key::IdSeatAuthor).to_string(),
+        party => crate::standards::role_words(party),
     }
+}
+
+fn side_of(role: &str) -> cc::Seat {
+    match crate::standards::role(role) {
+        Some(r) if r.sells => cc::Seat::Seller,
+        Some(_) => cc::Seat::Buyer,
+        None => cc::Seat::of(role),
+    }
+}
+
+fn at_seat<'a>(s: &'a Shell, h: &Here) -> (Option<&'a crate::watch::Seat>, u64) {
+    (s.seats.iter().find(|x| x.seat == h.seat && x.case_id.eq_ignore_ascii_case(&h.case) && x.at.eq_ignore_ascii_case(&h.venue)), h.seat)
+}
+
+pub fn joined_word((x, seat): (Option<&crate::watch::Seat>, u64)) -> Key {
+    let claims = x.and_then(|x| crate::standards::of(&x.code)).is_some_and(|k| k.claims);
+    if seat == 0 || claims { Key::MsgJudgeOn } else { Key::MsgJudgeSwap }
+}
+
+pub fn line_words(seat: Option<&crate::watch::Seat>, line: &str) -> String {
+    let named = seat.and_then(|x| crate::standards::sides(&x.code, &x.parties)).and_then(|sides| sides.into_iter().find(|(_, a)| a.eq_ignore_ascii_case(line)));
+    named.map_or_else(|| short(line), |(r, _)| t(r.name).to_string())
 }
 
 pub fn short(a: &str) -> String {
@@ -193,6 +213,10 @@ fn delivery_said(d: &Value) -> Option<cc::Said> {
     Some(cc::Said { words, bad, opens })
 }
 
+fn delivered_to(m: &Value) -> Vec<Value> {
+    m.get("delivery").map(|d| arr(d, "to").to_vec()).unwrap_or_default()
+}
+
 fn item_of(s: &Shell, m: &Value) -> Option<cc::Item> {
     let from = m.get("from")?;
     let mine = flag(from, "me");
@@ -215,7 +239,7 @@ fn item_of(s: &Shell, m: &Value) -> Option<cc::Item> {
             _ => return None,
         };
         let mark = if txt(sys, "event") == "judgeAdded" { cc::SysMark::Judge } else { cc::SysMark::None };
-        return Some(cc::Item::System { text: words, warn: txt(sys, "event") == "memberClosed", mark, seq, unread });
+        return Some(cc::Item::System { id: txt(m, "id"), text: words, warn: txt(sys, "event") == "memberClosed", mark, seq, unread, said: delivered_to(m).iter().filter_map(delivery_said).collect() });
     }
     let body = match txt(m, "kind").as_str() {
         "file" => {
@@ -230,9 +254,12 @@ fn item_of(s: &Shell, m: &Value) -> Option<cc::Item> {
             cc::Body::File { name: txt(f, "name"), size: size_text(num(f, "bytes")), state, caption: text }
         }
         "evidence" => evidence_body(m.get("evidence")?),
-        _ => cc::Body::Text(text),
+        _ => match cp::hidden_said(m) {
+            Some(says) => cc::Body::Hidden { says: says.to_string(), missing: None },
+            None => cc::Body::Text(text),
+        },
     };
-    let to = m.get("delivery").map(|d| arr(d, "to").to_vec()).unwrap_or_default();
+    let to = delivered_to(m);
     let ticks = if to.iter().any(|d| txt(d, "state") == "received") { 2 } else if to.iter().any(|d| txt(d, "state") == "delivered") { 1 } else { 0 };
     let former = flag(from, "former") && !mine;
     Some(cc::Item::Msg(cc::Msg {
@@ -240,7 +267,7 @@ fn item_of(s: &Shell, m: &Value) -> Option<cc::Item> {
         seq,
         unread,
         mine,
-        seat: cc::Seat::of(&role),
+        seat: side_of(&role),
         role: role_word(&role),
         who: short(&txt(from, "address")),
         named: false,
@@ -252,6 +279,7 @@ fn item_of(s: &Shell, m: &Value) -> Option<cc::Item> {
         said: to.iter().filter_map(delivery_said).collect(),
         pickable: false,
         picked: false,
+        unseen: None,
     }))
 }
 
@@ -286,10 +314,10 @@ pub fn evidence_pill(state: &str, why: &str) -> (&'static str, galeed_ui::palett
 fn rows_of(s: &Shell, h: &Here, list: &Value) -> Vec<cc::Item> {
     let messages = arr(list, "messages");
     let mut rows: Vec<cc::Dated> = Vec::new();
-    let joined = if h.seat == 0 { Key::MsgJudgeOn } else { Key::MsgJudgeSwap };
+    let joined = joined_word(at_seat(s, h));
     let first_day = messages.first().map(|m| crate::clock::day_text(s.zone(), num(m, "at"))).unwrap_or_default();
     if txt(list, "line") == cp::LINE_ALL || !messages.is_empty() {
-        rows.push(cc::Dated { day: first_day.clone(), item: cc::Item::System { text: t(joined).to_string(), warn: false, mark: cc::SysMark::Judge, seq: 0, unread: false } });
+        rows.push(cc::Dated { day: first_day.clone(), item: cc::Item::System { id: "joined".into(), text: t(joined).to_string(), warn: false, mark: cc::SysMark::Judge, seq: 0, unread: false, said: Vec::new() } });
     }
     let (locked, back) = (cp::locked_at(), cp::unlocked_at());
     let caught = |m: &Value| matches!((locked, back), (Some(l), Some(b)) if num(m, "at") >= l && num(m, "at") <= b && !flag(m.get("from").unwrap_or(&Value::Null), "me"));
@@ -299,7 +327,7 @@ fn rows_of(s: &Shell, h: &Here, list: &Value) -> Vec<cc::Item> {
         let day = crate::clock::day_text(s.zone(), num(m, "at"));
         if n > 0 && !said_lock && caught(m) {
             said_lock = true;
-            rows.push(cc::Dated { day: day.clone(), item: cc::Item::System { text: fill1(Key::MsgLockCatch, &n.to_string()), warn: false, mark: cc::SysMark::Lock, seq: 0, unread: false } });
+            rows.push(cc::Dated { day: day.clone(), item: cc::Item::System { id: "caught".into(), text: fill1(Key::MsgLockCatch, &n.to_string()), warn: false, mark: cc::SysMark::Lock, seq: 0, unread: false, said: Vec::new() } });
         }
         if let Some(item) = item_of(s, m) {
             rows.push(cc::Dated { day, item });
@@ -380,7 +408,7 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
                 continue;
             }
             let (state, state_says) = member_state(&txt(m, "state"));
-            members.push(cc::Member { seat: cc::Seat::of(&role), role: role_word(&role), me: false, who: short(&txt(m, "address")), named: false, state, state_says });
+            members.push(cc::Member { seat: side_of(&role), role: role_word(&role), me: false, who: short(&txt(m, "address")), named: false, state, state_says });
             addrs.push(txt(m, "address"));
         }
     }
@@ -394,7 +422,7 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
     } else if !receiving {
         Some(cc::Foot::Bar { says: t(Key::MsgStateClosed).to_string(), warn: true, keys: vec![(t(Key::MsgReopen).to_string(), galeed_ui::button::Role::Secondary, !busy(s))] })
     } else {
-        Some(cc::Foot::Compose { draft: &mut draft, hint, attach_tip, send_tip, attached })
+        Some(cc::Foot::Compose { draft: &mut draft, hint, attach_tip, send_tip, attached, locate: None, hide: None })
     };
     let height = cc::room(ui, 0.0);
     let hits = cc::card(
@@ -694,9 +722,9 @@ pub fn alerts_group(ui: &mut egui::Ui, s: &mut Shell) -> bool {
                     let (chain, venue, case, line) = (num(c, "chain"), txt(c, "contract"), txt(c, "case"), txt(c, "line"));
                     let at = seat_on(s, chain, &venue, &case);
                     let party_line = at.map_or_else(|| short(&case), |i| names.at(i));
-                    let line_name = if line == cp::LINE_ALL { t(Key::MsgLineAll).to_string() } else { role_word(if at.is_some_and(|i| s.seats[i].parties.first().is_some_and(|a| a.eq_ignore_ascii_case(&line))) { "buyer" } else { "seller" }) };
+                    let line_name = if line == cp::LINE_ALL { t(Key::MsgLineAll).to_string() } else { line_words(at.map(|i| &s.seats[i]), &line) };
                     let last = c.get("last").cloned().unwrap_or(Value::Null);
-                    let words = if txt(&last, "kind") == "file" { txt(&last, "name") } else { txt(&last, "text") };
+                    let words = if txt(&last, "kind") == "file" { txt(&last, "name") } else { cp::hidden_said(&last).map_or_else(|| txt(&last, "text"), str::to_string) };
                     let unread = num(c, "unread");
                     let title = if unread > 0 { format!("{party_line} · {line_name} · {unread}") } else { format!("{party_line} · {line_name}") };
                     if fm.go_sub(ui, &title, &words).clicked() {
@@ -736,6 +764,31 @@ pub fn unheld_words(said: &str) -> (Key, Option<Key>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hidden_message_is_the_cards_own_line_and_a_notice_not_delivered_says_so_and_can_go_again() {
+        let (_turn, d) = crate::desk_port::bench::empty();
+        let s = Shell::new(d);
+        let read = |text: &str| galeed::json::read_open(text.as_bytes()).expect("json");
+        let from = r#"{"address":"0xb1","former":false,"me":false,"role":"buyer"}"#;
+        let two = "Hidden from the judge: address\\nFingerprint: d9";
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            crate::lang::set(lang);
+            let says = t(Key::MsgHidAddress);
+            let msg = |hidden: &str| item_of(&s, &read(&format!(r#"{{"at":9,"from":{from},{hidden}"id":"0a","kind":"text","seq":1,"text":"{two}","unread":true}}"#)));
+            let Some(cc::Item::Msg(m)) = msg(r#""hidden":{"fingerprint":"d9","what":"address"},"#) else { panic!("a message") };
+            assert_eq!((m.body, m.pickable, m.unseen), (cc::Body::Hidden { says: says.into(), missing: None }, false, None));
+            let Some(cc::Item::Msg(m)) = msg("") else { panic!("a message") };
+            assert!(matches!(m.body, cc::Body::Text(t) if t.starts_with("Hidden from the judge")), "without the mark they are words");
+        }
+        crate::lang::set(crate::lang::Lang::Zh);
+        let me = r#"{"address":"0xd1","former":false,"me":true,"role":"judge"}"#;
+        let notice = |state: &str| item_of(&s, &read(&format!(r#"{{"at":9,"delivery":{{"sending":false,"to":[{{"address":"0xb1","role":"buyer","state":"{state}","why":null}}]}},"from":{me},"id":"0c","kind":"system","seq":2,"system":{{"class":null,"event":"selfClosed","manifest":null}},"text":"","unread":false}}"#)));
+        let Some(cc::Item::System { id, said, .. }) = notice("failed") else { panic!("a notice") };
+        assert_eq!((id.as_str(), said.len(), said[0].opens), ("0c", 1, true), "victim: a judge who closed receiving and is never told that the buyer does not know");
+        let Some(cc::Item::System { said, .. }) = notice("delivered") else { panic!("a notice") };
+        assert!(said.is_empty());
+    }
 
     #[test]
     fn a_press_goes_on_beside_a_round_in_flight_and_a_press_turned_away_takes_nothing() {

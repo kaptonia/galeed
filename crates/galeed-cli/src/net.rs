@@ -8,6 +8,8 @@ use galeed_chain::chaintime::hex_quantity;
 use galeed_chain::consensus::{self, load_bearing, Reading, SOURCING_SINGLE};
 use galeed_chain::rpc::{Endpoint, Trouble};
 use galeed_chain::endpoints::{self, Endpoints, Nodes, Tape};
+use galeed_chain::nonce::{self, Gap, Own};
+use galeed_seal::queue::Queue;
 use galeed_chain::send::{self, Confirm, Fees, NoGas};
 use galeed_chain::settle::{self, Next, Offer};
 use galeed_chain::wire::W;
@@ -113,20 +115,41 @@ pub fn home_chains() -> Vec<u64> {
     }
 }
 
-static LANDED: OnceLock<fn(u64, &str, &[String], &str)> = OnceLock::new();
+pub struct Landing<'a> {
+    pub chain: u64,
+    pub sender: &'a str,
+    pub hashes: &'a [String],
+    pub landed: &'a str,
+    pub rest: Option<Rest>,
+}
 
-pub fn landed_by(f: fn(u64, &str, &[String], &str)) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rest {
+    pub value: u128,
+    pub kept_back: u128,
+}
+
+static LANDED: OnceLock<fn(&Landing<'_>)> = OnceLock::new();
+
+pub fn landed_by(f: fn(&Landing<'_>)) {
     let _ = LANDED.set(f);
+}
+
+static QUEUED: OnceLock<fn() -> Vec<Queue>> = OnceLock::new();
+
+pub fn queued_by(f: fn() -> Vec<Queue>) {
+    let _ = QUEUED.set(f);
 }
 
 fn landed_as(f: &InFlight, hash: &str) {
     if let Some(tell) = LANDED.get() {
-        tell(f.chain, &f.sender, &f.hashes, hash);
+        let sent = f.hashes.iter().position(|h| h.eq_ignore_ascii_case(hash)).and_then(|i| f.rest.get(i).copied());
+        tell(&Landing { chain: f.chain, sender: &f.sender, hashes: &f.hashes, landed: hash, rest: sent.map(|value| Rest { value, kept_back: f.fees.cap_wei() }) });
     }
 }
 
 pub fn valued_call(sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8]) -> Value {
-    match send::estimate_call(sender, to, data) {
+    match settle::estimate_call(sender, to, data) {
         Value::Obj(mut m) if value > 0 => {
             m.push(("value".into(), Value::Str(format!("0x{value:x}"))));
             Value::Obj(m)
@@ -453,8 +476,8 @@ pub fn asks_line(a: &galeed_chain::rpc::Asked<'_>) -> Vec<u8> {
         ("pid", Value::Int(u64::from(std::process::id()))),
         ("node", Value::Str(hexform::encode(&galeed::cryptox::sha256(a.place.as_bytes())).trim_start_matches("0x").to_string())),
         ("method", Value::Str(a.method.to_string())),
-        ("from", a.from.clone()),
-        ("to", a.to.clone()),
+        ("from", galeed_chain::form::own(a.from.clone())),
+        ("to", galeed_chain::form::own(a.to.clone())),
         ("ms", ms(a.took)),
         ("lane", Value::Str(a.lane.word().to_string())),
     ];
@@ -484,11 +507,11 @@ pub fn asks_line(a: &galeed_chain::rpc::Asked<'_>) -> Vec<u8> {
 }
 
 impl Endpoint for Said {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &galeed_chain::json::Value) -> Result<W, Trouble> {
         let out = self.inner.call(method, params);
         self.said(method, out)
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &galeed_chain::json::Value, within: std::time::Duration) -> Result<W, Trouble> {
         let out = self.inner.call_within(method, params, within);
         self.said(method, out)
     }
@@ -885,7 +908,7 @@ impl Net {
             }
         };
         let about_the_call = |r: &Reading| errors_of(r).iter().any(|e| e.trouble().is_some_and(galeed_chain::said::refuses_the_call));
-        let got = send::estimate_gas(head, ask, call, |r| !about_the_call(r));
+        let got = settle::estimate_gas(head, ask, call, |r| !about_the_call(r));
         if single.get() {
             *weakest = SOURCING_SINGLE;
         }
@@ -896,52 +919,55 @@ impl Net {
                 None => Err(cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, r.face())])),
             },
             Err(NoGas::Network(r)) => Err(cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, r.face())])),
-            Err(NoGas::NotText(v)) => Err(cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, v)])),
+            Err(NoGas::NotText(v)) => Err(cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, galeed_chain::form::own(v))])),
             Err(NoGas::Unreadable(s)) => Err(cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, Value::Str(s))])),
             Err(NoGas::OverCap(n)) => Err(over_cap(n)),
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn nonce_of(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], weakest: &mut &'static str) -> Result<u64, Value> {
-        let nonce = self.read_value(eps, chain, names::M_NONCE, send::nonce_params(sender), weakest)?;
-        nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, nonce.clone())]))
+    pub fn next_nonce(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], weakest: &mut &'static str) -> Result<u64, Value> {
+        nonce::next_through(&self.wire, eps, chain, sender, &sent_and_queued(), || {
+            let nonce = self.read_value(eps, chain, names::M_NONCE, settle::nonce_params(sender), weakest)?;
+            nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, nonce.clone())]))
+        })
     }
 
-    fn plan_unpriced(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], weakest: &mut &'static str) -> Result<(u64, Fees), Value> {
-        let nonce = self.nonce_of(eps, chain, sender, weakest)?;
+    pub fn no_gap(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], nonce: u64) -> Result<(), Value> {
+        nonce::gap_through(&self.wire, eps, chain, sender, &sent_and_queued(), nonce).map_or(Ok(()), |gap| Err(gap_refused(gap)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn priced(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], weakest: &mut &'static str) -> Result<Fees, Value> {
         let read = settle::fee_reading(&self.wire, eps, chain);
         if !read.fees.from_chain {
             crate::out::tell(&format!("{}: {}", names::BINARY, FEE_FALLBACK_SAID));
         }
         let estimate = self.estimate(eps, chain, valued_call(sender, to, value, data), weakest)?;
-        Ok((nonce, read.fees.with_estimate(estimate)))
+        Ok(send::with_estimate(read.fees, estimate))
     }
 
-    pub fn plan_fees(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<(tx::Plan, Fees), Value> {
+    pub fn plan_fees(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<Fees, Value> {
         self.plan_fees_valued(eps, chain, sender, to, 0, data, weakest)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn plan_fees_valued(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], weakest: &mut &'static str) -> Result<(tx::Plan, Fees), Value> {
-        let (nonce, fees) = self.plan_unpriced(eps, chain, sender, to, value, data, weakest)?;
-        let fees = fees.with_data(self.data_fee(eps, chain, &fees.draft(chain, *to, value, data), weakest)?);
-        Ok((plan_of(chain, nonce, &fees), fees))
+    pub fn plan_fees_valued(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], weakest: &mut &'static str) -> Result<Fees, Value> {
+        let fees = self.priced(eps, chain, sender, to, value, data, weakest)?;
+        Ok(fees.with_data(self.data_fee(eps, chain, &fees.draft(chain, *to, value, data), weakest)?))
     }
 
     pub fn planned_gas(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<u64, Value> {
-        self.plan_unpriced(eps, chain, sender, to, 0, data, weakest).map(|(_, f)| f.gas_limit)
+        self.priced(eps, chain, sender, to, 0, data, weakest).map(|f| f.gas_limit)
     }
 
     pub fn data_fee(&self, eps: &Endpoints, chain: u64, tx: &send::Unsigned, weakest: &mut &'static str) -> Result<u128, Value> {
         let shape = |_: &str, v: &Value| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, v.clone())]);
-        send::data_fee(tx, &mut |method, params| self.read_value(eps, chain, method, params.clone(), weakest), &shape)
+        settle::data_fee(tx, &mut |method, params| self.read_value(eps, chain, method, params.clone(), weakest), &shape)
     }
 
 
     pub fn plan_later(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], gas: u64, weakest: &mut &'static str) -> Result<tx::Plan, Value> {
-        let nonce = self.read_value(eps, chain, names::M_NONCE, send::nonce_params(sender), weakest)?;
-        let nonce = nonce.as_str().and_then(hex_quantity).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(names::K_ERROR, nonce.clone())]))?;
+        let nonce = self.next_nonce(eps, chain, sender, weakest)?;
         let fees = settle::fee_reading(&self.wire, eps, chain).fees;
         Ok(tx::Plan { chain_id: chain, nonce, gas_limit: gas, max_fee: fees.max_fee.saturating_mul(2), max_priority: fees.priority })
     }
@@ -954,9 +980,10 @@ impl Net {
     pub fn send_asks_valued(&self, chain: u64, head: u64, sender: &[u8; 20], to: &[u8; 20], value: u128, data: &[u8], key_code: bool) -> Vec<galeed_chain::proved::Ask> {
         let tag = consensus::block_tag(head);
         let mut asks = vec![
-            (names::M_NONCE.to_string(), send::nonce_params(sender)),
+            (names::M_NONCE.to_string(), settle::nonce_params(sender)),
+            (names::M_NONCE.to_string(), Value::Arr(vec![Value::Str(hexform::encode(sender)), Value::Str(settle::LATEST.into())])),
             (settle::BLOCK_METHOD.to_string(), Value::Arr(vec![tag, Value::Bool(false)])),
-            (settle::FEE_HISTORY_METHOD.to_string(), send::tip_params(head)),
+            (settle::FEE_HISTORY_METHOD.to_string(), settle::tip_params(head)),
             (names::M_ESTIMATE_GAS.to_string(), Value::Arr(vec![valued_call(sender, to, value, data), Value::Str(format!("0x{head:x}"))])),
             (settle::BALANCE_METHOD.to_string(), galeed_chain::phase::pinned(chain, &Value::Arr(vec![Value::Str(hexform::encode(sender)), Value::Str(settle::LATEST.into())]))),
             oracle_ask(chain),
@@ -1069,6 +1096,24 @@ impl Net {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn hand_kept(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], call: &tx::Call, fees: Fees, nonce: u64, raw_hex: &str, rest: bool, handed: &mut dyn FnMut(&str)) -> Result<Value, Value> {
+        let hash = settle::raw_hash(raw_hex);
+        let f = InFlight { call: call.clone(), chain, sender: hexform::encode(sender), nonce, fees, hashes: vec![hash.clone()], rest: if rest { vec![call.value()] } else { Vec::new() } };
+        self.first_handed(eps, &f, raw_hex)?;
+        handed(&hash);
+        let receipt = self.receipt(eps, chain, &hash)?;
+        f.landed(&hash);
+        Ok(receipt)
+    }
+
+
+    fn first_handed(&self, eps: &Endpoints, f: &InFlight, raw_hex: &str) -> Result<(), Value> {
+        let signer = hexform::decode(&f.sender).and_then(|b| <[u8; 20]>::try_from(b).ok()).unwrap_or([0; 20]);
+        let stood = put_in_flight(f)?;
+        self.broadcast(eps, f.chain, raw_hex, f.nonce, &f.call.to_and_data(&signer).0).inspect_err(|_| take_back(f, &stood))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn settle(&self, eps: &Endpoints, chain: u64, key: &Privkey, plan: &tx::Plan, fees: Fees, call: &tx::Call, first_raw: &str) -> Result<(String, Value), Value> {
         self.settle_noted(eps, chain, key, plan, fees, call, first_raw, &|_| Ok(()))
     }
@@ -1080,10 +1125,8 @@ impl Net {
         }
         let sender = hexform::encode(&key.address());
         self.funds(eps, chain, &sender, fees.cap_wei().saturating_add(call.value()))?;
-        let to = call.to_and_data(&key.address()).0;
-        self.broadcast(eps, chain, first_raw, plan.nonce, &to)?;
-        let f = InFlight { call: call.clone(), chain, sender, nonce: plan.nonce, fees, hashes: vec![settle::raw_hash(first_raw)] };
-        put_in_flight(&f);
+        let f = InFlight { call: call.clone(), chain, sender, nonce: plan.nonce, fees, hashes: vec![settle::raw_hash(first_raw)], rest: Vec::new() };
+        self.first_handed(eps, &f, first_raw)?;
         note(&settle::raw_hash(first_raw))?;
         self.see_through(eps, &f, &[first_raw.to_string()]).map(|(_, raw, receipt)| (raw, receipt))
     }
@@ -1092,8 +1135,7 @@ impl Net {
         let last = f.hashes.last().cloned().unwrap_or_default();
         match settle::confirm(&self.wire, eps, f.chain, &f.hashes, receipt_wait(), &receipt_backoff(), self.took.borrow().as_deref()) {
             (Confirm::Included { status, block_number }, Some(h)) => {
-                drop_in_flight(f);
-                landed_as(f, &h);
+                f.landed(&h);
                 let raw = raws.iter().find(|r| settle::raw_hash(r).eq_ignore_ascii_case(&h)).cloned().unwrap_or_default();
                 Ok((h.clone(), raw, self.receipt_value(eps, f.chain, &h, status, block_number)))
             }
@@ -1122,8 +1164,7 @@ impl Net {
         };
         match settle::confirm(&self.wire, eps, chain, &f.hashes, std::time::Duration::ZERO, &[], None) {
             (Confirm::Included { status, block_number }, Some(h)) => {
-                drop_in_flight(&f);
-                landed_as(&f, &h);
+                f.landed(&h);
                 let receipt = self.receipt_value(eps, chain, &h, status, block_number);
                 let judged = landed(Some(&receipt));
                 let face = cmd::obj(vec![(names::K_OK, Value::Bool(judged.is_ok())), (names::K_STATUS, judged.clone().unwrap_or_else(|(_, s)| s)), (names::K_TX_HASH, cmd::s(&h))]);
@@ -1170,10 +1211,11 @@ impl Net {
         if matches!(call, tx::Call::Publish { .. } | tx::Call::SetStatus { .. }) {
             crate::v4::still_current(self, eps, chain, &hexform::encode(&sender))?;
         }
-        let (plan, fees) = match priced {
-            Some(fees) => (plan_of(chain, self.nonce_of(eps, chain, &sender, weakest)?, &fees), fees),
+        let fees = match priced {
+            Some(fees) => fees,
             None => self.plan_fees_valued(eps, chain, &sender, &to, call.value(), &data, weakest)?,
         };
+        let plan = plan_of(chain, self.next_nonce(eps, chain, &sender, weakest)?, &fees);
         let signed = tx::sign_and_encode(key, &plan, call).ok_or_else(unsignable)?;
         let (raw, receipt) = self.settle_noted(eps, chain, key, &plan, fees, call, &signed.raw_hex(), note)?;
         let landed = if raw == signed.raw_hex() {
@@ -1214,7 +1256,7 @@ impl Net {
             let mut asks = vec![
                 (galeed_chain::delegation::CODE_METHOD.to_string(), galeed_chain::delegation::code_params(&sender)),
                 (settle::BLOCK_METHOD.to_string(), Value::Arr(vec![consensus::block_tag(head), Value::Bool(false)])),
-                (settle::FEE_HISTORY_METHOD.to_string(), send::tip_params(head)),
+                (settle::FEE_HISTORY_METHOD.to_string(), settle::tip_params(head)),
                 (settle::BALANCE_METHOD.to_string(), galeed_chain::phase::pinned(chain, &Value::Arr(vec![Value::Str(sender_hex.clone()), Value::Str(settle::LATEST.into())]))),
                 oracle_ask(chain),
             ];
@@ -1232,20 +1274,28 @@ impl Net {
             }
             Offer::NotAbove { .. } | Offer::PriceUnread | Offer::Spent => return Err(cmd::refused(crate::codes::Reason::NoResend, vec![(names::K_RESEND, offer_face(&offer)), (names::K_TX_HASH, cmd::s(tx_hex))])),
         };
-        self.funds(eps, chain, &sender_hex, fees.cap_wei().saturating_add(f.call.value()))?;
-        let plan = plan_of(chain, f.nonce, &fees);
-        let signed = tx::sign_and_encode(key, &plan, &f.call).ok_or_else(unsignable)?;
-        let hash = hexform::encode(&signed.tx_hash);
         let mut g = f.clone();
+        if let (false, tx::Call::WithValue { value, .. }) = (f.rest.is_empty(), &mut g.call) {
+            let have = settle::balance_first(&self.wire, eps, chain, &sender_hex).map_err(balance_unread)?;
+            *value = have.saturating_sub(fees.cap_wei()).max(1);
+        }
+        self.funds(eps, chain, &sender_hex, fees.cap_wei().saturating_add(g.call.value()))?;
+        self.no_gap(eps, chain, &sender, f.nonce)?;
+        let plan = plan_of(chain, f.nonce, &fees);
+        let signed = tx::sign_and_encode(key, &plan, &g.call).ok_or_else(unsignable)?;
+        let hash = hexform::encode(&signed.tx_hash);
         if !g.hashes.iter().any(|h| h.eq_ignore_ascii_case(&hash)) {
             g.hashes.push(hash);
+            if !f.rest.is_empty() {
+                g.rest.push(g.call.value());
+            }
         }
         g.fees = fees;
-        put_in_flight(&g);
+        put_in_flight(&g)?;
         let to = f.call.to_and_data(&sender).0;
         if let Err((face, stopped)) = self.handed(eps, chain, &signed.raw_hex(), plan.nonce, &to) {
             if stopped {
-                put_in_flight(&f);
+                let _ = put_in_flight(&f);
             }
             return Err(face);
         }
@@ -1270,8 +1320,14 @@ pub fn wei(a: &std::ffi::OsStr) -> Result<u128, Misuse> {
 
 pub const FEE_FALLBACK_SAID: &str = "fees: the fallback pair (the chain's base fee could not be read)";
 
+#[cfg(not(test))]
 fn receipt_wait() -> std::time::Duration {
     galeed_chain::patience::waited(settle::RECEIPT_WAIT)
+}
+
+#[cfg(test)]
+fn receipt_wait() -> std::time::Duration {
+    std::time::Duration::ZERO
 }
 
 fn receipt_backoff() -> Vec<std::time::Duration> {
@@ -1342,6 +1398,7 @@ const IN_MAX_FEE: &str = "maxFee";
 const IN_PRIORITY: &str = "priority";
 const IN_CALL: &str = "call";
 const IN_HASHES: &str = "hashes";
+const IN_REST: &str = "rest";
 const IN_FLIGHT_UNREAD: &str = "a row of the in-flight record does not read; it is passed over";
 const IN_FLIGHT_KEPT: &str = "the in-flight record does not read; it is kept as it is and this send is not written into it";
 
@@ -1353,11 +1410,13 @@ struct InFlight {
     nonce: u64,
     fees: Fees,
     hashes: Vec<String>,
+    rest: Vec<u128>,
 }
 
 impl InFlight {
     fn row(&self) -> Value {
-        Value::Obj(vec![
+        let rest = (!self.rest.is_empty()).then(|| (IN_REST.to_string(), Value::Arr(self.rest.iter().map(|v| Value::Str(v.to_string())).collect())));
+        let mut row = vec![
             (IN_CALL.to_string(), self.call.face()),
             (IN_CHAIN.to_string(), Value::Int(self.chain)),
             (IN_GAS.to_string(), Value::Int(self.fees.gas_limit)),
@@ -1365,8 +1424,10 @@ impl InFlight {
             (IN_MAX_FEE.to_string(), Value::Int(self.fees.max_fee)),
             (IN_NONCE.to_string(), Value::Int(self.nonce)),
             (IN_PRIORITY.to_string(), Value::Int(self.fees.priority)),
-            (IN_SENDER.to_string(), Value::Str(self.sender.to_ascii_lowercase())),
-        ])
+        ];
+        row.extend(rest);
+        row.push((IN_SENDER.to_string(), Value::Str(self.sender.to_ascii_lowercase())));
+        Value::Obj(row)
     }
 
     fn of(row: &Value) -> Option<InFlight> {
@@ -1379,13 +1440,31 @@ impl InFlight {
             _ => return None,
         };
         let fees = Fees { max_fee: int(IN_MAX_FEE)?, priority: int(IN_PRIORITY)?, gas_limit: int(IN_GAS)?, from_chain: true, data: 0 };
-        Some(InFlight { call: tx::Call::of_face(row.get(IN_CALL)?)?, chain: int(IN_CHAIN)?, sender: row.get(IN_SENDER)?.as_str()?.to_ascii_lowercase(), nonce: int(IN_NONCE)?, fees, hashes })
+        let rest: Vec<u128> = match row.get(IN_REST) {
+            None => Vec::new(),
+            Some(v) => v.as_arr()?.iter().map(|v| v.as_str()?.parse().ok()).collect::<Option<_>>().filter(|r: &Vec<u128>| r.len() == hashes.len())?,
+        };
+        Some(InFlight { call: tx::Call::of_face(row.get(IN_CALL)?)?, chain: int(IN_CHAIN)?, sender: row.get(IN_SENDER)?.as_str()?.to_ascii_lowercase(), nonce: int(IN_NONCE)?, fees, hashes, rest })
     }
 
     fn offer(&self, nodes: &Nodes, eps: &Endpoints) -> Offer {
         let signer = hexform::decode(&self.sender).and_then(|b| <[u8; 20]>::try_from(b).ok()).unwrap_or([0; 20]);
         let (to, input) = self.call.to_and_data(&signer);
-        settle::offer(nodes, eps, self.chain, self.fees, &self.hashes, self.nonce, &self.sender, to, &input)
+        settle::offer(nodes, eps, self.chain, self.fees, &self.hashes, self.nonce, &self.sender, to, self.call.value(), &input)
+    }
+
+    fn own(&self) -> Vec<Own> {
+        let from = hexform::decode(&self.sender).and_then(|b| <[u8; 20]>::try_from(b).ok());
+        let hash = |h: &String| hexform::decode(&h.to_ascii_lowercase()).and_then(|b| <[u8; 32]>::try_from(b).ok());
+        self.hashes.iter().filter_map(hash).map(|tx| Own { chain: Some(self.chain), from, nonce: self.nonce, tx }).collect()
+    }
+
+    fn landed(&self, hash: &str) {
+        drop_in_flight(self);
+        for o in self.own().into_iter().filter(|o| hexform::encode(&o.tx).eq_ignore_ascii_case(hash)) {
+            galeed_chain::phase::landed_number(o);
+        }
+        landed_as(self, hash);
     }
 
     fn same_send(&self, other: &InFlight) -> bool {
@@ -1419,6 +1498,23 @@ fn in_flight_rows() -> Vec<Value> {
         Some(path) => rows_at(&path),
         None => Vec::new(),
     }
+}
+
+pub fn sent_from(data: &std::path::Path) -> Vec<Own> {
+    rows_at(&galeed_store::places::machine_room(data).join(galeed_store::places::fixed::HELD_SENDS)).iter().filter_map(InFlight::of).flat_map(|f| f.own()).collect()
+}
+
+fn sent_and_queued() -> Vec<Own> {
+    let sent = in_flight_rows().iter().filter_map(InFlight::of).flat_map(|f| f.own()).collect::<Vec<Own>>();
+    nonce::joined(sent.into_iter().chain(queued()))
+}
+
+pub fn queued() -> Vec<Own> {
+    QUEUED.get().map(|f| f()).unwrap_or_default().iter().flat_map(galeed_send::gate::out_in).collect()
+}
+
+pub fn gap_refused(gap: Gap) -> Value {
+    cmd::refused(crate::codes::Reason::NonceGap, vec![(names::K_DETAIL, cmd::s(&galeed_send::said(&gap.trouble().why)))])
 }
 
 fn rows_at(path: &std::path::Path) -> Vec<Value> {
@@ -1481,46 +1577,70 @@ const RECORD_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 const RECORD_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 const IN_FLIGHT_BUSY: &str = "the in-flight record stayed held by another process for the whole wait; this change is not written";
 
-fn update_in_flight(change: impl Fn(Vec<Value>) -> Option<Vec<Value>>) {
-    if let Some(path) = in_flight_path() {
-        update_record(&path, change);
-    }
+fn update_in_flight(change: impl Fn(Vec<Value>) -> Option<Vec<Value>>) -> Result<(), String> {
+    in_flight_path().map_or(Ok(()), |path| update_record(&path, change).map_err(|e| format!("{}: {e}", path.display())))
 }
 
-fn update_record(path: &std::path::Path, change: impl Fn(Vec<Value>) -> Option<Vec<Value>>) {
+fn update_record(path: &std::path::Path, change: impl Fn(Vec<Value>) -> Option<Vec<Value>>) -> Result<(), String> {
     let said = |e: &dyn std::fmt::Display| crate::out::tell(&format!("{}: {}: {e}", names::BINARY, galeed_store::places::fixed::HELD_SENDS));
     let mut rest = RECORD_REST_MS;
     let until = std::time::Instant::now() + RECORD_WAIT;
     while std::time::Instant::now() < until {
         let (seen, rows) = read_record(path);
-        let Some(rows) = rows else { return said(&IN_FLIGHT_KEPT) };
-        let Some(rows) = change(rows) else { return };
+        let Some(rows) = rows else {
+            said(&IN_FLIGHT_KEPT);
+            return Ok(());
+        };
+        let Some(rows) = change(rows) else { return Ok(()) };
         let bytes = match json::canonical(&Value::Obj(vec![(ROWS.to_string(), Value::Arr(rows))])) {
             Ok(b) => b,
-            Err(_) => return said(&ROWS),
+            Err(_) => return Err(ROWS.to_string()),
         };
         match galeed_store::local::write_onto(path, seen.as_deref(), &bytes) {
-            Ok(()) => return,
+            Ok(()) => return Ok(()),
             Err(e) if matches!(e.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::AlreadyExists) => {
                 std::thread::sleep(std::time::Duration::from_millis(rest));
                 rest = (rest * 2).min(RECORD_REST_CAP_MS);
             }
-            Err(e) => return said(&e),
+            Err(e) => return Err(e.to_string()),
         }
     }
-    said(&IN_FLIGHT_BUSY);
+    Err(IN_FLIGHT_BUSY.to_string())
 }
 
-fn put_in_flight(f: &InFlight) {
+type Stood = Vec<(usize, Value)>;
+
+fn put_in_flight(f: &InFlight) -> Result<Stood, Value> {
+    let stood = std::cell::RefCell::new(Stood::new());
     update_in_flight(|rows| {
-        let mut rows: Vec<Value> = rows.into_iter().filter(|r| !InFlight::of(r).is_some_and(|g| g.same_send(f))).collect();
-        rows.push(f.row());
+        let (was, rest): (Stood, Stood) = rows.into_iter().enumerate().partition(|(_, r)| InFlight::of(r).is_some_and(|g| g.same_send(f)));
+        *stood.borrow_mut() = was;
+        Some(rest.into_iter().map(|(_, r)| r).chain([f.row()]).collect())
+    })
+    .map(|()| stood.take())
+    .map_err(|e| cmd::refused_by(crate::codes::Reason::Store, names::R_SEND_UNKEPT, vec![(names::K_DETAIL, cmd::s(&e))]))
+}
+
+fn take_back(f: &InFlight, stood: &Stood) {
+    let mine = f.row();
+    let done = update_in_flight(|mut rows| {
+        rows.remove(rows.iter().position(|r| *r == mine)?);
+        for (at, row) in stood {
+            rows.insert((*at).min(rows.len()), row.clone());
+        }
         Some(rows)
     });
+    if let Err(e) = done {
+        crate::out::tell(&format!("{}: {e}", names::BINARY));
+    }
 }
 
+
 fn drop_in_flight(f: &InFlight) {
-    update_in_flight(|rows| rows.iter().any(|r| InFlight::of(r).is_some_and(|g| g.same_send(f))).then(|| rows.into_iter().filter(|r| !InFlight::of(r).is_some_and(|g| g.same_send(f))).collect()));
+    let done = update_in_flight(|rows| rows.iter().any(|r| InFlight::of(r).is_some_and(|g| g.same_send(f))).then(|| rows.into_iter().filter(|r| !InFlight::of(r).is_some_and(|g| g.same_send(f))).collect()));
+    if let Err(e) = done {
+        crate::out::tell(&format!("{}: {e}", names::BINARY));
+    }
 }
 
 impl Drop for Net {
@@ -1543,7 +1663,7 @@ mod tests {
         use galeed_chain::rpc::Lane;
         let line = |lane: Lane| {
             let place = galeed_chain::endpoints::place_of("https://logs.example/sepolia");
-            let a = galeed_chain::rpc::Asked { place: &place, lane, method: "eth_getLogs", methods: &[], from: &Value::Int(1), to: &Value::Int(9), at: std::time::SystemTime::now(), took: std::time::Duration::ZERO, ended: galeed_chain::rpc::Ended::Answered { logs: Some(0), bytes: 2 } };
+            let a = galeed_chain::rpc::Asked { place: &place, lane, method: "eth_getLogs", methods: &[], from: &galeed_chain::json::Value::Int(1), to: &galeed_chain::json::Value::Int(9), at: std::time::SystemTime::now(), took: std::time::Duration::ZERO, ended: galeed_chain::rpc::Ended::Answered { logs: Some(0), bytes: 2 } };
             String::from_utf8(asks_line(&a)).unwrap()
         };
         assert!(line(Lane::Index).contains("\"lane\":\"index\""), "victim: one reading the asks file who cannot tell the log index node from the public ones");
@@ -1584,7 +1704,7 @@ mod tests {
         let threads: Vec<_> = (0..2u64)
             .map(|t| {
                 let at = at.clone();
-                std::thread::spawn(move || (0..20u64).for_each(|i| update_record(&at, add(t * 100 + i))))
+                std::thread::spawn(move || (0..20u64).for_each(|i| update_record(&at, add(t * 100 + i)).unwrap()))
             })
             .collect();
         threads.into_iter().for_each(|t| t.join().unwrap());
@@ -1600,7 +1720,7 @@ mod tests {
         let latch = galeed_os::lock_dir(&d).unwrap().expect("this test holds the latch");
         let writer = {
             let at = at.clone();
-            std::thread::spawn(move || update_record(&at, add(1)))
+            std::thread::spawn(move || drop(update_record(&at, add(1))))
         };
         std::thread::sleep(std::time::Duration::from_millis(30));
         drop(latch);
@@ -1616,7 +1736,7 @@ mod tests {
         let latch = galeed_os::lock_dir(&d).unwrap().expect("this test holds the latch");
         let writer = {
             let at = at.clone();
-            std::thread::spawn(move || update_record(&at, add(2)))
+            std::thread::spawn(move || drop(update_record(&at, add(2))))
         };
         std::thread::sleep(std::time::Duration::from_millis(1500));
         assert!(!writer.is_finished(), "still waiting while the latch is held");
@@ -1632,7 +1752,7 @@ mod tests {
         let at = d.join(galeed_store::places::fixed::HELD_SENDS);
         let latch = galeed_os::lock_dir(&d).unwrap().expect("this test holds the latch");
         let started = std::time::Instant::now();
-        update_record(&at, add(3));
+        assert!(update_record(&at, add(3)).is_err(), "not written is said");
         assert!(started.elapsed() >= RECORD_WAIT && started.elapsed() < RECORD_WAIT * 2, "{:?}", started.elapsed());
         drop(latch);
         assert!(numbers(&at).is_empty(), "nothing written while the latch was held");
@@ -1643,15 +1763,15 @@ mod tests {
     fn a_record_changes_and_one_that_does_not_read_is_kept() {
         let d = held_dir("plain");
         let at = d.join(galeed_store::places::fixed::HELD_SENDS);
-        update_record(&at, add(1));
-        update_record(&at, add(2));
+        update_record(&at, add(1)).unwrap();
+        update_record(&at, add(2)).unwrap();
         assert_eq!(numbers(&at), vec![1, 2], "封存的记录一笔接一笔写得进");
-        update_record(&at, |rows| Some(rows.into_iter().filter(|r| r.get("n") != Some(&Value::Int(1))).collect()));
+        let _ = update_record(&at, |rows| Some(rows.into_iter().filter(|r| r.get("n") != Some(&Value::Int(1))).collect()));
         assert_eq!(numbers(&at), vec![2]);
         let disk = at.clone();
         std::fs::write(&disk, b"not a record").unwrap();
         assert_eq!(read_record(&at).1, None);
-        update_record(&at, add(3));
+        assert_eq!(update_record(&at, add(3)), Ok(()));
         assert_eq!(std::fs::read(&disk).unwrap(), b"not a record", "读不成的记录一字不覆盖");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1671,22 +1791,24 @@ mod tests {
         let rule: Arc<Rule> = Arc::new(rule);
         let asked: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
         let seen = asked.clone();
+        static NETS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let which = NETS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let wire = Nodes::new(move |name| {
             struct One(String, Arc<Rule>, Arc<Mutex<Vec<(String, String)>>>);
             impl Endpoint for One {
-                fn call(&mut self, m: &str, p: &Value) -> Result<W, Trouble> {
+                fn call(&mut self, m: &str, p: &galeed_chain::json::Value) -> Result<W, Trouble> {
                     let mut a = self.2.lock().unwrap();
                     let n = a.iter().filter(|(e, _)| *e == self.0).count();
                     a.push((self.0.clone(), m.to_string()));
                     drop(a);
-                    (self.1)(&self.0, m, p, n)
+                    (self.1)(&self.0, m, &galeed_chain::form::own(p.clone()), n)
                 }
                 fn call_batch(&mut self, asks: &[galeed_chain::rpc::Ask<'_>]) -> Option<Result<galeed_chain::rpc::Batched, Trouble>> {
                     let mut a = self.2.lock().unwrap();
                     let n = a.iter().filter(|(e, _)| *e == self.0).count();
                     a.push((self.0.clone(), BATCH.to_string()));
                     drop(a);
-                    Some(Ok(asks.iter().map(|(m, p)| Some((self.1)(&self.0, m, p, n))).collect()))
+                    Some(Ok(asks.iter().map(|(m, p)| Some((self.1)(&self.0, m, &galeed_chain::form::own(p.clone()), n))).collect()))
                 }
                 fn name(&self) -> String {
                     self.0.clone()
@@ -1696,7 +1818,7 @@ mod tests {
                 }
             }
             let one: Box<dyn Endpoint + Send> = Box::new(One(name.to_string(), rule.clone(), seen.clone()));
-            (format!("net#{name}"), Ok(if remember { galeed_chain::endpoints::remembering(name, one) } else { one }))
+            (format!("net{which}#{name}"), Ok(if remember { galeed_chain::endpoints::remembering(name, one) } else { one }))
         });
         (Net { wire, rpcs: names.iter().map(|n| n.to_string()).collect(), record_to: None, sends_to: None, sends: RefCell::new(Vec::new()), start: None, starts: BTreeMap::new(), _replayed: None, took: RefCell::new(None), data: None, reader: None, bare: None, opened: RefCell::new(BTreeMap::new()), kits: None, kits_used: std::cell::Cell::new(0), picked: RefCell::new(None), untested: RefCell::new(Vec::new()), held: BTreeMap::new(), on_call: false, _indexed: None }, asked)
     }
@@ -1723,7 +1845,7 @@ mod tests {
             Ok(wire::parse(t.as_bytes()).unwrap())
         };
         let (from, to, data) = ([1u8; 20], [2u8; 20], vec![0xab, 0xcd]);
-        let plan_of = |layer: bool| {
+        let planned = |layer: bool| {
             let (n, asked) = net_kept(rule, &["a", "b"]);
             let _a = galeed_chain::action::open(None);
             let e = eps();
@@ -1733,13 +1855,14 @@ mod tests {
             }
             n.key_code(&e, 5, &from).unwrap();
             let mut weakest = consensus::SOURCING_AGREED;
-            let (plan, fees) = n.plan_fees(&e, 5, &from, &to, &data, &mut weakest).unwrap();
+            let fees = n.plan_fees(&e, 5, &from, &to, &data, &mut weakest).unwrap();
+            let plan = plan_of(5, n.next_nonce(&e, 5, &from, &mut weakest).unwrap(), &fees);
             n.funds(&e, 5, &hexform::encode(&from), fees.cap_wei()).unwrap();
             let asked = asked.lock().unwrap().clone();
             ((plan.nonce, plan.gas_limit, plan.max_fee, plan.max_priority), asked)
         };
-        let (one_by_one, _) = plan_of(false);
-        let (layered, asked) = plan_of(true);
+        let (one_by_one, _) = planned(false);
+        let (layered, asked) = planned(true);
         assert_eq!(layered, one_by_one, "成层前后同一份计划");
         for node in ["a", "b"] {
             let singles: Vec<&String> = asked.iter().filter(|(e, m)| e == node && m != "eth_blockNumber" && m != BATCH).map(|(_, m)| m).collect();
@@ -1773,12 +1896,11 @@ mod tests {
         };
         let word = "\"0x0000000000000000000000000000000000000000000000000000000000001b58\"";
         let (got, _) = funnel("\"0x6080\"", word);
-        let (plan, fees) = got.expect("priced");
+        let fees = got.expect("priced");
         assert_eq!(fees.data, 7_000, "the charge the oracle gives for this transaction");
         assert_eq!(fees.cap_wei(), u128::from(fees.max_fee) * u128::from(fees.gas_limit) + 7_000, "the cap the gate and the card read: gas cap and data charge");
-        assert_eq!((plan.gas_limit, plan.max_fee), (fees.gas_limit, fees.max_fee), "the plan signed is the one priced");
         let (got, calls) = funnel("\"0x\"", word);
-        assert_eq!((got.expect("priced").1.data, calls), (0, 0), "no code at the oracle: no charge, the price never asked");
+        assert_eq!((got.expect("priced").data, calls), (0, 0), "no code at the oracle: no charge, the price never asked");
         for (code, fee, form) in [("12", word, "code that does not read"), ("\"0x6080\"", "\"0x1b58\"", "a price shorter than a word"), ("\"0x6080\"", "\"0x0100000000000000000000000000000000000000000000000000000000001b58\"", "a price past 128 bits"), ("\"0x6080\"", "null", "no price")] {
             let (got, _) = funnel(code, fee);
             assert_eq!(reason(&got.expect_err(form)), Some(names::R_READ), "{form}: refused by name, never sent without the charge");
@@ -1827,7 +1949,7 @@ mod tests {
         assert_ne!(token(&plain).as_deref(), Some(crate::v4::DRAW_NO_FUNDS), "no code at the oracle: the gas cap alone, as before");
         assert_eq!(reason(&draw("\"0x6080\"", "\"0x1b58\"", gas_cap * 2)), Some(names::R_READ), "a price that does not read: refused by name");
 
-        let fees = fees.with_estimate(0x5208);
+        let fees = send::with_estimate(fees, 0x5208);
         let plan = plan_of(5, 3, &fees);
         let call = tx::Call::Venue { venue: [0x44; 20], data: vec![1, 2] };
         let signed = tx::sign_and_encode(&key, &plan, &call).unwrap();
@@ -1910,7 +2032,7 @@ mod tests {
     fn a_valued_send_notes_its_hash_only_once_a_node_took_it_and_signs_with_the_fees_it_was_priced_at() {
         let key = Privkey::from_bytes(&[7; 32]).unwrap();
         let call = tx::Call::WithValue { to: [9; 20], value: 5, data: vec![1] };
-        let priced = galeed_chain::send::Fees { gas_limit: 60_000, ..galeed_chain::send::Fees::of(Some(77), None) };
+        let priced = galeed_chain::send::Fees { gas_limit: 60_000, ..galeed_chain::send::fees_of(Some(77), None) };
         let notes = std::cell::RefCell::new(Vec::<String>::new());
         let note = |h: &str| {
             notes.borrow_mut().push(h.to_string());
@@ -1931,6 +2053,377 @@ mod tests {
         let items = fields.list().unwrap();
         let word = |i: usize| items[i].bytes().unwrap().iter().fold(0u128, |a, b| (a << 8) | u128::from(*b));
         assert_eq!((word(2), word(3), word(4), word(6)), (u128::from(priced.priority), u128::from(priced.max_fee), 60_000, 5), "victim: 'all' priced at one reading and re-priced at another is refused for want of funds");
+    }
+
+    #[derive(Clone, Default)]
+    struct Pool {
+        latest: u64,
+        pending: u64,
+        holds: Vec<String>,
+        lands: bool,
+        silent: bool,
+    }
+
+    fn at(latest: u64, pending: u64) -> Pool {
+        Pool { latest, pending, ..Pool::default() }
+    }
+
+    type Raws = Arc<Mutex<Vec<String>>>;
+
+    fn pools(both: [Pool; 2]) -> (Net, Raws) {
+        let raws = Raws::default();
+        let (seen, both) = (raws.clone(), Arc::new(Mutex::new(both)));
+        let rule = move |name: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
+            let both = both.lock().unwrap();
+            let p0 = p.as_arr().and_then(|a| a.first()).and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+            let i = usize::from(name == "b");
+            let hash_of = |raw: &String| settle::raw_hash(raw);
+            let t = match m {
+                "eth_chainId" => "\"0x5\"".to_string(),
+                "eth_getTransactionCount" if both[i].silent => return Err(says(-32000, "busy")),
+                "eth_getTransactionCount" => format!("\"0x{:x}\"", if json::canonical_text(p).contains("pending") { both[i].pending } else { both[i].latest }),
+                "eth_blockNumber" => "\"0x20\"".to_string(),
+                "eth_getBlockByNumber" => "{\"number\":\"0x20\",\"baseFeePerGas\":\"0x10\",\"timestamp\":\"0x1\"}".to_string(),
+                "eth_feeHistory" => "{\"reward\":[[\"0x2\"]],\"baseFeePerGas\":[\"0x10\"],\"oldestBlock\":\"0x1\"}".to_string(),
+                "eth_estimateGas" => "\"0x5208\"".to_string(),
+                "eth_getBalance" => "\"0xffffffffffffffff\"".to_string(),
+                "eth_getCode" => "\"0x\"".to_string(),
+                "eth_getTransactionByHash" => match both[i].holds.iter().find(|r| hash_of(r) == p0) {
+                    Some(raw) => {
+                        let (tx, from) = send::Unsigned::of_raw(&galeed_anchor::codehash::hex_bytes(raw).unwrap()).unwrap();
+                        format!("{{\"blockHash\":null,\"blockNumber\":null,\"from\":\"{}\",\"hash\":\"{p0}\",\"nonce\":\"0x{:x}\"}}", hexform::encode(&from), tx.nonce)
+                    }
+                    None => "null".to_string(),
+                },
+                "eth_sendRawTransaction" => {
+                    seen.lock().unwrap().push(p0.clone());
+                    format!("\"{}\"", hash_of(&p0))
+                }
+                "eth_getTransactionReceipt" if both[i].lands && seen.lock().unwrap().iter().any(|r| hash_of(r) == p0) => format!(r#"{{"status":"0x1","transactionHash":"{p0}","blockNumber":"0x20"}}"#),
+                _ => "null".to_string(),
+            };
+            Ok(wire::parse(t.as_bytes()).unwrap())
+        };
+        (net(rule, &["a", "b"]).0, raws)
+    }
+
+    fn numbers_of(raws: &Raws) -> Vec<u64> {
+        raws.lock().unwrap().iter().map(|r| send::Unsigned::of_raw(&galeed_anchor::codehash::hex_bytes(r).unwrap()).unwrap().0.nonce).collect()
+    }
+
+    struct Room(std::path::PathBuf, Acting);
+
+    fn room(tag: &str) -> Room {
+        let d = held_dir(tag);
+        let acting = acting_as(Some((&d, "0xaa")));
+        Room(d, acting)
+    }
+
+    impl Drop for Room {
+        fn drop(&mut self) {
+            let _ = &self.1;
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn sender() -> Privkey {
+        Privkey::from_bytes(&[0x31; 32]).unwrap()
+    }
+
+    const SENDS: [&str; 4] = ["a call", "the rest of a key's balance", "a draw", "a take-up signed ahead"];
+
+    fn number_taken(road: &str, n: &Net, raws: &Raws, id: u8) -> u64 {
+        let (e, key, mut w) = (eps(), sender(), consensus::SOURCING_AGREED);
+        let fees = Fees { gas_limit: 60_000, ..send::fees_of(Some(77), None) };
+        match road {
+            "a call" => drop(n.send_call(&e, 5, &key, &tx::Call::Venue { venue: [id; 20], data: vec![id] }, &mut w)),
+            "the rest of a key's balance" => drop(crate::succession::sweep_send(n, &e, 5, &key, &[id; 20], 1_000, fees, &mut w)),
+            "a draw" => drop(crate::v4::draw_send(n, &e, 5, std::slice::from_ref(&key), &[id; 20], &[id], None)),
+            _ => return n.plan_later(&e, 5, &key.address(), 60_000, &mut w).expect("planned").nonce,
+        }
+        *numbers_of(raws).last().expect("it went out")
+    }
+
+    fn signed_at(id: u8, nonce: u64) -> (InFlight, String) {
+        let (key, call) = (sender(), tx::Call::Venue { venue: [id; 20], data: vec![id] });
+        let fees = Fees { gas_limit: 60_000, ..send::fees_of(Some(1), Some(1)) };
+        let signed = tx::sign_and_encode(&key, &plan_of(5, nonce, &fees), &call).unwrap();
+        let f = InFlight { call, chain: 5, sender: hexform::encode(&key.address()), nonce, fees, hashes: vec![hexform::encode(&signed.tx_hash)], rest: Vec::new() };
+        (f, signed.raw_hex())
+    }
+
+    #[test]
+    fn every_road_takes_the_empty_number_a_node_alone_counts_past() {
+        let taken = |tag: &str, both: &dyn Fn() -> [Pool; 2]| {
+            SENDS.map(|road| {
+                let _r = room(tag);
+                let (n, raws) = pools(both());
+                (road, number_taken(road, &n, &raws, 1))
+            })
+        };
+        assert_eq!(taken("alone", &|| [at(5, 6), at(5, 5)]), SENDS.map(|road| (road, 5)), "victim: a judge or a guild whose earlier transaction a node knew and let go, and whose every later one says it is sent and never gets into a block");
+        assert_eq!(taken("two", &|| [at(5, 6), at(5, 6)]), SENDS.map(|road| (road, 6)), "two nodes count it");
+    }
+
+    #[test]
+    fn what_this_key_sent_before_and_a_node_still_has_keeps_its_number_on_every_road() {
+        for road in SENDS {
+            for shows in [true, false] {
+                let _r = room("before");
+                let (f, raw) = signed_at(9, 5);
+                put_in_flight(&f).unwrap();
+                let (n, raws) = pools([Pool { holds: if shows { vec![raw] } else { Vec::new() }, ..at(5, 6) }, at(5, 5)]);
+                assert_eq!(number_taken(road, &n, &raws, 1), 6, "{road}, its node {}; victim: one whose good transaction is replaced by the next", if shows { "showing it" } else { "only counting it" });
+            }
+            let _r = room("dropped");
+            put_in_flight(&signed_at(9, 5).0).unwrap();
+            let (n, raws) = pools([at(5, 5), at(5, 5)]);
+            assert_eq!(number_taken(road, &n, &raws, 1), 5, "{road}: held by no node, it gives its number up");
+        }
+    }
+
+    #[test]
+    fn what_follows_a_landed_send_takes_the_next_number_while_the_nodes_still_count_as_before() {
+        for road in SENDS {
+            let _r = room("landed");
+            let _round = galeed_chain::phase::open();
+            let (n, raws) = pools([Pool { lands: true, ..at(5, 5) }, Pool { lands: true, ..at(5, 5) }]);
+            assert_eq!(number_taken("a call", &n, &raws, 1), 5);
+            assert!(in_flight_rows().is_empty(), "landed: off the record");
+            assert_eq!(number_taken(road, &n, &raws, 2), 6, "{road}; victim: a judge whose old key keeps its balance, the second send refused for a number already used");
+        }
+    }
+
+    #[test]
+    fn what_an_old_key_moves_out_is_on_the_record_until_it_lands() {
+        let _r = room("sweep");
+        let (n, raws) = pools([at(5, 5), at(5, 5)]);
+        assert_eq!(number_taken(SENDS[1], &n, &raws, 1), 5);
+        let rows: Vec<InFlight> = in_flight_rows().iter().filter_map(InFlight::of).collect();
+        assert_eq!(rows.iter().map(|f| (f.nonce, f.hashes.clone())).collect::<Vec<_>>(), [(5, vec![settle::raw_hash(&raws.lock().unwrap()[0])])], "victim: one whose next send takes the number of the balance still on its way");
+        let (n, raws) = pools([Pool { lands: true, ..at(5, 5) }, Pool { lands: true, ..at(5, 5) }]);
+        let _ = std::fs::remove_file(in_flight_path().unwrap());
+        assert_eq!(number_taken(SENDS[1], &n, &raws, 1), 5);
+        assert!(in_flight_rows().is_empty(), "landed: off the record");
+    }
+
+    #[test]
+    fn a_send_raised_or_handed_over_behind_an_empty_number_is_refused_by_name_and_nothing_moves() {
+        let refusal = |v: &Value| (v.get(names::K_REASON).and_then(Value::as_str).map(str::to_string), v.get(names::K_DETAIL).and_then(Value::as_str).map(str::to_string));
+        let named = (Some("E_NONCE_GAP".to_string()), Some("nextNonce=5 nonce=6".to_string()));
+        let (e, key) = (eps(), sender());
+        let _r = room("gap");
+        let (f, raw) = signed_at(9, 6);
+        put_in_flight(&f).unwrap();
+        let before = in_flight_rows();
+        let resend = |n: &Net| n.resend(&e, 5, &key, &f.hashes[0], u128::MAX);
+        let (n, raws) = pools([at(5, 5), at(5, 5)]);
+        let got = resend(&n).unwrap_err();
+        assert_eq!(refusal(&got), named, "{got:?} victim: one told a transaction is on its way that can never get into a block");
+        assert_eq!((raws.lock().unwrap().len(), in_flight_rows() == before), (0, true), "nothing broadcast, the record as it was");
+
+        let me = hexform::encode(&key.address());
+        let request = crate::succession::Request { to: me.clone(), holder: hexform::encode(&[0x55; 20]), chain: 5, raw: galeed_anchor::codehash::hex_bytes(&raw).unwrap() };
+        let hand = |n: &Net| crate::v4::request_in_line(n, &e, 5, &crate::v4::Taker::Request(&request), &me);
+        let refused = hand(&n).unwrap_err();
+        assert_eq!((refusal(&refused), refused.get(names::RD_TO).and_then(Value::as_str)), (named, Some(me.as_str())), "the same words, with the key that signed it");
+
+        let (n, raws) = pools([at(5, 5), Pool { silent: true, ..Pool::default() }]);
+        assert!(hand(&n).is_ok(), "a node that did not say is not taken for a gap");
+        let _ = resend(&n);
+        assert_eq!(numbers_of(&raws), [6], "nor does it stop a raise");
+        let (n, _) = pools([at(6, 6), at(6, 6)]);
+        assert!(hand(&n).is_ok(), "no gap");
+        put_in_flight(&f).unwrap();
+        let (n, raws) = pools([at(6, 6), at(6, 6)]);
+        let _ = resend(&n);
+        assert_eq!(numbers_of(&raws), [6], "no gap: raised as before");
+
+        let _q = room("gap-filled");
+        let (g, first) = signed_at(8, 5);
+        put_in_flight(&f).unwrap();
+        put_in_flight(&g).unwrap();
+        let (n, raws) = pools([Pool { holds: vec![first], ..at(5, 6) }, at(5, 5)]);
+        let _ = resend(&n);
+        assert_eq!(numbers_of(&raws), [6], "the one before it is out, held by one node");
+    }
+
+    type Seen = Arc<Mutex<Vec<(String, bool)>>>;
+
+    fn watched(taken: [bool; 2]) -> (Net, Seen) {
+        let (at, seen) = (in_flight_path().unwrap(), Seen::default());
+        let kept = seen.clone();
+        let rule = move |name: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
+            let t = match m {
+                "eth_chainId" => "\"0x5\"".to_string(),
+                "eth_getTransactionCount" => "\"0x5\"".to_string(),
+                "eth_blockNumber" => "\"0x20\"".to_string(),
+                "eth_getBlockByNumber" => "{\"number\":\"0x20\",\"baseFeePerGas\":\"0x10\",\"timestamp\":\"0x1\"}".to_string(),
+                "eth_feeHistory" => "{\"reward\":[[\"0x2\"]],\"baseFeePerGas\":[\"0x10\"],\"oldestBlock\":\"0x1\"}".to_string(),
+                "eth_estimateGas" => "\"0x5208\"".to_string(),
+                "eth_getBalance" => "\"0xffffffffffffffff\"".to_string(),
+                "eth_getCode" => "\"0x\"".to_string(),
+                "eth_sendRawTransaction" => {
+                    let raw = p.as_arr().and_then(|a| a.first()).and_then(Value::as_str).unwrap_or_default().to_string();
+                    let hash = settle::raw_hash(&raw);
+                    let held = rows_at(&at).iter().filter_map(InFlight::of).any(|f| f.hashes.contains(&hash));
+                    kept.lock().unwrap().push((hash.clone(), held));
+                    if !taken[usize::from(name == "b")] {
+                        return Err(late());
+                    }
+                    format!("\"{hash}\"")
+                }
+                _ => "null".to_string(),
+            };
+            Ok(wire::parse(t.as_bytes()).unwrap())
+        };
+        (net(rule, &["a", "b"]).0, seen)
+    }
+
+    const DIRECT: [&str; 5] = ["a call", "the rest of a key's balance", "a draw", "a take-up handed over", "a raise"];
+
+    fn directly(road: &str, n: &Net) {
+        let (e, key) = (eps(), sender());
+        match road {
+            "a take-up handed over" => {
+                let (f, raw) = signed_at(9, 5);
+                drop(n.hand_kept(&e, 5, &key.address(), &f.call, f.fees, 5, &raw, false, &mut |_| ()));
+            }
+            "a raise" => {
+                let (f, _) = signed_at(9, 5);
+                put_in_flight(&f).unwrap();
+                drop(n.resend(&e, 5, &key, &f.hashes[0], u128::MAX));
+            }
+            road => {
+                let (mut w, fees) = (consensus::SOURCING_AGREED, Fees { gas_limit: 60_000, ..send::fees_of(Some(77), None) });
+                match road {
+                    "a call" => drop(n.send_call(&e, 5, &key, &tx::Call::Venue { venue: [1; 20], data: vec![1] }, &mut w)),
+                    "a draw" => drop(crate::v4::draw_send(n, &e, 5, std::slice::from_ref(&key), &[1; 20], &[1], None)),
+                    _ => drop(crate::succession::sweep_send(n, &e, 5, &key, &[1; 20], 1_000, fees, &mut w)),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_send_is_on_the_record_before_a_node_is_given_it_and_off_it_when_none_takes_it() {
+        let of = |f: &InFlight| f.hashes.clone();
+        for road in DIRECT {
+            for taken in [[true, true], [false, true], [false, false]] {
+                let _r = room("first");
+                let (n, seen) = watched(taken);
+                directly(road, &n);
+                let seen = seen.lock().unwrap().clone();
+                assert!(!seen.is_empty() && seen.iter().all(|(_, held)| *held), "{road} {taken:?} · victim: one whose machine stops between the two and who, finding no word of the first, does it again: {seen:?}");
+                let rows: Vec<InFlight> = in_flight_rows().iter().filter_map(InFlight::of).collect();
+                if taken == [false, false] && road != "a raise" {
+                    assert!(rows.is_empty(), "{road}: no node took it, so nothing is waited for");
+                } else {
+                    assert_eq!(rows.iter().map(|f| of(f).last().cloned()).collect::<Vec<_>>(), [Some(seen[0].0.clone())], "{road} {taken:?}: held by one node, it stays until it lands");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_send_no_node_takes_leaves_the_record_as_it_was_the_earlier_one_at_its_number_with_it() {
+        for road in ["a call", "the rest of a key's balance", "a draw", "a take-up handed over"] {
+            let _r = room("row-back");
+            for (id, nonce) in [(6, 3), (8, 5), (7, 4)] {
+                put_in_flight(&signed_at(id, nonce).0).unwrap();
+            }
+            let before = in_flight_rows();
+            let (n, seen) = watched([false, false]);
+            directly(road, &n);
+            assert!(seen.lock().unwrap().iter().all(|(_, held)| *held) && !seen.lock().unwrap().is_empty(), "{road}: given out, its own row in place");
+            assert_eq!(in_flight_rows(), before, "{road} · victim: the one whose earlier transaction no node holds, and whose wallet page says nothing of it once a later send at its number is refused everywhere");
+
+            let (n, seen) = watched([true, true]);
+            directly(road, &n);
+            let rows: Vec<InFlight> = in_flight_rows().iter().filter_map(InFlight::of).collect();
+            let last = seen.lock().unwrap().last().unwrap().0.clone();
+            assert_eq!(rows.iter().filter(|f| f.nonce == 5).map(|f| f.hashes.clone()).collect::<Vec<_>>(), [vec![last]], "{road}: taken by a node, the number is the later one's");
+        }
+    }
+
+    #[test]
+    fn only_the_row_this_send_wrote_is_taken_back() {
+        let _r = room("row-own");
+        let (old, mine, other) = (signed_at(8, 5).0, signed_at(9, 5).0, signed_at(7, 5).0);
+        put_in_flight(&old).unwrap();
+        let stood = put_in_flight(&mine).unwrap();
+        put_in_flight(&other).unwrap();
+        take_back(&mine, &stood);
+        assert_eq!(in_flight_rows(), [other.row()], "victim: another window's send at the same number, on its way, its row gone with this one's");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_send_the_record_cannot_take_goes_to_no_node() {
+        use std::os::unix::fs::PermissionsExt;
+        for road in ["a call", "the rest of a key's balance", "a draw", "a take-up handed over"] {
+            let r = room("no-room");
+            let (n, seen) = watched([true, true]);
+            std::fs::set_permissions(&r.0, std::fs::Permissions::from_mode(0o500)).unwrap();
+            directly(road, &n);
+            std::fs::set_permissions(&r.0, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert!(seen.lock().unwrap().is_empty(), "{road} · victim: one whose disk is full and whose transaction goes out with no word of it kept here");
+        }
+    }
+
+    #[test]
+    fn the_rest_of_a_balance_goes_again_at_what_the_price_now_leaves_of_it() {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let q = |x: u128| wire::parse(format!("\"0x{x:x}\"").as_bytes()).unwrap();
+        let price = Arc::new(Mutex::new((10u128.pow(16), 1_000_000_000u64)));
+        let raws = Raws::default();
+        let (now, kept) = (price.clone(), raws.clone());
+        let (n, _) = net(
+            move |_, m, p, _| {
+                let first = p.as_arr().and_then(|a| a.first()).and_then(Value::as_str).unwrap_or_default().to_string();
+                match m {
+                    "eth_chainId" => Ok(q(5)),
+                    "eth_blockNumber" => Ok(q(100)),
+                    "eth_getBlockByNumber" => Ok(wire::parse(format!(r#"{{"number":"0x64","baseFeePerGas":"0x{:x}"}}"#, now.lock().unwrap().1).as_bytes()).unwrap()),
+                    "eth_getBalance" => Ok(q(now.lock().unwrap().0)),
+                    "eth_estimateGas" => Ok(q(21_000)),
+                    "eth_getCode" => Ok(wire::parse(b"\"0x\"").unwrap()),
+                    "eth_getTransactionCount" => Ok(q(5)),
+                    "eth_sendRawTransaction" => {
+                        kept.lock().unwrap().push(first.clone());
+                        Ok(wire::parse(format!("\"{}\"", settle::raw_hash(&first)).as_bytes()).unwrap())
+                    }
+                    "eth_getTransactionByHash" if kept.lock().unwrap().iter().any(|r| settle::raw_hash(r) == first) => Ok(wire::parse(format!(r#"{{"blockHash":null,"blockNumber":null,"hash":"{first}","nonce":"0x5"}}"#).as_bytes()).unwrap()),
+                    "eth_getTransactionByHash" | "eth_getTransactionReceipt" => Ok(wire::parse(b"null").unwrap()),
+                    _ => Err(says(-32601, "no such method")),
+                }
+            },
+            &["a", "b"],
+        );
+        let _r = room("rest");
+        let (e, key, me) = (eps(), sender(), hexform::encode(&sender().address()));
+        let mut w = consensus::SOURCING_AGREED;
+        let Ok(crate::succession::Sweep::Send { value, fees, .. }) = crate::succession::sweep_reading(&n, &e, 5, &key.address(), &[2; 20], &mut w) else { panic!("a balance to move") };
+        assert!(crate::succession::sweep_send(&n, &e, 5, &key, &[2; 20], value, fees, &mut w).is_err(), "out, not in a block");
+        let sent = |raws: &Raws| {
+            let raw = raws.lock().unwrap().last().cloned().unwrap();
+            let (tx, _) = send::Unsigned::of_raw(&galeed_anchor::codehash::hex_bytes(&raw).unwrap()).unwrap();
+            (tx.nonce, tx.value, u128::from(tx.max_fee) * u128::from(tx.gas), settle::raw_hash(&raw))
+        };
+        let first = sent(&raws);
+        assert_eq!(first.1 + first.2, 10u128.pow(16));
+        price.lock().unwrap().1 = 5_000_000_000;
+        let cap = |tx: &str| n.check_stuck(&e, 5, &me, tx).get(names::K_RESEND).and_then(|r| r.get(names::K_CAP)).and_then(Value::as_str).and_then(|c| c.parse::<u128>().ok()).expect("a raise is offered");
+        let most = cap(&first.3);
+        let got = n.resend(&e, 5, &key, &first.3, most);
+        let second = sent(&raws);
+        assert_eq!((raws.lock().unwrap().len(), second.0, second.1), (2, 5, 10u128.pow(16) - most), "victim: a judge moving the last of an old key, whose button to send it again answers that the balance is short: {got:?}");
+        assert!(second.2 > first.2, "at the price now");
+        *price.lock().unwrap() = (most / 2, 50_000_000_000);
+        let before = in_flight_rows();
+        let refused = n.resend(&e, 5, &key, &second.3, u128::MAX).unwrap_err();
+        assert_eq!(refused.get(names::K_REASON).and_then(Value::as_str), Some("E_INSUFFICIENT_FUNDS"), "{refused:?}");
+        assert_eq!((raws.lock().unwrap().len(), in_flight_rows() == before), (2, true), "nothing left over after the fee: nothing goes, the record is as it was");
     }
 
     #[test]
@@ -2053,8 +2546,12 @@ mod tests {
             nonce: 3,
             fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true, data: 0 },
             hashes: vec![format!("0x{}", "cd".repeat(32))],
+            rest: Vec::new(),
         };
         assert_eq!(InFlight::of(&f.row()), Some(f.clone()));
+        let rest = InFlight { rest: vec![7], ..f.clone() };
+        assert_eq!(InFlight::of(&rest.row()), Some(rest.clone()));
+        assert_eq!(InFlight::of(&InFlight { rest: vec![7, 8], ..f.clone() }.row()), None, "one amount for each hash");
         let Value::Obj(mut old) = f.row() else { unreachable!() };
         old.retain(|(k, _)| k != IN_MAX_FEE && k != IN_PRIORITY);
         old.push(("price".into(), Value::Int(30)));
@@ -2065,7 +2562,7 @@ mod tests {
     fn the_sends_in_flight_are_read_under_every_key_of_a_record() {
         let data = std::env::temp_dir().join(format!("galeed-in-flight-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
-        let row = |sender: &str, hash: &str| InFlight { call: tx::Call::SetStatus { active: true, registry: [7; 20] }, chain: 5, sender: sender.into(), nonce: 3, fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true, data: 0 }, hashes: vec![hash.to_string()] }.row();
+        let row = |sender: &str, hash: &str| InFlight { call: tx::Call::SetStatus { active: true, registry: [7; 20] }, chain: 5, sender: sender.into(), nonce: 3, fees: Fees { max_fee: 30, priority: 2, gas_limit: 21_000, from_chain: true, data: 0 }, hashes: vec![hash.to_string()], rest: Vec::new() }.row();
         let path = galeed_store::places::machine_room(&data).join(galeed_store::places::fixed::HELD_SENDS);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let rows = Value::Obj(vec![(ROWS.to_string(), Value::Arr(vec![row("0xaa", "0x01"), row("0xbb", "0x02"), row("0xcc", "0x03")]))]);
@@ -2073,6 +2570,17 @@ mod tests {
         assert_eq!(in_flight_at(&data, "0xbb"), vec![(5, "0x02".to_string())], "一把钥只见自己的");
         assert_eq!(in_flight_of(&data, &["0xaa".to_string(), "0xbb".to_string(), "0xbb".to_string()]), vec![(5, "0x01".to_string()), (5, "0x02".to_string())], "记录诸钥各一次,别人的不算");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_panel_is_engaged_only_once_the_book_has_said_when_the_others_end() {
+        let (book, root) = ("0x00000000000000000000000000000000000000b0", "0x00000000000000000000000000000000000000aa");
+        let ask = |says: fn() -> Result<W, Trouble>| {
+            let (n, _) = net(move |_, m, _, _| if m == "eth_call" { says() } else { Ok(wire::parse(b"\"0x5\"").unwrap()) }, &["a", "b"]);
+            crate::v4::book_expires_early(&n, &eps(), 5, book, root, &[7; 32], 100)
+        };
+        assert_eq!(ask(|| Ok(wire::parse(format!("\"0x{}\"", "00".repeat(32)).as_bytes()).unwrap())), Ok(None), "no panel on the book yet");
+        assert!(ask(|| Err(late())).is_err(), "victim: a guild that cuts its own panel short because the book did not answer");
     }
 
     #[test]
@@ -2266,7 +2774,7 @@ mod tests {
     }
 
     fn cost(gas: u64, l1: u128) -> u128 {
-        u128::from(gas) * u128::from(galeed_chain::send::Fees::of(Some(1_000_000_000), None).max_fee) + l1
+        u128::from(gas) * u128::from(galeed_chain::send::fees_of(Some(1_000_000_000), None).max_fee) + l1
     }
 
     #[test]
@@ -2316,7 +2824,7 @@ mod tests {
             &["a"],
         );
         let key = galeed::cryptox::Privkey::from_bytes(&[7; 32]).unwrap();
-        let fees = galeed_chain::send::Fees { gas_limit: 21_000, ..galeed_chain::send::Fees::of(Some(1_000_000_000), None) };
+        let fees = galeed_chain::send::Fees { gas_limit: 21_000, ..galeed_chain::send::fees_of(Some(1_000_000_000), None) };
         let mut w = galeed_chain::consensus::SOURCING_AGREED;
         let got = crate::succession::sweep_send(&n, &one_ep(), 5, &key, &[2; 20], 1_000, fees, &mut w);
         assert!(got.is_err(), "落块失败不算了结:{got:?}");

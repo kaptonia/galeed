@@ -23,6 +23,8 @@ The 0.1.5 packages ([release page](https://github.com/kaptonia/galeed/releases/t
 | Linux servers (command line only, x86_64 / aarch64) | [`galeed-0.1.5-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-x86_64-musl.tar.gz) · [`galeed-0.1.5-linux-aarch64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-aarch64-musl.tar.gz) |
 | Source | [`galeed-0.1.5-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-src.tar.gz) |
 
+Latest preview release: [`0.1.5.1`](https://github.com/kaptonia/galeed/releases/tag/v0.1.5.1) (not anchored).
+
 After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/SHA256SUMS.txt), then install as described under "Install" below.
 
 ## Platforms
@@ -164,7 +166,7 @@ The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<
 | `crates/galeed-evidence` | `courtevidence/2`: evidence manifests and their digest (either spec literal), the post-quantum hybrid receiving key, choosing the receiving key, age encryption |
 | `crates/galeed-face` | The identity face: names, face shapes and key consent (built on the bundled ZIKARON core) |
 | `crates/galeed-store` | On-disk storage of the ledger |
-| `crates/galeed-net` | Transport: one HTTP/HTTPS exchange with a node or a REST API (TLS configured here alone), proxies and proxy auto-configuration scripts |
+| `crates/galeed-net` | Transport: one HTTP/HTTPS exchange with a node or a REST API, proxies and proxy auto-configuration scripts, carried by the ZIKARON transport in the bundled snapshot (TLS configured there alone) |
 | `crates/galeed-chain` | Chain access: JSON-RPC and REST APIs, reads agreed across nodes, log scans, transactions and receipts |
 | `crates/galeed-scan` | Scanning: anchors scanned by basis, verdicts, replay, node consistency |
 | `crates/galeed-anchor` | The registry contract's client and anchors, judgment proof kits, codeHash checks |
@@ -180,7 +182,7 @@ The macOS and Linux packages land in `dist/`, each with a `SHA256SUMS-<system>-<
 | `crates/galeed-pack` | Packaging: the third-party notice generator, the steps that keep build-machine details out of packages, building and laying out the Windows package, the Windows installer and its install check, checking the AppImage runtime |
 | `crates/galeed-ui` | Component library and look |
 | `crates/app` | The desktop app `app` and the command-line program `galeed`: the three seats' pages, the key store and local data, settings |
-| `vendor/zikaron-crates` | A frozen snapshot of the ZIKARON core crate the identity face builds on |
+| `vendor/zikaron-crates` | A frozen snapshot of five ZIKARON crates, its core and its chain layer: the identity face, record kits and every chain read are built on them |
 | `base/docs/` | The law texts the product implements |
 | `base/galeed-core/contracts/src/` | Solidity source of the registry contract `GaleedRegistry`, the succession book `GaleedSuccessionBook` and the public split contract `GaleedSplit` |
 | `packaging/` | macOS and Linux packaging scripts and icons |

@@ -42,9 +42,9 @@ fn log(b: u64) -> String {
 }
 
 impl Endpoint for Node {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &galeed_chain::json::Value) -> Result<W, Trouble> {
         self.asked.lock().unwrap().push(method.to_string());
-        let first = params.as_arr().and_then(|p| p.first()).cloned().unwrap_or(Value::Null);
+        let first = params.as_arr().and_then(|p| p.first()).cloned().unwrap_or(galeed_chain::json::Value::Null);
         let n = first.as_str().and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
         let text = match method {
             "eth_chainId" => format!("\"0x{OP_SEPOLIA:x}\""),
@@ -412,7 +412,7 @@ fn a_reading_no_longer_wanted_asks_the_desks_nodes_nothing_more_one_by_one_or_in
     let (url, heard) = node_at(CHAIN, false);
     let net = galeed_cli::net::Net::of_rows(&[galeed_cli::net::Row { chain: CHAIN, nodes: vec![url], start: None }]).ok().expect("a net");
     let name = net.endpoints(&[CHAIN]).ok().expect("a table").of(CHAIN)[0].clone();
-    let none = Value::Arr(Vec::new());
+    let none = galeed_chain::json::Value::Arr(Vec::new());
     let _action = action::open(None);
     let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let told = gone.clone();
@@ -427,7 +427,7 @@ fn a_reading_no_longer_wanted_asks_the_desks_nodes_nothing_more_one_by_one_or_in
     assert!(node.call("eth_maxPriorityFeePerGas", &none).is_err());
     assert!(node.call_within("eth_syncing", &none, std::time::Duration::from_secs(5)).is_err());
     assert_eq!(heard.lock().unwrap().len(), before, "victim: one whose locked window goes on spending a node's allowance on an answer it throws away: {:?}", heard.lock().unwrap());
-    let _ = node.call(galeed_chain::rpc::BROADCAST, &Value::Arr(vec![Value::Str("0x02".into())]));
+    let _ = node.call(galeed_chain::rpc::BROADCAST, &galeed_chain::json::Value::Arr(vec![galeed_chain::json::Value::Str("0x02".into())]));
     assert!(heard.lock().unwrap().last().is_some_and(|m| m == galeed_chain::rpc::BROADCAST), "a transaction is handed over all the same");
 }
 

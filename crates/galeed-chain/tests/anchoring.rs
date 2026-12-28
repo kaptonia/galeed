@@ -1,4 +1,4 @@
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc::{Endpoint, Replay, Trouble};
 use galeed_chain::wire::{self, W};
 use galeed_chain::{rlp, scan, send};
@@ -165,7 +165,7 @@ fn an_incomplete_receipt_is_an_answer_so_the_deadline_says_not_yet() {
 
 #[test]
 fn every_public_verb_of_this_crate_marks_the_trace() {
-    let src = |f: &str| std::fs::read_to_string(format!("{}/src/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let src = |f: &str| std::fs::read_to_string(format!("{}/../../vendor/zikaron-crates/crates/zikaron-anchor/src/{f}", env!("CARGO_MANIFEST_DIR"))).unwrap();
     for (file, sig) in [
         ("endpoints.rs", "pub fn agree_over("),
     ] {

@@ -617,6 +617,10 @@ fn rule(said: impl AsRef<str>) -> Verb {
     } else if name == n::R_KEY_RETIRED {
         more = detail.map(|a| vec![(n::K_ADDRESS, cmd::s(a))]).unwrap_or_default();
         Reason::KeyRetired
+    } else if name == n::R_NONCE_GAP || name == crate::moves::R_REQUEST_GAP {
+        let (gap, to) = detail.and_then(|d| d.split_once(crate::moves::GAP_OF)).map_or((detail, None), |(gap, to)| (Some(gap), Some(to)));
+        let more = [(n::K_DETAIL, gap), (n::RD_TO, to)].into_iter().filter_map(|(k, v)| Some((k, cmd::s(v?)))).collect();
+        return Ok(cmd::refused(Reason::NonceGap, more));
     } else {
         Reason::DeskRule
     };
@@ -2090,14 +2094,14 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                         all.push(crate::panel::DrawRow { case: String::new(), why: Some(crate::lang::with_detail(crate::endpoints::R_NO_NODES, c)), sent: None });
                         continue;
                     };
-                    match crate::panel::draw_now(&d, &guild, &crate::publish::Line::Wire(&l), c, &l.registry, handed.as_ref(), from.as_deref()) {
+                    match crate::panel::draw_now(&d, &guild, &crate::publish::Line::Wire(&l), c, handed.as_ref(), from.as_deref()) {
                         Ok((st, rows)) => drawn_beside(&mut head, &mut all, c, st, rows),
                         Err(e) => all.push(crate::panel::DrawRow { case: String::new(), why: Some(crate::lang::with_detail(&e, &c.to_string())), sent: None }),
                     }
                 }
                 return draw_answer(&head.unwrap_or_default(), &all);
             }
-            match crate::panel::draw_now(&d, &guild, &crate::publish::Line::Wire(&w), w.chain_id, &w.registry, handed.as_ref(), from.as_deref()) {
+            match crate::panel::draw_now(&d, &guild, &crate::publish::Line::Wire(&w), w.chain_id, handed.as_ref(), from.as_deref()) {
                 Ok((st, rows)) => draw_answer(&st, &rows),
                 Err(e) => rule(e),
             }
@@ -2170,7 +2174,9 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                 Err(refusal) => return Ok(refusal),
             };
             let what = address(o, if verb == n::V_VENUE_PAYOUT { n::O_PAYOUT } else { n::O_TOKEN })?;
+            let unread = targets.unread.into_iter().map(|(contract, holder, refusal)| cmd::with(cmd::with(refusal, n::K_CONTRACT, s(&contract)), n::K_HOLDER, s(&holder)));
             let rows = targets
+                .held
                 .into_iter()
                 .map(|(contract, holder)| {
                     let step = if verb == n::V_VENUE_PAYOUT { crate::work::Signing::SetPayout { wire: w.clone(), contract: contract.clone(), payout: what.clone(), holder: holder.clone() } } else { crate::work::Signing::Withdraw { wire: w.clone(), contract: contract.clone(), token: what.clone(), holder: holder.clone() } };
@@ -2179,6 +2185,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                     let row = if skipped { cmd::with(row, n::K_SKIPPED, Value::Bool(true)) } else { row };
                     cmd::with(row, n::K_HOLDER, s(&holder))
                 })
+                .chain(unread)
                 .collect();
             paid_rows(rows)
         }
@@ -2630,7 +2637,7 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
                         Ok(w) => w,
                         Err(r) => return r,
                     };
-                    let sender = keys.iter().find(|k| galeed_cli::net::in_flight_at(&d, k).iter().any(|(_, h)| h.eq_ignore_ascii_case(&tx))).cloned().map_or_else(|| given_root(o), Ok)?;
+                    let sender = crate::moves::sender_of(&d, &me, &tx).map_or_else(|| given_root(o), Ok)?;
                     done(vec![(n::K_ROWS, list), (n::K_CHECK, crate::publish::stuck_check(&w, &sender, &tx))])
                 }
                 None => done(vec![(n::K_ROWS, list)]),
@@ -3119,7 +3126,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t182-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t187-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -3181,7 +3188,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t172-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t177-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -3449,7 +3456,7 @@ mod draw_said_tests {
     struct Index(&'static str);
 
     impl Endpoint for Index {
-        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
             match method {
                 "eth_chainId" => Ok(parsed("\"0x7a69\"")),
                 "eth_blockNumber" => Ok(parsed(HEAD)),
@@ -3467,7 +3474,7 @@ mod draw_said_tests {
     struct Node(String);
 
     impl Endpoint for Node {
-        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
             match method {
                 "eth_chainId" => Ok(parsed("\"0x7a69\"")),
                 "eth_blockNumber" => Ok(parsed(HEAD)),

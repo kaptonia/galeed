@@ -1,5 +1,6 @@
 use crate::rpc::{self, Endpoint, Limits, Trouble};
 use crate::wire::W;
+use crate::json::Value as Core;
 use galeed::json::Value;
 
 pub const PROXY_SYSTEM: &str = "system";
@@ -84,7 +85,25 @@ fn layered(layer: Layer, url: &str, words: &str) -> Trouble {
     Trouble::Transport(rpc::Broke::Said(format!("{}{LAYER_MARK}{}: {words}", layer.code(), galeed_net::sayable(url))))
 }
 
+static PROXY_ASKED: std::sync::Mutex<Option<bool>> = std::sync::Mutex::new(None);
+
+pub fn proxy_asked_last() -> Option<bool> {
+    *PROXY_ASKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) fn heard_from_proxy(t: &Trouble) {
+    if let Trouble::Transport(rpc::Broke::ProxyCredentials { given, .. }) = t {
+        *PROXY_ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some(*given);
+    }
+}
+
 pub fn said(url: &str, f: &galeed_net::Fail) -> Trouble {
+    let t = said_by_layer(url, f);
+    heard_from_proxy(&t);
+    t
+}
+
+fn said_by_layer(url: &str, f: &galeed_net::Fail) -> Trouble {
     match f {
         galeed_net::Fail::Name(x) => layered(Layer::Name, url, x),
         galeed_net::Fail::Connect(x) => layered(Layer::Connect, url, x),
@@ -107,7 +126,7 @@ pub struct Node {
 }
 
 impl Node {
-    fn ask(&mut self, method: &str, params: &Value, limits: Limits) -> Result<W, Trouble> {
+    fn ask(&mut self, method: &str, params: &Core, limits: Limits) -> Result<W, Trouble> {
         let id = self.next_id;
         self.next_id += 1;
         let url = self.url.clone();
@@ -116,7 +135,7 @@ impl Node {
 }
 
 impl Endpoint for Node {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         self.ask(method, params, self.limits)
     }
     fn call_batch(&mut self, asks: &[rpc::Ask<'_>]) -> Option<Result<rpc::Batched, Trouble>> {
@@ -126,7 +145,7 @@ impl Endpoint for Node {
         let limits = if asks.iter().any(|(m, _)| *m == crate::consensus::CHAIN_ID_METHOD) { rpc::within(self.limits, crate::send::ONE_ASK) } else { self.limits };
         Some(rpc::ask_batch(&self.url, &self.target, &limits, first, asks, &|f| said(&url, &f)))
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &Core, within: std::time::Duration) -> Result<W, Trouble> {
         self.ask(method, params, rpc::within(self.limits, within))
     }
     fn another(&self) -> Option<Box<dyn Endpoint + Send>> {
@@ -143,21 +162,21 @@ impl Endpoint for Node {
 pub fn open(url: &str) -> Result<Box<dyn Endpoint + Send>, Trouble> {
     if crate::rest::of_lane(url).is_some() {
         let base = crate::rest::of_lane(url).map(|(b, _)| b.to_string()).unwrap_or_default();
-        return crate::rest::Rest::open(url, move |f| said(&base, &f)).map(|r| crate::endpoints::remembering(url, Box::new(r))).ok_or_else(|| crate::endpoints::address_trouble(url));
+        return crate::rest::open(url, move |f| said(&base, &f)).map(|r| crate::endpoints::remembering(url, Box::new(r))).ok_or_else(|| crate::endpoints::address_trouble(url));
     }
     let target = url_of(url).map_err(|_| crate::endpoints::address_trouble(url))?;
-    Ok(crate::endpoints::remembering(url, Box::new(Node { url: url.trim().to_string(), target, next_id: 1, limits: Limits::from_env() })))
+    Ok(crate::endpoints::remembering(url, Box::new(Node { url: url.trim().to_string(), target, next_id: 1, limits: galeed_net::limits() })))
 }
 
 pub fn ask(target: &galeed_net::Target, method: &str, params: &Value) -> Result<Value, Trouble> {
     let url = target.url();
-    let w = rpc::ask_node(&url, None, target, &Limits::from_env(), next_id(), method, params, &|f| said(&url, &f))?;
-    crate::wire::to_core(&w).ok_or_else(|| crate::endpoints::outside(&galeed_net::sayable(&url)))
+    let w = rpc::ask_node(&url, None, target, &galeed_net::limits(), next_id(), method, &crate::form::core(params), &|f| said(&url, &f))?;
+    crate::wire::value_of(&w).ok_or_else(|| crate::endpoints::outside(&galeed_net::sayable(&url)))
 }
 
 pub fn fetch(target: &galeed_net::Target, deadline: std::time::Duration) -> Result<Vec<u8>, Trouble> {
     let url = target.url();
-    let limits = rpc::within(Limits::from_env(), deadline);
+    let limits = rpc::within(galeed_net::limits(), deadline);
     let got = galeed_net::get(target, &limits).map_err(|f| said(&url, &f))?;
     if !(200..300).contains(&got.status) {
         return Err(rpc::status(&url, got.status));
@@ -175,6 +194,7 @@ pub fn check_chain_with_roots(roots_der: &[Vec<u8>], host: &str, chain: &[Vec<u8
 
 #[cfg(test)]
 mod tests {
+    use crate::json::Value as Core;
     use super::*;
     use std::io::{Read, Write};
 
@@ -213,7 +233,7 @@ mod tests {
     fn a_node_sends_a_batch_in_one_post() {
         let ok = node(200, r#"[{"jsonrpc":"2.0","id":1,"result":"0xa"},{"jsonrpc":"2.0","id":2,"result":"0xb"}]"#);
         let mut ep = open(&ok).unwrap();
-        let qs = vec![Value::Arr(vec![]), Value::Arr(vec![])];
+        let qs = vec![Core::Arr(vec![]), Core::Arr(vec![])];
         let qs: Vec<crate::rpc::Ask<'_>> = qs.into_iter().map(|p| ("eth_chainId", p)).collect();
         let got = ep.call_batch(&qs).expect("a live node batches").expect("answered");
         let said: Vec<String> = got.iter().map(|g| crate::wire::write(g.as_ref().unwrap().as_ref().unwrap())).collect();
@@ -255,9 +275,9 @@ mod tests {
 
     #[test]
     fn a_node_answer_is_read_once() {
-        let ask = |url: &str, method: &str| open(url).unwrap().call(method, &Value::Arr(vec![]));
+        let ask = |url: &str, method: &str| open(url).unwrap().call(method, &Core::Arr(vec![]));
         let ok = node(200, r#"{"id":{id},"jsonrpc":"2.0","result":"0x1"}"#);
-        assert_eq!(ask(&ok, "eth_chainId").ok().and_then(|w| crate::wire::to_core(&w)), Some(Value::Str("0x1".into())));
+        assert_eq!(ask(&ok, "eth_chainId").ok().and_then(|w| crate::wire::value_of(&w)), Some(Value::Str("0x1".into())));
         let refused = node(500, r#"{"error":{"code":-32000,"data":"0x","message":"execution reverted"},"id":{id},"jsonrpc":"2.0"}"#);
         assert!(matches!(ask(&refused, "eth_call"), Err(Trouble::Node(_))), "a coded error under a 5xx is the node's word");
         let other_id = node(200, r#"{"id":999999999,"jsonrpc":"2.0","result":"0x1"}"#);
@@ -268,8 +288,8 @@ mod tests {
         assert!(matches!(ask(&not_json, "eth_chainId"), Err(Trouble::Transport(rpc::Broke::NotJson))));
         let fraction = node(200, r#"{"id":{id},"jsonrpc":"2.0","result":{"gasUsedRatio":[0.5],"reward":[["0x1"]]}}"#);
         let w = ask(&fraction, "eth_feeHistory").unwrap();
-        assert_eq!(crate::wire::to_core(&w), None, "a fraction is outside the core's values");
-        assert!(crate::judge::read_as_decided("eth_feeHistory", &Value::Arr(vec![]), &w).is_some(), "the facts a decision reads still read");
+        assert_eq!(crate::wire::value_of(&w), None, "a fraction is outside the core's values");
+        assert!(crate::judge::read_as_decided("eth_feeHistory", &Core::Arr(vec![]), &w).is_some(), "the facts a decision reads still read");
     }
 
     #[test]
@@ -308,7 +328,7 @@ mod tests {
             });
             (endpoint_at(port), asked)
         };
-        let p = Value::Arr(vec![]);
+        let p = Core::Arr(vec![]);
         let (chain, asked) = counted(r#"{"id":{id},"jsonrpc":"2.0","result":"0x1"}"#);
         {
             let _action = crate::action::open(None);
@@ -327,7 +347,7 @@ mod tests {
     #[test]
     fn a_refused_connection_is_unreachable_and_a_fetch_names_its_status() {
         let port = std::net::TcpListener::bind((LOOPBACK, 0)).unwrap().local_addr().unwrap().port();
-        let t = open(&endpoint_at(port)).unwrap().call("eth_chainId", &Value::Arr(vec![])).unwrap_err();
+        let t = open(&endpoint_at(port)).unwrap().call("eth_chainId", &Core::Arr(vec![])).unwrap_err();
         assert!(Layer::of(&t) == Some(Layer::Connect), "{t:?}");
         let missing = node(404, "no");
         let t = fetch(&url_of(&missing).unwrap(), std::time::Duration::from_secs(5)).unwrap_err();

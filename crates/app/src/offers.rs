@@ -162,17 +162,14 @@ pub fn countdown(window_end: u64, chain_now: crate::chaintime::ChainNow) -> Opti
 }
 
 
-pub fn open_count(seats: &[Seat]) -> u64 {
-    seats.iter().filter(|s| is_open(s)).count() as u64
-}
-
 fn is_open(s: &Seat) -> bool {
     Stage::of(s, crate::chaintime::ChainNow::default()).shelf() == crate::stage::Shelf::InHand
 }
 
-pub fn open_on_item(seats: &[Seat], items: &[crate::watch::Item], item: &crate::watch::Item) -> u64 {
+pub fn open_on_item(seats: &[Seat], items: &[crate::watch::Item], item: &crate::watch::Item, this: &Seat) -> u64 {
     let same = |x: &crate::watch::Item| x.chain_id == item.chain_id && x.standard == item.standard && if item.standard { x.code_hash.eq_ignore_ascii_case(&item.code_hash) } else { x.contract.eq_ignore_ascii_case(&item.contract) };
-    seats.iter().zip(items).filter(|(s, x)| same(x) && is_open(s)).count() as u64
+    let held = seats.iter().zip(items).filter(|(s, x)| same(x) && is_open(s)).map(|(s, x)| (s.venue_at(x).to_string(), s.case_id.clone()));
+    galeed_cli::v3::open_beside(held, (this.venue_at(item), &this.case_id))
 }
 
 #[cfg(test)]
@@ -199,7 +196,7 @@ mod tests {
     }
 
     fn offer(token: &str) -> Seat {
-        Seat { case_id: "0xc".into(), seat: 0, at: String::new(), amanah_hash: String::new(), accepted: 0, rungs: 0, rung_min: 0, rung_max: 0, state: 0, state_name: galeed_venue::seat::STATES[0].into(), window_end: 0, window_start: None, amount: "10000".into(), standby_credited: Default::default(), ruling_credited: Default::default(), token: token.into(), parties: Vec::new(), block: None, judge: String::new(), sourcing: None, read: Default::default(), quote: None }
+        Seat { case_id: "0xc".into(), seat: 0, at: String::new(), amanah_hash: String::new(), accepted: 0, rungs: 0, rung_min: 0, rung_max: 0, state: 0, state_name: galeed_venue::seat::STATES[0].into(), window_end: 0, window_start: None, amount: "10000".into(), standby_credited: Default::default(), ruling_credited: Default::default(), token: token.into(), parties: Vec::new(), block: None, judge: String::new(), sourcing: None, read: Default::default(), code: String::new() }
     }
 
     #[test]
@@ -295,20 +292,15 @@ mod tests {
     }
 
     #[test]
-    fn the_open_count_is_seated_or_disputed_and_accepted() {
-        let s = |accepted: u64, name: &str| Seat { accepted, state_name: name.into(), ..Seat::default() };
-        let all = vec![s(1, galeed_venue::seat::STATES[0]), s(1, galeed_venue::seat::STATES[1]), s(0, galeed_venue::seat::STATES[0]), s(1, galeed_venue::seat::STATES[2])];
-        assert_eq!(open_count(&all), 2, "接了单且在飞的才算未结");
-    }
-
-    #[test]
-    fn an_items_cap_counts_its_own_seats_and_no_cap_is_never_reached() {
+    fn an_items_cap_counts_its_own_cases_each_once_and_no_cap_is_never_reached() {
         let item = |contract: &str| crate::watch::Item { chain_id: 1, contract: contract.into(), ..Default::default() };
-        let open = |at: &str| Seat { accepted: 1, state_name: galeed_venue::seat::STATES[0].into(), at: at.into(), ..Seat::default() };
-        let seats = vec![open("0xa"), open("0xa"), open("0xb")];
-        let items = vec![item("0xa"), item("0xa"), item("0xb")];
-        assert_eq!(open_on_item(&seats, &items, &item("0xA")), 2, "只数本项的");
-        assert_eq!(open_on_item(&seats, &items, &item("0xb")), 1);
+        let seat = |at: &str, case: &str, accepted: u64, state: usize| Seat { accepted, state_name: galeed_venue::seat::STATES[state].into(), at: at.into(), case_id: case.into(), ..Seat::default() };
+        let seats = vec![seat("0xa", "0x1", 1, 0), seat("0xa", "0x1", 1, 1), seat("0xa", "0x2", 1, 1), seat("0xa", "0x3", 0, 0), seat("0xa", "0x4", 1, 2), seat("0xb", "0x1", 1, 0)];
+        let items: Vec<_> = seats.iter().map(|s| item(&s.at)).collect();
+        let new = |at: &str, case: &str| seat(at, case, 0, 0);
+        assert_eq!(open_on_item(&seats, &items, &item("0xA"), &new("0xa", "0x9")), 2, "taken and going on, two cases of three seats; victim: a judge with room left whose desk stops taking cases");
+        assert_eq!(open_on_item(&seats, &items, &item("0xa"), &new("0xa", "0x1")), 1, "a further claim of a case in hand asks for no place of its own");
+        assert_eq!(open_on_item(&seats, &items, &item("0xb"), &new("0xb", "0x9")), 1, "只数本项的");
         let qs = vec![quote("150")];
         let s = offer("0xtok");
         assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", "", None), Decision::CapReached { open: 2, cap: 2 });

@@ -1,5 +1,5 @@
 use std::io::{Read, Write};
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_send::node::{Endpoint, NodeAddr};
 
 type Log = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
@@ -29,8 +29,8 @@ fn node(serves: u64, code: &'static str, word: &'static str) -> (NodeAddr, Log) 
                 }
             };
             kept.lock().unwrap_or_else(|e| e.into_inner()).push(body.clone());
-            let req = galeed::json::parse(body.as_bytes()).unwrap_or(Value::Null);
-            let id = req.member("id").map(|v| String::from_utf8_lossy(&galeed::json::canon_bytes(v)).into_owned()).unwrap_or_else(|| "null".into());
+            let req = galeed_chain::json::parse(body.as_bytes()).unwrap_or(Value::Null);
+            let id = req.member("id").map(|v| String::from_utf8_lossy(&galeed_chain::json::canon_bytes(v)).into_owned()).unwrap_or_else(|| "null".into());
             let result = match req.member("method").and_then(|m| m.as_str()).unwrap_or("") {
                 "eth_chainId" => format!("\"0x{serves:x}\""),
                 "eth_blockNumber" => "\"0x20\"".into(),

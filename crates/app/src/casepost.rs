@@ -1,6 +1,7 @@
 use galeed::json::Value;
 use galeed_casepost::book::{Find, Session};
 use galeed_casepost::hexs;
+use galeed_casepost::hidden::{self, Mark, Of};
 use galeed_casepost::host::{Fact, Host, Keys, Known, Said, Set, Shelf, Store, Want};
 use galeed_casepost::letter::{self, Case, Line, Type};
 use galeed_casepost::member::{Members, Reading, SeatRead};
@@ -182,7 +183,7 @@ pub struct Desk {
     pub carries: Option<(String, Result<(), String>)>,
     pub carries_loading: Option<String>,
     pub attached_shown: Option<(String, u64)>,
-    pub store: Option<(String, u64, Result<Value, String>)>,
+    pub store: Option<(String, u64, Result<Vec<crate::exhibits::Row>, String>)>,
     pub store_loading: Option<(String, u64)>,
     pub saving: Option<Saving>,
     pub adding: Option<Adding>,
@@ -620,13 +621,123 @@ pub fn not_seen_yet(key: &str, now: u64) -> Said {
     if now.saturating_sub(first) < CASE_WAIT_SECS { no(post::E_CHAIN_UNREAD, &format!("{NOT_SEEN_YET}{key}")) } else { no(E_NO_CASE, key) }
 }
 
+const SEATS_OF_ANY: u64 = 64;
+
+fn of_a_standard(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, c: &Case) -> Result<bool, Said> {
+    use galeed_venue::deployment::{recognise, Recognised as R};
+    match recognise(&net.wire, eps, c.chain, &c.venue, "") {
+        R::Yes { code_hash, .. } | R::RedLine { got: code_hash, .. } => Ok(crate::standards::of(&code_hash).is_some()),
+        R::NoCode { .. } => Ok(false),
+        R::Unavailable { who, .. } => Err(no(post::E_CHAIN_UNREAD, crate::publish::said_unread(&who))),
+    }
+}
+
+fn speaks(roles: &[String], parties: &[String]) -> bool {
+    !roles.is_empty() && parties.len() >= roles.len()
+}
+
+
+fn roles_key(c: &Case) -> String {
+    format!("roles:{}:{}", c.chain, c.venue.to_ascii_lowercase())
+}
+
+type RolesRead = std::collections::BTreeMap<(PathBuf, String, String), Vec<String>>;
+
+static ROLES_READ: std::sync::Mutex<RolesRead> = std::sync::Mutex::new(RolesRead::new());
+
+fn roles_read() -> std::sync::MutexGuard<'static, RolesRead> {
+    ROLES_READ.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn keep_roles(data: &Path, owner: &str, c: &Case, roles: &[String]) {
+    use galeed_scan::kept::Record;
+    let at = (data.to_path_buf(), crate::account::root_of(data, owner), roles_key(c));
+    if roles_read().get(&at).is_some_and(|r| r == roles) {
+        return;
+    }
+    let record = crate::checked::Checked::open(data, &at.1);
+    record.keep(&at.2, Value::Str(roles.join(",")));
+    record.save_said();
+    roles_read().insert(at, roles.to_vec());
+}
+
+pub struct RoleWords(Vec<String>);
+
+impl RoleWords {
+    pub fn of(data: &Path, owner: &str, c: &Case) -> RoleWords {
+        use galeed_scan::kept::Record;
+        let at = (data.to_path_buf(), crate::account::root_of(data, owner), roles_key(c));
+        if let Some(r) = roles_read().get(&at) {
+            return RoleWords(r.clone());
+        }
+        let kept = crate::checked::Checked::open(data, &at.1).fact(&at.2);
+        let roles: Option<Vec<String>> = kept.as_ref().and_then(Value::as_str).map(|r| r.split(',').map(str::to_string).collect());
+        if let Some(r) = &roles {
+            roles_read().insert(at, r.clone());
+        }
+        RoleWords(roles.unwrap_or_default())
+    }
+
+
+    fn party(&self, i: usize, book: &str) -> String {
+        self.0.get(i).cloned().unwrap_or_else(|| book.to_string())
+    }
+
+    pub fn row(&self, book: &str) -> String {
+        match book {
+            "buyer" => self.party(0, book),
+            "seller" => self.party(1, book),
+            other => other.to_string(),
+        }
+    }
+
+    pub fn member(&self, m: &Members, a: &str) -> String {
+        let book = post::role_word(m, a);
+        match m.roles_of(a).first() {
+            Some(galeed_casepost::member::Role::Party(i)) => self.party(*i, &book),
+            _ => book,
+        }
+    }
+
+    fn rows(&self, to: &mut Value) {
+        let Value::Arr(rows) = to else { return };
+        for r in rows {
+            if let Value::Obj(cells) = r {
+                for (_, v) in cells.iter_mut().filter(|(k, _)| k == "role") {
+                    *v = s(&self.row(v.as_str().unwrap_or_default()));
+                }
+            }
+        }
+    }
+
+    fn sent(&self, mut said: Value) -> Value {
+        if let Value::Obj(m) = &mut said {
+            for (k, v) in m.iter_mut() {
+                match (k.as_str(), v) {
+                    ("to", v) => self.rows(v),
+                    ("notice", Value::Obj(n)) => n.iter_mut().filter(|(k, _)| k == "to").for_each(|(_, v)| self.rows(v)),
+                    _ => {}
+                }
+            }
+        }
+        said
+    }
+
+    fn judged(&self, got: Judged) -> Judged {
+        got.map(|v| self.sent(v)).map_err(|(why, v)| (why, self.sent(v)))
+    }
+}
+
 pub fn reading(data: &Path, owner: &str, c: &Case) -> Result<Reading, Said> {
     use galeed_venue::read::{self as vr, ReadError};
     let (net, eps) = wire_on(data, owner, c.chain)?;
     let id: [u8; 32] = galeed::hexform::decode(&c.case_id).and_then(|b| b.try_into().ok()).ok_or_else(|| no(E_NO_CASE, &c.case_id))?;
-    let quote = vr::type_strings(&net.wire, &eps, c.chain, &c.venue).map_err(standing_read)?.value.0;
+    let roles = vr::party_roles(&net.wire, &eps, c.chain, &c.venue).map_err(standing_read)?.value;
     let mut seats = Vec::new();
     for k in 0..crate::complaints::file::SEATS_MOST {
+        if k == SEATS_OF_ANY && !of_a_standard(&net, &eps, c)? {
+            break;
+        }
         match vr::seat_of(&net.wire, &eps, c.chain, &c.venue, &id, k) {
             Ok(s) => seats.push(s.value),
             Err(ReadError::Refused { .. }) => break,
@@ -639,10 +750,10 @@ pub fn reading(data: &Path, owner: &str, c: &Case) -> Result<Reading, Said> {
         _ => return Err(not_seen_yet(&format!("{}:{}:{}", c.chain, c.venue, c.case_id).to_ascii_lowercase(), crate::deskcore::now())),
     };
     let parties: Vec<String> = first.parties.iter().map(|p| p.to_ascii_lowercase()).collect();
-    if !crate::seat_desk::eravon_standard(Some(&quote), &parties) {
+    if !speaks(&roles, &parties) {
         return Err(no(NOT_STANDARD, &c.venue));
     }
-    let roles = vr::party_roles(&net.wire, &eps, c.chain, &c.venue).map_err(standing_read)?.value;
+    keep_roles(data, owner, c, &roles);
     let n = galeed_casepost::member::role_count(&roles.join(","));
     let mut ask: Vec<String> = parties.iter().take(n).cloned().collect();
     ask.extend(seats.iter().map(|s| s.judge.to_ascii_lowercase()).filter(|j| !j.is_empty()));
@@ -653,7 +764,7 @@ pub fn reading(data: &Path, owner: &str, c: &Case) -> Result<Reading, Said> {
         let now = galeed_cli::v4::current_of(&net, &eps, c.chain, &a).map_err(|v| no(post::E_CHAIN_UNREAD, galeed::json::canonical_text(&v)))?;
         current.push((a, now.to_ascii_lowercase()));
     }
-    let seats = seats.iter().map(|s| SeatRead { judge: s.judge.to_ascii_lowercase(), state: u8::try_from(s.state).unwrap_or(u8::MAX) }).collect();
+    let seats = seats.iter().map(|s| SeatRead { judge: s.judge.to_ascii_lowercase(), state: u8::try_from(s.state).unwrap_or(u8::MAX), accepted: s.accepted }).collect();
     Ok(Reading { case: c.clone(), roles: roles.join(","), parties, seats, current })
 }
 
@@ -832,14 +943,14 @@ pub fn line_word(l: &Line) -> String {
     }
 }
 
-pub fn role_of(m: Option<&Members>, a: &str) -> String {
-    m.map(|m| post::role_word(m, a)).unwrap_or_default()
+pub fn role_of(w: &RoleWords, m: Option<&Members>, a: &str) -> String {
+    m.map(|m| w.member(m, a)).unwrap_or_default()
 }
 
-pub fn line_role(m: Option<&Members>, l: &Line) -> String {
+pub fn line_role(w: &RoleWords, m: Option<&Members>, l: &Line) -> String {
     match (l, m) {
         (Line::Group, _) => ROLE_GROUP.to_string(),
-        (Line::Party(a), Some(m)) => m.parties.iter().find(|p| p.stands_for == *a).map(|p| post::role_word(m, &p.address)).unwrap_or_default(),
+        (Line::Party(a), Some(m)) => m.parties.iter().find(|p| p.stands_for == *a).map(|p| w.member(m, &p.address)).unwrap_or_default(),
         _ => String::new(),
     }
 }
@@ -856,17 +967,41 @@ pub fn lines_of(m: Option<&Members>, me: &str) -> Vec<Line> {
     }
 }
 
+pub const K_HIDDEN: &str = "hidden";
+pub const K_WHAT: &str = "what";
+
+pub fn hidden_of(b: &Book, e: &Stored, m: Option<&Members>) -> Option<Mark> {
+    let l = letter::read(&e.letter).filter(|l| l.kind == Type::Note && l.line == Line::Group && e.line == Line::Group)?;
+    let judge = e.mine || e.from.eq_ignore_ascii_case(&b.owner) || m.is_some_and(|m| m.judges.iter().any(|j| j.address.eq_ignore_ascii_case(&e.from)) && !m.parties.iter().any(|p| p.address.eq_ignore_ascii_case(&e.from)));
+    hidden::read(&l.event.content).filter(|_| !judge)
+}
+
+
+fn hidden_face(x: &Mark) -> Value {
+    obj(vec![("fingerprint", s(&hexs::lower(&x.print))), (K_WHAT, s(x.of.word()))])
+}
+
+pub fn hidden_said(row: &Value) -> Option<&'static str> {
+    let what = row.get(K_HIDDEN)?.get(K_WHAT)?.as_str()?;
+    Some(crate::lang::t(match Of::ALL.into_iter().find(|o| o.word() == what)? {
+        Of::Address => crate::lang::Key::MsgHidAddress,
+        Of::File => crate::lang::Key::MsgHidFile,
+        Of::Message => crate::lang::Key::MsgHidText,
+    }))
+}
+
 pub struct Shown<'a> {
     pub data: &'a Path,
     pub me: &'a str,
     pub book: &'a Book,
     pub members: Option<&'a Members>,
+    pub words: RoleWords,
 }
 
 impl Shown<'_> {
     fn who(&self, a: &str) -> Value {
         let former = !a.eq_ignore_ascii_case(self.me) && self.members.is_some_and(|m| m.roles_of(a).is_empty());
-        obj(vec![("address", s(a)), ("former", Value::Bool(former)), ("me", Value::Bool(a.eq_ignore_ascii_case(self.me))), ("role", s(&role_of(self.members, a)))])
+        obj(vec![("address", s(a)), ("former", Value::Bool(former)), ("me", Value::Bool(a.eq_ignore_ascii_case(self.me))), ("role", s(&role_of(&self.words, self.members, a)))])
     }
 
     pub fn message(&self, e: &Stored) -> Option<Value> {
@@ -881,6 +1016,9 @@ impl Shown<'_> {
             Type::Added | Type::Closed | Type::Opened => "system",
         };
         let mut m = vec![("seq", Value::Int(e.seq)), ("id", s(&id)), ("at", Value::Int(e.letter.created_at)), ("gotAt", Value::Int(e.got_at)), ("from", self.who(&e.from)), ("unread", Value::Bool(unread)), ("line", s(&line_word(&e.line))), ("kind", s(kind)), ("text", s(&e.letter.content))];
+        if let Some(x) = hidden_of(self.book, e, self.members) {
+            m.push((K_HIDDEN, hidden_face(&x)));
+        }
         if let Some(b) = l.blobs.first().filter(|_| l.kind == Type::File) {
             let (state, path) = self.book.file_state(&id);
             let path = path.filter(|p| Path::new(p).is_file());
@@ -900,9 +1038,9 @@ impl Shown<'_> {
             };
             m.push(("system", obj(vec![("event", s(event)), ("class", l.class.clone().map_or(Value::Null, Value::Str)), ("manifest", l.manifest.clone().map_or(Value::Null, Value::Str))])));
         }
-        if e.mine && matches!(l.kind, Type::Note | Type::File | Type::Added) {
+        if e.mine && l.kind != Type::Evidence {
             let ds = self.book.deliveries(&id);
-            let to = ds.iter().map(|d| obj(vec![("address", s(&d.address)), ("role", s(&d.seat)), ("state", s(&d.state)), ("why", d.why.clone().map_or(Value::Null, Value::Str))])).collect();
+            let to = ds.iter().map(|d| obj(vec![("address", s(&d.address)), ("role", s(&self.words.row(&d.seat))), ("state", s(&d.state)), ("why", d.why.clone().map_or(Value::Null, Value::Str))])).collect();
             m.push(("delivery", obj(vec![("sending", Value::Bool(ds.iter().any(|d| d.state == "sending"))), ("to", Value::Arr(to))])));
         }
         Some(obj(m))
@@ -968,8 +1106,9 @@ impl Ask<'_> {
         let said = m.as_ref().err().cloned();
         let m = m.ok();
         let mine = lines_of(m.as_ref(), self.me);
+        let words = RoleWords::of(self.data, self.me, &c.case);
         let states = m.as_ref().filter(|_| states && post.set_up && post.on).map(|m| self.states(m)).unwrap_or_default();
-        let lines: Vec<Value> = mine.iter().map(|l| obj(vec![("line", s(&line_word(l))), ("role", s(&line_role(m.as_ref(), l))), ("unread", Value::Int(unread_on(&book, l))), ("readThrough", Value::Int(book.read_of(l)))])).collect();
+        let lines: Vec<Value> = mine.iter().map(|l| obj(vec![("line", s(&line_word(l))), ("role", s(&line_role(&words, m.as_ref(), l))), ("unread", Value::Int(unread_on(&book, l))), ("readThrough", Value::Int(book.read_of(l)))])).collect();
         let mut members: Vec<Value> = Vec::new();
         let mut seen: Vec<String> = vec![self.me.to_ascii_lowercase()];
         let me_state = if !post.set_up { "none" } else if !post.on || book.closed { "closed" } else { "ok" };
@@ -981,7 +1120,7 @@ impl Ask<'_> {
                 }
                 seen.push(x.address.clone());
                 let state = if book.member_closed(&x.address) { "closed".to_string() } else { states.iter().find(|(a, _)| *a == x.address).map(|(_, st)| st.clone()).unwrap_or_else(|| "unknown".into()) };
-                members.push(obj(vec![("address", s(&x.address)), ("me", Value::Bool(false)), ("role", s(&role_of(Some(m), &x.address))), ("state", s(&state))]));
+                members.push(obj(vec![("address", s(&x.address)), ("me", Value::Bool(false)), ("role", s(&role_of(&words, Some(m), &x.address))), ("state", s(&state))]));
             }
         }
         let mut out = vec![
@@ -1024,7 +1163,7 @@ impl Ask<'_> {
         {
             return Err(no(post::E_NO_MESSAGE, i));
         }
-        let sh = Shown { data: self.data, me: self.me, book: &book, members: m.as_ref() };
+        let sh = Shown { data: self.data, me: self.me, book: &book, members: m.as_ref(), words: RoleWords::of(self.data, self.me, &c.case) };
         let picked: Vec<Value> = book.entries.iter().filter(|e| e.line == line && e.seq > after && one.is_none_or(|i| e.letter.id_hex() == i)).filter(|e| !only_unread || (!e.mine && e.seq > book.read_of(&e.line))).filter_map(|e| sh.message(e)).collect();
         let more = picked.len() > count;
         let picked: Vec<Value> = picked.into_iter().take(count).collect();
@@ -1059,11 +1198,15 @@ impl Ask<'_> {
                 };
                 let name = lk.and_then(|x| x.blobs.first().map(|b| b.name.clone())).unwrap_or_default();
                 let unread = unread_on(b, l);
+                let mut said = vec![("seq", Value::Int(last.seq)), ("from", s(&last.from)), ("me", Value::Bool(last.mine)), ("kind", s(kind)), ("text", s(&last.letter.content)), ("name", s(&name)), ("at", Value::Int(last.letter.created_at)), ("gotAt", Value::Int(last.got_at))];
+                if let Some(x) = hidden_of(b, last, None) {
+                    said.push((K_HIDDEN, hidden_face(&x)));
+                }
                 let mut row = vec![
                     ("line", s(&line_word(l))),
                     ("unread", Value::Int(unread)),
                     ("muted", Value::Bool(b.mute)),
-                    ("last", obj(vec![("seq", Value::Int(last.seq)), ("from", s(&last.from)), ("me", Value::Bool(last.mine)), ("kind", s(kind)), ("text", s(&last.letter.content)), ("name", s(&name)), ("at", Value::Int(last.letter.created_at)), ("gotAt", Value::Int(last.got_at))])),
+                    ("last", obj(said)),
                 ];
                 row.extend(case_members(c));
                 rows.push((newest.got_at, obj(row), unread, b.mute));
@@ -1184,16 +1327,12 @@ pub fn land_file(dir: &Path, name: &str, plain: &[u8]) -> Result<PathBuf, Said> 
     };
     for n in 1..=50 {
         let candidate = if n == 1 { dir.join(&clean) } else { dir.join(format!("{stem} ({n}){ext}")) };
-        if candidate.exists() {
-            continue;
-        }
-        let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(no(galeed_casepost::refuse::FILE_NAME, e)),
+        return match crate::received::place(&candidate, plain) {
+            Ok(()) => Ok(candidate),
+            Err(crate::received::Unplaced::Exists) => continue,
+            Err(crate::received::Unplaced::Unwritten(e)) => Err(no(crate::exhibits::E_UNSAVED, e)),
+            Err(crate::received::Unplaced::Unmarked(e)) => Err(no(crate::received::E_UNMARKED, e)),
         };
-        std::io::Write::write_all(&mut f, plain).map_err(|e| no(galeed_casepost::refuse::FILE_NAME, e))?;
-        return Ok(candidate);
     }
     Err(no(galeed_casepost::refuse::FILE_NAME, format!("fifty files named like {clean} are already in {}", dir.display())))
 }
@@ -1229,6 +1368,14 @@ fn listening(data: &Path) -> bool {
 
 pub type Judged = Result<Value, (Said, Value)>;
 
+fn kept_out(h: &dyn Host, me: &str, c: &CaseRef, e: Said) -> Said {
+    let turned_away = matches!(e.0.as_str(), post::E_ARGS | galeed_casepost::refuse::NOT_MEMBER);
+    if turned_away && matches!(post::stands(h, me, c.case.chain, 0), post::Stand::HandedOver(_)) {
+        return no(post::E_NOT_CURRENT, format!("{me} is no longer this seat's key on chain {}; the message was not sent", c.case.chain));
+    }
+    e
+}
+
 fn bare(s: Said) -> (Said, Value) {
     (s, Value::Null)
 }
@@ -1240,8 +1387,9 @@ pub fn send(data: &Path, now: u64, me: &str, c: &CaseRef, line: &str, text: &str
 pub fn send_judged(data: &Path, now: u64, me: &str, c: &CaseRef, line: &str, text: &str, file: Option<(String, Vec<u8>)>) -> Judged {
     let h = laid(data, now);
     card_first(&h, me);
-    let entered = post::enter(&h, me, c, post::Entry::note(line, text, file)).map_err(bare)?;
-    judged(post::deliver(&h, me, c, &entered.id, &Threads).map_err(bare)?, &Aim::All)
+    let entered = post::enter(&h, me, c, post::Entry::note(line, text, file)).map_err(|e| bare(kept_out(&h, me, c, e)))?;
+    let sent = post::deliver(&h, me, c, &entered.id, &Threads).map_err(bare)?;
+    RoleWords::of(data, me, &c.case).judged(judged(sent, &Aim::All))
 }
 
 pub fn resend(data: &Path, now: u64, me: &str, c: &CaseRef, id: &str) -> Result<Value, Said> {
@@ -1252,7 +1400,8 @@ pub fn resend_judged(data: &Path, now: u64, me: &str, c: &CaseRef, id: &str) -> 
     let h = laid(data, now);
     card_first(&h, me);
     let aim = aim_of(&h, me, c, id);
-    judged(post::resend(&h, me, c, id, None, &Threads).map_err(bare)?, &aim)
+    let sent = post::resend(&h, me, c, id, None, &Threads).map_err(bare)?;
+    RoleWords::of(data, me, &c.case).judged(judged(sent, &aim))
 }
 
 pub enum Aim {
@@ -1466,7 +1615,7 @@ pub fn receiving(data: &Path, now: u64, me: &str, c: &CaseRef, on: bool) -> Resu
     card_first(&h, me);
     let mut out = switched(post::receiving(&h, me, c, on)?);
     out.extend(case_members(&c.case));
-    Ok(obj(out))
+    Ok(RoleWords::of(data, me, &c.case).sent(obj(out)))
 }
 
 pub fn switched(sw: post::Switched) -> Vec<(&'static str, Value)> {
@@ -1495,7 +1644,7 @@ pub fn notes(data: &Path, me: &str, now: u64) -> Vec<crate::notify::Note> {
             let seq = last.get("seq")?.as_int()?;
             let words = match last.get("kind")?.as_str()? {
                 "file" => last.get("name")?.as_str()?.to_string(),
-                _ => last.get("text")?.as_str()?.to_string(),
+                _ => hidden_said(last).or_else(|| last.get("text")?.as_str())?.to_string(),
             };
             Some(crate::notify::message_note(chain, venue, case, line, seq, &words))
         })
@@ -1708,13 +1857,88 @@ mod tests {
         b.save(&h).expect("saves");
         let b = post::book_of(&h, new, &c).expect("the new key opens the same case book");
         assert_eq!(b.entries.iter().map(|e| e.letter.content.clone()).collect::<Vec<_>>(), vec!["第 1 封".to_string(), "第 2 封".to_string()], "victim: a judge whose letters from before the change are gone from the case");
-        let r = galeed_casepost::member::Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.into(), "0x00000000000000000000000000000000000000b2".into()], seats: vec![galeed_casepost::member::SeatRead { judge: old.into(), state: galeed_casepost::member::SEATED }], current: vec![(old.into(), new.into())] };
+        let r = galeed_casepost::member::Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.into(), "0x00000000000000000000000000000000000000b2".into()], seats: vec![galeed_casepost::member::SeatRead { judge: old.into(), state: galeed_casepost::member::SEATED, accepted: 1 }], current: vec![(old.into(), new.into())] };
         let m = r.members().expect("members");
-        let shown = Shown { data: &d, me: new, book: &b, members: Some(&m) };
+        let shown = Shown { data: &d, me: new, book: &b, members: Some(&m), words: RoleWords::of(&d, new, &c.case) };
         let said = |a: &str| { let v = shown.who(a); (v.get("me").cloned(), v.get("former").cloned()) };
         assert_eq!(said(new), (Some(Value::Bool(true)), Some(Value::Bool(false))), "the key in office is me");
         assert_eq!(said(old), (Some(Value::Bool(false)), Some(Value::Bool(true))), "the old key's letters are the seat's former key, not another member");
         assert!(lines_of(Some(&m), new).contains(&Line::Group) && lines_of(Some(&m), old).is_empty(), "the lines are the new key's; the old key holds none");
+        let role = |w: &RoleWords, a: &str| (role_of(w, Some(&m), a), w.row(&post::role_word(&m, a)));
+        let seller = "0x00000000000000000000000000000000000000b2";
+        let both = |w: &str| (w.to_string(), w.to_string());
+        let unread = RoleWords::of(&d, new, &c.case);
+        assert_eq!((role(&unread, buyer), role(&unread, seller), role(&unread, new)), (both("buyer"), both("seller"), both(SEAT_WORD)), "a case whose roles were not read since: as its book has them");
+        keep_roles(&d, old, &c.case, &["serving".to_string(), "paying".to_string()]);
+        roles_read().retain(|(at, _, _), _| *at != d);
+        let read = RoleWords::of(&d, new, &c.case);
+        assert_eq!((role(&read, buyer), role(&read, seller), role(&read, new)), (both("serving"), both("paying"), both(SEAT_WORD)), "victim: a judge of a service contract who reads that a buyer wrote to it, when it has none");
+        let sent = read.sent(obj(vec![("to", Value::Arr(vec![obj(vec![("role", s("seller")), ("why", s("seller"))])])), ("notice", obj(vec![("to", Value::Arr(vec![obj(vec![("role", s("buyer"))])]))]))]));
+        assert_eq!(galeed::json::canonical_text(&sent), r#"{"notice":{"to":[{"role":"serving"}]},"to":[{"role":"paying","why":"seller"}]}"#);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_a_party_hid_is_one_line_in_the_conversation_the_list_and_the_notice_and_one_broken_rule_makes_it_words() {
+        use galeed_casepost::hidden::{self, Before, Mark, Of};
+        use galeed_casepost::letter::{Blob, Draft};
+        let (_turn, d) = crate::desk_port::bench::empty();
+        write_settings(&d, |p| {
+            (p.set_up, p.on) = (true, true);
+            Ok(())
+        })
+        .expect("receiving on");
+        crate::lang::set(crate::lang::Lang::Zh);
+        let (me, buyer, seller, judge) = ("0x00000000000000000000000000000000000000d1", "0x00000000000000000000000000000000000000b1", "0x00000000000000000000000000000000000000b2", "0x00000000000000000000000000000000000000d2");
+        let h = Home { data: d.clone(), now: 9 };
+        let lines = |of: Of| hidden::write(&Mark { of, print: [0xd9; 32] }, &Before { sign: "发送了地址信息(对判官隐藏)".into(), print: "指纹".into() }).expect("written");
+        let forms: [(&str, &str, bool, Line, Type, String, Option<(&str, &str)>); 8] = [
+            ("an address", buyer, false, Line::Group, Type::Note, lines(Of::Address), Some(("address", "发送了地址信息 · 对判官隐藏"))),
+            ("a file", seller, false, Line::Group, Type::Note, lines(Of::File), Some(("file", "发送了文件 · 对判官隐藏"))),
+            ("a message", seller, false, Line::Group, Type::Note, lines(Of::Message), Some(("message", "发送了一条消息 · 对判官隐藏"))),
+            ("the judge's own two lines", me, true, Line::Group, Type::Note, lines(Of::Address), None),
+            ("on a private line", buyer, false, Line::Party(buyer.into()), Type::Note, lines(Of::Address), None),
+            ("the caption of a file", buyer, false, Line::Group, Type::File, lines(Of::Address), None),
+            ("one word more", buyer, false, Line::Group, Type::Note, format!("{}\n", lines(Of::Address)), None),
+            ("plain words", buyer, false, Line::Group, Type::Note, "你好".into(), None),
+        ];
+        for (i, (what, from, mine, line, kind, text, want)) in forms.iter().enumerate() {
+            let c = case_ref(1, "0x00000000000000000000000000000000000000aa", &format!("0x{:x}", i + 1)).expect("a case");
+            let mut draft = Draft::new(&c.case, line, *kind);
+            draft.content = text.clone();
+            if *kind == Type::File {
+                draft.blobs = vec![Blob { name: "a.pdf".into(), x: [1; 32], ox: [2; 32], bytes: 20, key_hash: [1; 32], nonce: [1; 12], urls: vec!["https://f.example/x".into()] }];
+            }
+            let letter = draft.sign(&[7; 32], 5).expect("signed");
+            let mut b = post::book_of(&h, me, &c).expect("a book");
+            b.push(line.clone(), letter, Vec::new(), from, *mine, 6, 0);
+            b.save(&h).expect("saved");
+            let r = Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.into(), seller.into()], seats: vec![SeatRead { judge: me.into(), state: galeed_casepost::member::SEATED, accepted: 1 }], current: vec![] }.members().expect("members");
+            let shown = |m: Option<&Members>| Shown { data: &d, me, book: &b, members: m, words: RoleWords::of(&d, me, &c.case) }.message(&b.entries[0]).expect("a message");
+            let a = Ask { data: &d, me, now: 9, pulled: None };
+            let rows = a.conversations().expect("the list");
+            let last = rows.iter().map(|(_, r, _, _)| r).find(|r| r.get("case").and_then(Value::as_str) == Some(c.case.case_id.as_str())).and_then(|r| r.get("last")).cloned().expect("its last");
+            for (place, v) in [("in the conversation", shown(Some(&r))), ("in the conversation, its members not read", shown(None)), ("last in the list", last)] {
+                let face = v.get(K_HIDDEN).map(|x| (x.get(K_WHAT).and_then(Value::as_str).unwrap_or_default(), x.get("fingerprint").and_then(Value::as_str).unwrap_or_default().to_string()));
+                assert_eq!(face, want.map(|(w, _)| (w, "d9".repeat(32))), "{what}, {place}");
+                assert_eq!(hidden_said(&v), want.map(|(_, says)| says), "victim: a judge shown two odd lines and sixty-four digits: {what}, {place}");
+                assert_eq!(v.get("text").and_then(Value::as_str), Some(text.as_str()), "the text as before, for what already reads it");
+            }
+            let bodies: Vec<String> = notes(&d, me, 9).into_iter().map(|n| n.body).collect();
+            if let Some((_, says)) = want {
+                assert!(bodies.iter().any(|w| w.contains(says)) && !bodies.iter().any(|w| w.contains(&"d9".repeat(32))), "{what}: {bodies:?}");
+            }
+            b.set_read(line, 9);
+            b.save(&h).expect("read");
+        }
+        let c = case_ref(1, "0x00000000000000000000000000000000000000aa", "0x99").expect("a case");
+        let mut draft = Draft::new(&c.case, &Line::Group, Type::Note);
+        draft.content = lines(Of::Address);
+        let mut b = post::book_of(&h, me, &c).expect("a book");
+        b.push(Line::Group, draft.sign(&[7; 32], 5).expect("signed"), Vec::new(), judge, false, 6, 0);
+        let seat = |j: &str| SeatRead { judge: j.into(), state: galeed_casepost::member::RULED, accepted: 1 };
+        let m = Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.into(), seller.into()], seats: vec![seat(judge), seat(me)], current: vec![] }.members().expect("members");
+        assert_eq!(hidden_of(&b, &b.entries[0], Some(&m)), None, "another judge's two lines are words");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -2068,7 +2292,7 @@ mod handed_over_tests {
         galeed_store::identity::keep_record(&d, &old, std::slice::from_ref(&new)).expect("the record names the key taken on");
         crate::account::forget();
         let c = case_ref(31_337, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
-        let reading = |current: Vec<(String, String)>| Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.clone(), seller.clone()], seats: vec![SeatRead { judge: old.clone(), state: SEATED }], current }.members().expect("members");
+        let reading = |current: Vec<(String, String)>| Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.clone(), seller.clone()], seats: vec![SeatRead { judge: old.clone(), state: SEATED, accepted: 1 }], current }.members().expect("members");
         let w = Rotated { home: Home { data: d.clone(), now: 1_700_000_000 }, secrets: vec![(old.clone(), s_old), (new.clone(), s_new)], current: RefCell::new(old.clone()), members: RefCell::new(reading(Vec::new())) };
         let kept = post::enter(&w, &old, &c, post::Entry::note("all", "换钥之前存下", None)).expect("kept, not sent");
         assert!(states(&w, &old, &c, &kept.id).iter().all(|s| s == post::SENDING), "kept unsent under the old key: {:?}", states(&w, &old, &c, &kept.id));
@@ -2083,6 +2307,12 @@ mod handed_over_tests {
         let said = answer_of(resent, &Aim::All).expect_err("a resend that sent nothing is not answered sent");
         assert_eq!(said.0, post::E_NOT_CURRENT, "victim: a script reading ok, told a letter went out that no member was sent: {said:?}");
         assert!(said.1.contains(&kept.id) && !said.1.contains(&new), "said of the key that signed it, not the key in office: {said:?}");
+        let refused = |w: &Rotated| kept_out(w, &old, &c, post::enter(w, &old, &c, post::Entry::note("all", "旧钥再写", None)).map(|o| o.id).expect_err("the old key is on no line"));
+        assert_eq!(refused(&w).0, post::E_NOT_CURRENT, "victim: a judge whose key was handed on, told it is not a member of its own case");
+        assert_eq!(post::book_of(&w, &new, &c).expect("the book").entries.len(), 1, "nothing of it is kept");
+        *w.current.borrow_mut() = old.clone();
+        assert_eq!(refused(&w).0, galeed_casepost::refuse::NOT_MEMBER, "a seat that left the case with its key as it was is no member");
+        *w.current.borrow_mut() = new.clone();
         let fresh = post::send(&w, &new, &c, "all", "换钥之后新写", None).expect("the new key's letter is taken");
         assert!(fresh.to.iter().all(|r| r.state != post::NOT_CURRENT), "a letter the key in office writes goes on as usual: {:?}", fresh.to);
         let again = answer_of(post::resend(&w, &new, &c, &fresh.id, None, &InTurn).expect("decided"), &Aim::All);
@@ -2118,7 +2348,7 @@ mod this_time_tests {
         galeed_store::identity::keep_record(&d, &old, std::slice::from_ref(&new)).expect("the record names the key taken on");
         crate::account::forget();
         let c = case_ref(31_337, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
-        let reading = |current: Vec<(String, String)>| Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.clone(), seller.clone()], seats: vec![SeatRead { judge: old.clone(), state: SEATED }], current }.members().expect("members");
+        let reading = |current: Vec<(String, String)>| Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.clone(), seller.clone()], seats: vec![SeatRead { judge: old.clone(), state: SEATED, accepted: 1 }], current }.members().expect("members");
         let w = Rotated { home: Home { data: d.clone(), now: 1_700_000_000 }, secrets: vec![(old.clone(), s_old), (new.clone(), s_new)], current: RefCell::new(old.clone()), members: RefCell::new(reading(Vec::new())) };
         let id = post::enter(&w, &old, &c, post::Entry::note("all", "买方已收到,卖方还没有", None)).expect("kept").id;
         let reached_before = |w: &Rotated| {

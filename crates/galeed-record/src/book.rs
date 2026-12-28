@@ -1081,7 +1081,7 @@ pub enum Fast {
 
 pub fn fast_input(d: &mut Decision, fragment: &Value) -> Result<Fast, Unread> {
     let input = input_of(&d.root, &d.pile, fragment)?;
-    let untested = galeed_chain::scan::candidates_in(&galeed::json::parse(&zikaron_core::json::canon_bytes(fragment)).unwrap_or(galeed::json::Value::Null));
+    let untested = galeed_chain::scan::candidates_in(fragment);
     if untested.is_empty() {
         return Ok(Fast::Ready(input));
     }

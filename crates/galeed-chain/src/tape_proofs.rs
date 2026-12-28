@@ -1,7 +1,7 @@
 use crate::ahead::{Header, Share, Want};
 use crate::rpc::{Endpoint, Trouble};
 use crate::wire::{Body, W};
-use galeed::json::Value;
+use crate::json::Value;
 use std::collections::BTreeMap;
 
 const BLOCK: &str = "eth_getBlockByHash";
@@ -84,7 +84,7 @@ impl TapeProofs {
 }
 
 impl Endpoint for TapeProofs {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
         self.held(method, params).ok_or_else(|| Trouble::NotServed(method.to_string()))
     }
     fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {

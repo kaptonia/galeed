@@ -2176,8 +2176,8 @@ version = "0.1.5"
 dependencies = [
  "galeed",
  "galeed-net",
- "galeed-together",
  "zikaron",
+ "zikaron-anchor",
 ]
 
 [[package]]
@@ -2237,10 +2237,9 @@ dependencies = [
 name = "galeed-net"
 version = "0.1.5"
 dependencies = [
- "galeed-os",
- "rquickjs",
  "rustls",
  "webpki-roots",
+ "zikaron-net",
 ]
 
 [[package]]
@@ -2361,6 +2360,9 @@ dependencies = [
 [[package]]
 name = "galeed-together"
 version = "0.1.5"
+dependencies = [
+ "zikaron-together",
+]
 
 [[package]]
 name = "galeed-ui"
@@ -6651,12 +6653,39 @@ dependencies = [
 
 [[package]]
 name = "zikaron"
-version = "0.2.0"
+version = "0.2.5"
 dependencies = [
  "k256",
  "sha2 0.10.9",
  "sha3 0.10.9",
 ]
+
+[[package]]
+name = "zikaron-anchor"
+version = "0.2.5"
+dependencies = [
+ "zikaron",
+ "zikaron-net",
+ "zikaron-together",
+]
+
+[[package]]
+name = "zikaron-net"
+version = "0.2.5"
+dependencies = [
+ "rquickjs",
+ "rustls",
+ "webpki-roots",
+ "zikaron-os",
+]
+
+[[package]]
+name = "zikaron-os"
+version = "0.2.5"
+
+[[package]]
+name = "zikaron-together"
+version = "0.2.5"
 
 [[package]]
 name = "zlib-rs"

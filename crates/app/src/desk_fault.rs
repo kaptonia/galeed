@@ -21,10 +21,12 @@ pub enum Next {
     OverAsks,
     Rewrite,
     AddFirst,
+    FillGap,
+    SignAgain,
 }
 
 impl Next {
-    pub const ALL: [Next; 17] = [
+    pub const ALL: [Next; 19] = [
         Next::Network,
         Next::Passcode,
         Next::Recover,
@@ -42,6 +44,8 @@ impl Next {
         Next::OverAsks,
         Next::Rewrite,
         Next::AddFirst,
+        Next::FillGap,
+        Next::SignAgain,
     ];
 
     pub const fn key(self) -> Key {
@@ -63,6 +67,8 @@ impl Next {
             Next::OverAsks => Key::FaultNextOverAsks,
             Next::Rewrite => Key::FaultNextRewrite,
             Next::AddFirst => Key::FaultNextAddFirst,
+            Next::FillGap => Key::FaultNextNonceGap,
+            Next::SignAgain => Key::FaultNextRequestGap,
         }
     }
 }
@@ -403,6 +409,9 @@ names! {
     Send = "send" => Network,
     Receipt = "receipt" => Wait,
     TxVoid = "tx-void" => Other,
+    NonceGap = galeed_cli::names::R_NONCE_GAP => FillGap,
+    SendUnkept = galeed_cli::names::R_SEND_UNKEPT => Disk,
+    RequestGap = crate::moves::R_REQUEST_GAP => SignAgain,
     AlreadyRooted = "already-rooted" => Input,
     NotEmpty = "not-empty" => Input,
     TipForked = "tip-forked" => Input,
@@ -455,6 +464,8 @@ names! {
     AlignFewNodes = crate::align::R_FEW_NODES => Network,
     AlignLeft = crate::align::R_LEFT => Retry,
     AlignStartUnfound = crate::align::R_START_UNFOUND => Network,
+    AlignStandardAbsent = crate::align::R_STANDARD_ABSENT => Input,
+    AlignStandardUnread = crate::align::R_STANDARD_UNREAD => Network,
     BridgeNoLane = crate::bridge::R_NO_LANE => Settings,
     BridgeNotHome = crate::bridge::R_NOT_HOME => Settings,
     BridgeNoBridge = crate::bridge::R_NO_BRIDGE => Network,
@@ -510,6 +521,8 @@ names! {
     MsgFileName = galeed_casepost::refuse::FILE_NAME => File,
     MsgPartiesShort = galeed_casepost::refuse::PARTIES_SHORT => Other,
     MsgLineAlone = galeed_casepost::refuse::LINE_ALONE => Input,
+    MsgHiddenLine = galeed_casepost::refuse::HIDDEN_LINE => Input,
+    MsgHiddenNoJudge = galeed_casepost::refuse::HIDDEN_NO_JUDGE => Input,
     MsgNotMember = galeed_casepost::refuse::NOT_MEMBER => Other,
     MsgRelayDown = galeed_casepost::refuse::RELAY_DOWN => Network,
     MsgRelayRefused = galeed_casepost::refuse::RELAY_REFUSED => Network,
@@ -527,6 +540,7 @@ names! {
     EvSealed = crate::exhibits::E_SEALED => Input,
     EvExists = crate::exhibits::E_EXISTS => Input,
     EvUnsaved = crate::exhibits::E_UNSAVED => Disk,
+    ReceivedUnmarked = crate::received::E_UNMARKED => Disk,
     EvNoFiles = crate::exhibits::E_NO_FILES => Input,
     EvNotCommitted = crate::exhibits::E_NOT_COMMITTED => Input,
     EvOnChain = crate::exhibits::E_ON_CHAIN => Input,

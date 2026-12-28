@@ -25,6 +25,18 @@ pub fn cap_reached(open: u64, cap: Option<u64>) -> bool {
 }
 
 
+pub fn open_beside(held: impl IntoIterator<Item = (String, String)>, this: (&str, &str)) -> u64 {
+    let same = |a: &(String, String), b: (&str, &str)| a.0.eq_ignore_ascii_case(b.0) && a.1.eq_ignore_ascii_case(b.1);
+    let mut cases: Vec<(String, String)> = Vec::new();
+    for c in held {
+        if !same(&c, this) && !cases.iter().any(|x| same(x, (&c.0, &c.1))) {
+            cases.push(c);
+        }
+    }
+    cases.len() as u64
+}
+
+
 pub fn lands_late(window_end: u64, head_secs: u64, interval: u64) -> bool {
     galeed_venue::seat::past_window(window_end, head_secs.saturating_add(interval))
 }
@@ -49,8 +61,10 @@ pub(super) fn auto_gate(token_admitted: bool, own: bool, open: u64, max_open: Op
 }
 
 
+pub(super) type Face = (String, [u8; 32], u64, Value);
+
 pub(super) enum ItemSeats {
-    Seats(Vec<seated::Row>),
+    Seats(Vec<Face>, Vec<read::UnreadSeat>),
     Stale(Value),
 }
 
@@ -68,14 +82,23 @@ pub(super) fn seats_under(net: &Net, eps: &Endpoints, chain: u64, judges: &[Stri
                 for judge in judges {
                     rows.extend(seated::rows(net, eps, chain, &contract, Some(judge), None)?);
                 }
-                Ok(ItemSeats::Seats(rows))
+                read::faces_together(&net.wire, eps, chain, &rows);
+                let (mut faces, mut unread) = (Vec::new(), Vec::new());
+                for (at, case, seat) in rows {
+                    match read::held(&net.wire, eps, chain, &at, &case, seat) {
+                        read::Held::Seat(s) => faces.push((at, case, seat, s.value.face())),
+                        read::Held::Refused => {}
+                        read::Held::Unread(why) => unread.push(read::UnreadSeat { address: at, case_id: hexform::encode(&case), seat, why }),
+                    }
+                }
+                Ok(ItemSeats::Seats(faces, unread))
             }
             _ => Ok(ItemSeats::Stale(cmd::obj(vec![(n::K_CONTRACT, cmd::s(&contract)), (n::K_RECOGNISED, r.face())]))),
         }
     } else {
         let code = lower(str_at(e, n::S_CODE_HASH).unwrap_or_default());
         let from = int_at(e, n::S_FROM_BLOCK).unwrap_or(0);
-        let mut rows = Vec::new();
+        let (mut faces, mut unread) = (Vec::new(), Vec::new());
         read::discover_ahead(&net.wire, eps, chain, &judges.iter().map(|j| (j.as_str(), None, from)).collect::<Vec<_>>());
         for judge in judges {
             let record = net.record_for(judge);
@@ -83,10 +106,11 @@ pub(super) fn seats_under(net: &Net, eps: &Endpoints, chain: u64, judges: &[Stri
             discovery_clean(&d.value)?;
             for i in d.value.instances {
                 let case = deployment::code_bytes(&i.case_id).and_then(|b| b.try_into().ok()).ok_or_else(|| cmd::refused(crate::codes::Reason::VenueRead, vec![(n::K_ERROR, cmd::s(n::SEATED_UNREADABLE))]))?;
-                rows.push((i.address, case, i.seat));
+                faces.push((i.address, case, i.seat, i.face.value.face()));
             }
+            unread.extend(d.value.unread);
         }
-        Ok(ItemSeats::Seats(rows))
+        Ok(ItemSeats::Seats(faces, unread))
     }
 }
 
@@ -137,23 +161,11 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
     let mut now: Option<(u64, galeed_chain::chaintime::Interval)> = None;
     let mut read_all = Vec::new();
     for (item, e, track) in items {
-        let seats = match seats_under(&net, &eps, chain, &judges, item, &e) {
-            Ok(ItemSeats::Seats(s)) => s,
-            Ok(ItemSeats::Stale(face)) => {
-                read_all.push((item, e, track, Err(face)));
-                continue;
-            }
+        match seats_under(&net, &eps, chain, &judges, item, &e) {
+            Ok(ItemSeats::Seats(faces, unread)) => read_all.push((item, e, track, Ok((faces, unread)))),
+            Ok(ItemSeats::Stale(face)) => read_all.push((item, e, track, Err(face))),
             Err(refusal) => return Ok(refusal),
-        };
-        let mut faces = Vec::new();
-        read::faces_together(&net.wire, &eps, chain, &seats);
-        for (c, case, s) in seats {
-            match read::seat_of(&net.wire, &eps, chain, &c, &case, s) {
-                Ok(seat) => faces.push((c, case, s, seat.value.face())),
-                Err(err) => return Ok(cmd::read_refused(crate::codes::Reason::VenueRead, &err, vec![])),
-            }
         }
-        read_all.push((item, e, track, Ok(faces)));
     }
     let mut rows = Vec::new();
     let mut decided: Vec<(String, [u8; 32], u64)> = Vec::new();
@@ -162,16 +174,36 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
         let acceptance = e.get(n::S_ACCEPTANCE).cloned().unwrap_or(Value::Null);
         let mode = str_at(&acceptance, n::S_MODE).unwrap_or(n::MODE_MANUAL).to_string();
         let cap = max_open(&acceptance);
-        let seats = match seats {
+        let (seats, unread) = match seats {
             Ok(s) => s,
             Err(face) => {
                 rows.push(cmd::with(cmd::with(cmd::with(cmd::with(cmd::with(face, n::K_DECISION, cmd::s(n::R_NOT_DECLARED)), n::K_ITEM, cmd::s(item)), n::S_MAX_OPEN, cap.map_or(Value::Null, Value::Int)), n::S_MODE, cmd::s(&mode)), n::B_TRACK, cmd::s(&track)));
                 continue;
             }
         };
-        let already_open = seats.iter().filter(|(_, _, _, f)| matches!(f.get(n::SEAT_IN_FLIGHT), Some(Value::Bool(true))) && int_at(f, n::SEAT_ACCEPTED).unwrap_or(0) > 0).count() as u64;
-        let taken_here = seats.iter().filter(|(c, case, s, _)| taken_now.contains(&(c.clone(), *case, *s))).count() as u64;
-        let mut open = already_open + taken_here;
+        let in_hand = |f: &Value| matches!(f.get(n::SEAT_IN_FLIGHT), Some(Value::Bool(true))) && int_at(f, n::SEAT_ACCEPTED).unwrap_or(0) > 0;
+        let mut held: Vec<(String, String)> = seats.iter().filter(|(c, case, s, f)| in_hand(f) || taken_now.contains(&(c.clone(), *case, *s))).map(|(c, case, ..)| (c.clone(), hexform::encode(case))).collect();
+        held.extend(unread.iter().map(|u| (u.address.clone(), u.case_id.clone())));
+        for u in unread {
+            let Some(case) = deployment::code_bytes(&u.case_id).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { continue };
+            let id = (u.address.clone(), case, u.seat);
+            if decided.contains(&id) {
+                continue;
+            }
+            decided.push(id);
+            rows.push(cmd::obj(vec![
+                (n::K_CASE, cmd::s(&u.case_id)),
+                (n::K_CONTRACT, cmd::s(&u.address)),
+                (n::K_DECISION, cmd::s(n::D_SEAT_UNREAD)),
+                (n::K_ERROR, u.why.face()),
+                (n::K_ITEM, cmd::s(item)),
+                (n::S_MAX_OPEN, cap.map_or(Value::Null, Value::Int)),
+                (n::S_MODE, cmd::s(&mode)),
+                (n::K_SEAT, Value::Int(u.seat)),
+                (n::K_SENT, Value::Null),
+                (n::B_TRACK, cmd::s(&track)),
+            ]));
+        }
         for (contract, case, seat, face) in &seats {
             let id = (contract.clone(), *case, *seat);
             if decided.contains(&id) {
@@ -210,18 +242,18 @@ pub(super) fn venue_accept_auto(o: &Opts) -> Verb {
                 Some(Ok(own)) => own,
                 Some(Err(refusal)) => return Ok(stopped(rows, refusal)),
                 None => false,
-            }, open, cap) {
+            }, open_beside(held.iter().cloned(), (contract, &hexform::encode(case))), cap) {
                 (held, Value::Null)
             } else {
                 match seat_write(&net, &eps, chain, contract, &key, &write::Write::Accept { case_id: *case, seat: *seat }, &crate::v3::no_seat_key) {
                     Ok((f, _, landed)) => match outcome_of(&f, landed) {
                         Outcome::Landed => {
-                            open += 1;
+                            held.push((contract.clone(), hexform::encode(case)));
                             taken_now.push(id);
                             (n::D_ACCEPTED, f)
                         }
                         Outcome::Unconfirmed => {
-                            open += 1;
+                            held.push((contract.clone(), hexform::encode(case)));
                             taken_now.push(id);
                             (n::D_ACCEPT_UNCONFIRMED, f)
                         }
@@ -263,6 +295,7 @@ pub(super) fn accepts_answer(rows: Vec<Value>) -> Value {
         .filter_map(|r| {
             let reason = match str_at(r, n::K_DECISION) {
                 Some(d) if d == n::D_ACCEPT_UNCONFIRMED => crate::codes::Reason::Receipt,
+                Some(d) if d == n::D_SEAT_UNREAD => crate::codes::Reason::VenueRead,
                 Some(d) if d == n::D_ACCEPT_REFUSED => r.get(n::K_SENT).and_then(|s| s.get(n::K_REASON)).and_then(Value::as_str).and_then(crate::codes::reason_of).unwrap_or(crate::codes::Reason::RefusedTx),
                 _ => return None,
             };
@@ -334,6 +367,16 @@ mod stopped_tests {
 #[cfg(test)]
 mod own_tests {
     use super::*;
+
+    #[test]
+    fn a_contract_with_several_claims_in_hand_takes_one_place_under_the_cap() {
+        let held = |list: &[(&str, &str)]| list.iter().map(|(a, c)| (a.to_string(), c.to_string())).collect::<Vec<_>>();
+        let three = held(&[("0xA1", "0xc1"), ("0xa1", "0xC1"), ("0xa1", "0xc1")]);
+        assert_eq!(open_beside(three.clone(), ("0xb2", "0xc2")), 1, "victim: a judge with room for two whose desk stops taking cases for one contract's three seats");
+        assert_eq!(open_beside(three, ("0xa1", "0xc1")), 0, "another claim of a contract already in hand needs no place of its own");
+        assert_eq!(open_beside(held(&[("0xa1", "0xc1"), ("0xa1", "0xc2"), ("0xb2", "0xc1")]), ("0xb2", "0xc9")), 3, "three cases, two of them at one venue");
+        assert_eq!(open_beside(Vec::new(), ("0xa1", "0xc1")), 0);
+    }
 
     #[test]
     fn an_automatic_accept_goes_out_only_on_the_quote_the_named_version_published() {

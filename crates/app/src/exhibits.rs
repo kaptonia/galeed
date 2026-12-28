@@ -2,9 +2,11 @@ use crate::casepost::{self as cp, Home};
 use crate::verdict::Committed;
 use galeed::json::Value;
 use galeed_casepost::book::{self, Find, Me, Session};
+use galeed_casepost::hidden;
 use galeed_casepost::host::Said;
 use galeed_casepost::letter::{self, Draft, Letter, Line, Type};
 use galeed_casepost::post::{self, Book, CaseRef, Delivery, Out, Stored};
+use galeed_casepost::transcript::{Original, Paper};
 use std::path::{Path, PathBuf};
 
 pub const CHECKING: &str = "checking";
@@ -488,6 +490,140 @@ pub struct Landed {
     pub note: Option<String>,
     pub sealed: bool,
     pub refused: Option<String>,
+    pub papers: Vec<(String, Paper)>,
+    pub unverified: Vec<String>,
+    pub listed: Vec<([u8; 32], bool)>,
+}
+
+pub const SEEN_HIDDEN: &str = "hidden";
+pub const SEEN_SAME: &str = "same";
+pub const SEEN_NONE: &str = "none";
+pub const SEEN_UNREAD: &str = "unread";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seen {
+    Hidden(u64),
+    Same(u64),
+    None,
+    Unread,
+}
+
+impl Seen {
+    pub fn word(self) -> &'static str {
+        match self {
+            Seen::Hidden(_) => SEEN_HIDDEN,
+            Seen::Same(_) => SEEN_SAME,
+            Seen::None => SEEN_NONE,
+            Seen::Unread => SEEN_UNREAD,
+        }
+    }
+
+    pub fn got_at(self) -> Option<u64> {
+        match self {
+            Seen::Hidden(t) | Seen::Same(t) => Some(t),
+            Seen::None | Seen::Unread => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attached {
+    Matched,
+    Missing,
+    NotReceived,
+}
+
+impl Attached {
+    pub fn word(self) -> &'static str {
+        match self {
+            Attached::Matched => "matched",
+            Attached::Missing => "missing",
+            Attached::NotReceived => "notReceived",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Handed {
+    pub file: String,
+    pub id: String,
+    pub line: String,
+    pub from: String,
+    pub role: Option<(&'static str, String)>,
+    pub at: u64,
+    pub kind: Type,
+    pub words: String,
+    pub seen: Option<Seen>,
+    pub attached: Option<Attached>,
+}
+
+impl Handed {
+    pub fn face(&self) -> Value {
+        obj(vec![
+            ("file", s(&self.file)),
+            ("id", s(&self.id)),
+            ("line", s(&self.line)),
+            ("from", s(&self.from)),
+            ("role", self.role.as_ref().map_or(Value::Null, |(class, role)| s(if *class == CLASS_SEAT { class } else { role }))),
+            ("at", Value::Int(self.at)),
+            ("kind", s(if self.kind == Type::File { "file" } else { "text" })),
+            ("case", s(if self.seen.is_some() { "this" } else { "other" })),
+            ("seen", self.seen.map_or(Value::Null, |x| s(x.word()))),
+            ("gotAt", self.seen.and_then(Seen::got_at).map_or(Value::Null, Value::Int)),
+            ("attached", self.attached.map_or(Value::Null, |x| s(x.word()))),
+        ])
+    }
+}
+
+fn seen_of(book: Option<&Book>, party: &dyn Fn(&str) -> bool, o: &Original) -> Seen {
+    let Some(b) = book else { return Seen::Unread };
+    match hidden::held(b, party, &o.letter, &o.from) {
+        Some(stand) => Seen::Hidden(stand.got_at),
+        None => b.entries.iter().find(|e| e.letter.id == o.letter.id).map_or(Seen::None, |e| Seen::Same(e.got_at)),
+    }
+}
+
+
+fn attached_of(listed: &[([u8; 32], bool)], o: &Original) -> Option<Attached> {
+    let all: Vec<[u8; 32]> = listed.iter().map(|(x, _)| *x).collect();
+    let here: Vec<[u8; 32]> = listed.iter().filter(|(_, here)| *here).map(|(x, _)| *x).collect();
+    Some(match (hidden::file_among(&o.letter, &here)?, hidden::file_among(&o.letter, &all)?) {
+        (true, _) => Attached::Matched,
+        (false, true) => Attached::NotReceived,
+        (false, false) => Attached::Missing,
+    })
+}
+
+fn handed(l: &Landed, ins: &Ins) -> Vec<Handed> {
+    let party = |a: &str| ins.parties.iter().any(|(x, _)| x.eq_ignore_ascii_case(a));
+    let mut out = Vec::new();
+    for (file, paper) in &l.papers {
+        for o in galeed_casepost::transcript::originals(paper) {
+            let Some(x) = letter::read(&o.letter) else { continue };
+            let role = match ins.parties.iter().find(|(a, _)| a.eq_ignore_ascii_case(&o.from)) {
+                Some((_, role)) => Some((CLASS_PARTY, role.clone())),
+                None => has(&ins.selves, &o.from).then(|| (CLASS_SEAT, String::new())),
+            };
+            out.push(Handed {
+                file: file.clone(),
+                id: o.letter.id_hex(),
+                line: cp::line_word(&x.line),
+                role,
+                at: o.letter.created_at,
+                kind: x.kind,
+                words: match x.blobs.first() {
+                    Some(b) if o.letter.content.is_empty() => b.name.clone(),
+                    Some(b) => format!("{} · {}", b.name, o.letter.content),
+                    None => o.letter.content.clone(),
+                },
+                seen: ins.case.as_ref().is_some_and(|c| *c == x.case).then(|| seen_of(ins.book.as_ref(), &party, &o)),
+                attached: attached_of(&l.listed, &o),
+                from: o.from,
+            });
+        }
+    }
+    out.sort_by_key(|x| x.at);
+    out
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -544,9 +680,11 @@ pub struct Ins {
     pub selves: Vec<String>,
     pub added: Vec<String>,
     pub letters: Vec<InBook>,
+    pub case: Option<letter::Case>,
+    pub book: Option<Book>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Row {
     pub class: &'static str,
     pub role: String,
@@ -562,6 +700,8 @@ pub struct Row {
     pub opened: Option<bool>,
     pub why: Option<String>,
     pub refused: Option<String>,
+    pub letters: Vec<Handed>,
+    pub unverified: Vec<String>,
 }
 
 impl Row {
@@ -585,44 +725,9 @@ impl Row {
             ("opened", self.opened.map_or(Value::Null, Value::Bool)),
             ("why", self.why.clone().map_or(Value::Null, Value::Str)),
             ("refused", self.refused.clone().map_or(Value::Null, Value::Str)),
+            ("letters", Value::Arr(self.letters.iter().map(Handed::face).collect())),
+            ("unverified", Value::Arr(self.unverified.iter().map(|n| s(n)).collect())),
         ])
-    }
-
-    pub fn of(v: &Value) -> Option<Row> {
-        let class = match v.get("class")?.as_str()? {
-            CLASS_PARTY => CLASS_PARTY,
-            CLASS_VERIFIER => CLASS_VERIFIER,
-            CLASS_SEAT => CLASS_SEAT,
-            _ => return None,
-        };
-        let state = match v.get("state")?.as_str()? {
-            ROW_WAITING => ROW_WAITING,
-            ROW_LANDED => ROW_LANDED,
-            ROW_MISSING => ROW_MISSING,
-            CHECKING => CHECKING,
-            UNMATCHED => UNMATCHED,
-            UNREAD => UNREAD,
-            _ => return None,
-        };
-        Some(Row {
-            class,
-            role: v.get("role")?.as_str()?.to_string(),
-            n: v.get("n")?.as_int()?,
-            manifest: v.get("manifest")?.as_str()?.to_string(),
-            by: v.get("by")?.as_str()?.to_string(),
-            block: v.get("block").and_then(Value::as_int),
-            at: v.get("at").and_then(Value::as_int),
-            state,
-            files: v.get("files").and_then(Value::as_int),
-            messages: v.get("messages").and_then(Value::as_int),
-            note: v.get("note").and_then(Value::as_str).map(str::to_string),
-            opened: match v.get("opened") {
-                Some(Value::Bool(b)) => Some(*b),
-                _ => None,
-            },
-            why: v.get("why").and_then(Value::as_str).map(str::to_string),
-            refused: v.get("refused").and_then(Value::as_str).map(str::to_string),
-        })
     }
 }
 
@@ -675,7 +780,11 @@ pub fn rows(ins: &Ins) -> Vec<Row> {
             };
             k
         };
-        let it = item_of(landed(&c.manifest), ins.letters.iter().find(|b| b.manifest.eq_ignore_ascii_case(&c.manifest)));
+        let kept = landed(&c.manifest);
+        let it = match &ins.book {
+            None if kept.is_none() => Item { state: UNREAD, ..Item::default() },
+            _ => item_of(kept, ins.letters.iter().find(|b| b.manifest.eq_ignore_ascii_case(&c.manifest))),
+        };
         out.push(Row {
             class,
             role: role.to_string(),
@@ -691,35 +800,62 @@ pub fn rows(ins: &Ins) -> Vec<Row> {
             opened: it.opened,
             why: it.why,
             refused: None,
+            letters: kept.map(|l| handed(l, ins)).unwrap_or_default(),
+            unverified: kept.map(|l| l.unverified.clone()).unwrap_or_default(),
         });
     }
     let mut waiting: Vec<&Landed> = ins.landed.iter().filter(|l| l.by.as_deref().is_some_and(|b| has(&ins.selves, b)) && !has(&seen, &l.manifest)).collect();
     waiting.sort_by_key(|l| l.at);
     let base = out.iter().filter(|r| r.class == CLASS_SEAT).count() as u64;
     for (i, l) in waiting.into_iter().enumerate() {
-        out.push(Row { class: CLASS_SEAT, role: String::new(), n: base + i as u64 + 1, manifest: l.manifest.to_ascii_lowercase(), by: l.by.clone().unwrap_or_default(), block: None, at: Some(l.at), state: ROW_WAITING, files: Some(l.files), messages: l.messages, note: l.note.clone(), opened: Some(!l.sealed), why: None, refused: l.refused.clone() });
+        out.push(Row { class: CLASS_SEAT, role: String::new(), n: base + i as u64 + 1, manifest: l.manifest.to_ascii_lowercase(), by: l.by.clone().unwrap_or_default(), block: None, at: Some(l.at), state: ROW_WAITING, files: Some(l.files), messages: l.messages, note: l.note.clone(), opened: Some(!l.sealed), why: None, refused: l.refused.clone(), letters: handed(l, ins), unverified: l.unverified.clone() });
     }
     out
 }
 
-pub fn stored(ins: &Ins) -> Vec<String> {
-    rows(ins).into_iter().filter(|r| r.state == ROW_LANDED).map(|r| r.manifest).collect()
+pub fn stored_in(rows: &[Row]) -> Vec<String> {
+    rows.iter().filter(|r| r.state == ROW_LANDED).map(|r| r.manifest.clone()).collect()
 }
 
-pub fn messages_in(files: &[(galeed_evidence::FileItem, Vec<u8>)]) -> (u64, Option<u64>) {
-    let mut letters = 0u64;
-    let mut transcripts = 0u64;
-    for (_, bytes) in files {
-        let Ok(text) = std::str::from_utf8(bytes) else { continue };
-        if !text.contains(galeed_casepost::transcript::BLOCK_OPEN) {
-            continue;
-        }
-        if let Ok((paper, _)) = galeed_casepost::transcript::verify(text, None) {
-            letters += paper.letters.len() as u64;
-            transcripts += 1;
-        }
+pub fn entered(rows: &[Row], every: &[Committed], _: &[Committed]) -> Vec<Committed> {
+    let of = |r: &Row| every.iter().find(|c| c.manifest.eq_ignore_ascii_case(&r.manifest) && c.by.eq_ignore_ascii_case(&r.by) && Some(c.block) == r.block).cloned();
+    rows.iter().filter(|r| r.state == ROW_LANDED).filter_map(of).collect()
+}
+
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Records {
+    pub papers: Vec<(String, Paper)>,
+    pub unverified: Vec<String>,
+    pub others: u64,
+}
+
+impl Records {
+    pub fn messages(&self) -> Option<u64> {
+        (!self.papers.is_empty()).then(|| self.papers.iter().map(|(_, p)| p.letters.len() as u64).sum())
     }
-    (files.len() as u64 - transcripts, (transcripts > 0).then_some(letters))
+}
+
+fn failed(out: &mut Records, name: &str) {
+    out.unverified.push(name.to_string());
+}
+
+
+pub fn records_in(files: &[(galeed_evidence::FileItem, Vec<u8>)]) -> Records {
+    let mut out = Records::default();
+    for (item, bytes) in files {
+        let marked = std::str::from_utf8(bytes).ok().filter(|t| t.contains(galeed_casepost::transcript::BLOCK_OPEN));
+        match marked.map(|t| galeed_casepost::transcript::verify(t, None)) {
+            Some(Ok((paper, _))) => {
+                out.papers.push((item.name().to_string(), paper));
+                continue;
+            }
+            Some(Err(_)) => failed(&mut out, item.name()),
+            None => {}
+        }
+        out.others += 1;
+    }
+    out
 }
 
 pub fn landed_of(data: &Path, root: &str, venue: &str, case_id: &str) -> Vec<Landed> {
@@ -737,10 +873,11 @@ pub fn landed_of(data: &Path, root: &str, venue: &str, case_id: &str) -> Vec<Lan
         let of = committed_by(&dir, &raw, &m, &r.manifest).unwrap_or_else(|| m.clone());
         let items = &of.files;
         let files: Vec<(galeed_evidence::FileItem, Vec<u8>)> = items.iter().filter_map(|f| Some((f.clone(), galeed_store::local::read(&dir.join(crate::dossier::dossier_name(f.name())?)).ok()?))).collect();
-        let (read, messages) = messages_in(&files);
-        let n = read + (items.len() - files.len()) as u64;
+        let read = records_in(&files);
+        let n = read.others + (items.len() - files.len()) as u64;
+        let listed = items.iter().filter_map(|f| Some((galeed::hexform::decode(f.sha256())?.try_into().ok()?, files.iter().any(|(x, _)| x.sha256() == f.sha256())))).collect();
         let sealed = files.len() < items.len() && crate::verdict::sealed_place(&dir).is_some();
-        out.push(Landed { manifest: r.manifest.to_ascii_lowercase(), at: r.at, by: r.by, files: n, messages, note: note_in(&of), sealed, refused: r.refused });
+        out.push(Landed { manifest: r.manifest.to_ascii_lowercase(), at: r.at, by: r.by, files: n, messages: read.messages(), note: note_in(&of), sealed, refused: r.refused, papers: read.papers, unverified: read.unverified, listed });
     }
     out
 }
@@ -765,15 +902,26 @@ fn committed_by(dir: &Path, raw: &[u8], m: &galeed_evidence::Manifest, manifest:
     }
 }
 
+pub fn has_records(data: &Path, root: &str, case_id: &str, manifest: &str) -> bool {
+    crate::kept::held("exhibits.records", &format!("{}/{root}/{case_id}/{manifest}", data.display()), || {
+        let marked = |b: Vec<u8>| std::str::from_utf8(&b).is_ok_and(|t| t.contains(galeed_casepost::transcript::BLOCK_OPEN));
+        let of = |dir: PathBuf| {
+            let raw = galeed_store::local::read(&dir.join(crate::verdict::MANIFEST_FILE)).ok()?;
+            let m = galeed_evidence::check(&raw).ok()?;
+            let m = committed_by(&dir, &raw, &m, manifest).unwrap_or(m);
+            Some(m.files.iter().filter_map(|f| crate::dossier::dossier_name(f.name())).any(|n| galeed_store::local::read(&dir.join(n)).is_ok_and(marked)))
+        };
+        crate::dossier::unpacked_at(data, root, case_id, manifest).and_then(of).unwrap_or_default()
+    })
+}
+
 pub fn role_text(class: &str, role: &str) -> String {
     use crate::lang::{t, Key};
     match (class, role) {
         (CLASS_VERIFIER, _) => t(Key::IdSeatVerifier).to_string(),
         (CLASS_SEAT, _) => t(Key::IdSeatAuthor).to_string(),
-        (_, "buyer") => t(Key::RoleBuyer).to_string(),
-        (_, "seller") => t(Key::RoleSeller).to_string(),
         (_, "") => t(Key::ColParties).to_string(),
-        (_, other) => other.to_string(),
+        (_, party) => crate::standards::role_words(party),
     }
 }
 
@@ -799,15 +947,11 @@ pub fn stands_for(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::End
 
 pub fn ins_for(data: &Path, owner: &str, venue: &str, case_id: &str, chain: Vec<Committed>, parties: Vec<(String, String)>, added: Vec<String>) -> Ins {
     let root = crate::account::root_of(data, owner);
-    Ins { chain, landed: landed_of(data, &root, venue, case_id), parties, selves: selves_of(data, owner), added, letters: Vec::new() }
+    Ins { chain, landed: landed_of(data, &root, venue, case_id), parties, selves: selves_of(data, owner), added, letters: Vec::new(), case: None, book: None }
 }
 
 pub fn added_in(data: &Path, owner: &str, chain: u64, venue: &str, case_id: &str) -> Vec<String> {
     crate::casepost::case_ref(chain, venue, case_id).ok().and_then(|c| post::book_of(&cp::laid(data, crate::deskcore::now()), owner, &c).ok()).map(|b| added_of(&b)).unwrap_or_default()
-}
-
-fn from_book(data: &Path, owner: &str, c: &CaseRef) -> (Vec<String>, Vec<InBook>) {
-    post::book_of(&cp::laid(data, crate::deskcore::now()), owner, c).map(|b| (added_of(&b), letters_in(&b))).unwrap_or_default()
 }
 
 fn parties_of(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, c: &CaseRef) -> Result<Vec<(String, String)>, Said> {
@@ -855,18 +999,15 @@ pub fn added_of(b: &Book) -> Vec<String> {
 
 pub fn ins_with(data: &Path, owner: &str, c: &CaseRef, w: &Wire, chain: Vec<Committed>) -> Result<Ins, Said> {
     let parties = parties_of(&w.0, &w.1, c)?;
-    let (added, letters) = from_book(data, owner, c);
-    Ok(Ins { letters, ..ins_for(data, owner, &c.case.venue, &c.case.case_id, chain, parties, added) })
+    let book = post::book_of(&cp::laid(data, crate::deskcore::now()), owner, c).ok();
+    let (added, letters) = book.as_ref().map(|b| (added_of(b), letters_in(b))).unwrap_or_default();
+    Ok(Ins { letters, case: Some(c.case.clone()), book, ..ins_for(data, owner, &c.case.venue, &c.case.case_id, chain, parties, added) })
 }
 
 pub fn ins_of(data: &Path, owner: &str, c: &CaseRef) -> Result<Ins, Said> {
     let w = net_on(data, owner, c.case.chain)?;
     let chain = committed_on(&w, c).map_err(|why| no(E_CHAIN, why))?;
     ins_with(data, owner, c, &w, chain)
-}
-
-pub fn names_of(ins: &Ins) -> Vec<(String, String)> {
-    names_in(&rows(ins))
 }
 
 pub fn names_in(rows: &[Row]) -> Vec<(String, String)> {
@@ -877,9 +1018,12 @@ fn case_members(c: &CaseRef) -> Vec<(&'static str, Value)> {
     vec![("chain", Value::Int(c.case.chain)), ("contract", s(&c.case.venue)), ("case", s(&c.case.case_id))]
 }
 
+pub fn rows_on(data: &Path, owner: &str, c: &CaseRef) -> Result<Vec<Row>, Said> {
+    ins_of(data, owner, c).map(|ins| rows(&ins))
+}
+
 pub fn list(data: &Path, owner: &str, c: &CaseRef) -> Result<Value, Said> {
-    let ins = ins_of(data, owner, c)?;
-    let rows: Vec<Value> = rows(&ins).iter().map(|r| {
+    let rows: Vec<Value> = rows_on(data, owner, c)?.iter().map(|r| {
         let mut f = r.face();
         if let Value::Obj(m) = &mut f {
             m.push(("code".to_string(), s(&code_of(r))));
@@ -962,7 +1106,12 @@ fn write_out(r: &Row, plan: &[(String, Vec<u8>)], dir: &Path) -> Result<Value, S
             Ok(p) => written.push(p),
             Err(why) => {
                 take_back(&written);
-                return Err(no(if why == crate::governing::R_EXISTS { E_EXISTS } else { E_UNSAVED }, base.join(rel).display()));
+                let name = match why {
+                    crate::governing::R_EXISTS => E_EXISTS,
+                    crate::received::E_UNMARKED => why,
+                    _ => E_UNSAVED,
+                };
+                return Err(no(name, base.join(rel).display()));
             }
         }
     }
@@ -970,7 +1119,7 @@ fn write_out(r: &Row, plan: &[(String, Vec<u8>)], dir: &Path) -> Result<Value, S
 }
 
 pub fn save(data: &Path, owner: &str, c: &CaseRef, manifest: Option<&str>, dir: &Path) -> Result<Value, Said> {
-    save_rows(data, owner, c, &rows(&ins_of(data, owner, c)?), manifest, dir)
+    save_rows(data, owner, c, &rows_on(data, owner, c)?, manifest, dir)
 }
 
 pub fn save_rows(data: &Path, owner: &str, c: &CaseRef, all: &[Row], manifest: Option<&str>, dir: &Path) -> Result<Value, Said> {
@@ -1227,7 +1376,7 @@ mod tests {
     }
 
     fn ins(chain: Vec<Committed>, landed: Vec<Landed>, added: Vec<String>) -> Ins {
-        Ins { chain, landed, parties: vec![(B.into(), "buyer".into()), (S.into(), "seller".into())], selves: vec![J.into()], added, letters: Vec::new() }
+        Ins { chain, landed, parties: vec![(B.into(), "buyer".into()), (S.into(), "seller".into())], selves: vec![J.into()], added, book: Some(Book::default()), ..Ins::default() }
     }
 
     fn codes(rows: &[Row]) -> Vec<(String, u64, &'static str)> {
@@ -1281,7 +1430,8 @@ mod tests {
             (UNREAD, Some(LOCKED.into()), Some(3), None, false, None),
         ], "victim: a judge told nothing came while the letter is in the box, or shown 0 files for a pack still sealed");
         assert_eq!(got[3].note.as_deref(), Some("第二份替换第一份"));
-        assert!(got.iter().all(|r| Row::of(&r.face()).as_ref() == Some(r)), "the page and the command line read the same row");
+        let unread = rows(&Ins { letters: Vec::new(), book: None, ..all });
+        assert_eq!(unread.iter().map(|r| r.state).collect::<Vec<_>>(), [UNREAD, UNREAD, ROW_LANDED, ROW_LANDED, UNREAD, UNREAD], "victim: a party said to have handed over nothing, while it is this machine's own record that did not read");
     }
 
     #[test]
@@ -1461,6 +1611,21 @@ mod tests {
 }
 
 #[cfg(test)]
+mod entered_tests {
+    use super::*;
+
+    #[test]
+    fn evidence_is_entered_under_the_one_the_store_names_not_the_first_to_put_it_on_chain() {
+        let m = |n: u8| format!("0x{}", format!("{n:02x}").repeat(32));
+        let put = |n: u8, by: &str, block: u64| Committed { chain: 1, case_id: String::new(), at: String::new(), manifest: m(n), by: by.into(), block, log_index: 0, verifier: None, note_hash: None, produced: true };
+        let row = |n: u8, by: &str, block: u64, state: &'static str| Row { class: CLASS_PARTY, role: String::new(), n: 1, manifest: m(n), by: by.into(), block: Some(block), state, ..Row::default() };
+        let every = vec![put(1, "0xBystander", 5), put(1, "0xParty", 9), put(2, "0xparty", 11), put(3, "0xparty", 12)];
+        let got = entered(&[row(1, "0xparty", 9, ROW_LANDED), row(2, "0xparty", 11, ROW_LANDED), row(3, "0xparty", 12, ROW_MISSING)], &every, &every[..1]);
+        assert_eq!(got.iter().map(|c| (c.by.as_str(), c.block)).collect::<Vec<_>>(), [("0xParty", 9), ("0xparty", 11)], "victim: a party whose evidence is entered in the ruling under someone else's name");
+    }
+}
+
+#[cfg(test)]
 mod removed_tests {
     use super::*;
 
@@ -1474,5 +1639,190 @@ mod removed_tests {
         assert_eq!(v.get(galeed_cli::names::K_OK), Some(&Value::Bool(false)), "{v:?}");
         assert_eq!(v.get(galeed_cli::names::K_TOKEN).and_then(Value::as_str), Some(E_UNSAVED), "{v:?}");
         assert_eq!(galeed_cli::cmd::exit_of(&v), galeed_cli::codes::Exit::Denied, "{v:?}");
+    }
+}
+
+#[cfg(test)]
+mod handed_tests {
+    use super::*;
+    use galeed_casepost::event::Event;
+    use galeed_casepost::hidden::{Before, Mark, Of};
+    use galeed_casepost::host::Keys;
+    use galeed_casepost::letter::{Blob, Case};
+    use galeed_casepost::transcript::{render, Params};
+
+    const NOW: u64 = 1_765_000_000;
+
+    struct Raw([u8; 32]);
+
+    impl Keys for Raw {
+        fn address(&self, _: &str) -> Result<String, Said> {
+            Ok(address_of(&self.0))
+        }
+        fn derive(&self, _: &str, _: &str) -> Result<[u8; 32], Said> {
+            crate::key::Secret::take(self.0).and_then(|s| crate::sign::casepost_key(&s)).ok_or_else(|| no("key", ""))
+        }
+        fn sign(&self, _: &str, text: &str) -> Result<[u8; 65], Said> {
+            crate::key::Secret::take(self.0).and_then(|s| crate::sign::casepost_binding(&s, text)).ok_or_else(|| no("key", ""))
+        }
+    }
+
+    fn address_of(sk: &[u8; 32]) -> String {
+        galeed::hexform::encode(&galeed::cryptox::Privkey::from_bytes(sk).expect("a key").address())
+    }
+
+    struct Side(Raw, Me);
+
+    fn side(seed: u8) -> Side {
+        let raw = Raw([seed; 32]);
+        let me = Me::of(&raw, "").map_err(|e| e.1).expect("a messaging key");
+        Side(raw, me)
+    }
+
+    impl Side {
+        fn note_on(&self, c: &Case, line: &Line, text: &str, at: u64) -> Event {
+            let mut d = Draft::new(c, line, Type::Note);
+            d.content = text.into();
+            d.sign(&self.1.comm, at).expect("signed")
+        }
+        fn note(&self, c: &Case, text: &str, at: u64) -> Event {
+            self.note_on(c, &Line::Group, text, at)
+        }
+        fn file(&self, c: &Case, name: &str, bytes: &[u8], at: u64) -> Event {
+            let mut d = Draft::new(c, &Line::Group, Type::File);
+            d.blobs = vec![Blob { name: name.into(), x: [1; 32], ox: galeed::cryptox::sha256(bytes), bytes: bytes.len() as u64 + 16, key_hash: [1; 32], nonce: [1; 12], urls: vec!["https://f.example/x".into()] }];
+            d.sign(&self.1.comm, at).expect("signed")
+        }
+        fn stand(&self, c: &Case, of: Of, e: &Event, at: u64) -> Event {
+            self.note(c, &hidden::write(&Mark { of, print: hidden::print_of(e) }, &Before::default()).expect("written"), at)
+        }
+    }
+
+    fn record(letters: Vec<Event>, by: &[&Side]) -> String {
+        let bindings = by.iter().map(|s| book::binding(&s.0, "", &s.1, true, NOW).map_err(|e| e.1).expect("a binding")).collect();
+        render(&Paper { params: Params { zone_minutes: 480, made: NOW, line: "group".into(), by: by[0].1.address.clone(), people: Vec::new(), words: vec![("title".into(), "聊天记录".into())] }, letters, bindings }).expect("rendered")
+    }
+
+    fn landed_with(tag: &str, c: &Case, by: &str, files: &[(&str, &[u8])]) -> (PathBuf, Committed) {
+        let data = std::env::temp_dir().join(format!("galeed-handed-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        std::fs::create_dir_all(&data).expect("dir");
+        let subject = subject_of(&CaseRef { case: c.clone(), title: String::new(), seat: String::new() }, &format!("0x{}", "cc".repeat(32)));
+        let items: Vec<galeed_evidence::FileItem> = files.iter().map(|(n, b)| galeed_evidence::FileItem::listed(n, b, "text/html").expect("listed")).collect();
+        let raw = galeed_evidence::build(&galeed_evidence::Manifest { subject_ref: subject, party: by.into(), files: items.clone(), note_md: None }).expect("built");
+        let (manifest, checked) = (sha_hex(&raw), galeed_evidence::check(&raw).expect("a manifest"));
+        let o = Opened { raw, manifest: checked, files: items.into_iter().zip(files.iter().map(|(_, b)| b.to_vec())).collect() };
+        land(&data, JUDGE, &c.case_id, &manifest, &o, by, 1).expect("landed");
+        let on = Committed { chain: 1, case_id: c.case_id.clone(), at: c.venue.clone(), manifest, by: by.into(), block: 5, log_index: 0, verifier: None, note_hash: None, produced: true };
+        (data, on)
+    }
+
+    const JUDGE: &str = "0x00000000000000000000000000000000000000d1";
+
+    fn book_with(c: &Case, held: &[(&Event, &Side, u64)]) -> Book {
+        let mut b = Book { owner: JUDGE.into(), case: Some(c.clone()), ..Book::default() };
+        for (e, from, at) in held {
+            let line = letter::read(e).expect("a letter").line;
+            b.push(line, (*e).clone(), Vec::new(), &from.1.address, false, *at, 0);
+        }
+        b
+    }
+
+    fn row_of(data: &Path, on: &Committed, c: &Case, sides: [&Side; 2], own: &Side, book: Option<Book>) -> Row {
+        let parties = vec![(sides[0].1.address.clone(), "buyer".into()), (sides[1].1.address.clone(), "seller".into())];
+        let ins = Ins { chain: vec![on.clone()], landed: landed_of(data, JUDGE, &c.venue, &c.case_id), parties, selves: vec![JUDGE.into(), own.1.address.clone()], case: Some(c.clone()), book, ..Ins::default() };
+        rows(&ins).into_iter().next().expect("the item")
+    }
+
+    fn case(n: &str) -> Case {
+        Case::new(1, "0x00000000000000000000000000000000000000aa", n).expect("a case")
+    }
+
+    #[test]
+    fn each_message_handed_over_is_set_against_what_this_machine_received() {
+        let (buyer, seller, own, other) = (side(0x51), side(0x52), side(0x53), side(0x54));
+        let (c, elsewhere) = (case("0x1"), case("0x2"));
+        let address = buyer.note(&c, "收货地址:杭州市余杭区文一西路 12 号", NOW);
+        let slip = seller.file(&c, "slip.pdf", b"the slip", NOW + 1);
+        let photo = seller.file(&c, "photo.png", b"the photo", NOW + 2);
+        let open = buyer.note(&c, "书脊有破损", NOW + 3);
+        let never = buyer.note(&c, "照片里的破损是运输造成的", NOW + 4);
+        let as_address = seller.file(&c, "map.png", b"a map", NOW + 5);
+        let aside = buyer.note_on(&c, &Line::Party(buyer.1.address.clone()), "只对判官说的一句", NOW + 6);
+        let foreign = buyer.note(&elsewhere, "另一单里的一句", NOW + 7);
+        let outside = other.note(&c, "外人的一句", NOW + 8);
+        let mine = own.note(&c, "判官说的一句", NOW + 9);
+        let all = vec![address.clone(), slip.clone(), photo.clone(), open.clone(), never.clone(), as_address.clone(), aside.clone(), foreign, outside, mine.clone()];
+        let html = record(all, &[&buyer, &seller, &own, &other]);
+        let edited = record(vec![open.clone()], &[&buyer]).replacen("破损", "完好", 1);
+        let (data, on) = landed_with("each", &c, &buyer.1.address, &[("talk.html", html.as_bytes()), ("edited.html", edited.as_bytes()), ("slip.pdf", b"the slip"), ("note.txt", b"plain")]);
+        let stands = [
+            (buyer.stand(&c, Of::Address, &address, NOW), &buyer, 1_120),
+            (buyer.stand(&c, Of::Address, &address, NOW + 50), &buyer, 1_900),
+            (seller.stand(&c, Of::File, &slip, NOW), &seller, 1_126),
+            (seller.stand(&c, Of::Address, &as_address, NOW), &seller, 1_127),
+            (buyer.stand(&c, Of::Message, &aside, NOW), &buyer, 1_128),
+        ];
+        let mut held: Vec<(&Event, &Side, u64)> = stands.iter().map(|(e, s, at)| (e, *s, *at)).collect();
+        held.push((&open, &buyer, 1_118));
+        let row = row_of(&data, &on, &c, [&buyer, &seller], &own, Some(book_with(&c, &held)));
+        let said: Vec<(Option<Seen>, Option<Attached>)> = row.letters.iter().map(|h| (h.seen, h.attached)).collect();
+        assert_eq!(said, [
+            (Some(Seen::Hidden(1_120)), None),
+            (Some(Seen::Hidden(1_126)), Some(Attached::Matched)),
+            (Some(Seen::None), Some(Attached::Missing)),
+            (Some(Seen::Same(1_118)), None),
+            (Some(Seen::None), None),
+            (Some(Seen::None), Some(Attached::Missing)),
+            (Some(Seen::None), None),
+            (None, None),
+            (Some(Seen::None), None),
+            (Some(Seen::None), None),
+        ], "victim: a judge who cannot tell the message sent then from one written since: the first stand-in's moment; a stand-in of another kind, on another line or in another case covers nothing");
+        let roles: Vec<Option<(&str, &str)>> = row.letters.iter().map(|h| h.role.as_ref().map(|(k, r)| (*k, r.as_str()))).collect();
+        let (b, s) = (Some((CLASS_PARTY, "buyer")), Some((CLASS_PARTY, "seller")));
+        assert_eq!(roles, [b, s, s, b, b, s, b, b, None, Some((CLASS_SEAT, ""))]);
+        assert_eq!((row.messages, row.files, row.unverified.clone()), (Some(10), Some(3), vec!["edited.html".to_string()]), "victim: a judge shown a changed record as one more plain file");
+        let text = galeed::json::canonical_text(&row.face());
+        assert!(!text.contains("文一西路") && !text.contains("slip.pdf") && text.contains("edited.html"), "victim: a party whose address is printed in a listing: {text}");
+        assert_eq!(row.letters[0].words, "收货地址:杭州市余杭区文一西路 12 号", "the page has the words");
+
+        let unread = row_of(&data, &on, &c, [&buyer, &seller], &own, None);
+        assert!(unread.letters.iter().enumerate().all(|(i, h)| h.seen == if i == 7 { None } else { Some(Seen::Unread) }), "victim: a party said never to have sent what this machine's unread record may hold: {:?}", unread.letters);
+        assert_eq!(row.letters.iter().map(|h| h.attached).collect::<Vec<_>>(), unread.letters.iter().map(|h| h.attached).collect::<Vec<_>>());
+
+        let dir = crate::verdict::pack_dir(&data, JUDGE, &c.case_id, &on.manifest).expect("a pack folder");
+        std::fs::remove_file(dir.join(crate::dossier::dossier_name("slip.pdf").expect("a name"))).expect("gone");
+        let half = row_of(&data, &on, &c, [&buyer, &seller], &own, Some(book_with(&c, &held)));
+        assert_eq!(half.letters[1].attached, Some(Attached::NotReceived), "listed, its bytes not here");
+        let talk = dir.join(crate::dossier::dossier_name("talk.html").expect("a name"));
+        std::fs::rename(&talk, dir.join(format!("talk.html{}", crate::reports::CIPHER_SUFFIX))).expect("still sealed");
+        let sealed = row_of(&data, &on, &c, [&buyer, &seller], &own, Some(book_with(&c, &held)));
+        assert_eq!((sealed.opened, sealed.letters.len(), sealed.messages), (Some(false), 0, None), "still sealed: nothing is said of what it holds");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn a_stand_in_received_under_the_key_before_still_answers_for_what_is_handed_over() {
+        let turn = crate::desk_port::bench::turn();
+        crate::desk_port::bench::no_station(&turn);
+        let (buyer, seller, own) = (side(0x55), side(0x56), side(0x57));
+        let c = case("0x3");
+        let address = buyer.note(&c, "收货地址", NOW);
+        let html = record(vec![address.clone()], &[&buyer]);
+        let (data, on) = landed_with("moved", &c, &buyer.1.address, &[("talk.html", html.as_bytes())]);
+        let (old, new) = ("0x00000000000000000000000000000000000000c1", "0x00000000000000000000000000000000000000c2");
+        std::fs::create_dir_all(galeed_store::places::identity_dir(&data, old).expect("the old key's place")).expect("dir");
+        galeed_store::identity::keep_record(&data, old, &[new.to_string()]).expect("the record names the key taken on");
+        crate::account::forget();
+        let (h, r) = (cp::laid(&data, NOW), CaseRef { case: c.clone(), title: String::new(), seat: cp::SEAT_WORD.into() });
+        let mut b = post::book_of(&h, old, &r).map_err(|e| e.1).expect("a book");
+        b.push(Line::Group, buyer.stand(&c, Of::Address, &address, NOW), Vec::new(), &buyer.1.address, false, 1_120, 0);
+        b.save(&h).map_err(|e| e.1).expect("saved");
+        let seen = |b: Option<Book>| row_of(&data, &on, &c, [&buyer, &seller], &own, b).letters[0].seen;
+        assert_eq!(seen(post::book_of(&h, new, &r).ok()), Some(Seen::Hidden(1_120)), "victim: a party whose address was sent before the judge changed keys, told it was never received");
+        assert_eq!(seen(Some(book_with(&c, &[]))), Some(Seen::None), "the evidence first");
+        assert_eq!(seen(Some(book_with(&c, &[(&buyer.stand(&c, Of::Address, &address, NOW), &buyer, 1_300)]))), Some(Seen::Hidden(1_300)), "and the stand-in after it: read again, never kept");
+        let _ = std::fs::remove_dir_all(&data);
     }
 }

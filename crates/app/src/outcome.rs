@@ -1,4 +1,5 @@
 use crate::publish::Line;
+use crate::standards::role_words;
 use galeed_venue::seat::Outcome;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -6,7 +7,6 @@ pub enum Ask {
     Rungs { min: u64, max: u64 },
     Rung(u64),
     Advance,
-    Phase,
 }
 
 pub const MAX_RUNGS: u64 = 64;
@@ -15,7 +15,6 @@ pub const MAX_RUNGS: u64 = 64;
 pub struct Read {
     pub roles: Vec<String>,
     pub rows: Vec<(Option<u64>, Result<Outcome, Miss>)>,
-    pub phase: Option<u64>,
 }
 
 impl Read {
@@ -59,7 +58,6 @@ pub fn key(contract: &str, case_id: &str, seat: u64, ask: Ask) -> String {
         Ask::Rungs { min, max } => format!("rungs:{min}-{max}"),
         Ask::Rung(r) => format!("rung:{r}"),
         Ask::Advance => "advance".to_string(),
-        Ask::Phase => "phase".to_string(),
     };
     format!("{}/{}/{seat}/{what}", contract.to_ascii_lowercase(), case_id.to_ascii_lowercase())
 }
@@ -68,10 +66,6 @@ pub fn read_on(line: &Line, chain: u64, contract: &str, case_id: &str, seat: u64
     let case: [u8; 32] = galeed::hexform::decode(case_id).and_then(|b| b.try_into().ok()).ok_or_else(|| Miss::NotAnswered(crate::publish::SHAPE.to_string()))?;
     let (net, eps) = line.open(chain).map_err(Miss::Unread)?;
     let said = Miss::of;
-    if ask == Ask::Phase {
-        let phase = galeed_venue::read::draw_status(&net.wire, &eps, chain, contract).map_err(said)?.value.phase;
-        return Ok(Read { roles: Vec::new(), rows: Vec::new(), phase: Some(phase) });
-    }
     let roles = galeed_venue::read::party_roles(&net.wire, &eps, chain, contract).map_err(said)?.value;
     let n = roles.len();
     let rung = |r: u64| (Some(r), galeed_venue::read::outcome_of(&net.wire, &eps, chain, contract, &case, seat, r, &[], n).map(|o| o.value).map_err(said));
@@ -79,29 +73,16 @@ pub fn read_on(line: &Line, chain: u64, contract: &str, case_id: &str, seat: u64
         Ask::Rungs { min, max } => (min..=max.min(min.saturating_add(MAX_RUNGS - 1))).map(rung).collect(),
         Ask::Rung(r) => vec![rung(r)],
         Ask::Advance => vec![(None, galeed_venue::read::advance_of(&net.wire, &eps, chain, contract, &case, seat, n).map(|o| o.value).map_err(said))],
-        Ask::Phase => Vec::new(),
     };
-    Ok(Read { roles, rows, phase: None })
+    Ok(Read { roles, rows })
 }
-
-pub fn role_word(role: &str) -> String {
-    use crate::lang::{t, Key};
-    match role {
-        ROLE_BUYER => t(Key::RoleBuyer).to_string(),
-        ROLE_SELLER => t(Key::RoleSeller).to_string(),
-        other => other.to_string(),
-    }
-}
-
-pub const ROLE_BUYER: &str = "buyer";
-pub const ROLE_SELLER: &str = "seller";
 
 pub fn lines(roles: &[String], o: &Outcome, show: &dyn Fn(&crate::money::Raw) -> String) -> Vec<(String, String)> {
     use crate::lang::{fill1, fill2, t, Key};
     let raw = |h: &str| crate::money::Raw::of(h);
     let mut out = Vec::new();
     for (i, role) in roles.iter().enumerate() {
-        let word = role_word(role);
+        let word = role_words(role);
         out.push((fill1(Key::OutcomeRoleGets, &word), o.shares.get(i).map_or_else(|| t(Key::SetNotRead).to_string(), |h| show(&raw(h)))));
         out.push((fill1(Key::OutcomeRoleBears, &word), o.ruling_fee_from.get(i).map_or_else(|| t(Key::SetNotRead).to_string(), |h| show(&raw(h)))));
     }
@@ -118,10 +99,10 @@ pub fn heading(roles: &[String], o: &Outcome) -> Option<String> {
     }
     let getting: Vec<usize> = (0..shares.len()).filter(|i| shares[*i] != 0).collect();
     if let [only] = getting.as_slice() {
-        return Some(match roles[*only].as_str() {
-            ROLE_BUYER => t(Key::OutcomeAllRefundBuyer).to_string(),
-            ROLE_SELLER => t(Key::OutcomeAllPaySeller).to_string(),
-            other => fill1(Key::OutcomeAllTo, &role_word(other)),
+        let word = roles[*only].as_str();
+        return Some(match crate::standards::role(word).and_then(|r| r.takes_all) {
+            Some(k) => t(k).to_string(),
+            None => fill1(Key::OutcomeAllTo, &role_words(word)),
         });
     }
     let tenths = |n: u128| n.checked_mul(1000).map_or_else(|| n / (total / 1000).max(1), |m| m / total);
@@ -131,7 +112,7 @@ pub fn heading(roles: &[String], o: &Outcome) -> Option<String> {
             .map(|i| {
                 let p = tenths(shares[*i]);
                 let pct = if p % 10 == 0 { format!("{}%", p / 10) } else { format!("{}.{}%", p / 10, p % 10) };
-                format!("{} {pct}", fill1(Key::OutcomeRoleGets, &role_word(&roles[*i])))
+                format!("{} {pct}", fill1(Key::OutcomeRoleGets, &role_words(&roles[*i])))
             })
             .collect::<Vec<_>>()
             .join(crate::verdict::LABEL_SEP),
@@ -188,6 +169,9 @@ pub fn ruled_rows(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Win
 mod tests {
     use super::*;
 
+    const ROLE_BUYER: &str = "buyer";
+    const ROLE_SELLER: &str = "seller";
+
     fn outcome() -> Outcome {
         Outcome { state: 2, shares: vec!["0x3".into(), "0x7".into()], ruling_fee_from: vec!["0x1".into(), "0x0".into()], standby_fee: "0x5".into(), ruling_fee: "0x1".into() }
     }
@@ -198,7 +182,7 @@ mod tests {
         let roles = vec![ROLE_BUYER.to_string(), "escrowagent".to_string()];
         let got = lines(&roles, &outcome(), &show);
         assert_eq!(got.len(), 5);
-        assert!(got[0].0.contains(&role_word(ROLE_BUYER)) && got[0].1 == "3");
+        assert!(got[0].0.contains(&role_words(ROLE_BUYER)) && got[0].1 == "3");
         assert!(got[2].0.contains("escrowagent") && got[2].1 == "7", "认不得的角色词照原词");
         assert_eq!(got[4].1, crate::lang::fill2(crate::lang::Key::VerdictJudgeGetsLine, "5", "1"));
         assert_eq!(key("0xAA", "0xBB", 1, Ask::Advance), "0xaa/0xbb/1/advance");
@@ -232,6 +216,9 @@ mod tests {
         let other = vec![ROLE_BUYER.to_string(), "escrowagent".to_string(), ROLE_SELLER.to_string()];
         let to_other = heading(&other, &Outcome { shares: vec!["0".into(), "9".into(), "0".into()], ..outcome() }).unwrap();
         assert_eq!(to_other, fill1(Key::OutcomeAllTo, "escrowagent"));
+        let service = vec!["serving".to_string(), "paying".to_string()];
+        assert_eq!(heading(&service, &split("9", "0")).as_deref(), Some("全额给服务方"), "victim: a judge who rules a service contract and reads its roles in the contract's own words");
+        assert_eq!(heading(&service, &split("0", "9")).as_deref(), Some("全额给付款方"));
         assert_eq!(heading(&roles, &split("0", "0")), None, "没有钱可分:行题只写阶");
         assert_eq!(heading(&roles, &Outcome { shares: vec!["7".into()], ..outcome() }), None, "份额读不全:行题只写阶");
     }

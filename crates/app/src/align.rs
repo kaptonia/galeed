@@ -1563,7 +1563,7 @@ fn fee_of(w: &Wire, sender: &[u8; 20], call: galeed_anchor::tx::Call) -> Result<
     let (net, eps) = net_of(w)?;
     let (to, data) = call.to_and_data(sender);
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-    net.plan_fees(&eps, w.chain_id, sender, &to, &data, &mut weakest).map(|(_, f)| f.cap_wei()).map_err(|f| crate::publish::says_of(&f))
+    net.plan_fees(&eps, w.chain_id, sender, &to, &data, &mut weakest).map(|f| f.cap_wei()).map_err(|f| crate::publish::says_of(&f))
 }
 
 fn word20(s: &str) -> Option<[u8; 20]> {
@@ -1665,7 +1665,7 @@ impl Given {
 
 pub trait Reads {
     fn code_hash(&self, at: &str) -> Result<Option<String>, String>;
-    fn first_code(&self, at: &str, code: &str) -> Result<u64, galeed_venue::deployment::NoFirst>;
+    fn first_code(&self, at: &str) -> Result<u64, galeed_venue::deployment::NoFirst>;
     fn quote_type(&self, at: &str) -> Option<String>;
     fn token(&self, at: &str) -> crate::tokens::Reading;
 }
@@ -1677,8 +1677,8 @@ impl Reads for OnWire<'_> {
         crate::publish::venue_code_at(self.0, at)
     }
 
-    fn first_code(&self, at: &str, code: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
-        crate::publish::first_code_at(self.0, at, Some(code))
+    fn first_code(&self, at: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+        crate::publish::first_code_at(self.0, at)
     }
 
     fn quote_type(&self, at: &str) -> Option<String> {
@@ -1866,15 +1866,43 @@ pub fn standard_found(reads: &dyn Reads, code: &str, to: u64) -> Option<Result<F
     if p.deployed_at(code, to).is_some() {
         return None;
     }
-    let (_, at) = p.panels.first()?;
-    Some(reads.first_code(at, code).and_then(|b| FromBlock::of(b).ok_or(galeed_venue::deployment::NoFirst::NoCode)))
+    Some(reads.first_code(&p.logic).and_then(|b| FromBlock::of(b).ok_or(galeed_venue::deployment::NoFirst::NoCode)))
+}
+
+pub fn standard_there(reads: &dyn Reads, code: &str, to: u64) -> Result<(), galeed_venue::deployment::NoFirst> {
+    use galeed_venue::deployment::NoFirst;
+    let p = crate::amanah::kinds::by_code(code).ok_or(NoFirst::Head)?;
+    if p.deployed_at(code, to).is_some() {
+        return Ok(());
+    }
+    match reads.code_hash(&p.logic) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(NoFirst::NoCode),
+        Err(_) => Err(NoFirst::Head),
+    }
+}
+
+
+pub const R_STANDARD_ABSENT: &str = "align.standard-absent";
+pub const R_STANDARD_UNREAD: &str = "align.standard-unread";
+
+fn given_unconfirmed(given: &Given, missed: &[(String, galeed_venue::deployment::NoFirst)]) -> Option<String> {
+    let (code, e) = missed.iter().find(|(c, _)| given.from_block(c).is_some())?;
+    Some(crate::lang::with_detail(if e.absent() { R_STANDARD_ABSENT } else { R_STANDARD_UNREAD }, code))
 }
 
 pub fn found_given(reads: &dyn Reads, codes: &[String], to: u64, given: &Given) -> (Given, Vec<(String, galeed_venue::deployment::NoFirst)>) {
     let mut out = given.clone();
     let mut missed: Vec<(String, galeed_venue::deployment::NoFirst)> = Vec::new();
     for code in codes {
-        if out.from_block(code).is_some() || missed.iter().any(|(c, _)| c.eq_ignore_ascii_case(code)) {
+        if missed.iter().any(|(c, _)| c.eq_ignore_ascii_case(code)) {
+            continue;
+        }
+        if out.from_block(code).is_some() {
+            if let Err(e) = given.from_block(code).map_or(Ok(()), |_| standard_there(reads, code, to)) {
+                out.from_blocks.retain(|(c, _)| !c.trim().eq_ignore_ascii_case(code));
+                missed.push((code.clone(), e));
+            }
             continue;
         }
         match standard_found(reads, code, to) {
@@ -1994,7 +2022,11 @@ pub fn carry_in_draft(data: &Path, account: &str, reads: &dyn Reads, venue: &str
     loop {
         let draft = draft_there(data, account, guild)?;
         let codes: Vec<String> = draft.items.iter().filter(|it| it.standard && it.chain_id != to && low.ends_with(&it.key_part().trim().to_ascii_lowercase())).map(|it| it.code_hash.trim().to_ascii_lowercase()).collect();
-        let (given, missed) = found_given(reads, &codes, to, given);
+        let asked = given;
+        let (given, missed) = found_given(reads, &codes, to, asked);
+        if let Some(why) = given_unconfirmed(asked, &missed) {
+            return Err(why);
+        }
         let m = match carry_draft(data, reads, &draft, venue, to, &given) {
             Err(why) if why.split(crate::lang::DETAIL_JOIN).next() == Some(crate::panel::R_NO_TARGET) && missed.iter().any(|(_, e)| !e.absent()) => return Err(crate::lang::with_detail(R_START_UNFOUND, missed.iter().filter(|(_, e)| !e.absent()).map(|(_, e)| e.code()).collect::<Vec<_>>().join(" "))),
             other => other?,
@@ -2040,7 +2072,7 @@ fn guild_covenant(seat: &Seat) -> Result<Option<galeed_roster::Covenant>, String
     Ok(crate::roster::covenant_in(&logs, first, &seat.me))
 }
 
-fn covenant_body(c: &galeed_roster::Covenant) -> Value {
+pub(crate) fn covenant_body(c: &galeed_roster::Covenant) -> Value {
     use crate::amanah::member;
     let quotes = c.quotes.clone().unwrap_or(Value::Obj(Vec::new()));
     let mut standards: Vec<Value> = Vec::new();
@@ -2945,7 +2977,11 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
     let given = match (current_body(seat).ok().flatten(), crate::endpoints::record_line(&record)) {
         (Some(body), Some(w)) => {
             let (g, m) = found_given(&OnWire(&w), &standard_codes(&body, record.chain_id), record.chain_id, &given);
+            let refused = given_unconfirmed(&given, &m);
             *missed.borrow_mut() = m;
+            if let Some(why) = refused {
+                return (false, why, face(&[], None));
+            }
             g
         }
         _ => given,
@@ -3013,7 +3049,7 @@ mod carry_given_tests {
         fn code_hash(&self, at: &str) -> Result<Option<String>, String> {
             self.codes.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map_or(Ok(None), |(_, r)| r.clone())
         }
-        fn first_code(&self, at: &str, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+        fn first_code(&self, at: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
             self.firsts.iter().find(|(a, _)| a.eq_ignore_ascii_case(at)).map_or(Err(galeed_venue::deployment::NoFirst::Head), |(_, r)| r.clone())
         }
         fn quote_type(&self, at: &str) -> Option<String> {
@@ -3070,6 +3106,11 @@ mod carry_given_tests {
         }
     }
 
+    pub(super) fn laid(p: &crate::amanah::kinds::Preset) -> Vec<(String, Result<Option<String>, String>)> {
+        let own = |b: &str| Ok(Some(format!("0x{}", b.repeat(32))));
+        vec![(p.panels.first().map_or(&p.panel, |(_, a)| a).clone(), own("91")), (p.logic.clone(), own("e9"))]
+    }
+
     fn from_block(code: &str, n: u64) -> Given {
         Given { from_blocks: vec![(code.to_ascii_uppercase().replacen("0X", "0x", 1), FromBlock::of(n).unwrap())], ..Given::default() }
     }
@@ -3078,15 +3119,18 @@ mod carry_given_tests {
     fn a_table_standard_off_its_table_chains_is_found_and_what_is_not_found_is_named_once() {
         use galeed_venue::deployment::NoFirst;
         let (p, code) = eravon();
-        let at = p.panels.first().expect("a panel").1.clone();
+        let at = p.logic.clone();
         let off = 424_242u64;
         assert_eq!(standard_found(&Chain2::default(), &code, SEPOLIA), None, "the table has it on that chain");
         assert_eq!(standard_found(&Chain2::default(), "0x1234", off), None, "a code off the table is asked");
         let found = Chain2 { firsts: vec![(at.clone(), Ok(77))], ..Chain2::default() };
         let (g, missed) = found_given(&found, &[code.clone(), code.clone()], off, &Given::default());
         assert_eq!((g.from_block(&code), missed.len()), (Some(77), 0));
-        let (g, missed) = found_given(&found, &[code.clone()], off, &from_block(&code, 5));
+        let there = Chain2 { codes: laid(p), firsts: vec![(at.clone(), Ok(77))], ..Chain2::default() };
+        let (g, missed) = found_given(&there, &[code.clone()], off, &from_block(&code, 5));
         assert_eq!((g.from_block(&code), g.from_blocks.len(), missed.len()), (Some(5), 1, 0), "a given block comes before a found one");
+        let (g, missed) = found_given(&Chain2::default(), &[code.clone()], SEPOLIA, &from_block(&code, 5));
+        assert_eq!((g.from_block(&code), missed.len()), (Some(5), 0), "the table says it is on that chain: nothing asked");
         let unfound = Chain2 { firsts: vec![(at, Err(NoFirst::Disagree(9)))], ..Chain2::default() };
         let (g, missed) = found_given(&unfound, &[code.clone(), code.clone()], off, &Given::default());
         assert_eq!((g.from_block(&code), missed.clone()), (None, vec![(code.clone(), NoFirst::Disagree(9))]));
@@ -3169,7 +3213,7 @@ mod carry_given_tests {
         use galeed_venue::deployment::NoFirst;
         let d = room("start-why");
         let (p, code) = eravon();
-        let at = p.panels.first().expect("a panel").1.clone();
+        let at = p.logic.clone();
         let off = 424_242u64;
         let usdc = usdc_sepolia();
         let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(SEPOLIA, &code, Some(&usdc)), &p.quote_type);
@@ -3195,6 +3239,30 @@ mod carry_given_tests {
     }
 
     #[test]
+    fn a_start_block_given_for_a_chain_without_the_contract_puts_nothing_in_the_draft() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x48; 16], "judge");
+        let (p, code) = eravon();
+        let (at, book) = (p.logic.clone(), p.panels.first().expect("a panel").1.clone());
+        let item = |code: &str| crate::amanah::Item { chain_id: SEPOLIA, code_hash: code.to_string(), from_block: 12010682, standard: true, ..Default::default() };
+        let other = format!("0x{}", "ab".repeat(32));
+        crate::amanah::Draft { text_md: "terms".into(), items: vec![item(&code), item(&other)], ..Default::default() }.write(&d, &me).expect("the draft");
+        let was = crate::amanah::Draft::read(&d, &me);
+        for (form, asked, codes, why) in [
+            ("nothing of it there", &code, Vec::new(), "align.standard-absent"),
+            ("only the panel book it shares with the other contract of its name", &code, vec![(book, Ok(Some(other.clone())))], "align.standard-absent"),
+            ("the nodes do not answer", &code, vec![(at.clone(), Err("chain-unread".to_string()))], "align.standard-unread"),
+            ("a code the table does not know", &other, vec![(at.clone(), Ok(Some(other.clone())))], "align.standard-unread"),
+        ] {
+            let reads = Chain2 { codes, ..Chain2::default() };
+            let got = carry_in_draft(&d, &me, &reads, &format!("{SEPOLIA}:{asked}"), OP_SEPOLIA, &from_block(asked, 9)).map(|m| m.venue);
+            assert_eq!(got, Err(crate::lang::with_detail(why, asked)), "{form} · victim: a judge whose covenant names a venue on a chain where it does not exist");
+            assert_eq!(crate::amanah::Draft::read(&d, &me), was, "{form}: the draft is as it was");
+        }
+        let reads = Chain2 { codes: laid(p), ..Chain2::default() };
+        assert_eq!(carry_in_draft(&d, &me, &reads, &format!("{SEPOLIA}:{code}"), OP_SEPOLIA, &from_block(&code, 9)).map(|m| m.wrote), Ok(1), "there: written");
+    }
+
+    #[test]
     fn a_guild_puts_the_venue_on_the_chain_in_its_covenant_draft_where_the_window_does() {
         let (_turn, d, me) = crate::desk_port::bench::vault(&[0x47; 16], galeed::literals::SEAT_GUILD);
         let (p, code) = eravon();
@@ -3205,7 +3273,7 @@ mod carry_given_tests {
         let item = crate::amanah::Item { chain_id: SEPOLIA, code_hash: code.clone(), from_block: 12010682, standard: true, ..Default::default() };
         let mut roster = crate::roster::Draft { terms_draft: crate::amanah::Draft { items: vec![item], quotes: vec![q], ..Default::default() }, ..Default::default() };
         roster.write(&d, &me).expect("the guild's covenant draft");
-        let reads = Chain2 { tokens: vec![(new.to_string(), Reading::Decimals(6, true))], ..Chain2::default() };
+        let reads = Chain2 { codes: laid(p), tokens: vec![(new.to_string(), Reading::Decimals(6, true))], ..Chain2::default() };
         let given = Given { tokens: vec![(usdc.clone(), new.to_string())], ..from_block(&code, 9) };
         let m = carry_in_draft(&d, &me, &reads, &format!("{SEPOLIA}:{code}"), OP_SEPOLIA, &given).expect("carried in the covenant draft");
         let kept = crate::roster::Draft::read(&d, &me).expect("read").terms_draft;
@@ -3882,6 +3950,7 @@ mod carry_resume_tests {
     use super::carry_given_tests::{eravon, items, quote_keys, usdc_sepolia, Chain2};
     use super::*;
     use crate::tokens::Reading;
+    use super::answering::node;
 
     const ADDED: u64 = 424_281;
     const SEPOLIA: u64 = galeed_cli::names::SEPOLIA;
@@ -3892,7 +3961,7 @@ mod carry_resume_tests {
         fn code_hash(&self, _: &str) -> Result<Option<String>, String> {
             Ok(None)
         }
-        fn first_code(&self, _: &str, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
+        fn first_code(&self, _: &str) -> Result<u64, galeed_venue::deployment::NoFirst> {
             Err(galeed_venue::deployment::NoFirst::Head)
         }
         fn quote_type(&self, _: &str) -> Option<String> {
@@ -4009,16 +4078,43 @@ mod carry_resume_tests {
     }
 
     #[test]
+    fn an_add_given_a_start_block_stops_where_the_chain_lacks_the_contract_and_writes_no_version() {
+        let book: &'static str = crate::amanah::kinds::presets()[0].panels[0].1.as_str();
+        for (entropy, form, there) in [(0x73, "nothing of it there", Vec::new()), (0x74, "only the panel book it shares with the other contract of its name", vec![(book, "0x6001")])] {
+            let (_turn, d, me, held) = half_added(entropy);
+            let seat = Seat::here(&d, &me);
+            let signer = crate::account::Signer::of(&d, &me);
+            let held = Chain { nodes: vec![node(ADDED, &there), node(ADDED, &there)], ..held };
+            let home = crate::endpoints::family_home(&d, &crate::account::root_of(&d, &me)).expect("the seat's home");
+            crate::settings::Settings::amend(&home, |s| s.put_chain(held.clone())).expect("its nodes");
+            let (code, _) = versioned(&d, &me, &seat);
+            let rows = seat.ledger().len();
+            let given = Given { from_blocks: vec![(code.clone(), FromBlock::of(7).unwrap())], ..Given::default() };
+            let heard = std::cell::RefCell::new(0usize);
+            let (ok, why, face) = carry_job(&seat, &signer, &held, 0, Some(&given), false, &|_| *heard.borrow_mut() += 1);
+            assert_eq!((ok, why), (false, format!("align.standard-absent{}{code}", crate::lang::DETAIL_JOIN)), "{form} · victim: a judge whose next covenant version names a venue on a chain where it does not exist: {face:?}");
+            assert_eq!((*heard.borrow(), seat.ledger().len(), given_kept(&seat, ADDED)), (0, rows, Given::default()), "{form}: no step ran, no version minted, nothing kept");
+            let missed = face.get(START_NOT_FOUND).and_then(Value::as_arr).and_then(|a| a.first()).and_then(|r| r.get("why")).and_then(Value::as_str);
+            assert_eq!(missed, Some("no-code"), "{form}: {face:?}");
+        }
+    }
+
+    #[test]
     fn a_given_token_that_fails_its_check_is_refused_before_any_step_runs_and_nothing_is_kept() {
+        let p = &crate::amanah::kinds::presets()[0];
+        let there = vec![(p.panels[0].1.as_str(), "0x6001"), (p.logic.as_str(), "0x6002")];
         let (_turn, d, me, held) = half_added(0x72);
+        let held = Chain { nodes: vec![node(ADDED, &there), node(ADDED, &there)], ..held };
+        let home = crate::endpoints::family_home(&d, &crate::account::root_of(&d, &me)).expect("the seat's home");
+        crate::settings::Settings::amend(&home, |s| s.put_chain(held.clone())).expect("its nodes");
         let seat = Seat::here(&d, &me);
         let signer = crate::account::Signer::of(&d, &me);
         let (code, token) = versioned(&d, &me, &seat);
         let rows = seat.ledger().len();
-        let bad = Given { from_blocks: vec![(code, FromBlock::of(7).unwrap())], venues: Vec::new(), tokens: vec![(token.address.clone(), "0xnot-an-address".into())] };
+        let bad = Given { from_blocks: vec![(code.clone(), FromBlock::of(7).unwrap())], venues: Vec::new(), tokens: vec![(token.address.clone(), "0xnot-an-address".into())] };
         let heard = std::cell::RefCell::new(0usize);
         let (ok, why, face) = carry_job(&seat, &signer, &held, 0, Some(&bad), false, &|_| *heard.borrow_mut() += 1);
-        assert_eq!((ok, why.as_str()), (false, crate::tokens::R_BAD_ADDRESS), "{face:?}");
+        assert_eq!((ok, why.as_str()), (false, crate::tokens::R_BAD_ADDRESS), "victim: a judge whose chain is added with a token address that names nothing: {face:?}");
         assert_eq!(*heard.borrow(), 0, "no step ran, nothing was sent");
         assert_eq!(seat.ledger().len(), rows, "no version minted");
         assert_eq!(given_kept(&seat, ADDED), Given::default(), "the refused set is not kept");
@@ -4103,3 +4199,7 @@ mod carry_resume_tests {
         assert_eq!(given_kept(&seat, ADDED), Given::default(), "the kept values are cleared once done");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/window_desk/align_node.rs"]
+pub(crate) mod answering;

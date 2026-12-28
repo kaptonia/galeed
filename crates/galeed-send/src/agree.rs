@@ -1,6 +1,6 @@
 use crate::node::{address_said, endpoint_at, Endpoint, Open};
 use crate::{Code, Facts, Trouble, Why};
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc;
 use galeed_chain::scan;
 
@@ -50,7 +50,7 @@ fn unproven() -> Vec<Why> {
 }
 
 fn by_chain(basis_bytes: &[u8]) -> Option<Vec<(u64, Vec<u8>)>> {
-    let v = galeed::json::parse(basis_bytes).ok()?;
+    let v = galeed_chain::json::parse(basis_bytes).ok()?;
     let chains = v.member("chains")?.as_arr()?;
     if chains.len() < 2 {
         return None;
@@ -64,7 +64,7 @@ fn by_chain(basis_bytes: &[u8]) -> Option<Vec<(u64, Vec<u8>)>> {
                 _ => return None,
             };
             let one = Value::Obj(members.iter().map(|(k, x)| if k == "chains" { (k.clone(), Value::Arr(vec![c.clone()])) } else { (k.clone(), x.clone()) }).collect());
-            Some((id, galeed::json::canon_bytes(&one)))
+            Some((id, galeed_chain::json::canon_bytes(&one)))
         })
         .collect()
 }
@@ -110,7 +110,7 @@ fn scan_chains(eps: &[Endpoint], basis_bytes: &[u8], parts: &[(u64, Vec<u8>)], f
     if chains.is_empty() {
         return Err(first.unwrap_or_else(|| Trouble::new(Code::NoEndpoint, Why::NoNodes)));
     }
-    let basis = match galeed::json::parse(basis_bytes) {
+    let basis = match galeed_chain::json::parse(basis_bytes) {
         Ok(Value::Obj(members)) => {
             let sorted = galeed_chain::scan::basis_of_chains(chains.clone()).member("chains").cloned().unwrap_or(Value::Arr(Vec::new()));
             Value::Obj(members.into_iter().map(|(k, x)| if k == "chains" { (k, sorted.clone()) } else { (k, x) }).collect())
@@ -282,7 +282,7 @@ fn two_rounds_alike(slots: &[Option<RoundGot>]) -> bool {
         .iter()
         .flatten()
         .filter_map(|(_, used, got)| match got {
-            Some(Ok(Ok((s, ..)))) => Some((used.iter().map(|(_, u)| u.clone()).collect(), galeed::json::canon_bytes(&scan::fragment(s)))),
+            Some(Ok(Ok((s, ..)))) => Some((used.iter().map(|(_, u)| u.clone()).collect(), galeed_chain::json::canon_bytes(&scan::fragment(s)))),
             _ => None,
         })
         .collect();
@@ -510,7 +510,7 @@ mod tests {
 
     #[test]
     fn a_reading_with_one_node_apart_and_another_chain_on_one_node_is_whole_on_both_roads() {
-        let fragment = |n: i64| galeed::json::parse(format!("{{\"anchors\":[{{\"chainId\":31337,\"n\":{n}}}]}}").as_bytes()).expect("a fragment");
+        let fragment = |n: i64| galeed_chain::json::parse(format!("{{\"anchors\":[{{\"chainId\":31337,\"n\":{n}}}]}}").as_bytes()).expect("a fragment");
         let places = |u: &str| vec![(31337u64, u.to_string())];
         let r = Rounds {
             runs: vec![("a".into(), fragment(1)), ("b".into(), fragment(1)), ("c".into(), fragment(2))],

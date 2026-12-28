@@ -277,7 +277,8 @@ fn stuck_card(ui: &mut egui::Ui, s: &mut Shell) {
     if pressed || first_sight {
         s.stuck_asked = Some(tx.clone());
         let w = crate::endpoints::line(&s.data, &s.account().unwrap_or_default(), chain, &s.wire.registry);
-        let sender = s.account().unwrap_or_default();
+        let me = s.account().unwrap_or_default();
+        let sender = crate::moves::sender_of(&s.data, &me, &tx).unwrap_or(me);
         let (asked, ctx) = (tx.clone(), ui.ctx().clone());
         let run = move || {
             let face = crate::publish::stuck_check(&w, &sender, &asked);

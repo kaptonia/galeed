@@ -1,7 +1,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::{Arc, Mutex};
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_send::batch::{self, OnChain};
 use galeed_send::node::{Endpoint, NodeAddr};
 use galeed_send::{Code, Why};
@@ -37,7 +37,7 @@ fn node(answer: Answer) -> (String, Arc<Mutex<Vec<String>>>) {
                         }
                     }
                 };
-                let req = galeed::json::parse(body.as_bytes()).unwrap_or(Value::Null);
+                let req = galeed_chain::json::parse(body.as_bytes()).unwrap_or(Value::Null);
                 let method = req.member("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
                 let params = req.member("params").cloned().unwrap_or(Value::Null);
                 kept.lock().expect("kept").push(method.clone());
@@ -139,7 +139,7 @@ fn what_is_on_chain_is_the_reading_and_the_queues_own_receipts() {
 fn genesis() -> Vec<u8> {
     let key = galeed::cryptox::Privkey::from_bytes(&[0x11u8; 32]).expect("a key");
     let addr = galeed::hexform::encode(&key.address());
-    let body = Value::Obj(vec![("statement_md".into(), Value::Str("开端".into()))]);
+    let body = galeed::json::Value::Obj(vec![("statement_md".into(), galeed::json::Value::Str("开端".into()))]);
     let signed = galeed::envelope::assemble(&addr, galeed::body::GENESIS, 0, None, body, |unsigned| {
         galeed::sign::sign_as(&key, unsigned, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| galeed::hexform::encode(&s.sig))
     });
@@ -341,7 +341,7 @@ fn lagging_node(refusals: usize) -> (String, Arc<Mutex<Vec<String>>>) {
                         }
                     }
                 };
-                let req = galeed::json::parse(body.as_bytes()).unwrap_or(Value::Null);
+                let req = galeed_chain::json::parse(body.as_bytes()).unwrap_or(Value::Null);
                 let method = req.member("method").and_then(|m| m.as_str()).unwrap_or("").to_string();
                 kept.lock().expect("kept").push(method.clone());
                 let id = body.split("\"id\":").nth(1).and_then(|x| x.split([',', '}']).next()).unwrap_or("1").trim().to_string();

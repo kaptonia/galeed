@@ -1,5 +1,7 @@
 use crate::rpc::{Endpoint, Trouble};
 use crate::wire::W;
+use crate::form::core;
+use crate::json::Value as Core;
 use galeed::json::{self, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
@@ -185,7 +187,7 @@ type Answer = Result<W, Trouble>;
 #[allow(clippy::type_complexity)]
 fn each_node(nodes: Vec<(String, Box<dyn Endpoint + Send>)>, method: &str, params: &Value, mut enough: impl FnMut(&[(String, Option<&Answer>)]) -> bool, shown: bool) -> Vec<(String, Option<Answer>)> {
     let names: Vec<String> = nodes.iter().map(|(n, _)| n.clone()).collect();
-    let (m, p) = (method.to_string(), params.clone());
+    let (m, p) = (method.to_string(), core(params));
     let seen = names.clone();
     crate::endpoints::until_enough(
         nodes,
@@ -243,12 +245,6 @@ pub fn build_start(chain_id: u64) -> u64 {
     BUILD_STARTS.lock().unwrap_or_else(|e| e.into_inner()).get(&chain_id).copied().unwrap_or(0)
 }
 
-pub fn place_of(url: &str) -> String {
-    galeed_net::place_key(url)
-}
-
-pub const ASK_THREAD: &str = "galeed-ask-";
-
 #[derive(Clone)]
 pub struct Node {
     name: String,
@@ -264,12 +260,12 @@ struct Handed {
 }
 
 impl Node {
-    fn take_handed(&self, method: &str, params: &Value) -> Option<W> {
+    fn take_handed(&self, method: &str, params: &Core) -> Option<W> {
         let mut h = self.handed.lock().unwrap_or_else(|e| e.into_inner());
         if h.answers.is_empty() {
             return None;
         }
-        let got = h.answers.remove(&(method.to_string(), galeed::json::canon_bytes(params)));
+        let got = h.answers.remove(&(method.to_string(), crate::json::canon_bytes(params)));
         drop(h);
         if got.is_some() {
             let _ = crate::action::answer_for(&self.name, method, params);
@@ -277,7 +273,7 @@ impl Node {
         got
     }
 
-    fn catch(&self, asks: impl Iterator<Item = (String, Value)>, got: &Option<Result<crate::rpc::Batched, Trouble>>) {
+    fn catch(&self, asks: impl Iterator<Item = (String, Core)>, got: &Option<Result<crate::rpc::Batched, Trouble>>) {
         let Some(Ok(answers)) = got else { return };
         let mut h = self.handed.lock().unwrap_or_else(|e| e.into_inner());
         if !h.catching {
@@ -285,7 +281,7 @@ impl Node {
         }
         for ((m, p), a) in asks.zip(answers) {
             if let Some(Ok(w)) = a {
-                h.answers.insert((m, galeed::json::canon_bytes(&p)), w.clone());
+                h.answers.insert((m, crate::json::canon_bytes(&p)), w.clone());
             }
         }
     }
@@ -300,10 +296,10 @@ impl Node {
 pub trait Fronts {
     fn front<R>(&mut self, f: impl FnOnce(&mut dyn Endpoint) -> R) -> R;
     fn front_ref<R>(&self, f: impl FnOnce(&dyn Endpoint) -> R) -> R;
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         self.front(|ep| ep.call(method, params))
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &Core, within: std::time::Duration) -> Result<W, Trouble> {
         self.front(|ep| ep.call_within(method, params, within))
     }
     fn waits_out_limits(&self, method: &str) -> bool {
@@ -318,6 +314,9 @@ pub trait Fronts {
     fn another(&self) -> Option<Box<dyn Endpoint + Send>> {
         None
     }
+    fn picked_nonce(&mut self, from: &[u8; 20]) -> Option<u64> {
+        self.front(|ep| ep.picked_nonce(from))
+    }
     fn name(&self) -> String {
         self.front_ref(|ep| ep.name())
     }
@@ -326,45 +325,58 @@ pub trait Fronts {
     }
 }
 
-impl<T: Fronts> Endpoint for T {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
-        Fronts::call(self, method, params)
-    }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
-        Fronts::call_within(self, method, params, within)
-    }
-    fn waits_out_limits(&self, method: &str) -> bool {
-        Fronts::waits_out_limits(self, method)
-    }
-    fn asks_a_node(&self) -> bool {
-        Fronts::asks_a_node(self)
-    }
-    fn call_batch(&mut self, asks: &[crate::rpc::Ask<'_>]) -> Option<Result<crate::rpc::Batched, Trouble>> {
-        Fronts::call_batch(self, asks)
-    }
-    fn another(&self) -> Option<Box<dyn Endpoint + Send>> {
-        Fronts::another(self)
-    }
-    fn name(&self) -> String {
-        Fronts::name(self)
-    }
-    fn place(&self) -> String {
-        Fronts::place(self)
-    }
+macro_rules! fronted {
+    ($($t:ty),+) => {
+        $(
+            impl $crate::rpc::Endpoint for $t {
+                fn call(&mut self, method: &str, params: &$crate::json::Value) -> Result<$crate::wire::W, $crate::rpc::Trouble> {
+                    $crate::nodes::Fronts::call(self, method, params)
+                }
+                fn call_within(&mut self, method: &str, params: &$crate::json::Value, within: std::time::Duration) -> Result<$crate::wire::W, $crate::rpc::Trouble> {
+                    $crate::nodes::Fronts::call_within(self, method, params, within)
+                }
+                fn waits_out_limits(&self, method: &str) -> bool {
+                    $crate::nodes::Fronts::waits_out_limits(self, method)
+                }
+                fn asks_a_node(&self) -> bool {
+                    $crate::nodes::Fronts::asks_a_node(self)
+                }
+                fn call_batch(&mut self, asks: &[$crate::rpc::Ask<'_>]) -> Option<Result<$crate::rpc::Batched, $crate::rpc::Trouble>> {
+                    $crate::nodes::Fronts::call_batch(self, asks)
+                }
+                fn another(&self) -> Option<Box<dyn $crate::rpc::Endpoint + Send>> {
+                    $crate::nodes::Fronts::another(self)
+                }
+                fn picked_nonce(&mut self, from: &[u8; 20]) -> Option<u64> {
+                    $crate::nodes::Fronts::picked_nonce(self, from)
+                }
+                fn name(&self) -> String {
+                    $crate::nodes::Fronts::name(self)
+                }
+                fn place(&self) -> String {
+                    $crate::nodes::Fronts::place(self)
+                }
+            }
+        )+
+    };
 }
+
+pub(crate) use fronted;
+
+fronted!(Node, Taped, Lane);
 
 impl Fronts for Node {
     fn front<R>(&mut self, f: impl FnOnce(&mut dyn Endpoint) -> R) -> R {
         let mut ch = self.channel.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut **ch)
     }
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         if let Some(w) = self.take_handed(method, params) {
             return Ok(w);
         }
         self.front(|ep| ep.call(method, params))
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &Core, within: std::time::Duration) -> Result<W, Trouble> {
         if let Some(w) = self.take_handed(method, params) {
             return Ok(w);
         }
@@ -394,7 +406,7 @@ impl Fronts for Node {
 struct Refusing(String, Trouble);
 
 impl Endpoint for Refusing {
-    fn call(&mut self, _method: &str, _params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, _method: &str, _params: &Core) -> Result<W, Trouble> {
         Err(self.1.clone())
     }
     fn asks_a_node(&self) -> bool {
@@ -427,13 +439,13 @@ impl Awaiting {
 }
 
 impl Endpoint for Awaiting {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         if asks_the_chain(method) {
             return self.1.call(method, params);
         }
         self.kept(|ep| ep.call(method, params))
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &Core, within: std::time::Duration) -> Result<W, Trouble> {
         if asks_the_chain(method) {
             return self.1.call_within(method, params, within);
         }
@@ -463,6 +475,28 @@ impl Endpoint for Awaiting {
     }
     fn place(&self) -> String {
         self.1.place()
+    }
+}
+
+struct Lane {
+    ep: Box<dyn Endpoint + Send>,
+    own: bool,
+}
+
+impl Fronts for Lane {
+    fn front<R>(&mut self, f: impl FnOnce(&mut dyn Endpoint) -> R) -> R {
+        if !std::mem::replace(&mut self.own, true) {
+            if let Some(ep) = self.ep.another() {
+                self.ep = ep;
+            }
+        }
+        f(self.ep.as_mut())
+    }
+    fn front_ref<R>(&self, f: impl FnOnce(&dyn Endpoint) -> R) -> R {
+        f(self.ep.as_ref())
+    }
+    fn another(&self) -> Option<Box<dyn Endpoint + Send>> {
+        self.ep.another()
     }
 }
 
@@ -548,6 +582,11 @@ impl Nodes {
         out
     }
 
+    pub(crate) fn lane(&self, name: &str) -> Option<Box<dyn Endpoint + Send>> {
+        let (_, ep) = self.channels(std::slice::from_ref(&name.to_string())).pop()?;
+        Some(Box::new(Lane { ep, own: false }))
+    }
+
     fn asked_nodes(&self, names: &[String]) -> Vec<Node> {
         let mut seen: Vec<String> = Vec::new();
         let mut nodes: Vec<Node> = Vec::new();
@@ -609,7 +648,7 @@ impl Nodes {
                 return false;
             }
             let arrived: Vec<(String, Result<W, crate::judge::Missing>)> = view.iter().filter(|(n, _)| !aside.contains(n)).filter_map(|(n, a)| a.map(|a| (n.clone(), a.clone().map_err(crate::judge::Missing::Trouble)))).collect();
-            crate::judge::enough(&m, &p, &arrived, floor)
+            crate::judge_own::enough(&m, &p, &arrived, floor)
         };
         let shown = only_shown();
         let mut got = each_node(self.channels(names), method, params, &enough, shown);
@@ -672,8 +711,8 @@ impl Nodes {
             let mut ch = node.channel.lock().unwrap_or_else(|e| e.into_inner());
             line.waited(&mut **ch)?;
         }
-        let w = crate::patience::ask(&mut node, method, params)?;
-        crate::judge::read_as_decided(method, params, &w).ok_or_else(|| outside(name))
+        let w = crate::patience::ask(&mut node, method, &core(params))?;
+        crate::judge_own::read_as_compared(method, params, &w).ok_or_else(|| outside(name))
     }
 }
 
@@ -689,7 +728,7 @@ pub struct SceneDoc {
 impl SceneDoc {
     pub fn read(bytes: &[u8]) -> Option<SceneDoc> {
         let doc = crate::wire::parse(bytes)?;
-        let values = crate::wire::to_core(&without_recordings(&doc))?;
+        let values = crate::wire::value_of(&without_recordings(&doc))?;
         Some(SceneDoc { doc, values })
     }
 
@@ -727,7 +766,7 @@ pub fn tape_of(bytes: &[u8]) -> Result<W, TapeUnread> {
             return Err(TapeUnread::NotTape);
         }
         for round in rounds_of(exchanges) {
-            crate::rpc::Replay::new(name.clone(), &round).map_err(|_| TapeUnread::NotTape)?;
+            Round::new(&name, &round).map_err(|_| TapeUnread::NotTape)?;
         }
     }
     Ok(tape)
@@ -750,7 +789,7 @@ impl Nodes {
         let mut replays: BTreeMap<String, Ordered> = BTreeMap::new();
         for (name, exchanges) in names {
             let ex = exchanges.as_arr().unwrap_or(&[]).to_vec();
-            let rounds = rounds_of(&ex).iter().map(|r| crate::rpc::Replay::new(name.clone(), r)).collect::<Result<Vec<_>, _>>()?;
+            let rounds = rounds_of(&ex).iter().map(|r| Round::new(&name, r)).collect::<Result<Vec<_>, _>>()?;
             replays.insert(name.clone(), Ordered { rounds, asked: asked_of(tag, &name) });
         }
         let replays = Mutex::new(replays);
@@ -766,7 +805,7 @@ impl Nodes {
     }
 
     pub fn answering(tag: &str, per: &[(&str, Vec<(&str, Value, Result<Value, Value>)>)]) -> Nodes {
-        use crate::wire::{from_core, Body};
+        use crate::wire::{written, Body};
         let names: Vec<(String, W)> = per
             .iter()
             .map(|(name, ex)| {
@@ -774,10 +813,10 @@ impl Nodes {
                     .iter()
                     .map(|(m, p, a)| {
                         let answer = match a {
-                            Ok(r) => ("result".to_string(), from_core(r)),
-                            Err(e) => ("error".to_string(), from_core(e)),
+                            Ok(r) => ("result".to_string(), written(r)),
+                            Err(e) => ("error".to_string(), written(e)),
                         };
-                        W::of(Body::Obj(vec![("method".to_string(), W::of(Body::Str(m.to_string()))), ("params".to_string(), from_core(p)), answer]))
+                        W::of(Body::Obj(vec![("method".to_string(), W::of(Body::Str(m.to_string()))), ("params".to_string(), written(p)), answer]))
                     })
                     .collect();
                 (name.to_string(), W::of(Body::Arr(rows)))
@@ -952,22 +991,54 @@ fn section(recording: &W, name: &str) -> Vec<W> {
 pub fn on_call_tape(place: &str, open: impl FnOnce() -> Result<Box<dyn Endpoint + Send>, Trouble>) -> Option<Result<Box<dyn Endpoint + Send>, Trouble>> {
     match call_tape()? {
         CallTape::Replay { tag, recording } => {
-            let rounds = rounds_of(&section(&recording, place)).iter().map(|r| crate::rpc::Replay::new(place.to_string(), r)).collect::<Result<Vec<_>, _>>();
+            let rounds = rounds_of(&section(&recording, place)).iter().map(|r| Round::new(place, r)).collect::<Result<Vec<_>, _>>();
             Some(rounds.map(|rounds| Box::new(Ordered { rounds, asked: asked_of(&tag, place) }) as Box<dyn Endpoint + Send>))
         }
         CallTape::Record { tape } => Some(open().map(|c| Box::new(Taped { name: place.to_string(), recorder: crate::rpc::Recorder::new(c), tape, copied: 0 }) as Box<dyn Endpoint + Send>)),
     }
 }
 
+struct Round {
+    replay: crate::rpc::Replay,
+}
+
+fn spelled_once(e: &W) -> W {
+    use crate::wire::Body;
+    let (Body::Obj(ms), Some(method)) = (&e.body, e.member("method").and_then(W::as_str)) else { return e.clone() };
+    let one = |p: &W| crate::wire::to_core(p).map_or_else(|| p.clone(), |v| crate::wire::from_core(&one_spelling(method, &v)));
+    W::of(Body::Obj(ms.iter().map(|(k, v)| (k.clone(), if k == "params" { one(v) } else { v.clone() })).collect()))
+}
+
+impl Round {
+    fn new(name: &str, exchanges: &[W]) -> Result<Round, Trouble> {
+        let exchanges: Vec<W> = exchanges.iter().map(spelled_once).collect();
+        Ok(Round {
+            replay: crate::rpc::Replay::new(name, &exchanges)?,
+})
+    }
+
+    fn holds(&mut self, method: &str, params: &Core) -> bool {
+        let held = !matches!(self.call(method, params), Err(Trouble::NotServed(_)));
+        self.replay.asked.pop();
+        held
+    }
+
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
+        self.replay.call(method, &one_spelling(method, params))
+    }
+
+
+}
+
 struct Ordered {
-    rounds: Vec<crate::rpc::Replay>,
+    rounds: Vec<Round>,
     asked: Asked,
 }
 
 impl Endpoint for Ordered {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         let first = self.rounds[0].call(method, params);
-        let Some(key) = self.rounds[0].asked.last().cloned() else { return first };
+        let Some(key) = self.rounds[0].replay.asked.last().cloned() else { return first };
         let n = {
             let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
             let n = asked.entry(key).or_default();
@@ -986,10 +1057,10 @@ impl Endpoint for Ordered {
         Some(Ok(asks.iter().map(|(m, p)| self.rounds[0].holds(m, p).then(|| self.call(m, p))).collect()))
     }
     fn name(&self) -> String {
-        self.rounds[0].name()
+        self.rounds[0].replay.name()
     }
     fn place(&self) -> String {
-        self.rounds[0].place()
+        self.rounds[0].replay.place()
     }
 }
 
@@ -1019,11 +1090,11 @@ impl Fronts for Taped {
     fn front_ref<R>(&self, f: impl FnOnce(&dyn Endpoint) -> R) -> R {
         f(&self.recorder)
     }
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         let out = self.recorder.call(method, params);
         self.copied(out)
     }
-    fn call_within(&mut self, method: &str, params: &Value, within: std::time::Duration) -> Result<W, Trouble> {
+    fn call_within(&mut self, method: &str, params: &Core, within: std::time::Duration) -> Result<W, Trouble> {
         let out = self.recorder.call_within(method, params, within);
         self.copied(out)
     }
@@ -1064,31 +1135,31 @@ pub fn unread_address(t: &Trouble) -> Option<&'static str> {
     crate::body::URL_REFUSALS.iter().copied().find(|n| *n == why)
 }
 
-pub fn one_spelling(method: &str, params: &Value) -> Value {
-    let Value::Arr(ps) = params else { return params.clone() };
-    let [Value::Obj(filter)] = ps.as_slice() else { return params.clone() };
+pub fn one_spelling(method: &str, params: &Core) -> Core {
+    let Core::Arr(ps) = params else { return params.clone() };
+    let [Core::Obj(filter)] = ps.as_slice() else { return params.clone() };
     if method != "eth_getLogs" {
         return params.clone();
     }
-    let low = |v: &Value| match v {
-        Value::Str(s) => Value::Str(s.to_ascii_lowercase()),
-        Value::Arr(a) => Value::Arr(a.iter().map(|x| x.as_str().map_or_else(|| x.clone(), |s| Value::Str(s.to_ascii_lowercase()))).collect()),
+    let low = |v: &Core| match v {
+        Core::Str(s) => Core::Str(s.to_ascii_lowercase()),
+        Core::Arr(a) => Core::Arr(a.iter().map(|x| x.as_str().map_or_else(|| x.clone(), |s| Core::Str(s.to_ascii_lowercase()))).collect()),
         other => other.clone(),
     };
-    let mut out: Vec<(String, Value)> = filter.iter().filter(|(k, _)| k != "address" && k != "topics").cloned().collect();
+    let mut out: Vec<(String, Core)> = filter.iter().filter(|(k, _)| k != "address" && k != "topics").cloned().collect();
     let address = match filter.iter().find(|(k, _)| k == "address").map(|(_, v)| v) {
-        None => Value::Arr(Vec::new()),
-        Some(Value::Str(s)) => Value::Arr(vec![Value::Str(s.to_ascii_lowercase())]),
+        None => Core::Arr(Vec::new()),
+        Some(Core::Str(s)) => Core::Arr(vec![Core::Str(s.to_ascii_lowercase())]),
         Some(other) => low(other),
     };
     let topics = match filter.iter().find(|(k, _)| k == "topics").map(|(_, v)| v) {
-        None => Value::Arr(Vec::new()),
-        Some(Value::Arr(t)) => Value::Arr(t.iter().map(low).collect()),
+        None => Core::Arr(Vec::new()),
+        Some(Core::Arr(t)) => Core::Arr(t.iter().map(low).collect()),
         Some(other) => other.clone(),
     };
     out.push(("address".to_string(), address));
     out.push(("topics".to_string(), topics));
-    Value::Arr(vec![Value::Obj(out)])
+    Core::Arr(vec![Core::Obj(out)])
 }
 
 pub trait Record {
@@ -1103,7 +1174,7 @@ mod tests {
     struct Batches(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
     impl Endpoint for Batches {
-        fn call(&mut self, _: &str, _: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, _: &str, _: &crate::json::Value) -> Result<W, Trouble> {
             Ok(crate::wire::parse(b"\"0x1\"").unwrap())
         }
         fn waits_out_limits(&self, method: &str) -> bool {
@@ -1127,7 +1198,7 @@ mod tests {
         let p2 = posts.clone();
         let n = Nodes::new(move |name| (format!("g11-{name}"), Ok(Box::new(Batches(p2.clone())) as Box<dyn Endpoint + Send>)));
         let mut node = n.node("a");
-        let qs = vec![Value::Arr(vec![]), Value::Arr(vec![Value::Int(1)])];
+        let qs = vec![Core::Arr(vec![]), Core::Arr(vec![Core::Int(1)])];
         let qs: Vec<crate::rpc::Ask<'_>> = qs.into_iter().map(|p| ("eth_getBlockByNumber", p)).collect();
         let got = Endpoint::call_batch(&mut node, &qs).expect("the batch goes through").expect("answered");
         assert_eq!(got.len(), 2);
@@ -1141,7 +1212,7 @@ mod tests {
         let (taped, _tape) = Nodes::taped(move |name| (format!("g11t-{name}"), Ok(Box::new(Batches(p3.clone())) as Box<dyn Endpoint + Send>)));
         let mut t = taped.node("t");
         assert!(Endpoint::waits_out_limits(&t, "eth_getLogs") == crate::rpc::Recorder::new(Box::new(Batches(posts2.clone()))).waits_out_limits("eth_getLogs"), "a taped node answers as its recorder does");
-        assert!(Endpoint::call(&mut t, "eth_chainId", &Value::Arr(vec![])).is_ok());
+        assert!(Endpoint::call(&mut t, "eth_chainId", &Core::Arr(vec![])).is_ok());
     }
 
     #[test]
@@ -1156,13 +1227,13 @@ mod tests {
             let end = rest.find("\n}\n").unwrap();
             rest[..end].to_string()
         };
-        let rpc = src("rpc.rs");
+        let rpc = src("../../../vendor/zikaron-crates/crates/zikaron-anchor/src/rpc.rs");
         let me = src("nodes.rs");
         let trait_fns = fns(&block(&rpc, "pub trait Endpoint {"));
         let mut base = fns(&block(&me, "pub trait Fronts {"));
         base.remove("front");
         base.remove("front_ref");
-        let blanket = fns(&block(&me, "impl<T: Fronts> Endpoint for T {"));
+        let blanket = fns(&block(&me, "macro_rules! fronted {"));
         assert_eq!(trait_fns, base, "the base forwards every method of the trait");
         assert_eq!(trait_fns, blanket, "and the one implementation names every one");
     }
@@ -1170,7 +1241,7 @@ mod tests {
     struct Serves(String);
 
     impl Endpoint for Serves {
-        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, _: &crate::json::Value) -> Result<W, Trouble> {
             if method == "eth_getCode" && self.0 == "b" {
                 return Err(Trouble::Transport(crate::rpc::Broke::Unserved { node: "b".into(), method: method.into() }));
             }
@@ -1187,19 +1258,19 @@ mod tests {
     #[test]
     fn a_question_a_rest_row_does_not_serve_leaves_it_asked_for_the_rest_of_the_round() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let n = Nodes::new(|name| (format!("t163-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(|name| (format!("t168-{name}"), Ok(Box::new(Serves(name.to_string())) as Box<dyn Endpoint + Send>)));
         let eps = crate::endpoints::Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
         let p = Value::Arr(vec![]);
         let _round = crate::phase::open();
         let first = crate::consensus::load_bearing(&n, &eps, 1, "eth_getCode", &p);
         assert!(matches!(&first, crate::consensus::Reading::SingleSource { .. }), "{first:?}");
-        assert!(crate::phase::passed_over("t163-b").is_none(), "不答这一问不算节点有病");
+        assert!(crate::phase::passed_over("t168-b").is_none(), "不答这一问不算节点有病");
         let later = crate::consensus::load_bearing(&n, &eps, 1, "eth_call", &p);
         assert!(later.green(), "它答得了的下一问照问照比:{later:?}");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::NoKey { node: "b".into() })));
-        assert!(crate::phase::passed_over("t163-b").is_none(), "这里没钥的 REST 行不跳过");
+        assert!(crate::phase::passed_over("t168-b").is_none(), "这里没钥的 REST 行不跳过");
         n.heard("b", "eth_call", &Err(Trouble::Transport(crate::rpc::Broke::Closed { node: "b".into() })));
-        assert!(crate::phase::passed_over("t163-b").is_some(), "断了的路照跳过");
+        assert!(crate::phase::passed_over("t168-b").is_some(), "断了的路照跳过");
     }
 
     struct Held3 {
@@ -1208,7 +1279,7 @@ mod tests {
     }
 
     impl Endpoint for Held3 {
-        fn call(&mut self, method: &str, _: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, method: &str, _: &crate::json::Value) -> Result<W, Trouble> {
             let down = || Err(Trouble::Node("{\"code\":-32603,\"message\":\"service temporarily unavailable\"}".into()));
             let who = self.name.rsplit('-').next().unwrap_or_default().to_string();
             match (who.as_str(), method) {
@@ -1294,17 +1365,18 @@ mod tests {
 
     #[test]
     fn a_log_question_has_one_spelling() {
-        let read = |s: &str| json::read_open(s.as_bytes()).unwrap();
+        let read = |s: &str| core(&json::read_open(s.as_bytes()).unwrap());
+        let text = |v: Core| json::canonical_text(&crate::form::own(v));
         let one = read(r#"[{"address":["0xab"],"fromBlock":"0x1","toBlock":"0x2","topics":[]}]"#);
         for written in [
             r#"[{"address":"0xab","fromBlock":"0x1","toBlock":"0x2"}]"#,
             r#"[{"address":"0xAB","fromBlock":"0x1","toBlock":"0x2","topics":[]}]"#,
             r#"[{"address":["0xab"],"fromBlock":"0x1","toBlock":"0x2"}]"#,
         ] {
-            assert_eq!(json::canonical_text(&one_spelling("eth_getLogs", &read(written))), json::canonical_text(&one), "{written}");
+            assert_eq!(text(one_spelling("eth_getLogs", &read(written))), text(one.clone()), "{written}");
         }
         let bare = read(r#"[{"fromBlock":"0x1","toBlock":"0x2"}]"#);
-        assert_eq!(json::canonical_text(&one_spelling("eth_getLogs", &bare)), r#"[{"address":[],"fromBlock":"0x1","toBlock":"0x2","topics":[]}]"#);
+        assert_eq!(text(one_spelling("eth_getLogs", &bare)), r#"[{"address":[],"fromBlock":"0x1","toBlock":"0x2","topics":[]}]"#);
         let other = read(r#"[{"address":"0xAB"}]"#);
         assert_eq!(one_spelling("eth_call", &other), other, "另一方法照原样");
         let two = read(r#"[{"address":"0xab"},"latest"]"#);
@@ -1323,7 +1395,7 @@ mod tests {
 
     #[test]
     fn a_recording_keeps_each_questions_settled_answers_in_order() {
-        let ex = |method: &str, params: &str, result: &str| crate::wire::from_core(&json::read_open(format!(r#"{{"method":"{method}","params":{params},"result":{result}}}"#).as_bytes()).unwrap());
+        let ex = |method: &str, params: &str, result: &str| crate::wire::written(&json::read_open(format!(r#"{{"method":"{method}","params":{params},"result":{result}}}"#).as_bytes()).unwrap());
         let tape = Tape::default();
         tape.0.lock().unwrap().insert(
             "alpha".into(),
@@ -1336,7 +1408,7 @@ mod tests {
             ],
         );
         tape.0.lock().unwrap().insert("beta".into(), vec![ex("eth_getTransactionReceipt", r#"["0x1"]"#, "null")]);
-        let got = crate::wire::to_core(&tape.settled().unwrap()).unwrap();
+        let got = crate::wire::value_of(&tape.settled().unwrap()).unwrap();
         let alpha = got.get(RECORDING_RPC).and_then(|r| r.get("alpha")).cloned().unwrap();
         let Value::Arr(alpha) = alpha else { panic!() };
         let said: Vec<(&str, String)> = alpha.iter().map(|e| (e.get("method").and_then(Value::as_str).unwrap(), json::canonical_text(e.get("result").unwrap()))).collect();

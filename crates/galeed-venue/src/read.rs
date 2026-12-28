@@ -336,7 +336,15 @@ pub struct Discovered {
     pub instances: Vec<Instance>,
     pub malformed: usize,
     pub not_ours: usize,
-    pub unread: usize,
+    pub unread: Vec<UnreadSeat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadSeat {
+    pub address: String,
+    pub case_id: String,
+    pub seat: u64,
+    pub why: ReadError,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -347,7 +355,24 @@ pub struct Instance {
     pub block: Option<u64>,
     pub recognised: Recognised,
     pub log: Value,
+    pub face: Sourced<Seat>,
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    Seat(Sourced<Seat>),
+    Refused,
+    Unread(ReadError),
+}
+
+pub fn held(rpc: &Nodes, eps: &Endpoints, chain_id: u64, contract: &str, case_id: &[u8; 32], seat: u64) -> Held {
+    match seat_of(rpc, eps, chain_id, contract, case_id, seat) {
+        Ok(face) => Held::Seat(face),
+        Err(ReadError::Refused { .. }) => Held::Refused,
+        Err(why) => Held::Unread(why),
+    }
+}
+
 
 pub fn discover(rpc: &Nodes, eps: &Endpoints, chain_id: u64, judge: &str, at: Option<&str>, code_hash: &str, from_block: u64) -> Result<Sourced<Discovered>, ReadError> {
     discover_in(rpc, eps, chain_id, judge, at, code_hash, from_block, None)
@@ -397,8 +422,8 @@ pub fn discover_in(rpc: &Nodes, eps: &Endpoints, chain_id: u64, judge: &str, at:
         .collect();
     deployment::codes_ahead(rpc, eps, chain_id, &unknown);
     let mut weakest = logs.sourcing;
-    let mut out = Vec::new();
-    let (mut malformed, mut not_ours, mut unread) = (0usize, 0usize, 0usize);
+    let (mut malformed, mut not_ours, mut unread) = (0usize, 0usize, Vec::new());
+    let mut ours: Vec<(String, String, [u8; 32], u64, Recognised, Value)> = Vec::new();
     for lg in logs.value {
         let (address, case_id, seat) = match instance_of(&lg, &want0, &want1) {
             Take::Yes(a, c, s) => (a, c, s),
@@ -412,16 +437,32 @@ pub fn discover_in(rpc: &Nodes, eps: &Endpoints, chain_id: u64, judge: &str, at:
             }
         };
         let r = emitter_class(rpc, eps, chain_id, &address, code_hash, &lg, record);
-        if !r.ok() {
-            if matches!(r, Recognised::Unavailable { .. }) {
-                unread += 1;
+        match (r.ok(), case_word(&case_id)) {
+            (true, Some(word)) => ours.push((address, case_id, word, seat, r, lg)),
+            _ => {
+                if let Recognised::Unavailable { reading, who } = r {
+                    unread.push(UnreadSeat { address, case_id, seat, why: ReadError::Unread { what: deployment::CODE_METHOD, reading, who } });
+                }
             }
-            continue;
         }
-        weakest = weaker(weakest, r.sourcing());
-        out.push(Instance { address, case_id, seat, block: log_block(&lg), recognised: r, log: lg.clone() });
+    }
+    faces_together(rpc, eps, chain_id, &ours.iter().map(|(a, _, w, s, ..)| (a.clone(), *w, *s)).collect::<Vec<_>>());
+    let mut out = Vec::new();
+    for (address, case_id, word, seat, recognised, log) in ours {
+        match held(rpc, eps, chain_id, &address, &word, seat) {
+            Held::Seat(face) => {
+                weakest = weaker(weaker(weakest, recognised.sourcing()), face.sourcing);
+                out.push(Instance { address, case_id, seat, block: log_block(&log), recognised, log, face });
+            }
+            Held::Refused => {}
+            Held::Unread(why) => unread.push(UnreadSeat { address, case_id, seat, why }),
+        }
     }
     Ok(Sourced { value: Discovered { instances: out, malformed, not_ours, unread }, sourcing: weakest })
+}
+
+fn case_word(case_id: &str) -> Option<[u8; 32]> {
+    deployment::code_bytes(case_id)?.try_into().ok()
 }
 
 
@@ -761,6 +802,7 @@ pub fn decimals(rpc: &Nodes, eps: &Endpoints, chain_id: u64, token: &str) -> Res
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DrawStatus {
     pub phase: u64,
+    pub ended: bool,
     pub pending: bool,
     pub deadline: u64,
     pub draw_block: u64,
@@ -770,7 +812,28 @@ pub struct DrawStatus {
     pub router: String,
 }
 
-pub const DRAW_PHASE_ENDED: u64 = 4;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrawForm {
+    pub words: usize,
+    pub ended_from: u64,
+    pub pending: usize,
+    pub deadline: usize,
+    pub draw_block: usize,
+    pub panel: PanelAt,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelAt {
+    Words { index: usize, hash: usize, root: usize, router: usize },
+    View,
+}
+
+struct Panel {
+    index: u64,
+    hash: [u8; 32],
+    root: String,
+    router: String,
+}
 
 fn small(w: &[u8]) -> Option<u64> {
     let w: [u8; 32] = w.try_into().ok()?;
@@ -781,24 +844,37 @@ fn small(w: &[u8]) -> Option<u64> {
     (n <= galeed::json::INT_MAX).then_some(n)
 }
 
-pub fn decode_draw_status(ret: &[u8]) -> Option<DrawStatus> {
-    if ret.len() != 16 * 32 {
-        return None;
-    }
-    let w = |i: usize| &ret[32 * i..32 * (i + 1)];
-    let pending = match small(w(8))? {
+fn panel_in(ret: &[u8], [index, hash, root, router]: [usize; 4]) -> Option<Panel> {
+    let w = |i: usize| ret.get(32 * i..32 * (i + 1));
+    let addr = |i: usize| w(i).filter(|w| w[..12].iter().all(|b| *b == 0)).map(|w| hexform::encode(&w[12..]));
+    Some(Panel { index: small(w(index)?)?, hash: w(hash)?.try_into().ok()?, root: addr(root)?, router: addr(router)? })
+}
+
+fn draw_said(form: &DrawForm, ret: &[u8], panel: Panel) -> Option<DrawStatus> {
+    let w = |i: usize| ret.get(32 * i..32 * (i + 1));
+    let pending = match small(w(form.pending)?)? {
         0 => false,
         1 => true,
         _ => return None,
     };
-    let addr = |i: usize| w(i)[..12].iter().all(|b| *b == 0).then(|| hexform::encode(&w(i)[12..]));
-    Some(DrawStatus { phase: small(w(0))?, pending, deadline: small(w(9))?, draw_block: small(w(10))?, panel_index: small(w(11))?, panel_hash: w(12).try_into().ok()?, root: addr(14)?, router: addr(15)? })
+    let phase = small(w(0)?)?;
+    Some(DrawStatus { phase, ended: phase >= form.ended_from, pending, deadline: small(w(form.deadline)?)?, draw_block: small(w(form.draw_block)?)?, panel_index: panel.index, panel_hash: panel.hash, root: panel.root, router: panel.router })
 }
 
-pub fn draw_status(rpc: &Nodes, eps: &Endpoints, chain_id: u64, case: &str) -> Result<Sourced<DrawStatus>, ReadError> {
+pub fn draw_status(rpc: &Nodes, eps: &Endpoints, chain_id: u64, case: &str, forms: &[DrawForm]) -> Result<Sourced<DrawStatus>, ReadError> {
+    let shape = |what: &'static str| ReadError::Shape { what };
     let ret = eth_call(rpc, eps, chain_id, case, &draw_status_call(), "status").map_err(|e| refused_as(e, REVERTED))?;
-    let s = decode_draw_status(&ret.value).ok_or(ReadError::Shape { what: "status" })?;
-    Ok(Sourced { value: s, sourcing: ret.sourcing })
+    let form = forms.iter().find(|f| f.words * 32 == ret.value.len()).ok_or(shape("status"))?;
+    let (panel, sourcing) = match form.panel {
+        PanelAt::Words { index, hash, root, router } => (panel_in(&ret.value, [index, hash, root, router]), ret.sourcing),
+        PanelAt::View => {
+            let got = eth_call(rpc, eps, chain_id, case, &abi::call_words(abi::PANEL, &[]), "panel").map_err(|e| refused_as(e, REVERTED))?;
+            let whole = (got.value.len() == 5 * 32).then(|| panel_in(&got.value, [1, 2, 0, 4])).flatten().ok_or(shape("panel"))?;
+            (Some(whole), if ret.sourcing == SOURCING_SINGLE { ret.sourcing } else { got.sourcing })
+        }
+    };
+    let s = panel.and_then(|p| draw_said(form, &ret.value, p)).ok_or(shape("status"))?;
+    Ok(Sourced { value: s, sourcing })
 }
 
 fn draw_status_call() -> Vec<u8> {
@@ -851,6 +927,16 @@ pub fn panels_frozen(rpc: &Nodes, eps: &Endpoints, chain_id: u64, guilds: &[Stri
     Ok(Sourced { value: (rows, bad), sourcing: got.said() })
 }
 
+pub(crate) fn cases_said(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, block: u64) -> Result<Vec<[u8; 32]>, ReadError> {
+    let filter = [("address".to_string(), Value::Str(address.to_ascii_lowercase()))];
+    let got = galeed_chain::logs::logs(rpc, eps, chain_id, &filter, galeed_chain::logs::Wide::WholeCase.subject(), block, Some(block), &mut |_, _| {}).map_err(|e| logs_error("opened", e))?;
+    let said = |log: &Value| match log.get("topics") {
+        Some(Value::Arr(t)) => t.get(1).and_then(Value::as_str).and_then(case_word),
+        _ => None,
+    };
+    Ok(got.logs.iter().filter(|l| l.get("address").and_then(Value::as_str).is_some_and(|a| a.eq_ignore_ascii_case(address))).filter_map(said).collect())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelRecord {
     Members { members: Vec<[u8; 20]>, word: [u8; 32], expires: u64 },
@@ -881,6 +967,12 @@ pub fn panel_at(rpc: &Nodes, eps: &Endpoints, chain_id: u64, book: &str, root: &
     let ret = eth_call(rpc, eps, chain_id, book, &abi::call_words(abi::PANEL_AT, &[r, *terms, abi::word_u64(index)]), "panelAt").map_err(|e| refused_as(e, REVERTED))?;
     let rec = decode_panel_record(&ret.value).ok_or(ReadError::Shape { what: "panelAt" })?;
     Ok(Sourced { value: rec, sourcing: ret.sourcing })
+}
+
+pub fn panels_at_ahead(rpc: &Nodes, eps: &Endpoints, chain_id: u64, book: &str, root: &str, terms: &[u8; 32], count: u64) -> usize {
+    let Some(r) = addr_word(root) else { return 0 };
+    let calls: Vec<(String, Vec<u8>)> = (0..count).map(|i| (book.to_string(), abi::call_words(abi::PANEL_AT, &[r, *terms, abi::word_u64(i)]))).collect();
+    crate::multi::ahead(rpc, eps, chain_id, &calls)
 }
 
 pub fn decode_panel_record(ret: &[u8]) -> Option<PanelRecord> {
@@ -1158,12 +1250,47 @@ mod tests {
     fn a_status_is_sixteen_words_read_as_the_draw_face_says_them() {
         let mut words = vec![w(1), w(0), w(0), w(0), w(0), w(0), w(0), w(0), w(1), w(500), w(42), w(3), [7u8; 32], w(2), wa(0xaa), wa(0)];
         let bytes: Vec<u8> = words.iter().flatten().copied().collect();
-        let s = decode_draw_status(&bytes).expect("reads");
+        let read = |b: &[u8]| panel_in(b, [11, 12, 14, 15]).and_then(|p| draw_said(&SIXTEEN, b, p));
+        let s = read(&bytes).expect("reads");
         assert_eq!((s.phase, s.pending, s.deadline, s.draw_block, s.panel_index, s.panel_hash), (1, true, 500, 42, 3, [7u8; 32]));
         assert_eq!((s.root.as_str(), s.router.as_str()), (format!("0x{}", "aa".repeat(20)).as_str(), format!("0x{}", "00".repeat(20)).as_str()));
         words[8] = w(2);
-        assert_eq!(decode_draw_status(&words.iter().flatten().copied().collect::<Vec<u8>>()), None, "旗字非零非一");
-        assert_eq!(decode_draw_status(&bytes[..15 * 32]), None, "少一字");
+        assert_eq!(read(&words.iter().flatten().copied().collect::<Vec<u8>>()), None, "旗字非零非一");
+        assert_eq!(read(&bytes[..15 * 32]), None, "少一字");
+    }
+
+    pub(super) const SIXTEEN: DrawForm = DrawForm { words: 16, ended_from: 4, pending: 8, deadline: 9, draw_block: 10, panel: PanelAt::Words { index: 11, hash: 12, root: 14, router: 15 } };
+    pub(super) const SEVENTEEN: DrawForm = DrawForm { words: 17, ended_from: 3, pending: 12, deadline: 14, draw_block: 13, panel: PanelAt::View };
+
+    #[test]
+    fn a_status_is_read_by_its_count_of_words_and_the_panel_is_asked_for_only_where_it_is_not_among_them() {
+        const VENUE: &str = "0x00000000000000000000000000000000000000aa";
+        let hex = |words: &[[u8; 32]]| hexform::encode(&words.concat());
+        let ask = |status: String, panel: String| {
+            let head = ("eth_blockNumber", Value::Arr(vec![]), Ok(Value::Str("0x5".into())));
+            let call = |data: Vec<u8>, says: String| ("eth_call", Value::Arr(vec![call_object(VENUE, &data), Value::Str("0x5".into())]), Ok(Value::Str(says)));
+            let rows = vec![head, call(draw_status_call(), status), call(abi::call_words(abi::PANEL, &[]), panel)];
+            let n = Nodes::answering("draw-forms", &[("a", rows.clone()), ("b", rows)]);
+            let e = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap();
+            draw_status(&n, &e, 1, VENUE, &[SIXTEEN, SEVENTEEN]).map(|s| s.value)
+        };
+        let mut seventeen = [w(0); 17];
+        (seventeen[0], seventeen[12], seventeen[13], seventeen[14]) = (w(2), w(1), w(42), w(500));
+        let panel = hex(&[wa(0xaa), w(3), [7u8; 32], w(9), wa(0xbb)]);
+        let s = ask(hex(&seventeen), panel.clone()).expect("reads");
+        assert_eq!((s.ended, s.pending, s.draw_block, s.deadline, s.panel_index, s.panel_hash), (false, true, 42, 500, 3, [7u8; 32]), "victim: a guild whose service contracts wait for a judge nobody draws");
+        assert_eq!((s.root.as_str(), s.router.as_str()), (format!("0x{}", "aa".repeat(20)).as_str(), format!("0x{}", "bb".repeat(20)).as_str()));
+        seventeen[0] = w(3);
+        assert!(ask(hex(&seventeen), panel.clone()).expect("reads").ended, "its third phase is its last");
+        let shape = |what: &'static str| Err(ReadError::Shape { what });
+        assert_eq!(ask(hex(&seventeen), hex(&[w(0); 4])), shape("panel"), "a panel of another shape is not guessed at");
+        for n in [0usize, 15, 18] {
+            assert_eq!(ask(hex(&vec![w(0); n]), panel.clone()), shape("status"), "{n} words: not read, not guessed at");
+        }
+        let mut sixteen = vec![w(0); 16];
+        (sixteen[0], sixteen[11], sixteen[12], sixteen[14]) = (w(3), w(6), [8u8; 32], wa(0xcc));
+        let s = ask(hex(&sixteen), "0x".into()).expect("no question about a panel the status already holds");
+        assert_eq!((s.ended, s.panel_index, s.root), (false, 6, format!("0x{}", "cc".repeat(20))));
     }
 
     #[test]
@@ -1217,7 +1344,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t172_ahead_tests {
+mod t177_ahead_tests {
     use super::*;
     use galeed_chain::rpc::{Ask, Batched, Endpoint, Trouble};
     use galeed_chain::wire::W;
@@ -1251,13 +1378,13 @@ mod t172_ahead_tests {
     }
 
     impl Endpoint for Counting {
-        fn call(&mut self, m: &str, p: &Value) -> Result<W, Trouble> {
+        fn call(&mut self, m: &str, p: &galeed_chain::json::Value) -> Result<W, Trouble> {
             self.1.singles.lock().unwrap().push(m.to_string());
-            answer(m, p, self.2)
+            answer(m, &galeed_chain::form::own(p.clone()), self.2)
         }
         fn call_batch(&mut self, asks: &[Ask<'_>]) -> Option<Result<Batched, Trouble>> {
             self.1.batches.fetch_add(1, Ordering::SeqCst);
-            Some(Ok(asks.iter().map(|(m, p)| Some(answer(m, p, self.2))).collect()))
+            Some(Ok(asks.iter().map(|(m, p)| Some(answer(m, &galeed_chain::form::own(p.clone()), self.2))).collect()))
         }
         fn name(&self) -> String {
             self.0.clone()
@@ -1328,7 +1455,7 @@ mod t172_ahead_tests {
             let cases: Vec<String> = (0..4).map(|i| format!("0x{:040x}", 0xd0 + i)).collect();
             statuses_together(n, e, 1, &cases);
             for c in &cases {
-                let _ = draw_status(n, e, 1, c);
+                let _ = draw_status(n, e, 1, c, &[super::tests::SIXTEEN]);
             }
         });
         one_post_each(&took, "status");
@@ -1406,5 +1533,115 @@ mod t172_ahead_tests {
         for t in &took {
             assert_eq!(t.singles.lock().unwrap().iter().filter(|m| *m == "eth_getTransactionCount").count(), 1, "交还的答只取一次,再问即上网");
         }
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+
+    const JUDGE: &str = "0x1111111111111111111111111111111111111111";
+    const LOGIC: &str = "aabe2b547b555d08c26ad09cec4d9436bd5c2f80";
+    const CASE: [u8; 32] = [0xca; 32];
+
+    fn proxy() -> String {
+        format!("0x363d3d373d3d3d363d73{LOGIC}5af43d82803e903d91602b57fd5bf3")
+    }
+
+    fn at(b: &str) -> String {
+        format!("0x{}", b.repeat(20))
+    }
+
+    fn log(address: &str, topics: &[String], data: &str) -> Value {
+        Value::Obj(vec![
+            ("address".into(), Value::Str(address.into())),
+            ("blockNumber".into(), Value::Str("0x5".into())),
+            ("data".into(), Value::Str(data.into())),
+            ("topics".into(), Value::Arr(topics.iter().map(|t| Value::Str(t.clone())).collect())),
+        ])
+    }
+
+    fn face(judge: &str) -> String {
+        let w = |n: u64| hexform::encode(&abi::word_u64(n))[2..].to_string();
+        let mut out = vec![w(32), topic_of_address(judge)[2..].to_string(), "11".repeat(32), "22".repeat(32), "33".repeat(32)];
+        out.extend([1u64, 0, 1, 0, 3, 0, 2].map(w));
+        out.push(topic_of_address(&at("cc"))[2..].to_string());
+        out.extend([5_000u64, 0, 0, 16 * 32, 0].map(w));
+        format!("0x{}", out.concat())
+    }
+
+    type Said = Vec<(&'static str, Value, Result<Value, Value>)>;
+
+    fn on(tag: &str, both: &Said) -> (Nodes, Endpoints) {
+        let per: Vec<(&str, Vec<(&str, Value, Result<Value, Value>)>)> = ["a", "b"].iter().map(|n| (*n, both.clone())).collect();
+        (Nodes::answering(tag, &per), Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b"]}]}"#).unwrap())
+    }
+
+    fn text(s: &str) -> Value {
+        Value::Str(s.into())
+    }
+
+    fn found(tag: &str, only: Option<&str>) -> Discovered {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let seated = |a: &str, data: &str| log(a, &[seated_topic0(), topic_of_address(JUDGE), hexform::encode(&CASE)], data);
+        let zero = format!("0x{}", "0".repeat(64));
+        let emitters = [("f1", zero.as_str()), ("a1", &zero), ("c1", &zero), ("b1", &zero), ("d1", &zero), ("e1", "0x00")];
+        let logs: Vec<Value> = emitters.iter().map(|(b, d)| seated(&at(b), d)).filter(|l| only.is_none_or(|o| l.get("address").and_then(Value::as_str) == Some(o))).collect();
+        let mut filter = discovery_filter(JUDGE, only);
+        filter.push(("fromBlock".into(), text("0x0")));
+        filter.push(("toBlock".into(), text("0x9")));
+        filter.sort_by(|a, b| a.0.cmp(&b.0));
+        let call = |b: &str| Value::Arr(vec![call_object(&at(b), &seat_of_call(&CASE, 0)), text("0x9")]);
+        let reverted = Value::Obj(vec![("code".into(), Value::Int(3)), ("data".into(), text("0x29e8fbc5")), ("message".into(), text("execution reverted"))]);
+        let broke = Value::Obj(vec![("code".into(), Value::Int(1)), ("message".into(), text("internal server fault"))]);
+        let mut both: Said = vec![
+            ("eth_blockNumber", Value::Arr(vec![]), Ok(text("0x9"))),
+            ("eth_getLogs", Value::Arr(vec![Value::Obj(filter)]), Ok(Value::Arr(logs))),
+            ("eth_call", call("f1"), Err(reverted)),
+            ("eth_call", call("a1"), Ok(text(&face(JUDGE)))),
+            ("eth_call", call("c1"), Err(broke)),
+            ("eth_call", call("b1"), Ok(text("0x01"))),
+        ];
+        for b in ["f1", "a1", "c1", "b1", "e1"] {
+            both.push(("eth_getCode", Value::Arr(vec![text(&at(b)), text("0x9")]), Ok(text(&proxy()))));
+        }
+        both.push(("eth_getCode", Value::Arr(vec![text(&at("d1")), text("0x9")]), Ok(text("0x6001"))));
+        let (n, e) = on(tag, &both);
+        let code = hexform::encode(&galeed::cryptox::keccak256(&hexform::decode(&proxy()).unwrap()));
+        discover(&n, &e, 1, JUDGE, only, &code, 0).expect("the logs read").value
+    }
+
+    #[test]
+    fn discovery_hands_out_only_the_seats_their_contracts_answer_for() {
+        let d = found("held-standard", None);
+        assert_eq!(d.instances.iter().map(|i| (i.address.clone(), i.face.value.judge.clone())).collect::<Vec<_>>(), [(at("a1"), JUDGE.to_string())], "the seat it reads comes with it; victim: a judge named by an account of the standard's code that is no contract of it");
+        assert_eq!(d.unread.iter().map(|u| (u.address.clone(), matches!(u.why, ReadError::Shape { .. }))).collect::<Vec<_>>(), [(at("c1"), false), (at("b1"), true)], "not read, or read as nothing a seat is: owed by name");
+        assert_eq!((d.malformed, d.not_ours), (1, 0), "a log that names no seat is counted, and is neither a seat nor one unread");
+        let one = found("held-by-address", Some(&at("e1")));
+        assert_eq!((one.instances.len(), one.malformed), (0, 1));
+        let refused = found("held-by-address-refused", Some(&at("f1")));
+        assert_eq!((refused.instances.len(), refused.unread.len(), refused.malformed), (0, 0, 0));
+    }
+
+    fn standing(tag: &str, code: &str, address: &str, logs: Result<Vec<Value>, Value>) -> Result<bool, ReadError> {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let filter = Value::Obj(vec![("address".into(), text(address)), ("fromBlock".into(), text("0x5")), ("toBlock".into(), text("0x5"))]);
+        let both: Said = vec![("eth_blockNumber", Value::Arr(vec![]), Ok(text("0x9"))), ("eth_getCode", Value::Arr(vec![text(address), text("0x9")]), Ok(text(code))), ("eth_getLogs", Value::Arr(vec![filter]), logs.map(Value::Arr))];
+        let (n, e) = on(tag, &both);
+        deployment::case_stands(&n, &e, 1, address, 5)
+    }
+
+    #[test]
+    fn a_case_stands_where_its_own_number_gives_its_address() {
+        let init = hexform::decode(&format!("0x3d602d80600a3d3981f3{}", &proxy()[2..])).unwrap();
+        let deployer: [u8; 20] = hexform::decode(&galeed_anchor::chelek::DEPLOYER.to_ascii_lowercase()).unwrap().try_into().unwrap();
+        let real = hexform::encode(&galeed_anchor::deploy::create2(&deployer, &CASE, &init));
+        let opened = |a: &str| vec![log(a, &[format!("0x{}", "0e".repeat(32)), topic_of_address(JUDGE)], "0x"), log(a, &[format!("0x{}", "0f".repeat(32)), hexform::encode(&CASE)], "0x")];
+        assert_eq!(standing("stands", &proxy(), &real, Ok(opened(&real))), Ok(true));
+        assert_eq!(standing("stands-not", &proxy(), &at("f1"), Ok(opened(&at("f1")))), Ok(false), "the same code and the same logs at an address no case number gives; victim: a guild paying the gas of its draws");
+        assert_eq!(standing("stands-silent", &proxy(), &real, Ok(Vec::new())), Ok(false));
+        assert_eq!(standing("stands-own-code", "0x6001", &at("d1"), Ok(Vec::new())), Ok(true), "a venue that is no copy is its own code");
+        let broke = Value::Obj(vec![("code".into(), Value::Int(1)), ("message".into(), text("internal server fault"))]);
+        assert!(matches!(standing("stands-unread", &proxy(), &real, Err(broke)), Err(ReadError::Unread { .. })), "not read is neither");
     }
 }

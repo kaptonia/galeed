@@ -439,10 +439,10 @@ pub fn judge_page(ui: &mut egui::Ui, s: &mut Shell, i: usize) {
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let nums = quality::numbers(&prof);
     crate::window::desk::common::section(ui, t(Key::QualityNumbers), "", |ui| galeed_ui::card::card(ui, |ui| {
-        let amounts = amounts_line(s, &prof);
+        let (amounts, apart) = (amounts_line(s, &prof), quality::amounts_on(&prof).iter().any(|a| a.of != Key::ColAmount));
         crate::window::desk::kv(ui, &[(t(col_key(n::SIGNAL_SEATS)), galeed_ui::kv::Val::mono(&count(nums.get(key::CASES))))]);
         if !amounts.is_empty() {
-            galeed_ui::paint::text(ui, &(amounts.join(" + ")), galeed_ui::tokens::Type::Body, c(C::Ink2));
+            galeed_ui::paint::text(ui, &amounts.join(if apart { crate::verdict::LABEL_SEP } else { " + " }), galeed_ui::tokens::Type::Body, c(C::Ink2));
         }
         if let Some(Value::Int(n)) = nums.get(key::AMOUNTS_UNREAD).filter(|v| **v != Value::Int(0)) {
             crate::window::desk::note_cell(ui, &[(&fill1(Key::QualityAmountsUnread, &n.to_string()), C::Ink3)]);
@@ -456,7 +456,8 @@ pub fn complete(p: &Profile) -> bool {
 }
 
 pub fn amounts_line(s: &Shell, p: &Profile) -> Vec<String> {
-    quality::amounts_on(p).iter().map(|(chain, token, n)| crate::money::show(&s.tokens_on(*chain), token, &crate::money::Raw::units(*n))).collect()
+    let shown = |a: &quality::Sum| crate::money::show(&s.tokens_on(a.chain), &a.token, &crate::money::Raw::units(a.units));
+    quality::amounts_on(p).iter().map(|a| if a.of == Key::ColAmount { shown(a) } else { format!("{} {}", t(a.of), shown(a)) }).collect()
 }
 
 #[cfg(test)]

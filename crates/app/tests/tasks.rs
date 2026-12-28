@@ -165,7 +165,7 @@ fn placed() {
 struct Slow(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 impl galeed_chain::rpc::Endpoint for Slow {
-    fn call(&mut self, _: &str, _: &galeed::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
+    fn call(&mut self, _: &str, _: &galeed_chain::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::thread::sleep(std::time::Duration::from_millis(5));
         Ok(galeed_chain::wire::parse(b"\"0x1\"").expect("json"))
@@ -189,7 +189,7 @@ fn asking(t: &mut Tasks, kind: Kind) -> (std::sync::Arc<std::sync::atomic::Atomi
         let mut ep = ep;
         let n = std::thread::spawn(move || {
             let _in = galeed_chain::action::enter(action);
-            (0..400).take_while(|_| galeed_chain::patience::ask(&mut ep, "eth_blockNumber", &galeed::json::Value::Null).is_ok()).count()
+            (0..400).take_while(|_| galeed_chain::patience::ask(&mut ep, "eth_blockNumber", &galeed_chain::json::Value::Null).is_ok()).count()
         });
         let _ = done.send(n.join().expect("asked"));
         Err(Fault::known(Known::Unreachable, String::new()))
@@ -224,7 +224,7 @@ fn a_reading_nobody_waits_for_any_more_stops_asking_the_nodes() {
 struct Batching(std::sync::Arc<std::sync::atomic::AtomicUsize>);
 
 impl galeed_chain::rpc::Endpoint for Batching {
-    fn call(&mut self, _: &str, _: &galeed::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
+    fn call(&mut self, _: &str, _: &galeed_chain::json::Value) -> Result<galeed_chain::wire::W, galeed_chain::rpc::Trouble> {
         self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(galeed_chain::wire::parse(b"\"0x1\"").expect("json"))
     }
@@ -249,7 +249,7 @@ fn a_reading_nobody_waits_for_any_more_sends_no_batch_either_and_lands_as_cut_sh
         let (asked, (done, ends)) = (node.0.clone(), std::sync::mpsc::channel());
         let _ = t.spawn(kind, move || {
             let mut ep = galeed_chain::endpoints::remembering("batching", Box::new(node));
-            let two = |n: usize| [2 * n, 2 * n + 1].map(|i| ("eth_getTransactionReceipt", galeed::json::Value::Arr(vec![galeed::json::Value::Str(format!("0x{i:x}"))])));
+            let two = |n: usize| [2 * n, 2 * n + 1].map(|i| ("eth_getTransactionReceipt", galeed_chain::json::Value::Arr(vec![galeed_chain::json::Value::Str(format!("0x{i:x}"))])));
             let n = (0..400).take_while(|n| matches!(ep.call_batch(&two(*n)), Some(Ok(_)))).count();
             let _ = done.send(n);
             Err(Fault::known(Known::Unreachable, String::new()))

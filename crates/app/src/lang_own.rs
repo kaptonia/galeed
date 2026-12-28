@@ -389,7 +389,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 579] = [
+const REFUSAL: [(&str, Key); 587] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -733,6 +733,8 @@ const REFUSAL: [(&str, Key); 579] = [
     (galeed_casepost::refuse::FILE_NAME, Key::RefusalMsgFileName),
     (galeed_casepost::refuse::PARTIES_SHORT, Key::RefusalMsgPartiesShort),
     (galeed_casepost::refuse::LINE_ALONE, Key::RefusalMsgLineAlone),
+    (galeed_casepost::refuse::HIDDEN_LINE, Key::RefusalMsgHiddenLine),
+    (galeed_casepost::refuse::HIDDEN_NO_JUDGE, Key::RefusalMsgHiddenNoJudge),
     (galeed_casepost::refuse::NOT_MEMBER, Key::RefusalMsgNotMember),
     (galeed_casepost::refuse::RELAY_DOWN, Key::RefusalMsgRelayDown),
     (galeed_casepost::refuse::RELAY_REFUSED, Key::RefusalMsgRelayRefused),
@@ -750,6 +752,7 @@ const REFUSAL: [(&str, Key); 579] = [
     (crate::exhibits::E_SEALED, Key::RefusalEvSealed),
     (crate::exhibits::E_EXISTS, Key::RefusalEvExists),
     (crate::exhibits::E_UNSAVED, Key::RefusalEvUnsaved),
+    (crate::received::E_UNMARKED, Key::RefusalReceivedUnmarked),
     (crate::exhibits::E_NO_FILES, Key::RefusalEvNoFiles),
     (crate::exhibits::E_NOT_COMMITTED, Key::RefusalEvNotCommitted),
     (crate::exhibits::E_ON_CHAIN, Key::RefusalEvOnChain),
@@ -762,6 +765,8 @@ const REFUSAL: [(&str, Key); 579] = [
     (crate::addrbook::R_VENUE, Key::BookVenue),
     (crate::align::R_LEFT, Key::RefusalAlignLeft),
     (crate::align::R_START_UNFOUND, Key::RefusalAlignStartUnfound),
+    (crate::align::R_STANDARD_ABSENT, Key::RefusalAlignStandardAbsent),
+    (crate::align::R_STANDARD_UNREAD, Key::RefusalAlignStandardUnread),
     ("covenant.draft-moved", Key::RefusalCovenantDraftMoved),
     ("rules-shape", Key::RefusalRulesShape),
     ("no-deployer", Key::RefusalNoDeployer),
@@ -786,6 +791,7 @@ const REFUSAL: [(&str, Key); 579] = [
     ("silence-chain-time-unread", Key::RefusalSilenceChainTimeUnread),
     ("start-block-bad", Key::RefusalStartBlockBad),
     ("store", Key::RefusalStore),
+    (galeed_cli::names::R_SEND_UNKEPT, Key::RefusalSendUnkept),
     ("studio.no-draft", Key::RefusalStudioNoDraft),
     ("subdir", Key::RefusalSubdir),
     ("subscription-already-listed", Key::RefusalSubscriptionAlreadyListed),
@@ -823,6 +829,8 @@ const REFUSAL: [(&str, Key); 579] = [
     ("track-unresolved", Key::RefusalTrackUnresolved),
     ("transaction-refused", Key::RefusalTransactionRefused),
     ("tx-void", Key::RefusalTxVoid),
+    (galeed_cli::names::R_NONCE_GAP, Key::FaultWhatNonceGap),
+    (crate::moves::R_REQUEST_GAP, Key::FaultWhatNonceGap),
     ("unknown-file", Key::DoorWhyUnknownFile),
     ("unknown-word", Key::RefusalUnknownWord),
     ("unread", Key::RefusalUnread),

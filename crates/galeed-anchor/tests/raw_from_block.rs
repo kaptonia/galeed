@@ -7,7 +7,7 @@ fn landed() -> Vec<(String, galeed_chain::wire::W)> {
     rows.iter()
         .map(|r| {
             let chain = r.get("chain").and_then(Value::as_str).expect("chain").to_string();
-            (chain, galeed_chain::wire::from_core(r.get("tx").expect("tx")))
+            (chain, galeed_chain::wire::written(r.get("tx").expect("tx")))
         })
         .collect()
 }
@@ -33,14 +33,14 @@ fn every_kind_of_landed_transaction_is_rebuilt_from_its_block_down_to_its_hash()
 #[test]
 fn a_transaction_with_one_field_changed_never_passes_for_the_landed_one() {
     let (_, deposit) = landed().into_iter().find(|(c, t)| c == "op" && t.member("type").and_then(|v| v.as_str()) == Some("0x7e")).expect("the deposit");
-    let core = galeed_chain::wire::to_core(&deposit).expect("core");
+    let core = galeed_chain::wire::value_of(&deposit).expect("core");
     for (k, v) in [("gas", "0xf4241"), ("mint", "0x1"), ("to", "0x4200000000000000000000000000000000000016"), ("input", "0x00")] {
         let Value::Obj(mut m) = core.clone() else { panic!("an object") };
         m.iter_mut().filter(|(n, _)| n == k).for_each(|(_, x)| *x = Value::Str(v.into()));
-        let raw = raw_of(&galeed_chain::wire::from_core(&Value::Obj(m))).expect("bytes of some transaction");
+        let raw = raw_of(&galeed_chain::wire::written(&Value::Obj(m))).expect("bytes of some transaction");
         assert_ne!(galeed::cryptox::keccak256(&raw).to_vec(), hash_of(&deposit), "{k}: the hash tells");
     }
     let Value::Obj(m) = core else { panic!("an object") };
     let without: Vec<(String, Value)> = m.into_iter().filter(|(k, _)| k != "sourceHash").collect();
-    assert!(raw_of(&galeed_chain::wire::from_core(&Value::Obj(without))).is_none(), "no source hash: nothing to rebuild from");
+    assert!(raw_of(&galeed_chain::wire::written(&Value::Obj(without))).is_none(), "no source hash: nothing to rebuild from");
 }

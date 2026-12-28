@@ -31,7 +31,7 @@ fn block() -> String {
 }
 
 impl Endpoint for Node {
-    fn call(&mut self, method: &str, _params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, _params: &galeed_chain::json::Value) -> Result<W, Trouble> {
         if self.name == "limited" {
             return Err(Trouble::Node("{\"code\":-32005,\"message\":\"rate limit exceeded\"}".into()));
         }
@@ -108,7 +108,7 @@ fn a_block_one_node_has_beside_a_null_is_waited_for_and_settles_as_the_family_ju
     said.push_str(&format!("past: {} blocks {blocks} heads {heads}\n", kind(&r)));
     assert!(matches!(r, Reading::SingleSource { .. }), "{said}{r:?}");
     assert_eq!(blocks, 2, "{said}");
-    if let Ok(d) = std::env::var("T191_WALK") {
+    if let Ok(d) = std::env::var("T196_WALK") {
         let _ = std::fs::create_dir_all(&d);
         let _ = std::fs::write(std::path::Path::new(&d).join("settled-read.txt"), &said);
     }

@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 pub type Flow = eb::Flow<Value>;
 
 pub fn wire_up() {
-    galeed_cli::net::landed_by(follow);
+    galeed_cli::net::landed_by(|l| {
+        follow(l.chain, l.sender, l.hashes, l.landed);
+        crate::moves::follow(l);
+    });
 }
 
 pub const FLOWS: &str = galeed_store::places::fixed::BRIDGE_FLOWS;
@@ -722,7 +725,7 @@ fn priced(on: &On, call: abi::Call, me: &[u8; 20], amount: Amount) -> Result<(u1
             if held <= value {
                 return Err(crate::lang::with_detail(R_SHORT, format!("{held}<{}", value.saturating_add(1))));
             }
-            let (_, fees) = on.net.plan_fees_valued(&on.eps, on.chain, me, &to, value, &call.data, &mut weakest).map_err(said)?;
+            let fees = on.net.plan_fees_valued(&on.eps, on.chain, me, &to, value, &call.data, &mut weakest).map_err(said)?;
             let need = fees.cap_wei().saturating_add(value);
             if held < need {
                 return Err(crate::lang::with_detail(R_SHORT, format!("{held}<{need}")));
@@ -885,7 +888,7 @@ fn next_ready(data: &Path, account: &str, me: &str, id: &str, now: u64) -> Resul
     let from = crate::key::Address::parse(me).ok_or_else(|| me.to_string())?.0;
     let to = crate::key::Address::parse(&next.call.to).ok_or_else(|| next.call.to.clone())?.0;
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-    let (_, fees) = l1.net.plan_fees_valued(&l1.eps, l1.chain, &from, &to, 0, &next.call.data, &mut weakest).map_err(|f| crate::publish::says_of(&f))?;
+    let fees = l1.net.plan_fees_valued(&l1.eps, l1.chain, &from, &to, 0, &next.call.data, &mut weakest).map_err(|f| crate::publish::says_of(&f))?;
     let fees = galeed_chain::send::Fees { gas_limit: fees.gas_limit.max(next.floor), ..fees };
     let held = l1.held(me).map_err(said_text)?;
     if held < fees.cap_wei() {

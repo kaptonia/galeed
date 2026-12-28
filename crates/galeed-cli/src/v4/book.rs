@@ -463,6 +463,12 @@ pub(crate) fn request_payable(net: &Net, eps: &Endpoints, chain: u64, taker: &Ta
 }
 
 
+pub(crate) fn request_in_line(net: &Net, eps: &Endpoints, chain: u64, taker: &Taker, to: &str) -> Result<(), Value> {
+    let Taker::Request(r) = taker else { return Ok(()) };
+    let (sender, tx) = hexform::decode(to).and_then(|b| b.try_into().ok()).zip(succession::request_unsigned(&r.raw)).ok_or_else(|| cmd::refused_by(crate::codes::Reason::SuccessionRefused, n::R_REQUEST_FORM, vec![(n::RD_TO, cmd::s(to))]))?;
+    net.no_gap(eps, chain, &sender, tx.nonce).map_err(|refusal| cmd::with(refusal, n::RD_TO, cmd::s(to)))
+}
+
 pub fn accede_ready(net: &Net, eps: &Endpoints, chain: u64, holder: &str, me: &str) -> Result<(), Value> {
     let book = book_for_send(net, eps, chain)?;
     let book = hexform::encode(&book);
@@ -548,7 +554,7 @@ pub fn move_record(net: &Net, eps: &Endpoints, chain: u64, holder: &str, from: O
         Some(b) => b,
         None => return cmd::refused_by(crate::codes::Reason::SuccessionRefused, n::R_TO_ZERO, vec![(n::RD_TO, cmd::s(&to))]),
     };
-    if let Err(refusal) = request_payable(net, eps, chain, taker, &to) {
+    if let Err(refusal) = request_payable(net, eps, chain, taker, &to).and_then(|()| request_in_line(net, eps, chain, taker, &to)) {
         return refusal;
     }
     let (replaces, declare) = if pending.as_deref() == Some(to.as_str()) {
@@ -580,16 +586,11 @@ pub fn move_record(net: &Net, eps: &Endpoints, chain: u64, holder: &str, from: O
             },
         },
         Taker::Request(r) => {
-            let raw = hexform::encode(&r.raw);
-            match net.broadcast(eps, chain, &raw, 0, &book) {
+            let (nonce, fees) = succession::request_unsigned(&r.raw).map(|x| x.nonce).zip(galeed_chain::send::Fees::of_raw(&r.raw)).unwrap_or((0, galeed_chain::send::fallback()));
+            let call = tx::Call::Accede { book, holder: holder_bytes };
+            match net.hand_kept(eps, chain, &to_bytes, &call, fees, nonce, &hexform::encode(&r.raw), false, &mut |_| ()) {
+                Ok(receipt) => crate::net::receipt_face(&tx::Signed { raw: r.raw.clone(), tx_hash: galeed::cryptox::keccak256(&r.raw), sender: to_bytes, kind: tx::KIND_ACCEDE }, &receipt),
                 Err(refusal) => refusal,
-                Ok(()) => {
-                    let hash = hexform::encode(&galeed::cryptox::keccak256(&r.raw));
-                    match net.receipt(eps, chain, &hash) {
-                        Ok(receipt) => crate::net::receipt_face(&tx::Signed { raw: r.raw.clone(), tx_hash: galeed::cryptox::keccak256(&r.raw), sender: to_bytes, kind: tx::KIND_ACCEDE }, &receipt),
-                        Err(refusal) => refusal,
-                    }
-                }
             }
         }
     };
@@ -613,7 +614,7 @@ pub fn request_signed(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, hol
         let (book_hex, slot) = (hexform::encode(&book), succession::pending_slot(&holder_bytes));
         let over = cmd::obj(vec![(book_hex.as_str(), cmd::obj(vec![(n::K_STATE_DIFF, cmd::obj(vec![(slot.as_str(), cmd::s(&format!("0x{:0>64}", me.trim_start_matches("0x"))))]))]))]);
         let estimate = net
-            .estimate_over(eps, chain, galeed_chain::send::estimate_call(&key.address(), &target, &data), Some(&over), &mut weakest)
+            .estimate_over(eps, chain, galeed_chain::settle::estimate_call(&key.address(), &target, &data), Some(&over), &mut weakest)
             .map_err(|f| cmd::refused_by(crate::codes::Reason::SuccessionRefused, n::R_REQUEST_UNESTIMATED, vec![(n::K_DETAIL, f)]))?;
         crate::net::gas_limit(estimate)?
     };

@@ -3,7 +3,16 @@
     {
       "name": "ERAVON",
       "views": [
-        { "function": "feeQuoted", "input": "none", "returns": "(uint256 lf,uint256 capInToken,uint256 priceToken,uint256 priceUnit,uint64 rateAt)", "label": "subject cap in token", "role": "amountCap", "at": 1, "target": "venue" }
+        { "function": "feeQuoted", "input": "none", "returns": "(uint256 lf,uint256 capInToken,uint256 priceToken,uint256 priceUnit,uint64 rateAt)", "label": "subject cap in token", "role": "amountCap", "at": 1, "target": "venue" },
+        { "function": "status", "input": "none", "returns": "(uint8 phase,uint256 seats,uint256 premium,uint256 deposit,uint256 lfHeld,uint256 unpaid,uint64 claimedAt,uint64 disputedAt,bool pendingRedraw,uint64 redrawDeadline,uint64 drawBlock,uint256 panelIndex,bytes32 panelHash,uint256 panelSize,address root,address router)", "label": "status", "role": "none", "at": 0, "target": "venue" }
+      ]
+    },
+    {
+      "name": "MIKNAH",
+      "views": [
+        { "function": "status", "input": "none", "returns": "(uint8 phase,uint8 terminal,bool noJudge,uint64 t0,bool lastSet,uint64 lastPeriod,uint64 tStop,uint64 settled,uint32 openClaims,uint32 standing,uint256 seats,uint256 claims,bool pendingDraw,uint64 drawBlock,uint64 drawDeadline,uint64 paidThrough,uint64 heldPeriod)", "label": "status", "role": "none", "at": 0, "target": "venue" },
+        { "function": "escrow", "input": "none", "returns": "(uint256 deposit,uint256 reserve,uint256 bond,uint256 rowPaying,uint256 rowServing,uint256 lf,uint256 depositTarget,uint256 bondTarget,uint256 locked,uint256 onceHeld,uint256 standbyHeld,uint256 unpaid)", "label": "escrow", "role": "none", "at": 0, "target": "venue" },
+        { "function": "head", "input": "none", "returns": "(bytes32 hash,uint32 seq,uint256 dues,uint256 counted,uint32 notice)", "label": "head", "role": "none", "at": 0, "target": "venue" }
       ]
     },
     { "name": "", "views": [] }
@@ -13,6 +22,7 @@
       "name": "ERAVON - 担保交易",
       "name_en": "ERAVON - Escrow",
       "standard": true,
+      "logic": "0xAabe2B547b555d08c26ad09CEc4D9436bD5C2F80",
       "kind": "ERAVON",
       "quote_type": "(address token,uint16 premiumBps,address feeUnit,address feedToken,address feedUnit,uint32 maxStale,uint256 feeFixed,uint16 feeBps,uint256 feeMin,uint256 feeMax,uint256 amountCap,uint32 rulingWindow,uint32 offerWindow,uint8 lapseDefault,bool autoAccept)",
       "chains": [
@@ -28,6 +38,8 @@
       "name": "ERAVON - 担保交易(旧合约)",
       "name_en": "ERAVON - Escrow (earlier contract)",
       "standard": true,
+      "earlier": true,
+      "logic": "0x63c2C2a4b21Ad15d68F2A42e746feDB1D8470875",
       "kind": "ERAVON",
       "quote_type": "(address token,uint16 premiumBps,address feeUnit,address feedToken,address feedUnit,uint32 maxStale,uint256 feeFixed,uint16 feeBps,uint256 feeMin,uint256 feeMax,uint256 amountCap,uint32 rulingWindow,uint32 offerWindow,uint8 lapseDefault,bool autoAccept)",
       "chains": [
@@ -36,6 +48,17 @@
         { "chain": 10, "code_hash": "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", "first_block": 160086565, "panel": "0x4eD1d231cD27a84517F183f1455188713dbD06d1" },
         { "chain": 8453, "code_hash": "0x9fcd87aa6d3f7b07234d4eba0cd8277506802498b41c377764ef05b3afb5583f", "first_block": 70877549, "panel": "0x4eD1d231cD27a84517F183f1455188713dbD06d1" }
       ]
+    },
+    {
+      "name": "MIKNAH - 服务合同",
+      "name_en": "MIKNAH - Service contract",
+      "standard": true,
+      "logic": "0x1694Dc753dADB1d9E4FBd94289cBbC807Ac6e3e1",
+      "kind": "MIKNAH",
+      "quote_type": "(address token,uint16 premiumBps,address feeUnit,address feedToken,address feedUnit,uint32 maxStale,uint256 feeFixed,uint16 feeBps,uint256 feeMin,uint256 feeMax,uint256 amountCap,uint32 rulingWindow,uint32 offerWindow,bool autoAccept)",
+      "code_hash": "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281",
+      "panel": "0xC8B495E85131520d795E9779b47Fc71AdDCA22D9",
+      "chains": []
     }
   ]
 }

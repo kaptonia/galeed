@@ -103,7 +103,7 @@ pub fn may_send(answers: &[(String, Result<Value, Trouble>)]) -> Result<(), Refu
 pub fn ask(ep: &mut dyn Endpoint, of: &[u8; 20]) -> (String, Result<Value, Trouble>) {
     crate::seam();
     let name = ep.name();
-    (name, ep.call(CODE_METHOD, &code_params(of)).map(|w| crate::wire::to_core(&w).unwrap_or(Value::Null)))
+    (name, ep.call(CODE_METHOD, &crate::form::core(&code_params(of))).map(|w| crate::wire::value_of(&w).unwrap_or(Value::Null)))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

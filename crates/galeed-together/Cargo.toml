@@ -6,3 +6,4 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+zikaron-together = { path = "../../vendor/zikaron-crates/crates/zikaron-together" }

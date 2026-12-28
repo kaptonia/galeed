@@ -156,9 +156,9 @@ fn the_sign_out_card_shows_the_whole_text_it_publishes_and_scrolls_to_its_end() 
     assert!(end.bottom() < w.all(t(Key::VerdictTabCheckout)).last().expect("its key").top(), "above the keys");
     let s = &mut w.p.shell().desk;
     s.verdict_md = format!("见 {}。", verdict::cite_text("买家-9", &manifest));
-    let row = crate::exhibits::Row { class: crate::exhibits::CLASS_SEAT, role: String::new(), n: 1, manifest: manifest.clone(), by: String::new(), block: None, at: None, state: crate::exhibits::ROW_LANDED, files: None, messages: None, note: None, opened: None, why: None, refused: None };
+    let row = crate::exhibits::Row { class: crate::exhibits::CLASS_SEAT, n: 1, manifest: manifest.clone(), state: crate::exhibits::ROW_LANDED, ..Default::default() };
     let settled = format!("见 {}。", verdict::cite_text(&crate::exhibits::code_of(&row), &manifest));
-    s.post.store = Some((store_here(s).key, 0, Ok(galeed::json::Value::Obj(vec![("rows".to_string(), galeed::json::Value::Arr(vec![row.face()]))]))));
+    s.post.store = Some((store_here(s).key, 0, Ok(vec![row])));
     assert_ne!(settled, s.verdict_md);
     assert_eq!(to_publish(s), settled, "victim: a judge who signs a text renamed after it was shown");
 }

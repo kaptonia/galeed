@@ -25,7 +25,13 @@ pub fn install() {
     galeed_cli::net::home_chains_by(crate::endpoints::home_chains);
     galeed_cli::net::home_kept_by(crate::endpoints::kept);
     galeed_cli::net::home_indexed_by(crate::endpoints::indexed);
+    galeed_cli::net::queued_by(queued);
     crate::bridge::wire_up();
+}
+
+fn queued() -> Vec<crate::queue::Queue> {
+    use crate::queue::Kept as _;
+    homes().filter_map(|h| crate::queue::Queue::read(&crate::home::Home::bare(h)).ok()).collect()
 }
 
 struct Desk;

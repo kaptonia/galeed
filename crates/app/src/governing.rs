@@ -1,3 +1,4 @@
+use crate::received::Unplaced;
 use galeed::json::Value;
 use std::path::Path;
 
@@ -80,6 +81,10 @@ pub fn landed(data: &Path, addr: &str, venue: &str, case_id: &str) -> Vec<Landed
 
 pub fn of_case(data: &Path, addr: &str, venue: &str, case_id: &str, seats: &[(u64, String)]) -> Vec<Governing> {
     matched(seats, &landed(data, addr, venue, case_id))
+}
+
+pub fn received_at(data: &Path, addr: &str, venue: &str, case_id: &str, seat: u64, terms_hash: &str) -> bool {
+    received(&of_case(data, addr, venue, case_id, &[(seat, terms_hash.to_ascii_lowercase())]), seat)
 }
 
 pub fn seats_of(seats: &[crate::watch::Seat], venue: &str, case_id: &str) -> Vec<(u64, String)> {
@@ -202,14 +207,15 @@ pub fn save_to(dir: &Path, name: &str, bytes: &[u8]) -> Result<std::path::PathBu
         return Err(R_UNSAVED);
     }
     let at = dir.join(&rel);
-    if galeed_store::local::exists(&at) {
-        return Err(R_EXISTS);
-    }
     if let Some(up) = at.parent() {
         galeed_store::local::create_dir_all(up).map_err(|_| R_UNSAVED)?;
     }
-    galeed_store::local::write_plain(&at, bytes).map_err(|_| R_UNSAVED)?;
-    Ok(at)
+    match crate::received::place(&at, bytes) {
+        Ok(()) => Ok(at),
+        Err(Unplaced::Exists) => Err(R_EXISTS),
+        Err(Unplaced::Unwritten(_)) => Err(R_UNSAVED),
+        Err(Unplaced::Unmarked(_)) => Err(crate::received::E_UNMARKED),
+    }
 }
 
 pub fn save_file(data: &Path, addr: &str, case_id: &str, manifest: &str, name: &str, dir: &Path) -> Result<std::path::PathBuf, &'static str> {

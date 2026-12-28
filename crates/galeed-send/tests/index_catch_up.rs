@@ -84,7 +84,7 @@ fn index(plan: Plan) -> Index {
 struct Node(String, u64, Arc<AtomicUsize>);
 
 impl Endpoint for Node {
-    fn call(&mut self, method: &str, params: &Value) -> Result<W, Trouble> {
+    fn call(&mut self, method: &str, params: &galeed_chain::json::Value) -> Result<W, Trouble> {
         let said = match method {
             "eth_chainId" => format!("\"0x{CHAIN:x}\""),
             "eth_blockNumber" => format!("\"0x{:x}\"", self.1),
@@ -93,7 +93,7 @@ impl Endpoint for Node {
                 "[]".to_string()
             }
             "eth_getTransactionReceipt" => {
-                let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+                let b = params.as_arr().and_then(|p| p.first()).and_then(galeed_chain::json::Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
                 format!(r#"{{"blockNumber":"0x{b:x}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, log_at(b))
             }
             _ => return Err(Trouble::Node(r#"{"code":-32601,"message":"the method does not exist"}"#.into())),

@@ -532,7 +532,8 @@ fn income_tab(ui: &mut egui::Ui, s: &mut Shell, pointer: &str) {
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     super::gstats::tiles(ui, s, "guild.income.money", &tally);
-    let cols = [Col::new(t(Key::ColCase)), Col::new(t(Key::ColAmount)), Col::new(t(Key::WalletExpectedStandby)), Col::new(t(Key::WalletExpectedLitigation)), Col::new(t(Key::ColState))];
+    let amounts = super::gcases::amounts_of(&facts);
+    let cols = [Col::new(t(Key::ColCase)), Col::new(amounts.head()), Col::new(t(Key::WalletExpectedStandby)), Col::new(t(Key::WalletExpectedLitigation)), Col::new(t(Key::ColState))];
     let table: Vec<Vec<Cell>> = facts
         .iter()
         .map(|f| {
@@ -542,7 +543,7 @@ fn income_tab(ui: &mut egui::Ui, s: &mut Shell, pointer: &str) {
                 Some(_) => (Cell::Note(t(Key::VerdictRefundUnread).to_string()), Cell::Note(t(Key::VerdictRefundUnread).to_string())),
                 None => (Cell::Note("—".to_string()), Cell::Note("—".to_string())),
             };
-            vec![Cell::Text(super::gcases::case_words(s, f)), crate::money::cell(&s.tokens_on(f.chain), &f.token, &f.amount), standby, litigation, super::gcases::state_cell(s, f)]
+            vec![super::gcases::case_cell(s, f), super::gcases::amount_cell(s, amounts, f), standby, litigation, super::gcases::state_cell(s, f)]
         })
         .collect();
     let empty = t(if s.figures.of(&acct).is_none() { Key::U4ChainUnread } else { Key::GuildIncomeNone });

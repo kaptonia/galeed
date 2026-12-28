@@ -1074,8 +1074,8 @@ pub fn estimate_bytes(w: &crate::publish::Wire, guild: &str, document: Vec<u8>) 
 pub fn estimate_call(w: &crate::publish::Wire, sender: &[u8; 20], to: &[u8; 20], data: &[u8]) -> Result<(u64, u128, bool), &'static str> {
     let (net, eps) = crate::publish::net_with_wire(w).map_err(|_| crate::publish::CHAIN_UNREAD)?;
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-    let (plan, fees) = net.plan_fees(&eps, w.chain_id, sender, to, data, &mut weakest).map_err(|face| estimate_refused(&face))?;
-    Ok((plan.gas_limit, fees.cap_wei(), !fees.from_chain))
+    let fees = net.plan_fees(&eps, w.chain_id, sender, to, data, &mut weakest).map_err(|face| estimate_refused(&face))?;
+    Ok((fees.gas_limit, fees.cap_wei(), !fees.from_chain))
 }
 
 pub const ESTIMATE_REVERT: &str = galeed_cli::names::R_ESTIMATE_REVERT;
@@ -1326,7 +1326,7 @@ fn standards_of(quotes: &Value, held: &[amanah::Item]) -> Vec<amanah::Item> {
         out.push(held.iter().find(|i| same(i)).cloned().unwrap_or_else(|| amanah::Item {
             chain_id: chain,
             from_block: amanah::kinds::by_code(&hash).and_then(|p| p.on(chain)).map_or(0, |(_, first)| first),
-            views: amanah::kinds::by_code(&hash).and_then(|p| amanah::kinds::all().into_iter().find(|k| k.name == p.kind)).map(|k| k.views).unwrap_or_default(),
+            views: amanah::kinds::by_code(&hash).map(amanah::kinds::Preset::views).unwrap_or_default(),
             code_hash: hash.clone(),
             standard: true,
             ..amanah::Item::default()

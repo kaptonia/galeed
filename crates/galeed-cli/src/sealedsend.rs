@@ -4,10 +4,11 @@ use crate::sealed::Opened;
 use crate::verbs;
 use galeed_send::batch::{self, Batch, GasAsk, Heard, Landed, Receipt, Sender, Stuck};
 use galeed_send::node::{Endpoint, NodeAddr};
-use galeed_send::{Code, End, Trouble, Why};
+use galeed_send::{Code, End, Refused, Trouble, Why};
 
 pub enum Fail {
     Send(Trouble),
+    Held(Refused),
     Seal(galeed_seal::Trouble),
     Out { tx: String, why: Box<Fail> },
 }
@@ -15,6 +16,15 @@ pub enum Fail {
 impl From<Trouble> for Fail {
     fn from(t: Trouble) -> Fail {
         Fail::Send(t)
+    }
+}
+
+impl From<Refused> for Fail {
+    fn from(r: Refused) -> Fail {
+        match r {
+            Refused::Sent(t) => Fail::Send(t),
+            r => Fail::Held(r),
+        }
     }
 }
 
@@ -32,6 +42,7 @@ impl galeed_send::End for Home<'_> {
     fn code_of(f: &Fail) -> Option<String> {
         match f {
             Fail::Send(t) => Some(t.code.as_str().to_string()),
+            Fail::Held(r) => Some(r.code().to_string()),
             Fail::Seal(t) => Some(crate::sealed::word(t.code)),
             Fail::Out { why, .. } => Home::code_of(why),
         }
@@ -75,6 +86,10 @@ impl galeed_send::End for Home<'_> {
 
     fn machine(&self) -> Result<std::path::PathBuf, Fail> {
         Ok(self.0.machine().to_path_buf())
+    }
+
+    fn sent_beside(&self) -> Vec<galeed_chain::nonce::Own> {
+        crate::net::sent_from(self.0.machine()).into_iter().chain(crate::net::queued()).collect()
     }
 }
 
@@ -144,6 +159,10 @@ impl galeed_send::End for Writing<'_> {
 
     fn machine(&self) -> Result<std::path::PathBuf, Gate> {
         self.0.machine().map_err(Gate::Fail)
+    }
+
+    fn sent_beside(&self) -> Vec<galeed_chain::nonce::Own> {
+        self.0.sent_beside()
     }
 
     fn tail(&self) -> Result<(), Gate> {
@@ -311,6 +330,7 @@ pub fn leaving(q: &galeed_seal::queue::Queue, anchored: &[String], chain: u64) -
 fn fail_said(f: &Fail) -> String {
     match f {
         Fail::Send(t) => said(&t.why),
+        Fail::Held(r) => r.tail(),
         Fail::Seal(t) => t.tail.clone(),
         Fail::Out { why, .. } => fail_said(why),
     }
@@ -423,6 +443,7 @@ fn refused(f: Fail) -> Answer {
         Fail::Seal(t) => crate::sealed::refused(&t),
         Fail::Send(Trouble { code: Code::OnChain, why: Why::OnChain { names, tx, block, .. }, .. }) => verbs::on_chain(&names, &tx, block),
         Fail::Send(Trouble { code: Code::TooEarly, why: Why::TooEarly { chain, head_time, after }, .. }) => verbs::too_early(&verbs::fence_detail(chain, head_time, after)),
+        Fail::Held(r) => send_refused(r.code(), &r.tail(), false, Said::SendRefused.text().to_string()),
         Fail::Send(t @ Trouble { why: Why::Scan { .. }, .. }) if matches!(&t.why, Why::Scan { refused, .. } if refused.iter().any(|r| r.over_asks().is_some())) => send_refused(t.code.as_str(), &said(&t.why), t.network(), out::over_asks_line()),
         Fail::Send(t) => send_refused(t.code.as_str(), &said(&t.why), t.network(), Said::SendRefused.text().to_string()),
     }
@@ -438,6 +459,9 @@ fn nothing_queued(unread: Option<Trouble>) -> Result<Answer, Fail> {
 pub fn send_refused(code: &str, detail: &str, network: bool, line: String) -> Answer {
     if code == Code::TooEarly.as_str() {
         return verbs::too_early(detail);
+    }
+    if code == Code::NonceGap.as_str() {
+        return verbs::nonce_gap(detail);
     }
     let members = vec![(Key::Token, s(code)), (Key::Detail, s(detail))];
     let a = if network { out::unanswered(Reason::SendRefused, members) } else { out::denied(Reason::SendRefused, members) };

@@ -18,6 +18,7 @@ pub(crate) fn clear_chain(s: &mut Shell) {
     s.seat_items.clear();
     s.amount_cap.clear();
     s.case_rows.clear();
+    crate::venue_data::stale(s);
 }
 
 pub fn read_chain_then(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool, then: Option<fn(&mut Shell, Option<&dyn crate::work::Window>, bool)>) {

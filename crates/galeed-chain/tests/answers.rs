@@ -3,7 +3,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::rpc::{self, Endpoint, Http, Replay, Trouble};
 use galeed_chain::said::{self, Refusal};
 use galeed_chain::wire::{self, W};
@@ -43,12 +43,12 @@ fn node(rule: impl Fn(&str, usize) -> Reply + Send + Sync + 'static) -> (String,
             std::thread::spawn(move || {
                 let mut s = s;
                 while let Some(body) = read_request(&mut s) {
-                    let v = galeed::json::read(&body).unwrap_or(Value::Null);
+                    let v = galeed_chain::json::parse(&body).unwrap_or(Value::Null);
                     let member = |k: &str| match &v {
                         Value::Obj(m) => m.iter().find(|(n, _)| n == k).map(|(_, x)| x.clone()),
                         _ => None,
                     };
-                    let id = member("id").map(|i| galeed::json::canonical_text(&i)).unwrap_or_default();
+                    let id = member("id").map(|i| String::from_utf8_lossy(&galeed_chain::json::canon_bytes(&i)).into_owned()).unwrap_or_default();
                     let method = match member("method") {
                         Some(Value::Str(m)) => m,
                         _ => String::new(),
@@ -187,4 +187,16 @@ fn a_receipt_wait_of_zero_asks_one_round() {
     let got = send::confirm_each(&mut [&mut refusing, &mut empty], &[1u8; 32], Duration::ZERO, &[]);
     assert!(matches!(got, send::Confirm::NotYet), "{got:?}");
     assert_eq!((refusing.0, empty.0), (1, 1));
+}
+
+#[test]
+fn a_proof_two_nodes_give_alike_agrees_though_one_adds_a_member_that_is_no_part_of_it() {
+    const PROOF: &str = r#""accountProof":["0xf8"],"address":"0x00000000000000000000000000000000000000c1","balance":"0x0","codeHash":"0x01","nonce":"0x0","storageHash":"0x02","storageProof":[]"#;
+    let gives = |more: &'static str| node(move |_, _| Reply::Say(200, format!("{{\"jsonrpc\":\"2.0\",\"id\":{{id}},\"result\":{{{PROOF}{more}}}}}"))).0;
+    let q = Value::Arr(vec![Value::Str("0x00000000000000000000000000000000000000c1".into()), Value::Arr(Vec::new()), Value::Str("0x64".into())]);
+    let eps: Vec<galeed_chain::node::Endpoint> = [gives(""), gives(r#","size":"0x10""#)].iter().map(|u| galeed_chain::node::Endpoint::at(1, u.as_str())).collect();
+    let got = galeed_chain::node::ask(&eps, "eth_getProof", &q).expect("victim: one whose two nodes give the same proof, one of them with a word of its own beside it, told that they differ");
+    assert_eq!((got.sources, got.single_source, got.value.member("size")), (2, false, None));
+    let apart: Vec<galeed_chain::node::Endpoint> = [gives(""), gives(r#","key":"0x10""#)].iter().map(|u| galeed_chain::node::Endpoint::at(1, u.as_str())).collect();
+    assert!(galeed_chain::node::ask(&apart, "eth_getProof", &q).is_err(), "a member that is part of it still tells them apart");
 }

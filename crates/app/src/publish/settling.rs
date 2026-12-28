@@ -73,7 +73,7 @@ fn more(fees: Fees) -> Fees {
 fn planned(net: &Net, eps: &Endpoints, chain: u64, sender: &[u8; 20], call: &galeed_anchor::tx::Call) -> Result<Fees, String> {
     let (to, data) = call.to_and_data(sender);
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-    net.plan_fees(eps, chain, sender, &to, &data, &mut weakest).map(|(_, f)| f).map_err(|f| says_of(&f))
+    net.plan_fees(eps, chain, sender, &to, &data, &mut weakest).map_err(|f| says_of(&f))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

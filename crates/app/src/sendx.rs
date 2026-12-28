@@ -94,6 +94,11 @@ impl galeed_send::End for Desk {
         crate::home::machine_dir()
     }
 
+    fn sent_beside(&self) -> Vec<galeed_chain::nonce::Own> {
+        let sent = crate::home::machine_dir().map(|m| galeed_cli::net::sent_from(&m)).unwrap_or_default();
+        sent.into_iter().chain(galeed_cli::net::queued()).collect()
+    }
+
     fn note(&self, n: galeed_send::Note) {
         match n {
             galeed_send::Note::Stage(at) => crate::task::stage_at(crate::task::Kind::Anchor, at),

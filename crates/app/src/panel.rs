@@ -1349,7 +1349,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t164-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t169-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1359,7 +1359,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t180-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t185-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -1380,6 +1380,7 @@ mod draws_tests {
     fn a_case_whose_code_does_not_read_is_judged_again_and_nothing_is_rescanned() {
         use galeed_venue::deployment::Recognised as R;
         let case = "0x00000000000000000000000000000000000000e7".to_string();
+        let stood = |_: &str, _: u64| Ok::<bool, ()>(true);
         let mut st = Draws::default();
         let mut reads = 0;
         let mut fresh = vec![(case.clone(), 7u64)];
@@ -1390,7 +1391,7 @@ mod draws_tests {
             let (watch, unread) = judge_pending(&pending, |_| {
                 reads += 1;
                 R::Unavailable { reading: "unavailable".into(), who: Vec::new() }
-            }, |_, _| true);
+            }, |_, _| true, stood);
             assert!(watch.is_empty());
             st.unread = unread;
             assert_eq!(st.scanned, Some(head), "日志照推:第 {head} 块以前不再问");
@@ -1398,23 +1399,45 @@ mod draws_tests {
         }
         assert_eq!(reads, 3, "一趟一次读码,不多");
         let pending = st.take_pending(Vec::new(), None);
-        let (watch, unread) = judge_pending(&pending, |_| R::RedLine { want: String::new(), got: "0xcc".into(), sourcing: "agreed" }, |c, code| c == case && code == "0xcc");
+        let (watch, unread) = judge_pending(&pending, |_| R::RedLine { want: String::new(), got: "0xcc".into(), sourcing: "agreed" }, |c, code| c == case && code == "0xcc", stood);
         assert_eq!((watch, unread), (vec![(case.clone(), 7)], Vec::new()));
         st.unread = vec![(case.clone(), 7)];
         assert_eq!(st.take_pending(vec![(case.to_ascii_uppercase().replace("0X", "0x"), 9)], None).len(), 1);
-        let gone = |r: R| judge_pending(&[(case.clone(), 7)], move |_| r.clone(), |_, _| false);
+        let gone = |r: R| judge_pending(&[(case.clone(), 7)], move |_| r.clone(), |_, _| false, stood);
         assert_eq!(gone(R::NoCode { sourcing: "agreed" }), (Vec::new(), Vec::new()));
         assert_eq!(gone(R::Yes { code_hash: "0xcc".into(), sourcing: "agreed" }), (Vec::new(), Vec::new()));
     }
 
     #[test]
+    fn a_guild_watches_what_it_engaged_on_and_nothing_else() {
+        let row = |members: Vec<(&str, &str)>| Value::Obj(members.into_iter().map(|(k, v)| (k.to_string(), Value::Str(v.into()))).collect());
+        let (standard, book, venue) = (format!("0x{}", "aa".repeat(32)), format!("0x{}", "b0".repeat(20)), format!("0x{}", "c1".repeat(20)));
+        let engaged = [row(vec![(n::K_BOOK, &book), (n::K_CODE_HASH, &standard), (n::K_TERMS_HASH, &standard)]), row(vec![(n::K_VENUE, &venue), (n::K_CODE_HASH, "0xdd")])];
+        let case = format!("0x{}", "e7".repeat(20));
+        assert!(engaged_for(&engaged, &case, &standard.to_ascii_uppercase().replacen("0X", "0x", 1)), "any contract of the standard; victim: the two sides whose judge nobody draws");
+        assert!(engaged_for(&engaged, &venue.to_ascii_uppercase().replacen("0X", "0x", 1), "0xdd"), "the venue itself");
+        assert!(!engaged_for(&engaged, &case, "0xdd") && !engaged_for(&engaged, &case, &format!("0x{}", "ab".repeat(32))) && !engaged_for(&[], &case, &standard), "victim: a guild that pays the gas of draws it never took on");
+    }
+
+    #[test]
+    fn an_account_of_the_quoted_code_that_no_contract_opened_is_never_watched() {
+        use galeed_venue::deployment::Recognised as R;
+        let pending = [("0x00000000000000000000000000000000000000f1".to_string(), 7), ("0x00000000000000000000000000000000000000a1".to_string(), 8), ("0x00000000000000000000000000000000000000c1".to_string(), 9)];
+        let code = |_: &str| R::Yes { code_hash: "0xcc".into(), sourcing: "agreed" };
+        let (watch, unread) = judge_pending(&pending, code, |_, _| true, |c, at| match at {
+            7 => Ok(false),
+            8 => Ok(true),
+            _ => Err(c.to_string()),
+        });
+        assert_eq!((watch, unread), (vec![pending[1].clone()], vec![pending[2].clone()]), "victim: a guild that pays the gas of draws in an account someone wrote to look like a case");
+    }
+
+    #[test]
     fn a_runs_refusal_is_a_cases_own_never_the_cases_left_unread() {
         let row = |why: &str| DrawRow { case: "0xe7".into(), why: Some(why.to_string()), sent: None };
-        assert_eq!(said_of(&[row(v4::DRAW_NO_FUNDS)], None).as_deref(), Some(v4::DRAW_NO_FUNDS));
-        assert_eq!(said_of(&[row(v4::DRAW_NO_FUNDS)], Some("covenant".into())).as_deref(), Some(v4::DRAW_NO_FUNDS), "案的真拒因在先");
-        assert_eq!(said_of(&[row(v4::DRAW_NOT_ARMED)], None), None, "盯着的常态不是拒");
-        assert_eq!(said_of(&[], Some("covenant".into())).as_deref(), Some("covenant"));
-        assert_eq!(said_of(&[], None), None, "只有未判定的案:一趟照常,无拒");
+        assert_eq!(said_of(&[row(v4::DRAW_NO_FUNDS)]).as_deref(), Some(v4::DRAW_NO_FUNDS));
+        assert_eq!(said_of(&[row(v4::DRAW_NOT_ARMED)]), None, "盯着的常态不是拒");
+        assert_eq!(said_of(&[]), None, "只有未判定的案:一趟照常,无拒");
     }
 
     #[test]
@@ -1896,14 +1919,18 @@ fn case_rows(rows: &[(String, u64)]) -> Value {
     Value::Arr(rows.iter().map(|(c, b)| json_obj(vec![(k::BLOCK, Value::Int(*b)), (k::CASE, s(c))])).collect())
 }
 
-fn judge_pending(pending: &[(String, u64)], mut code_of: impl FnMut(&str) -> galeed_venue::deployment::Recognised, quoted: impl Fn(&str, &str) -> bool) -> (Vec<(String, u64)>, Vec<(String, u64)>) {
+fn judge_pending<E>(pending: &[(String, u64)], mut code_of: impl FnMut(&str) -> galeed_venue::deployment::Recognised, ours: impl Fn(&str, &str) -> bool, stands: impl Fn(&str, u64) -> Result<bool, E>) -> (Vec<(String, u64)>, Vec<(String, u64)>) {
     use galeed_venue::deployment::Recognised as R;
     let (mut watch, mut unread) = (Vec::new(), Vec::new());
     for (case, block) in pending {
         match code_of(case) {
             R::Yes { code_hash, .. } | R::RedLine { got: code_hash, .. } => {
-                if quoted(case, &code_hash) {
-                    watch.push((case.clone(), *block));
+                if ours(case, &code_hash) {
+                    match stands(case, *block) {
+                        Ok(true) => watch.push((case.clone(), *block)),
+                        Ok(false) => {}
+                        Err(_) => unread.push((case.clone(), *block)),
+                    }
                 }
             }
             R::NoCode { .. } => {}
@@ -1917,8 +1944,15 @@ pub fn rows_unsaid(rows: &[DrawRow]) -> Vec<(String, String)> {
     rows.iter().filter_map(|r| r.why.clone().filter(|w| !quiet(w)).map(|w| (if r.case.is_empty() { draw_key::CASES.to_string() } else { r.case.clone() }, w))).collect()
 }
 
-fn said_of(rows: &[DrawRow], covenant: Option<String>) -> Option<String> {
-    rows.iter().find_map(|r| r.why.clone().filter(|w| !quiet(w))).or(covenant)
+fn said_of(rows: &[DrawRow]) -> Option<String> {
+    rows.iter().find_map(|r| r.why.clone().filter(|w| !quiet(w)))
+}
+
+fn engaged_for(engaged: &[Value], case: &str, code_hash: &str) -> bool {
+    engaged.iter().map(Target::of_row).any(|t| match &t.standard {
+        Some(h) => h.eq_ignore_ascii_case(code_hash.trim()),
+        None => t.at.eq_ignore_ascii_case(case),
+    })
 }
 
 fn panel_why(failure: Option<&str>) -> String {
@@ -1985,7 +2019,7 @@ pub fn draw_scan_from(scanned: Option<u64>, engaged: &[Value], chain_start: u64)
     scanned.map_or_else(|| engaged.iter().filter_map(row_block).min().unwrap_or(chain_start), |b| b + 1)
 }
 
-pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &str, handed: Option<&galeed::cryptox::Privkey>, from: Option<&str>) -> Result<(Draws, Vec<DrawRow>), String> {
+pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, handed: Option<&galeed::cryptox::Privkey>, from: Option<&str>) -> Result<(Draws, Vec<DrawRow>), String> {
     let mut st = Draws::read_on(data, guild, chain)?;
     let rows = engagements(data, guild)?;
     let apart = apart(data, guild, chain);
@@ -2010,21 +2044,11 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
         (Vec::new(), None)
     };
     let pending = st.take_pending(fresh, scanned_to);
-    let mut covenant_said = None;
     if !pending.is_empty() {
-        let pointer = ro::pointer_string(chain, &roster::written_address(&at));
-        match v4::read_guild(&net, &eps, chain, registry, &pointer, 0) {
-            Ok(g) => {
-                galeed_venue::deployment::codes_ahead(&net.wire, &eps, chain, &pending.iter().map(|(c, _)| c.clone()).collect::<Vec<String>>());
-                let (watch, unread) = judge_pending(&pending, |c| galeed_venue::deployment::recognise(&net.wire, &eps, chain, c, ""), |c, code| v4::quoted_target(g.quotes.as_ref(), chain, c, Some(code)));
-                st.cases.extend(watch);
-                st.unread = unread;
-            }
-            Err(f) => {
-                st.unread = pending;
-                covenant_said = Some(say(f));
-            }
-        }
+        galeed_venue::deployment::codes_ahead(&net.wire, &eps, chain, &pending.iter().map(|(c, _)| c.clone()).collect::<Vec<String>>());
+        let (watch, unread) = judge_pending(&pending, |c| galeed_venue::deployment::recognise(&net.wire, &eps, chain, c, ""), |c, code| engaged_for(&engaged, c, code), |c, block| galeed_venue::deployment::case_stands(&net.wire, &eps, chain, c, block));
+        st.cases.extend(watch);
+        st.unread = unread;
     }
     let drawer = from.map(str::to_string).unwrap_or_else(|| st.drawer.clone());
     let mut out = Vec::new();
@@ -2034,7 +2058,7 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
     galeed_venue::read::statuses_together(&net.wire, &eps, chain, &st.cases.iter().map(|(c, _)| c.clone()).collect::<Vec<String>>());
     for (case, block) in st.cases.clone() {
         let held = |why: String| DrawRow { case: case.clone(), why: Some(why), sent: None };
-        let s = match galeed_venue::read::draw_status(&net.wire, &eps, chain, &case) {
+        let s = match galeed_venue::read::draw_status(&net.wire, &eps, chain, &case, &crate::standards::draw_forms()) {
             Ok(x) => x.value,
             Err(e) => {
                 keep.push((case.clone(), block));
@@ -2042,7 +2066,7 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
                 continue;
             }
         };
-        if s.phase >= galeed_venue::read::DRAW_PHASE_ENDED {
+        if s.ended {
             continue;
         }
         keep.push((case.clone(), block));
@@ -2055,7 +2079,7 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
             out.push(held(panel_why(book_failed.as_deref())));
             continue;
         };
-        match galeed_venue::read::draw_status(&net.wire, &eps, chain, &case) {
+        match galeed_venue::read::draw_status(&net.wire, &eps, chain, &case, &crate::standards::draw_forms()) {
             Ok(again) => {
                 if let Some(why) = v4::draw_held(&again.value, &root, head.number, head.seconds, interval.secs) {
                     out.push(held(why.to_string()));
@@ -2095,7 +2119,7 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, registry: &st
         }
     }
     st.cases = keep;
-    st.said = said_of(&out, covenant_said);
+    st.said = said_of(&out);
     st.write_on(data, guild, chain)?;
     Ok((st, out))
 }

@@ -1,4 +1,4 @@
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::judge::{self, Missing, NoReading};
 use galeed_chain::rpc::Trouble;
 use galeed_chain::send::{self, NoGas, GAS_LIMIT};
@@ -57,7 +57,7 @@ fn a_plain_estimate_is_read_the_same_way_without_the_anchor_ceiling() {
     assert_eq!(send::plain_limit_for(0), 0);
     assert_eq!(send::plain_limit_for(send::PLAIN_GAS_MAX), u64::MAX, "the bound's limit fills the field");
     assert_eq!(send::plain_limit_for(u64::MAX), u64::MAX, "past the bound: the field's largest, never wrapped");
-    let f = galeed_chain::send::Fees::of(Some(10), Some(3)).with_plain_estimate(247_544);
+    let f = galeed_chain::send::fees_of(Some(10), Some(3)).with_plain_estimate(247_544);
     assert_eq!((f.gas_limit, f.cap_wei()), (371_316, 23 * 371_316), "the cap the balance check and the card read");
 }
 
@@ -107,15 +107,15 @@ fn a_replacement_rises_by_the_pools_bump_at_least() {
     use galeed_chain::send::{Fees, REPLACE_BUMP_PERCENT};
     assert_eq!(REPLACE_BUMP_PERCENT, 10);
     let old = Fees { max_fee: 2_000_000_001, priority: 1_000_000_000, gas_limit: 90_000, from_chain: true, data: 0 };
-    let low = Fees::of(Some(100), Some(5));
-    let r = Fees::replacing(old, low);
+    let low = galeed_chain::send::fees_of(Some(100), Some(5));
+    let r = galeed_chain::send::replacing(old, low);
     assert_eq!((r.max_fee, r.priority, r.gas_limit), (2_200_000_002, 1_100_000_000, 90_000));
-    let high = Fees::of(Some(5_000_000_000), Some(1_000_000_000));
-    let r = Fees::replacing(old, high);
+    let high = galeed_chain::send::fees_of(Some(5_000_000_000), Some(1_000_000_000));
+    let r = galeed_chain::send::replacing(old, high);
     assert_eq!((r.max_fee, r.priority, r.gas_limit), (11_000_000_000, 1_100_000_000, 90_000));
     assert!(r.from_chain);
     let tiny = Fees { max_fee: 1, priority: 1, gas_limit: 21_000, from_chain: true, data: 0 };
-    let r = Fees::replacing(tiny, Fees::of(Some(0), Some(0)));
+    let r = galeed_chain::send::replacing(tiny, galeed_chain::send::fees_of(Some(0), Some(0)));
     assert_eq!((r.max_fee, r.priority), (2, 2));
     assert!(r.priority <= r.max_fee);
 }

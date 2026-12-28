@@ -1,4 +1,5 @@
-use crate::judge::{self, Judged, NoReading, Rule};
+use crate::form::{core, own};
+use crate::judge::{self, NoReading};
 use crate::rpc::Trouble;
 use crate::wire::{Body, W};
 use galeed::json::Value;
@@ -123,20 +124,20 @@ pub const RECEIPT_FACTS: [&str; 21] = [
 
 pub const PROOF_FACTS: [&str; 10] = ["accountProof", "address", "balance", "codeHash", "key", "nonce", "proof", "storageHash", "storageProof", "value"];
 
-pub fn rule_of(method: &str, params: &Value) -> Option<Rule> {
-    let first = match params {
-        Value::Arr(a) => a.first(),
-        _ => None,
-    };
-    Some(match method {
-        "eth_getBlockByNumber" if matches!(first, Some(Value::Str(s)) if s == "latest") => return None,
-        "eth_getBlockByNumber" | "eth_getBlockByHash" => Rule::Facts(&BLOCK_FACTS),
-        "eth_getTransactionByHash" => Rule::Facts(&TX_FACTS),
-        "eth_getTransactionReceipt" | "eth_getBlockReceipts" => Rule::Facts(&RECEIPT_FACTS),
-        "eth_getProof" => Rule::Facts(&PROOF_FACTS),
-        "eth_getLogs" => Rule::Facts(&LOG_FACTS),
-        _ => return None,
-    })
+pub const FACTS: judge::FactTables = judge::FactTables { block: &BLOCK_FACTS, fee_history: &[], tx: &TX_FACTS, receipt: &RECEIPT_FACTS, receipt_maybe: &[] };
+
+const BESIDE: [(&str, &[&str]); 4] = [("eth_getBlockByHash", &BLOCK_FACTS), ("eth_getBlockReceipts", &RECEIPT_FACTS), ("eth_getProof", &PROOF_FACTS), ("eth_getLogs", &LOG_FACTS)];
+
+pub fn compared_beside(method: &str) -> Option<(&'static str, &'static [&'static str])> {
+    BESIDE.into_iter().find(|(m, _)| *m == method)
+}
+
+pub fn beside(method: &str) -> Option<&'static [&'static str]> {
+    compared_beside(method).map(|(_, facts)| facts)
+}
+
+pub fn facts_of(method: &str, params: &Value) -> Option<&'static [&'static str]> {
+    judge::facts_of(method, &core(params))
 }
 
 pub fn project(w: &W, facts: &[&str]) -> W {
@@ -174,25 +175,62 @@ fn signed_only(method: &str, w: W) -> W {
     W { body: Body::Obj(ms.into_iter().filter(|(k, _)| !dropped(k)).collect()), start, end }
 }
 
+fn compared(method: &str, params: &Value, w: &W) -> W {
+    match facts_of(method, params) {
+        Some(facts) => project(w, facts),
+        None => w.clone(),
+    }
+}
+
 fn cut(method: &str, params: &Value, w: W) -> W {
-    let w = signed_only(method, not_yet(method, w));
-    match judge::facts_of(method, params) {
-        Some(facts) => project(&w, facts),
-        None => w,
+    compared(method, params, &signed_only(method, not_yet(method, w)))
+}
+
+fn ruled(method: &str) -> &str {
+    method
+}
+
+
+#[derive(Clone, Debug)]
+pub struct Judged {
+    pub value: Value,
+    pub sources: Vec<String>,
+    pub missing: Vec<(String, judge::Missing)>,
+    pub single_source: bool,
+    pub differed: Vec<String>,
+}
+
+impl From<judge::Judged> for Judged {
+    fn from(j: judge::Judged) -> Judged {
+        Judged { value: own(j.value), sources: j.sources, missing: j.missing, single_source: j.single_source, differed: j.differed }
     }
 }
 
 pub fn judge(method: &str, params: &Value, answers: Vec<(String, Result<W, Trouble>)>) -> Result<Judged, NoReading> {
-    judge::judge(method, params, answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)))).collect())
+    judge::judge(ruled(method), &core(params), answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)))).collect()).map(Judged::from)
 }
 
 pub fn judge_settled(method: &str, params: &Value, answers: Vec<(String, Result<W, Trouble>)>) -> Result<Judged, NoReading> {
-    judge::judge_settled(method, params, answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)).map_err(judge::Missing::from))).collect())
+    judge::judge_settled(ruled(method), &core(params), answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)).map_err(judge::Missing::from))).collect()).map(Judged::from)
 }
 
 pub fn read_as_decided(method: &str, params: &Value, w: &W) -> Option<Value> {
-    judge::read_as_decided(method, params, &cut(method, params, w.clone()))
+    judge::read_as_decided(method, &core(params), &cut(method, params, w.clone())).map(own)
 }
+
+pub fn read_as_compared(method: &str, params: &Value, w: &W) -> Option<Value> {
+    judge::read_as_decided(method, &core(params), &compared(method, params, w)).map(own)
+}
+
+pub fn enough(method: &str, params: &Value, arrived: &[(String, Result<W, judge::Missing>)], floor: Option<u64>) -> bool {
+    let arrived: Vec<(String, Result<W, judge::Missing>)> = arrived.iter().map(|(n, a)| (n.clone(), a.clone().map(|w| compared(method, params, &w)))).collect();
+    judge::enough(ruled(method), &core(params), &arrived, floor)
+}
+
+pub fn not_yet_pauses() -> Vec<std::time::Duration> {
+    judge::not_yet_pauses()
+}
+
 
 pub fn project_value(v: &Value, facts: &[&str]) -> Value {
     match v {
@@ -210,7 +248,7 @@ mod not_yet_tests {
     const PENDING: &[u8] = br#"{"blockHash":null,"blockNumber":null,"from":"0x01","hash":"0xaa","nonce":"0x3"}"#;
     const MINED: &[u8] = br#"{"blockHash":"0xbb","blockNumber":"0x5","from":"0x01","hash":"0xaa","nonce":"0x3"}"#;
 
-    fn by_hash(answers: &[&[u8]]) -> Result<crate::judge::Judged, NoReading> {
+    fn by_hash(answers: &[&[u8]]) -> Result<super::Judged, NoReading> {
         let q = galeed::json::Value::Arr(vec![galeed::json::Value::Str("0xaa".into())]);
         super::judge("eth_getTransactionByHash", &q, answers.iter().enumerate().map(|(i, a)| (format!("n{i}"), Ok(parse(a).expect("wire")))).collect())
     }

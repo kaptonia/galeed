@@ -284,13 +284,11 @@ pub fn sweep_send(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoint
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_send_noted(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees, weakest: &mut &'static str, handed: &mut dyn FnMut(&str)) -> Result<String, Value> {
     let from = key.address();
-    let nonce = net.read_value(eps, chain, n::M_NONCE, galeed_chain::send::nonce_params(&from), weakest)?;
-    let nonce = u64::try_from(quantity(&nonce)?).map_err(|_| cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, nonce.clone())]))?;
+    let nonce = net.next_nonce(eps, chain, &from, weakest)?;
     let (raw, hash) = galeed_chain::send::sign_plain(key.bytes(), chain, *to, value, &[], fees, nonce).map_err(|t| cmd::refused(crate::codes::Reason::Send, vec![(n::K_ERROR, Value::Str(format!("{t:?}")))]))?;
-    net.broadcast(eps, chain, &hexform::encode(&raw), nonce, to)?;
     let tx = hexform::encode(&hash);
-    handed(&tx);
-    let receipt = net.receipt(eps, chain, &tx)?;
+    let call = galeed_anchor::tx::Call::WithValue { to: *to, value, data: Vec::new() };
+    let receipt = net.hand_kept(eps, chain, &from, &call, fees, nonce, &hexform::encode(&raw), true, handed)?;
     match crate::net::landed(Some(&receipt)) {
         Ok(_) => Ok(tx),
         Err((why, status)) => Err(cmd::refused_by(crate::codes::Reason::RefusedTx, why, vec![(n::K_STATUS, status), (n::K_TX_HASH, cmd::s(&tx))])),

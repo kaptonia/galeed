@@ -1,4 +1,4 @@
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::judge::{self, Missing, NoReading, Rule};
 use galeed_chain::wire::{self, W};
 
@@ -37,7 +37,7 @@ fn a_method_with_members_it_may_lack_reads_its_facts_and_those_members() {
     assert_eq!(judge::facts_of("eth_getTransactionReceipt", &p).map(<[&str]>::to_vec), Some(receipt_facts));
     let receipt = w("{\"status\":\"0x1\",\"l1Fee\":\"0x10\",\"logs\":[],\"blockNumber\":\"0x5\",\"gasUsed\":\"0x5208\"}");
     let read = judge::read_as_decided("eth_getTransactionReceipt", &p, &receipt).expect("read");
-    assert_eq!(String::from_utf8_lossy(&galeed::json::canon_bytes(&read)), "{\"blockNumber\":\"0x5\",\"gasUsed\":\"0x5208\",\"l1Fee\":\"0x10\",\"logs\":[],\"status\":\"0x1\"}");
+    assert_eq!(String::from_utf8_lossy(&galeed_chain::json::canon_bytes(&read)), "{\"blockNumber\":\"0x5\",\"gasUsed\":\"0x5208\",\"l1Fee\":\"0x10\",\"logs\":[],\"status\":\"0x1\"}");
 }
 
 fn answers(rows: &[(&str, &str)]) -> Vec<(String, Result<W, Missing>)> {
@@ -51,7 +51,7 @@ const TX_C: &str = "{\"blockNumber\":\"0x5\",\"value\":\"0x65\",\"input\":\"0x\"
 #[test]
 fn named_facts_agreed_by_the_nodes_are_read_and_a_difference_in_them_is_not() {
     let facts = ["blockNumber", "value"];
-    assert_eq!(judge::read_named(&facts, &w(TX_A)).map(|v| String::from_utf8_lossy(&galeed::json::canon_bytes(&v)).into_owned()), Some("{\"blockNumber\":\"0x5\",\"value\":\"0x64\"}".to_string()));
+    assert_eq!(judge::read_named(&facts, &w(TX_A)).map(|v| String::from_utf8_lossy(&galeed_chain::json::canon_bytes(&v)).into_owned()), Some("{\"blockNumber\":\"0x5\",\"value\":\"0x64\"}".to_string()));
     let j = judge::judge_named(&facts, answers(&[("http://a", TX_A), ("http://b", TX_B)])).expect("agreed on the facts named");
     assert_eq!(j.value.member("value").and_then(Value::as_str), Some("0x64"));
     assert!(j.value.member("input").is_none() && j.value.member("from").is_none(), "only the facts named: {:?}", j.value);
@@ -65,7 +65,7 @@ fn named_facts_agreed_by_the_nodes_are_read_and_a_difference_in_them_is_not() {
 #[test]
 fn a_named_fact_no_node_carries_is_left_out_and_an_answer_that_cannot_be_read_is_missing() {
     let j = judge::judge_named(&["blockNumber", "notAMember"], answers(&[("http://a", TX_A), ("http://b", TX_B)])).expect("read");
-    assert_eq!(String::from_utf8_lossy(&galeed::json::canon_bytes(&j.value)), "{\"blockNumber\":\"0x5\"}", "a fact no node carries is absent, not null");
+    assert_eq!(String::from_utf8_lossy(&galeed_chain::json::canon_bytes(&j.value)), "{\"blockNumber\":\"0x5\"}", "a fact no node carries is absent, not null");
     let j = judge::judge_named(&["value"], answers(&[("http://a", TX_A), ("http://b", "{\"value\":99999999999999999999}")])).expect("one node read");
     assert!(j.single_source);
     assert!(matches!(j.missing.as_slice(), [(n, Missing::Unreadable(_))] if n == "http://b"), "{:?}", j.missing);
@@ -88,5 +88,5 @@ fn an_empty_answer_beside_one_given_is_not_yet_and_no_difference() {
     assert!(!j.single_source && j.sources.len() == 2);
     assert!(matches!(judge::judge_named(&facts, answers(&[("http://a", TX_A), ("http://c", TX_C), ("http://b", "null")])), Err(NoReading::Differ(_))), "two that differ still differ");
     let j = judge::judge_named(&facts, answers(&[("http://a", "null"), ("http://b", "null")])).expect("none has it");
-    assert_eq!((j.value, j.single_source), (galeed::json::Value::Null, false));
+    assert_eq!((j.value, j.single_source), (galeed_chain::json::Value::Null, false));
 }

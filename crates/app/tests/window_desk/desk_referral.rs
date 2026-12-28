@@ -685,7 +685,7 @@ fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_it
 
 #[test]
 fn a_reading_that_did_not_come_back_is_named_and_is_never_out_of_scope() {
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t194-unread-{}", std::process::id())));
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t199-unread-{}", std::process::id())));
     crate::lang::set(crate::lang::Lang::Zh);
     let unread = |item: &str| Value::Obj(vec![(n::K_ITEM.into(), Value::Str(item.into())), (n::K_WHY.into(), Value::Str(crate::publish::CHAIN_UNREAD.into()))]);
     let whole = Ok(Value::Obj(vec![(n::K_VERDICT.into(), Value::Null), (n::K_SEATS.into(), Value::Arr(vec![])), (n::K_UNREAD.into(), unread("consents"))]));
@@ -711,7 +711,7 @@ fn verdict_of(cover: Vec<(&str, Value)>, more: Vec<(&str, Value)>) -> Value {
 
 #[test]
 fn a_split_is_checked_row_for_row_and_an_own_contract_is_said_to_be_left_unchecked() {
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t194-split-{}", std::process::id())));
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t199-split-{}", std::process::id())));
     crate::lang::set(crate::lang::Lang::Zh);
     let at = |n: u8| format!("0x{}", format!("{n:02x}").repeat(20));
     let share = |bps: u64| Value::Arr(vec![Value::Obj(vec![(m::BPS.into(), Value::Int(bps)), (m::PAYEE.into(), Value::Str(at(0xb1)))])]);

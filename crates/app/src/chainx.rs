@@ -90,7 +90,7 @@ pub struct Reading {
 }
 
 fn reading_of(r: galeed_send::node::Reading) -> Reading {
-    Reading { value: r.value, sources: r.sources, single_source: r.single_source, unanswered: r.unanswered, differed: r.differed }
+    Reading { value: galeed_chain::form::own(r.value), sources: r.sources, single_source: r.single_source, unanswered: r.unanswered, differed: r.differed }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +243,7 @@ pub fn said_of(w: &Why) -> String {
         Why::TooEarly { chain, head_time, after } => format!("chainId={chain} headTime={head_time} after={after}"),
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::NonceUnread { node } => filln(Key::TailNonceUnread, &[node]),
+        Why::NonceGap { next, nonce } => format!("nextNonce={next} nonce={nonce}"),
         Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
     }
 }
@@ -298,24 +299,24 @@ pub fn endpoint_at(url: &str) -> Option<Box<dyn rpc::Endpoint + Send>> {
 
 pub fn https(url: &str) -> Option<Https> {
     speak();
-    Https::new(url)
+    galeed_send::node::https(url)
 }
 
 pub use galeed_send::node::OneRead;
 
 pub fn ask(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, Fault> {
     speak();
-    galeed_send::node::ask(eps, method, params).map(reading_of).map_err(Fault::from)
+    galeed_send::node::ask(eps, method, &galeed_chain::form::core(params)).map(reading_of).map_err(Fault::from)
 }
 
 pub fn ask_named(eps: &[Endpoint], method: &str, params: &Value, facts: &[&str]) -> Result<Reading, Fault> {
     speak();
-    galeed_send::node::ask_named(eps, method, params, facts).map(reading_of).map_err(Fault::from)
+    galeed_send::node::ask_named(eps, method, &galeed_chain::form::core(params), facts).map(reading_of).map_err(Fault::from)
 }
 
 pub fn ask_call(eps: &[Endpoint], method: &str, params: &Value) -> Result<Reading, (Fault, bool)> {
     speak();
-    galeed_send::node::ask_call(eps, method, params).map(reading_of).map_err(|(t, call)| (Fault::from(t), call))
+    galeed_send::node::ask_call(eps, method, &galeed_chain::form::core(params)).map(reading_of).map_err(|(t, call)| (Fault::from(t), call))
 }
 
 pub fn tx_known(urls: &[NodeAddr], chain: u64, hash: &[u8; 32]) -> bool {

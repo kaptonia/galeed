@@ -3,6 +3,7 @@ use crate::rpc::{Endpoint, Trouble};
 use crate::endpoints::{Endpoints, Nodes};
 use crate::errors::ChainError;
 use crate::judge::Missing;
+use crate::form::{core, own};
 use crate::send::{self, Confirm, Fees};
 use crate::wire::W;
 use galeed::json::Value;
@@ -33,13 +34,13 @@ pub struct FeeReading {
 
 pub fn fee_reading(nodes: &Nodes, eps: &Endpoints, chain_id: u64) -> FeeReading {
     let Ok((head, _)) = consensus::head_block(nodes, eps, chain_id) else {
-        return FeeReading { fees: Fees::fallback(), base: None, head: None };
+        return FeeReading { fees: send::fallback(), base: None, head: None };
     };
     let block = Value::Arr(vec![consensus::block_tag(head), Value::Bool(false)]);
     let taken = |r: Reading| r.agreed_value().or(r.single_source_value()).cloned();
-    let base = taken(consensus::load_bearing(nodes, eps, chain_id, BLOCK_METHOD, &block)).and_then(|b| send::base_fee_of(&b));
-    let tip = taken(consensus::load_bearing(nodes, eps, chain_id, FEE_HISTORY_METHOD, &send::tip_params(head))).and_then(|h| send::tip_of(&h));
-    FeeReading { fees: Fees::of(base, tip), base, head: Some(head) }
+    let base = taken(consensus::load_bearing(nodes, eps, chain_id, BLOCK_METHOD, &block)).and_then(|b| base_fee_of(&b));
+    let tip = taken(consensus::load_bearing(nodes, eps, chain_id, FEE_HISTORY_METHOD, &tip_params(head))).and_then(|h| tip_of(&h));
+    FeeReading { fees: send::fees_of(base, tip), base, head: Some(head) }
 }
 
 pub fn first_answer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, method: &str, params: &Value) -> Result<Value, Vec<ChainError>> {
@@ -163,7 +164,7 @@ pub fn spent() -> Vec<u64> {
 
 pub fn data_fee_of(nodes: &Nodes, eps: &Endpoints, chain_id: u64, tx: &send::Unsigned) -> Option<u128> {
     let taken = |r: Reading| r.agreed_value().or(r.single_source_value()).cloned().ok_or(());
-    send::data_fee(tx, &mut |m, p| taken(consensus::load_bearing(nodes, eps, chain_id, m, p)), &|_, _| ()).ok()
+    data_fee(tx, &mut |m, p| taken(consensus::load_bearing(nodes, eps, chain_id, m, p)), &|_, _| ()).ok()
 }
 
 
@@ -178,8 +179,8 @@ pub enum Offer {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: &[String], nonce: u64, from: &str, to: [u8; 20], input: &[u8]) -> Offer {
-    let priced = |fees: Fees| data_fee_of(nodes, eps, chain_id, &send::Unsigned { nonce, ..fees.draft(chain_id, to, 0, input) }).map(|d| fees.with_data(d));
+pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: &[String], nonce: u64, from: &str, to: [u8; 20], value: u128, input: &[u8]) -> Offer {
+    let priced = |fees: Fees| data_fee_of(nodes, eps, chain_id, &send::Unsigned { nonce, ..fees.draft(chain_id, to, value, input) }).map(|d| fees.with_data(d));
     if hashes.len() > RESENDS_MAX {
         return Offer::Spent;
     }
@@ -208,7 +209,7 @@ pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: 
     }
     let now = fee_reading(nodes, eps, chain_id);
     match now.base {
-        Some(base_now) if base_now > sent.max_fee => match priced(Fees::replacing(sent, now.fees)) {
+        Some(base_now) if base_now > sent.max_fee => match priced(send::replacing(sent, now.fees)) {
             Some(fees) => Offer::Resend { fees, base_now },
             None => Offer::PriceUnread,
         },
@@ -242,6 +243,34 @@ pub fn refused_broadcast(url: &str, t: Trouble) -> ChainError {
     ChainError::of(url, Missing::Trouble(t))
 }
 
+pub fn estimate_call(from: &[u8; 20], to: &[u8; 20], data: &[u8]) -> Value {
+    own(send::estimate_call(from, to, data))
+}
+
+pub fn nonce_params(from: &[u8; 20]) -> Value {
+    own(send::nonce_params(from))
+}
+
+pub fn tip_params(block: u64) -> Value {
+    own(send::tip_params(block))
+}
+
+pub fn tip_of(history: &Value) -> Option<u64> {
+    send::tip_of(&core(history))
+}
+
+pub fn base_fee_of(block: &Value) -> Option<u64> {
+    send::base_fee_of(&core(block))
+}
+
+pub fn estimate_gas<E>(head: impl FnOnce() -> Result<u64, E>, ask: impl FnOnce(&Value) -> Result<Value, E>, call: Value, is_network: impl Fn(&E) -> bool) -> Result<u64, send::NoGas<E>> {
+    send::estimate_gas(head, |p| ask(&own(p.clone())).map(|v| core(&v)), core(&call), is_network)
+}
+
+pub fn data_fee<T>(tx: &send::Unsigned, ask: &mut dyn FnMut(&str, &Value) -> Result<Value, T>, shape: &dyn Fn(&str, &Value) -> T) -> Result<u128, T> {
+    send::data_fee(tx, &mut |m, p| ask(m, &own(p.clone())).map(|v| core(&v)), &|m, v| shape(m, &own(v.clone())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,8 +284,8 @@ mod tests {
         Nodes::new(move |name| {
             struct One(String, Arc<Rule>);
             impl Endpoint for One {
-                fn call(&mut self, m: &str, p: &Value) -> Result<W, Trouble> {
-                    (self.1)(&self.0, m, p)
+                fn call(&mut self, m: &str, p: &crate::json::Value) -> Result<W, Trouble> {
+                    (self.1)(&self.0, m, &crate::form::own(p.clone()))
                 }
                 fn name(&self) -> String {
                     self.0.clone()
@@ -300,7 +329,7 @@ mod tests {
         assert!(asked.iter().any(|(m, p)| m == "eth_feeHistory" && p.contains("\"0x40\"")), "费史也钉在那一块");
         let silent = nodes(|_, m, _| if m == "eth_blockNumber" { Ok(w("\"0x40\"")) } else { Err(Trouble::Node("{\"code\":-32601,\"message\":\"no\"}".into())) });
         let r = fee_reading(&silent, &eps(), 5);
-        assert_eq!((r.fees, r.base), (Fees::fallback(), None), "读不出底费即保底一对");
+        assert_eq!((r.fees, r.base), (send::fallback(), None), "读不出底费即保底一对");
     }
 
     #[test]
@@ -328,12 +357,12 @@ mod tests {
                 _ => Ok(w("null")),
             })
         };
-        assert!(matches!(offer(&chain(true, "0x20", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::Resend { fees, base_now: 32 } if fees.max_fee >= 11 && fees.gas_limit == 21_000));
-        assert_eq!(offer(&chain(true, "0x5", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::NotAbove { base_now: 5 });
-        assert_eq!(offer(&chain(false, "0x5", "0x4"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::Void, "nonce 已过");
-        assert!(matches!(offer(&chain(false, "0x5", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::Again { base_now: 5, .. }), "nonce 未过:按现价重发");
+        assert!(matches!(offer(&chain(true, "0x20", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Resend { fees, base_now: 32 } if fees.max_fee >= 11 && fees.gas_limit == 21_000));
+        assert_eq!(offer(&chain(true, "0x5", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::NotAbove { base_now: 5 });
+        assert_eq!(offer(&chain(false, "0x5", "0x4"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Void, "nonce 已过");
+        assert!(matches!(offer(&chain(false, "0x5", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Again { base_now: 5, .. }), "nonce 未过:按现价重发");
         let four = vec![hashes[0].clone(); RESENDS_MAX + 1];
-        assert_eq!(offer(&chain(true, "0x20", "0x3"), &eps(), 5, sent, &four, 3, "0xab", [0x22; 20], &[1, 2]), Offer::Spent, "第四次拒");
+        assert_eq!(offer(&chain(true, "0x20", "0x3"), &eps(), 5, sent, &four, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Spent, "第四次拒");
     }
 
     #[test]
@@ -353,16 +382,16 @@ mod tests {
             })
         };
         let word = "0x0000000000000000000000000000000000000000000000000000000000001b58";
-        match offer(&chain(true, word), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]) {
+        match offer(&chain(true, word), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]) {
             Offer::Resend { fees, .. } => assert_eq!((fees.data, fees.cap_wei()), (7_000, fees.max_fee as u128 * 21_000 + 7_000), "the resend's cap carries the charge read for it"),
             other => panic!("{other:?}"),
         }
-        match offer(&chain(false, word), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]) {
+        match offer(&chain(false, word), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]) {
             Offer::Again { fees, .. } => assert_eq!(fees.data, 7_000),
             other => panic!("{other:?}"),
         }
-        assert_eq!(offer(&chain(true, "0x1b58"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread, "a charge that does not read is no price");
-        assert_eq!(offer(&chain(false, "0x1b58"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread);
+        assert_eq!(offer(&chain(true, "0x1b58"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread, "a charge that does not read is no price");
+        assert_eq!(offer(&chain(false, "0x1b58"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread);
     }
 
     #[test]
@@ -377,9 +406,9 @@ mod tests {
                 _ => Ok(w("null")),
             })
         };
-        assert_eq!(offer(&chain(|_| Ok(w("null"))), &eps(), 5, sent, std::slice::from_ref(&h), 3, "0xab", [0x22; 20], &[1, 2]), Offer::Void, "every node: no receipt");
-        assert_eq!(offer(&chain(|ep| Ok(w(if ep == "a" { r#"{"blockNumber":"0x11"}"# } else { "null" }))), &eps(), 5, sent, std::slice::from_ref(&h), 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread, "a receipt it cannot finish: no void");
-        assert_eq!(offer(&chain(|ep| if ep == "a" { Err(endpoint_late()) } else { Ok(w("null")) }), &eps(), 5, sent, std::slice::from_ref(&h), 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread, "one node silent on the receipt: no void");
+        assert_eq!(offer(&chain(|_| Ok(w("null"))), &eps(), 5, sent, std::slice::from_ref(&h), 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Void, "every node: no receipt");
+        assert_eq!(offer(&chain(|ep| Ok(w(if ep == "a" { r#"{"blockNumber":"0x11"}"# } else { "null" }))), &eps(), 5, sent, std::slice::from_ref(&h), 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread, "a receipt it cannot finish: no void");
+        assert_eq!(offer(&chain(|ep| if ep == "a" { Err(endpoint_late()) } else { Ok(w("null")) }), &eps(), 5, sent, std::slice::from_ref(&h), 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread, "one node silent on the receipt: no void");
     }
 
     #[test]
@@ -395,13 +424,13 @@ mod tests {
             "eth_getTransactionCount" => Ok(w("\"0x4\"")),
             _ => Err(endpoint_late()),
         });
-        assert_eq!(offer(&unread_by_hash, &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread, "nonce 已过而按哈希问不到:不判作废");
+        assert_eq!(offer(&unread_by_hash, &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread, "nonce 已过而按哈希问不到:不判作废");
         let unread_receipts = nodes(|_, m, _| match m {
             "eth_getTransactionByHash" => Ok(w("null")),
             "eth_getTransactionCount" => Ok(w("\"0x4\"")),
             _ => Err(endpoint_late()),
         });
-        assert_eq!(offer(&unread_receipts, &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread, "收据问不到:不判作废");
+        assert_eq!(offer(&unread_receipts, &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread, "收据问不到:不判作废");
     }
 
     #[test]
@@ -418,8 +447,8 @@ mod tests {
                 _ => Err(endpoint_late()),
             })
         };
-        assert_eq!(offer(&looked(Err(())), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::PriceUnread, "持回执的一家没答、落后一家说还没有:不判作废");
-        assert_eq!(offer(&looked(Ok("null")), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], &[1, 2]), Offer::Void, "越过了号的一家说还没有:作废");
+        assert_eq!(offer(&looked(Err(())), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::PriceUnread, "持回执的一家没答、落后一家说还没有:不判作废");
+        assert_eq!(offer(&looked(Ok("null")), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Void, "越过了号的一家说还没有:作废");
     }
 
     #[test]

@@ -157,6 +157,7 @@ pub struct Row {
     pub key: String,
     pub case: Option<(String, Option<u64>)>,
     pub chain: Option<u64>,
+    pub quote_apart: bool,
 }
 
 impl Row {
@@ -166,7 +167,7 @@ impl Row {
             Some(d) => join(&[item.name(), &subject, &d.to_string()]),
             None => join(&[item.name(), &subject]),
         };
-        Row { item, subject, due, count, source, detail: detail.into(), amount: None, key, case: None, chain: None }
+        Row { item, subject, due, count, source, detail: detail.into(), amount: None, key, case: None, chain: None, quote_apart: false }
     }
 
     fn on_case(mut self, case_id: &str, seat: Option<u64>) -> Row {
@@ -176,6 +177,11 @@ impl Row {
 
     fn on_chain(mut self, chain: u64) -> Row {
         self.chain = (chain != 0).then_some(chain);
+        self
+    }
+
+    fn on_a_quote_apart(mut self, apart: bool) -> Row {
+        self.quote_apart = apart;
         self
     }
 
@@ -275,12 +281,13 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
         let window = (x.window_end != 0).then_some(x.window_end);
         let chain = s.seat_items.get(i).map_or(0, |it| it.chain_id);
         let stage = s.stage_at(i);
-        if stage == Stage::Offer {
+        let apart = s.resolved.get(i).is_some_and(|r| r.quote.disagrees());
+        if stage == Stage::Offer && !apart {
             out.push(Row::new(Item::Offer, &who, window, 0, source::SEAT_OF, x.state_name.clone()).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
         } else if matches!(stage, Stage::InHand | Stage::Disputed) {
             let kind = if stage == Stage::Disputed { "ruling" } else { "moves-clock" };
             if let Some(w) = window {
-                out.push(Row::new(Item::Window, &who, Some(w), 0, source::SEAT_OF, kind).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
+                out.push(Row::new(Item::Window, &who, Some(w), 0, source::SEAT_OF, kind).on_case(&x.case_id, Some(x.seat)).on_chain(chain).on_a_quote_apart(apart));
             }
         }
         let cap = s.amount_cap.get(i).cloned().flatten().filter(|_| !stage.ended() && stage != Stage::OfferPast);
@@ -486,7 +493,8 @@ pub fn notes(rows: &[Row], chain: Option<u64>, times: &[(u64, u64)], coins: &dyn
                     Some((chain, token, raw)) => crate::money::show(&coins(*chain), token, raw),
                     None => r.detail.clone(),
                 };
-                if said.is_empty() { r.subject.clone() } else { format!("{} · {}", r.subject, said) }
+                let body = if said.is_empty() { r.subject.clone() } else { format!("{} · {}", r.subject, said) };
+                if r.quote_apart { format!("{} · {body}", crate::lang::t(crate::lang::Key::QuoteNotOwn)) } else { body }
             },
             go: crate::notify::target_of(&r.key),
         })

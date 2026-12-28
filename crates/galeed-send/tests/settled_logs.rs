@@ -224,13 +224,13 @@ fn a_node_refusing_the_whole_range_is_asked_once_and_the_reading_stands_on_the_n
 
 fn raw_then_head(nodes: &[String]) {
     let eps: Vec<Endpoint> = nodes.iter().map(|u| Endpoint::at(CHAIN, NodeAddr::new(u.as_str()))).collect();
-    let raw = galeed_send::node::ask(&eps, RAW, &galeed::json::Value::Arr(vec![galeed::json::Value::Str(format!("0x{}", "ab".repeat(32)))])).expect("the raw transaction");
+    let raw = galeed_send::node::ask(&eps, RAW, &galeed_chain::json::Value::Arr(vec![galeed_chain::json::Value::Str(format!("0x{}", "ab".repeat(32)))])).expect("the raw transaction");
     let named: Vec<String> = raw.unanswered.iter().map(|w| match w {
         galeed_send::Why::Node { node, trouble: galeed_chain::rpc::Trouble::Node(said) } if said.contains("-32601") => node.clone(),
         other => format!("{other:?}"),
     }).collect();
     println!("SAID raw sources={} named={}", raw.sources, named.join(","));
-    let head = galeed_send::node::ask(&eps, "eth_blockNumber", &galeed::json::Value::Arr(Vec::new())).expect("the head");
+    let head = galeed_send::node::ask(&eps, "eth_blockNumber", &galeed_chain::json::Value::Arr(Vec::new())).expect("the head");
     println!("SAID head sources={}", head.sources);
 }
 

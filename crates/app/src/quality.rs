@@ -1,4 +1,5 @@
 use crate::admission::{self, Case};
+use crate::lang::Key;
 use crate::publish::Line;
 use crate::roster::{self, Judge};
 use crate::watch::{Item, Seat};
@@ -51,6 +52,7 @@ pub mod key {
     pub const ENTRY: &str = "entry";
     pub const TOKEN: &str = "token";
     pub const AMOUNT: &str = "amount";
+    pub const AMOUNT_OF: &str = "of";
     pub const CATEGORY: &str = "category";
     pub const FROM: &str = "from";
     pub const TO: &str = "to";
@@ -741,13 +743,13 @@ pub fn overdue(seat: &Seat, now: u64) -> bool {
 }
 
 pub fn watch_region(p: &Profile, near: u64) -> Value {
-    let mut venues: Vec<(String, u64)> = Vec::new();
+    let mut venues: Vec<(String, Vec<crate::case_seats::Case>)> = Vec::new();
     for (i, seat) in &p.seats {
         if in_flight(seat) {
-            let v = seat.venue_at(i).to_ascii_lowercase();
-            match venues.iter_mut().find(|(x, _)| *x == v) {
-                Some(row) => row.1 += 1,
-                None => venues.push((v, 1)),
+            let case = crate::case_seats::case(i.chain_id, seat.venue_at(i), &seat.case_id);
+            match venues.iter_mut().find(|(x, _)| *x == case.1) {
+                Some(row) => row.1.push(case),
+                None => venues.push((case.1.clone(), vec![case])),
             }
         }
     }
@@ -766,7 +768,7 @@ pub fn watch_region(p: &Profile, near: u64) -> Value {
     let mut face = vec![
         (key::DISPUTED, Value::Int(disputed as u64)),
         (key::STARTS_UNREAD, Value::Int(unread as u64)),
-        (key::IN_FLIGHT, Value::Obj(venues.into_iter().map(|(v, c)| (v, Value::Int(c))).collect())),
+        (key::IN_FLIGHT, Value::Obj(venues.into_iter().map(|(v, c)| (v, Value::Int(crate::case_seats::count(c) as u64))).collect())),
         (key::LAPSED, Value::Arr(lapsed(p).map(|x| s(&x.case_id)).collect())),
         (key::NEAR, near_rows),
         (key::OVERDUE, over_rows),
@@ -834,33 +836,52 @@ pub fn identity_region(p: &Profile) -> Value {
     obj(vec![(key::REGISTRY, Value::Arr(registry)), (key::RESIGNATIONS, Value::Arr(resignations)), (key::SUCCESSIONS, Value::Arr(successions))])
 }
 
-pub fn amounts_on(p: &Profile) -> Vec<(u64, String, u128)> {
-    let mut sums: Vec<(u64, String, u128)> = Vec::new();
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sum {
+    pub chain: u64,
+    pub token: String,
+    pub of: Key,
+    pub units: u128,
+}
+
+pub fn amounts_on(p: &Profile) -> Vec<Sum> {
+    let mut sums: Vec<Sum> = Vec::new();
     for (item, seat) in &p.seats {
         let Some(a) = seat.amount.value() else { continue };
-        match sums.iter_mut().find(|(c, t, _)| *c == item.chain_id && t.eq_ignore_ascii_case(&seat.token)) {
-            Some(r) => r.2 = r.2.saturating_add(a),
-            None => sums.push((item.chain_id, seat.token.to_ascii_lowercase(), a)),
+        let of = crate::standards::amount_words(&seat.code, seat.rungs);
+        match sums.iter_mut().find(|s| s.chain == item.chain_id && s.of == of && s.token.eq_ignore_ascii_case(&seat.token)) {
+            Some(r) => r.units = r.units.saturating_add(a),
+            None => sums.push(Sum { chain: item.chain_id, token: seat.token.to_ascii_lowercase(), of, units: a }),
         }
     }
     sums
 }
 
+fn amount_of(k: Key) -> Option<&'static str> {
+    match k {
+        Key::AmountDepositBond => Some("deposit"),
+        Key::AmountClaimed => Some("claimed"),
+        _ => None,
+    }
+}
+
 pub fn numbers(p: &Profile) -> Value {
-    let mut sums: Vec<(String, u128)> = Vec::new();
+    let mut sums: Vec<(String, Key, u128)> = Vec::new();
     let mut unread: u64 = 0;
     for (_, seat) in &p.seats {
         let Some(a) = seat.amount.value() else {
             unread += 1;
             continue;
         };
-        match sums.iter_mut().find(|(t, _)| t.eq_ignore_ascii_case(&seat.token)) {
-            Some(r) => r.1 = r.1.saturating_add(a),
-            None => sums.push((seat.token.to_ascii_lowercase(), a)),
+        let of = crate::standards::amount_words(&seat.code, seat.rungs);
+        match sums.iter_mut().find(|(t, k, _)| t.eq_ignore_ascii_case(&seat.token) && *k == of) {
+            Some(r) => r.2 = r.2.saturating_add(a),
+            None => sums.push((seat.token.to_ascii_lowercase(), of, a)),
         }
     }
+    let row = |(t, k, a): (String, Key, u128)| obj([vec![(key::AMOUNT, s(&a.to_string()))], amount_of(k).map(|w| (key::AMOUNT_OF, s(w))).into_iter().collect(), vec![(key::TOKEN, s(&t))]].concat());
     obj(vec![
-        (key::AMOUNTS, Value::Arr(sums.into_iter().map(|(t, a)| obj(vec![(key::AMOUNT, s(&a.to_string())), (key::TOKEN, s(&t))])).collect())),
+        (key::AMOUNTS, Value::Arr(sums.into_iter().map(row).collect())),
         (key::CASES, Value::Int(p.seats.len() as u64)),
         (key::AMOUNTS_UNREAD, Value::Int(unread)),
     ])
@@ -1281,7 +1302,7 @@ mod tests {
             galeed_chain::wire::parse(text.as_bytes()).ok_or(Trouble::Transport(galeed_chain::rpc::Broke::Short))
         }
         impl Endpoint for Counting {
-            fn call(&mut self, m: &str, _: &Value) -> Result<W, Trouble> {
+            fn call(&mut self, m: &str, _: &galeed_chain::json::Value) -> Result<W, Trouble> {
                 if m == "eth_getLogs" {
                     *self.1.lock().unwrap() += 1;
                 }

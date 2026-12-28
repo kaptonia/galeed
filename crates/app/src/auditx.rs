@@ -323,8 +323,8 @@ pub fn scan_agreed_bytes_picked(eps: &[Endpoint], basis_bytes: &[u8], facts: Fac
     }?;
     let said = |w: &[galeed_send::Why]| w.iter().map(crate::chainx::said_of).collect::<Vec<String>>();
     Ok(match got {
-        galeed_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: a.fragment, unanswered: if a.partial { said(&a.unanswered) } else { Vec::new() }, unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
-        galeed_send::agree::Scan::NoLabel { report, unanswered, asked } => Scan::NoLabel { report, unanswered: said(&unanswered), asked },
+        galeed_send::agree::Scan::Basis(a) => Scan::Basis(Agreed { fragment: galeed_chain::form::own(a.fragment), unanswered: if a.partial { said(&a.unanswered) } else { Vec::new() }, unproven: a.unproven, asked: a.asked, single_source: a.single_source }),
+        galeed_send::agree::Scan::NoLabel { report, unanswered, asked } => Scan::NoLabel { report: galeed_chain::form::own(report), unanswered: said(&unanswered), asked },
     })
 }
 

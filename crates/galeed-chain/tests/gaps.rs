@@ -1,6 +1,6 @@
 
 use std::time::Duration;
-use galeed::json::Value;
+use galeed_chain::json::Value;
 use galeed_chain::endpoints;
 use galeed_chain::rpc::{Endpoint, Trouble};
 use galeed_chain::send::{self, Confirm};

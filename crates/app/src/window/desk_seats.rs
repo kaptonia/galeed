@@ -1,4 +1,4 @@
-use crate::lang::{t, fill1, Key};
+use crate::lang::{t, Key};
 use crate::seat_desk::{self, Resignation, Stampable};
 use crate::state::Shell;
 use galeed_ui::mark::Mark;
@@ -31,14 +31,14 @@ fn set_asking(ctx: &egui::Context, key: &str, on: bool) {
 
 fn seat_words(s: &Shell, labels: &[(String, String)], i: usize) -> (String, String) {
     let x = &s.seats[i];
-    (crate::window::desk::cases::case_name(s, labels, i), fill1(Key::CasesDetailSeatN, &(x.seat as usize).to_string()))
+    (crate::window::desk::cases::case_name(s, labels, i), crate::window::desk::cases::seat_word(x))
 }
 
 fn case_name(s: &Shell, labels: &[(String, String)], case_id: &str, seat: u64) -> String {
     s.seats
         .iter()
         .position(|x| x.case_id == case_id && x.seat == seat)
-        .map_or_else(|| crate::window::desk::rail::short(case_id), |i| crate::window::desk::cases::case_name(s, labels, i))
+        .map_or_else(|| crate::window::desk::rail::short(case_id), |i| crate::window::desk::cases::seat_name(s, labels, i))
 }
 
 pub(crate) use crate::seat_desk::venue_form_of;
@@ -100,6 +100,7 @@ pub fn resign_from_seat(ctx: &egui::Context, s: &mut Shell, i: usize) {
     let Some(seat) = s.seats.get(i).cloned() else { return };
     let track = s.seat_items.get(i).map_or_else(String::new, |it| it.track.clone());
     let Some(form) = venue_form_of(&seat, &track) else { return };
+    crate::venue_data::stale(s);
     s.resign = Resignation {
         case_id: seat.case_id.clone(),
         seat: seat.seat,
@@ -198,14 +199,15 @@ fn resign_confirm(ctx: &egui::Context, s: &mut Shell) {
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let case = case_name(s, &labels, &s.resign.case_id, s.resign.seat);
     let cat = galeed_categories().iter().position(|c| *c == s.resign.category).map_or("", |i| t(CATEGORY_KEYS[i]));
-    let split = split_line(ctx, s);
-    let rows = vec![
-        (t(Key::ColCase).to_string(), case),
-        (t(Key::StudioTemplatesCategory).to_string(), cat.to_string()),
-        (t(Key::ResignVenueForm).to_string(), form_word(&s.resign.venue_form).to_string()),
-        (t(Key::ResignSplit).to_string(), split),
-    ];
     let refuse = s.resign_declines();
+    let mut rows = vec![(t(Key::ColCase).to_string(), case), (t(Key::StudioTemplatesCategory).to_string(), cat.to_string())];
+    match leaving(s).filter(|_| !refuse) {
+        Some(seats) => rows.push((t(Key::ResignLeaves).to_string(), seats.join(t(Key::ListJoin)))),
+        None => {
+            rows.push((t(Key::ResignVenueForm).to_string(), form_word(&s.resign.venue_form).to_string()));
+            rows.push((t(Key::ResignSplit).to_string(), split_line(ctx, s)));
+        }
+    }
     let raw = vec![(t(Key::ResignCaseId).to_string(), s.resign.case_id.clone()), (t(Key::VerdictFrozenVersion).to_string(), s.resign.amanah.clone())];
     let c = crate::window::desk::sheets::Confirm {
         id: "resign.ask",
@@ -229,6 +231,22 @@ fn resign_confirm(ctx: &egui::Context, s: &mut Shell) {
     }
 }
 
+pub fn leaving(s: &Shell) -> Option<Vec<String>> {
+    let named = |x: &crate::watch::Seat| crate::standards::seat_words(&x.code, x.seat, x.rungs);
+    let mine = s.seats.iter().zip(&s.seat_items).find(|(x, _)| x.case_id.eq_ignore_ascii_case(&s.resign.case_id) && x.seat == s.resign.seat)?;
+    named(mine.0)?;
+    let mut with: Vec<&crate::watch::Seat> = s
+        .seats
+        .iter()
+        .zip(&s.seat_items)
+        .filter(|(x, it)| it.chain_id == mine.1.chain_id && x.case_id.eq_ignore_ascii_case(&mine.0.case_id) && x.venue_at(it).eq_ignore_ascii_case(mine.0.venue_at(mine.1)) && galeed_venue::seat::in_flight_state(x.state))
+        .map(|(x, _)| x)
+        .collect();
+    with.sort_by_key(|x| x.seat);
+    with.dedup_by_key(|x| x.seat);
+    Some(with.into_iter().filter_map(named).collect())
+}
+
 pub fn split_line(ctx: &egui::Context, s: &mut Shell) -> String {
     let Some(i) = s.seats.iter().position(|x| x.case_id.eq_ignore_ascii_case(&s.resign.case_id) && x.seat == s.resign.seat) else {
         return t(Key::ResignSplitVenue).to_string();
@@ -239,11 +257,9 @@ pub fn split_line(ctx: &egui::Context, s: &mut Shell) -> String {
     let token = s.seats[i].token.clone();
     let form = s.resign.venue_form.clone();
     let phase = if standard && form == crate::seat_desk::VENUE_FORMS[2] {
-        let (contract, case_id, seat) = (s.resign.contract.clone(), s.resign.case_id.clone(), s.resign.seat);
-        match crate::outcome::want(s, Some(ctx), &contract, &case_id, seat, crate::outcome::Ask::Phase, false) {
-            None => return t(Key::ResignSplitReading).to_string(),
-            Some(Ok(r)) => r.phase,
-            Some(Err(_)) => None,
+        match crate::venue_data::phase(s, Some(ctx), i) {
+            crate::venue_data::Phase::Reading => return t(Key::ResignSplitReading).to_string(),
+            crate::venue_data::Phase::Is(phase) => phase,
         }
     } else {
         None
@@ -318,7 +334,7 @@ pub(crate) fn batch_confirm(ctx: &egui::Context, s: &mut Shell) {
     for st in &batch {
         let Some(i) = s.seats.iter().position(|y| y.case_id == st.case_id && y.seat == st.seat) else { continue };
         let x = s.seats[i].clone();
-        rows.push((crate::window::desk::cases::case_name(s, &labels, i), advance_line(ctx, s, st, &x)));
+        rows.push((crate::window::desk::cases::seat_name(s, &labels, i), advance_line(ctx, s, st, &x)));
     }
     rows.push((t(Key::StampGas).to_string(), format!("{} · {}", t(Key::DelegationGas), s.key().map(crate::window::desk::rail::short).unwrap_or_default())));
     let c = crate::window::desk::sheets::Confirm { id: BATCH, title: t(Key::StampBatch), rows: &rows, cancel: t(Key::CfBack), go: t(Key::StampBatchGo), enabled: !s.worker.busy() && !batch.is_empty(), stacked: true, ..Default::default() };

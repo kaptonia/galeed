@@ -1,7 +1,5 @@
 use galeed::json::Value;
 
-pub const FORM: &str = "eravon.complaint/1";
-
 pub const R_NOT_A_FILE: &str = "complaint-file-unread";
 pub const R_NOT_CANONICAL: &str = "complaint-file-not-canonical";
 pub const R_SIG: &str = "complaint-file-signature";
@@ -34,8 +32,6 @@ pub mod key {
     pub const SIG: &str = "sig";
 }
 
-pub const ROLE_BUYER: &str = "buyer";
-pub const ROLE_SELLER: &str = "seller";
 pub const KIND_DISPATCH: &str = "dispatch";
 pub const KIND_PASS: &str = "pass";
 pub const KIND_AUDIT: &str = "audit-input";
@@ -81,9 +77,7 @@ fn hex20(v: &Value, k: &str) -> Result<String, String> {
 
 pub fn read(bytes: &[u8]) -> Result<Filed, String> {
     let v = galeed::json::read_open(bytes).ok_or_else(|| R_NOT_A_FILE.to_string())?;
-    if v.get(key::V).and_then(Value::as_str) != Some(FORM) {
-        return Err(crate::lang::with_detail(R_NOT_A_FILE, key::V));
-    }
+    let standard = v.get(key::V).and_then(Value::as_str).and_then(crate::standards::of_complaint).ok_or_else(|| crate::lang::with_detail(R_NOT_A_FILE, key::V))?;
     if galeed::json::canonical(&v).ok().as_deref() != Some(bytes) {
         return Err(R_NOT_CANONICAL.to_string());
     }
@@ -94,7 +88,7 @@ pub fn read(bytes: &[u8]) -> Result<Filed, String> {
     let text_of = |o: &Value, k: &str| o.get(k).and_then(Value::as_str).map(str::to_string).ok_or_else(|| crate::lang::with_detail(R_NOT_A_FILE, k));
     let complainant = v.get(key::COMPLAINANT).ok_or_else(|| crate::lang::with_detail(R_NOT_A_FILE, key::COMPLAINANT))?;
     let role = text_of(complainant, key::ROLE)?;
-    if role != ROLE_BUYER && role != ROLE_SELLER {
+    if !standard.takes(&role) {
         return Err(crate::lang::with_detail(R_NOT_A_FILE, key::ROLE));
     }
     let case_id = v.get(key::CASE_ID).and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
@@ -207,7 +201,7 @@ pub struct Checked {
     pub parties: Vec<String>,
 }
 
-pub const SEATS_MOST: u64 = 64;
+pub const SEATS_MOST: u64 = 2_048;
 
 const SEATS_TOGETHER: u64 = 8;
 
@@ -222,6 +216,15 @@ pub fn on_chain(f: &Filed, net: &galeed_cli::net::Net, eps: &galeed_chain::endpo
         return Err(crate::lang::with_detail(R_OTHER_GUILD, paddr));
     }
     let case: [u8; 32] = galeed::hexform::decode(&f.case_id).and_then(|b| b.try_into().ok()).ok_or_else(|| R_NOT_A_FILE.to_string())?;
+    use galeed_venue::deployment::Recognised as R;
+    let code = match galeed_venue::deployment::recognise(&net.wire, eps, chain, &f.instance, "") {
+        R::Yes { code_hash, .. } | R::RedLine { got: code_hash, .. } => code_hash,
+        R::NoCode { .. } => return Err(R_NOT_STANDARD.to_string()),
+        R::Unavailable { who, .. } => return Err(crate::publish::said_unread(&who)),
+    };
+    if !crate::standards::of(&code).is_some_and(|s| s.takes(&f.role)) {
+        return Err(R_NOT_STANDARD.to_string());
+    }
     let mut found = None;
     for k in 0..SEATS_MOST {
         if k % SEATS_TOGETHER == 0 {
@@ -239,11 +242,7 @@ pub fn on_chain(f: &Filed, net: &galeed_cli::net::Net, eps: &galeed_chain::endpo
         }
     }
     let Some((seat, view)) = found else { return Err(crate::lang::with_detail(R_NO_SEAT, &f.judge)) };
-    galeed_venue::read::types_together(&net.wire, eps, chain, std::slice::from_ref(&f.instance));
-    let quote_type = galeed_venue::read::type_strings(&net.wire, eps, chain, &f.instance).map_err(|e| said(e.face()))?.value.0;
-    let Some(roles) = crate::seat_desk::party_roles(Some(&quote_type), &view.parties) else { return Err(R_NOT_STANDARD.to_string()) };
-    let want = if f.role == ROLE_BUYER { crate::seat_desk::PartyRole::BuyerKey } else { crate::seat_desk::PartyRole::SellerKey };
-    let party = roles.iter().find(|(r, _)| *r == want).map(|(_, a)| a.to_string()).unwrap_or_default();
+    let Some(party) = crate::standards::sides(&code, &view.parties).and_then(|sides| sides.into_iter().find(|(r, _)| r.word == f.role)).map(|(_, a)| a.to_string()) else { return Err(R_NOT_STANDARD.to_string()) };
     if party_now(net, eps, chain, &party).map_err(said)?.to_ascii_lowercase() != f.complainant {
         return Err(crate::lang::with_detail(R_NOT_PARTY, &f.complainant));
     }
@@ -267,6 +266,10 @@ pub fn pass_of(bytes: &[u8]) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FORM: &str = "eravon.complaint/1";
+    const ROLE_BUYER: &str = "buyer";
+    const ROLE_SELLER: &str = "seller";
 
     pub fn signed(key: &[u8; 32], edit: impl FnOnce(&mut Vec<(String, Value)>)) -> Vec<u8> {
         let me = galeed::hexform::encode(&galeed::cryptox::Privkey::from_bytes(key).unwrap().address());
@@ -310,6 +313,30 @@ mod tests {
         assert!(!f.presented(), "没附派遣书即没出示");
         let v = galeed::json::read_open(&b).unwrap();
         assert_eq!(v.get(key::COMPLAINANT).and_then(|c| c.get("nickname")).and_then(|n| n.get("zh")).and_then(Value::as_str), Some("买家甲"), "格式没点名的嵌套成员原样留着");
+    }
+
+    #[test]
+    fn a_service_contracts_complaint_reads_with_its_own_two_words_and_with_no_others() {
+        let key = [7u8; 32];
+        let of = |form: &str, role: &str| signed(&key, |m| {
+            for (k, v) in m.iter_mut() {
+                match (k.as_str(), v) {
+                    (key::V, v) => *v = Value::Str(form.into()),
+                    (key::COMPLAINANT, Value::Obj(c)) => {
+                        c.retain(|(k, _)| k != key::ROLE);
+                        c.push((key::ROLE.into(), Value::Str(role.into())));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        for role in ["serving", "paying"] {
+            assert_eq!(read(&of("miknah.complaint/1", role)).map(|f| f.role), Ok(role.to_string()), "victim: a guild that cannot take in what a party of a service contract says of its judge");
+        }
+        for (form, role) in [("miknah.complaint/1", ROLE_BUYER), (FORM, "serving"), ("miknah.complaint/1", "judge")] {
+            assert_eq!(read(&of(form, role)), Err(crate::lang::with_detail(R_NOT_A_FILE, key::ROLE)), "{form} {role}");
+        }
+        assert_eq!(read(&of("another.complaint/1", "serving")), Err(crate::lang::with_detail(R_NOT_A_FILE, key::V)));
     }
 
     #[test]

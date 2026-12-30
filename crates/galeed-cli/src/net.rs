@@ -675,7 +675,7 @@ impl Net {
         dirs
     }
 
-    fn taped_or_replayed(&self) -> bool {
+    pub(crate) fn taped_or_replayed(&self) -> bool {
         self.record_to.is_some() || self._replayed.is_some() || self.on_call
     }
 

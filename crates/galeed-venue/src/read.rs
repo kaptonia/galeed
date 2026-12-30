@@ -983,8 +983,8 @@ pub(crate) fn cases_said(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PanelRecord {
-    Members { members: Vec<[u8; 20]>, word: [u8; 32], expires: u64 },
-    Hash { panel_hash: [u8; 32], expires: u64 },
+    Members { members: Vec<[u8; 20]>, word: [u8; 32], expires: u64, router: [u8; 20], recorded: u64 },
+    Hash { panel_hash: [u8; 32], expires: u64, router: [u8; 20], recorded: u64 },
 }
 
 impl PanelRecord {
@@ -993,17 +993,41 @@ impl PanelRecord {
             PanelRecord::Members { expires, .. } | PanelRecord::Hash { expires, .. } => *expires,
         }
     }
+
+    pub fn router(&self) -> &[u8; 20] {
+        match self {
+            PanelRecord::Members { router, .. } | PanelRecord::Hash { router, .. } => router,
+        }
+    }
+
+    pub fn recorded(&self) -> u64 {
+        match self {
+            PanelRecord::Members { recorded, .. } | PanelRecord::Hash { recorded, .. } => *recorded,
+        }
+    }
 }
 
 pub fn panel_count(rpc: &Nodes, eps: &Endpoints, chain_id: u64, book: &str, root: &str, terms: &[u8; 32]) -> Result<Sourced<u64>, ReadError> {
     let r = addr_word(root).ok_or(ReadError::Shape { what: "panelCount" })?;
-    let ask = |sig: &str, what: &'static str| eth_call(rpc, eps, chain_id, book, &abi::call_words(sig, &[r, *terms]), what);
-    let ret = match ask(abi::PANEL_COUNT, "panelCount") {
-        Err(ReadError::Refused { .. }) => ask(abi::BOOK_COUNT, "count").map_err(|e| refused_as(e, REVERTED))?,
-        other => other?,
+    let ways = [(abi::PANEL_COUNT, "panelCount"), (abi::BOOK_COUNT, "count")].map(|(sig, what)| (abi::call_words(sig, &[r, *terms]), what));
+    crate::multi::ahead(rpc, eps, chain_id, &ways.each_ref().map(|(data, _)| (book.to_string(), data.clone())));
+    let asked = |(data, what): &(Vec<u8>, &'static str)| {
+        let reading = galeed_chain::consensus::at_head(rpc, eps, chain_id, CALL_METHOD, vec![call_object(book, data)]);
+        let said = reading.who_said();
+        let ret = called(reading, what).map_err(|e| match e {
+            ReadError::Unread { what, reading, .. } => ReadError::Unread { what, reading, who: said },
+            other => other,
+        })?;
+        Ok(Sourced { value: ret.value.get(..32).and_then(small).ok_or(ReadError::Shape { what })?, sourcing: ret.sourcing })
     };
-    let n = ret.value.get(..32).and_then(small).ok_or(ReadError::Shape { what: "panelCount" })?;
-    Ok(Sourced { value: n, sourcing: ret.sourcing })
+    let first = match asked(&ways[0]) {
+        Ok(n) => return Ok(n),
+        Err(e) => e,
+    };
+    asked(&ways[1]).map_err(|second| match (first, second) {
+        (ReadError::Refused { .. } | ReadError::Shape { .. }, second) => refused_as(second, REVERTED),
+        (first, _) => first,
+    })
 }
 
 pub fn panel_at(rpc: &Nodes, eps: &Endpoints, chain_id: u64, book: &str, root: &str, terms: &[u8; 32], index: u64) -> Result<Sourced<PanelRecord>, ReadError> {
@@ -1019,10 +1043,14 @@ pub fn panels_at_ahead(rpc: &Nodes, eps: &Endpoints, chain_id: u64, book: &str, 
     crate::multi::ahead(rpc, eps, chain_id, &calls)
 }
 
+const HASHED_RECORDED: usize = 3;
+const HASHED_ROUTER: usize = 4;
+
 pub fn decode_panel_record(ret: &[u8]) -> Option<PanelRecord> {
     let w = |i: usize| ret.get(32 * i..32 * (i + 1));
+    let addr = |x: &[u8]| -> Option<[u8; 20]> { x[..12].iter().all(|b| *b == 0).then(|| x[12..].try_into().ok()).flatten() };
     if ret.len() == 6 * 32 {
-        return Some(PanelRecord::Hash { panel_hash: w(0)?.try_into().ok()?, expires: small(w(2)?)? });
+        return Some(PanelRecord::Hash { panel_hash: w(0)?.try_into().ok()?, expires: small(w(2)?)?, router: addr(w(HASHED_ROUTER)?)?, recorded: small(w(HASHED_RECORDED)?)? });
     }
     let at = small(w(0)?)? as usize;
     let body = ret.get(at..)?;
@@ -1040,7 +1068,7 @@ pub fn decode_panel_record(ret: &[u8]) -> Option<PanelRecord> {
         }
         members.push(m[12..].try_into().ok()?);
     }
-    Some(PanelRecord::Members { members, word, expires })
+    Some(PanelRecord::Members { members, word, expires, router: addr(b(4)?)?, recorded: small(b(6)?)? })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1093,7 +1121,10 @@ fn refused_as(e: ReadError, said: &'static str) -> ReadError {
 }
 
 pub(crate) fn eth_call(rpc: &Nodes, eps: &Endpoints, chain_id: u64, contract: &str, data: &[u8], what: &'static str) -> Result<Sourced<Vec<u8>>, ReadError> {
-    let reading = galeed_chain::consensus::at_head(rpc, eps, chain_id, CALL_METHOD, vec![call_object(contract, data)]);
+    called(galeed_chain::consensus::at_head(rpc, eps, chain_id, CALL_METHOD, vec![call_object(contract, data)]), what)
+}
+
+fn called(reading: galeed_chain::consensus::Reading, what: &'static str) -> Result<Sourced<Vec<u8>>, ReadError> {
     if reading.reverted() {
         return Err(ReadError::Refused { what, said: REVERTED });
     }
@@ -1361,12 +1392,12 @@ mod tests {
         let hash = abi::panel_hash(&members, &words);
         assert_eq!(&abi::call_redraw(&members, &words)[4..], abi::encode_panel(&members, &words).as_slice());
         let six: Vec<u8> = [hash, [0u8; 32], w(99), w(7), wa(0), [0u8; 32]].iter().flatten().copied().collect();
-        assert_eq!(decode_panel_record(&six), Some(PanelRecord::Hash { panel_hash: hash, expires: 99 }));
+        assert_eq!(decode_panel_record(&six), Some(PanelRecord::Hash { panel_hash: hash, expires: 99, router: [0u8; 20], recorded: 7 }));
         let mut fam: Vec<u8> = Vec::new();
         for x in [w(32), w(7 * 32), [3u8; 32], [0u8; 32], w(99), wa(0), [0u8; 32], w(7), w(2), abi::word(&members[0]), abi::word(&members[1])] {
             fam.extend_from_slice(&x);
         }
-        assert_eq!(decode_panel_record(&fam), Some(PanelRecord::Members { members: members.to_vec(), word: [3u8; 32], expires: 99 }));
+        assert_eq!(decode_panel_record(&fam), Some(PanelRecord::Members { members: members.to_vec(), word: [3u8; 32], expires: 99, router: [0u8; 20], recorded: 7 }));
     }
 
     #[test]
@@ -1465,6 +1496,62 @@ mod t178_ahead_tests {
     const VENUE: &str = "0x00000000000000000000000000000000000000aa";
     const WHO: &str = "0x00000000000000000000000000000000000000bb";
     const TOKEN: &str = "0x00000000000000000000000000000000000000cc";
+
+    type Says = std::sync::Arc<dyn Fn(&str, bool) -> Result<String, Trouble> + Send + Sync>;
+
+    struct Book(String, Says);
+
+    impl Endpoint for Book {
+        fn call(&mut self, m: &str, p: &galeed_chain::json::Value) -> Result<W, Trouble> {
+            let text = match m {
+                "eth_call" => (self.1)(&self.0, galeed::json::canonical_text(&galeed_chain::form::own(p.clone())).contains(hexform::encode(&abi::selector(abi::PANEL_COUNT)).trim_start_matches("0x")))?,
+                "eth_blockNumber" => "\"0x40\"".to_string(),
+                "eth_chainId" => "\"0x1\"".to_string(),
+                _ => "null".to_string(),
+            };
+            galeed_chain::wire::parse(text.as_bytes()).ok_or(Trouble::Transport(galeed_chain::rpc::Broke::Short))
+        }
+        fn name(&self) -> String {
+            self.0.clone()
+        }
+        fn place(&self) -> String {
+            self.0.clone()
+        }
+    }
+
+    fn counted(tag: &str, says: impl Fn(&str, bool) -> Result<String, Trouble> + Send + Sync + 'static) -> Result<Sourced<u64>, ReadError> {
+        galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+        let says: Says = std::sync::Arc::new(says);
+        let nodes = Nodes::new(move |name| (name.to_string(), Ok(Box::new(Book(name.to_string(), says.clone())) as Box<dyn Endpoint + Send>)));
+        let eps = Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":1,"endpoints":["{tag}-x","{tag}-y","{tag}-z"]}}]}}"#).as_bytes()).unwrap();
+        panel_count(&nodes, &eps, 1, VENUE, WHO, &[9u8; 32])
+    }
+
+    #[test]
+    fn how_many_panels_a_book_holds_is_read_whichever_way_it_is_asked_and_whatever_the_other_way_answers() {
+        let word = |n: u64| format!("\"0x{n:064x}\"");
+        let bare = r#"{"code":3,"message":"execution reverted"}"#;
+        let odd = r#"{"code":19,"message":"Temporary internal error. Please retry"}"#;
+        type Shape = (&'static str, fn(&str) -> &'static str);
+        let shapes: [Shape; 5] = [
+            ("quota", |n| if n.ends_with('z') { r#"{"code":-32001,"message":"You've reached the usage limit for your current plan."}"# } else { r#"{"code":3,"message":"execution reverted"}"# }),
+            ("data", |_| r#"{"code":3,"message":"execution reverted","data":"0x"}"#),
+            ("bare", |_| r#"{"code":3,"message":"execution reverted"}"#),
+            ("oneodd", |n| if n.ends_with('z') { r#"{"code":19,"message":"Temporary internal error. Please retry"}"# } else { r#"{"code":3,"message":"execution reverted"}"# }),
+            ("onlyone", |n| if n.ends_with('x') { r#"{"code":3,"message":"execution reverted"}"# } else { r#"{"code":-32005,"message":"rate limit exceeded"}"# }),
+        ];
+        let mut wrong: Vec<String> = Vec::new();
+        for (tag, says) in shapes {
+            let got = counted(tag, move |name, newer| if newer { Err(Trouble::Node(says(name).to_string())) } else { Ok(word(2)) });
+            wrong.extend((got.as_ref().map(|c| c.value) != Ok(2)).then(|| format!("{tag}: {got:?}")));
+            let got = counted(&format!("{tag}-new"), move |name, newer| if newer { Ok(word(3)) } else { Err(Trouble::Node(says(name).to_string())) });
+            assert_eq!(got.map(|c| c.value), Ok(3), "the other kind of book: {tag}");
+        }
+        assert!(wrong.is_empty(), "victim: a guild that can never engage on a network whose nodes word a revert another way: {wrong:#?}");
+        let neither = counted("neither", move |_, _| Err(Trouble::Node(odd.to_string())));
+        assert!(matches!(&neither, Err(ReadError::Unread { who, .. }) if who.iter().any(|(_, w)| w.contains("Temporary internal error"))), "read neither way: unread, in the nodes' own words: {neither:?}");
+        assert_eq!(counted("gone", move |_, _| Err(Trouble::Node(bare.to_string()))).map(|c| c.value), Err(ReadError::Refused { what: "count", said: REVERTED }), "refused both ways: not a panel book");
+    }
 
     #[test]
     fn calls_read_together_are_not_asked_again_one_by_one() {

@@ -321,7 +321,7 @@ fn the_venues_of_a_guilds_copy_say_no_acceptance_that_is_the_judges_own() {
     crate::lang::set(crate::lang::Lang::Zh);
     let guild = "galeed:guild:1:0x00000000000000000000000000000000000000aa";
     let copy = crate::guild::copy_body(guild, 1, "t".into(), Vec::new(), Some(Value::Obj(amanah::quote_rows(&[lapse_quote(ERAVON)]))), 1, 9);
-    let line = |body: &Value, track: &str| crate::window::desk::covpages::venue_lines(&[], body, track, None).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+    let line = |body: &Value, track: &str| crate::window::desk::covpages::venue_lines(&[], body, track, None, &|_| None).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
     assert_eq!(line(&copy, guild), [t(Key::StudioItemStandard)], "victim: a member told his guild's seats are taken by hand while the guild's quote takes them at once");
     let own = Draft { version: 1, text_md: "t".into(), items: vec![Item { chain_id: 1, code_hash: ERAVON.into(), standard: true, ..Item::default() }], ..Draft::default() }.body();
     assert!(line(&own, "personal")[0].contains(t(Key::StudioAcceptanceMaxOpen)), "his own covenant says it as before: {:?}", line(&own, "personal"));

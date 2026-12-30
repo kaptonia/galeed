@@ -46,6 +46,9 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if no_ledger_banner(ui, s) {
         return;
     }
+    if !s.seats_kept.is_empty() {
+        galeed_ui::states::hint(ui, &fill1(Key::CasesLastRead, &s.seats_kept.len().to_string()));
+    }
     if s.cases_unqueried > 0 {
         crate::window::desk::common::fault_line(ui, &fill1(Key::QualityUnqueried, &s.cases_unqueried.to_string()));
     }
@@ -360,11 +363,13 @@ pub fn open_case(s: &mut Shell, i: usize) {
 
 fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     let Some(i) = (0..s.seats.len()).find(|i| crate::verdict::Pick::of(&s.seats[*i], s.seat_items.get(*i)).key() == key) else {
-        let reading = s.reading_now(READ_CHAIN) || !s.cases_read;
-        kit_empty(ui, t(if reading { Key::PeekReading } else { Key::CasesDetailGone }));
+        kit_empty(ui, t(gone_words(s)));
         return;
     };
     let x = s.seats[i].clone();
+    if crate::deskcore::cases::kept_at(s, i) {
+        galeed_ui::states::hint(ui, t(Key::CaseLastRead));
+    }
     let (labels, labels_bad) = match party_labels(s) {
         Ok(l) => (l, None),
         Err(e) => (Vec::new(), Some(e)),
@@ -814,11 +819,20 @@ fn kit_empty(ui: &mut egui::Ui, s: &str) {
     galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, s);
 }
 
+fn gone_words(s: &Shell) -> Key {
+    if s.reading_now(READ_CHAIN) || (!s.cases_read && s.chain_says.is_none()) {
+        Key::PeekReading
+    } else if crate::deskcore::cases::not_all_read(s) {
+        Key::U4ChainUnread
+    } else {
+        Key::CasesDetailGone
+    }
+}
+
 fn dispatch_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     super::detail_title(ui, t(Key::DispatchTitle));
     if s.dispatch_on(key).is_none() {
-        let reading = s.reading_now(READ_CHAIN) || !s.cases_read;
-        kit_empty(ui, t(if reading { Key::PeekReading } else { Key::CasesDetailGone }));
+        kit_empty(ui, t(gone_words(s)));
         return;
     }
     dispatch_card(ui, s);

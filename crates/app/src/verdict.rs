@@ -620,6 +620,15 @@ impl Refused {
     }
 }
 
+pub fn unsent_said(got: &Refused) -> String {
+    use galeed_cli::names as n;
+    match got {
+        Refused::NotLanded { why } if [n::R_RECEIPT, n::R_REFUSED_TX, n::R_TX_VOID, n::R_QUEUE].contains(&why.split(crate::lang::DETAIL_JOIN).next().unwrap_or_default()) => why.clone(),
+        Refused::NotLanded { why } => crate::lang::with_detail(SAYS_NOT_LANDED, why),
+        other => other.says().to_string(),
+    }
+}
+
 pub const SAYS_FINAL: &str = "verdict.refused.final";
 pub const SAYS_VALUE_RULE: &str = "verdict.refused.value-rule";
 pub const SAYS_NOT_LANDED: &str = "verdict.refused.not-landed";
@@ -1188,6 +1197,21 @@ pub fn line(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ruling_never_sent_says_so_with_its_reason_and_one_that_was_sent_is_not_called_unsent() {
+        use galeed_cli::names as n;
+        let said = |why: &str| crate::deskcore::refusal_details(&crate::actions::Refusal::named(unsent_said(&classify("Disputed", why, false)))) + &crate::deskcore::refusal_sentence(&crate::actions::Refusal::named(unsent_said(&classify("Disputed", why, false))));
+        let own = |why: &str| crate::deskcore::refusal_sentence(&crate::actions::Refusal::named(why.to_string()));
+        let unread = said(crate::publish::CHAIN_UNREAD);
+        assert!(unread.contains(crate::lang::t(crate::lang::Key::VerdictRefusedNotLanded)) && unread.contains(&own(crate::publish::CHAIN_UNREAD)), "victim: a judge whose node did not answer, told the ruling went through the registry when nothing was sent: {unread}");
+        assert!(!unread.contains("登记簿") && !unread.contains("registry"), "{unread}");
+        for sent in [n::R_RECEIPT, n::R_REFUSED_TX, n::R_TX_VOID, n::R_QUEUE] {
+            let got = said(&crate::lang::with_detail(sent, format!("0x{}", "ab".repeat(32))));
+            assert!(!got.contains(crate::lang::t(crate::lang::Key::VerdictRefusedNotLanded)) && got.contains(&own(sent)), "victim: a judge who signs again a ruling already on its way: {sent}: {got}");
+        }
+        assert_eq!(unsent_said(&classify(galeed_venue::seat::STATES[2], "x", false)), SAYS_FINAL);
+    }
 
     #[test]
     fn extra_fits_the_venues_type_or_is_refused_by_name() {

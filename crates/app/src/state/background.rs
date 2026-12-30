@@ -11,6 +11,7 @@ impl Shell {
         self.wallet_pushed.clear();
         self.wallet_splits.clear();
         self.wallet_splits_unread.clear();
+        self.wallet_off.clear();
         self.wallet_sent.clear();
         self.wallet_run = crate::state::WalletRun::Idle;
         self.wallet_says = None;

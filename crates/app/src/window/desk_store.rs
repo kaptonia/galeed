@@ -105,6 +105,10 @@ pub fn sub_of(s: &Shell, labels: &[(String, String)], r: &ex::Row) -> String {
     parts.join(crate::verdict::LABEL_SEP)
 }
 
+fn members_unread(r: &ex::Row) -> bool {
+    r.state == ex::ROW_MISSING && r.why.as_deref() == Some(galeed_casepost::post::E_CHAIN_UNREAD)
+}
+
 pub fn standing(r: &ex::Row) -> (galeed_ui::mark::Mark, Option<(&'static str, galeed_ui::palette::Tone, bool)>) {
     use galeed_ui::{mark::Mark, palette::Tone};
     match r.state {
@@ -112,6 +116,7 @@ pub fn standing(r: &ex::Row) -> (galeed_ui::mark::Mark, Option<(&'static str, ga
         ex::ROW_LANDED => (Mark::Todo, Some((t(Key::HomeNotOpen), Tone::Grey, false))),
         ex::ROW_WAITING if r.refused.is_some() => (Mark::Warn, None),
         ex::ROW_WAITING => (Mark::Busy, Some((t(Key::StoreWaiting), Tone::Blue, true))),
+        ex::ROW_MISSING if members_unread(r) => (Mark::Busy, Some((t(Key::MsgUnreadTitle), Tone::Grey, false))),
         ex::ROW_MISSING => (Mark::Todo, Some((t(Key::GovNotReceived), Tone::Grey, false))),
         state => {
             let said = crate::window::desk::chat::evidence_pill(state, r.why.as_deref().unwrap_or_default());
@@ -137,7 +142,10 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, _parties: &str) {
     load(s, h, &me);
     let rows = match held(s, &h.key) {
         Held::Rows(rows) => rows,
-        Held::Unread(why) => return super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why))),
+        Held::Unread(why) => {
+            super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why)));
+            return galeed_ui::card::form(ui, |ui, f| f.note(ui, t(Key::MsgUnreadTitle)));
+        }
         Held::Reading => return galeed_ui::card::form(ui, |ui, f| f.note(ui, t(Key::PeekReading))),
     };
     if cp::last_round().is_some_and(|r| cp::all_down(&r)) {
@@ -179,6 +187,7 @@ pub fn tab(ui: &mut egui::Ui, s: &mut Shell, h: &Here, _parties: &str) {
                     let title = title_of(r);
                     let sub = match &refused {
                         Some(why) => super::refusal_sentence(&crate::actions::Refusal::named(why.clone())),
+                        None if members_unread(r) => t(Key::MsgChainWait).to_string(),
                         None => sub_of(s, &labels, r),
                     };
                     let (resp, hit) = f.line(ui, Some(galeed_ui::card::Lead::Mark(lead)), &title, &sub, false, nav, galeed_ui::palette::c(galeed_ui::palette::C::Ink), |ui| {

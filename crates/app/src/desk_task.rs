@@ -8,6 +8,7 @@ pub enum Read {
     DutyProfiles,
     DutySubscriptions,
     DutyServed,
+    EngagedCheck,
     Wallet,
     RosterHistory,
     CaseChain,
@@ -96,12 +97,13 @@ pub enum Read {
 }
 
 impl Read {
-    pub const ALL: [Read; 90] = [
+    pub const ALL: [Read; 91] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
         Read::DutySubscriptions,
         Read::DutyServed,
+        Read::EngagedCheck,
         Read::Wallet,
         Read::RosterHistory,
         Read::CaseChain,
@@ -200,6 +202,7 @@ impl Read {
             Read::DutyProfiles => false,
             Read::DutySubscriptions => false,
             Read::DutyServed => false,
+            Read::EngagedCheck => false,
             Read::Wallet => false,
             Read::RosterHistory => false,
             Read::CaseChain => false,
@@ -294,6 +297,7 @@ impl Read {
             Read::DutyProfiles => "duty.profiles",
             Read::DutySubscriptions => "duty.subscriptions",
             Read::DutyServed => "duty.served",
+            Read::EngagedCheck => "duty.engaged",
             Read::Wallet => "wallet",
             Read::RosterHistory => "roster-history",
             Read::CaseChain => "chain",
@@ -390,6 +394,7 @@ impl Read {
             Read::DutyProfiles => Key::NavAlertsView,
             Read::DutySubscriptions => Key::NavAlertsView,
             Read::DutyServed => Key::NavAlertsView,
+            Read::EngagedCheck => Key::NavAlertsView,
             Read::Wallet => Key::GuildRefresh,
             Read::RosterHistory => Key::GuildRefresh,
             Read::CaseChain => Key::GuildRefresh,

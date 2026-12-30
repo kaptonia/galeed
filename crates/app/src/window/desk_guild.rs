@@ -43,7 +43,7 @@ fn confirm_follow(ctx: &egui::Context, s: &mut Shell, rows: &[Membership]) {
         Some(true) => {
             s.guild_follow_ask = None;
             let wire = crate::endpoints::line(&s.data, &s.account().unwrap_or_default(), s.wire.chain_id, &s.wire.registry.clone());
-            super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer });
+            super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer, again: true });
         }
         Some(false) => s.guild_follow_ask = None,
         None => {}
@@ -60,7 +60,7 @@ pub fn copy_behind(ctx: &egui::Context, s: &mut Shell) {
         Some(true) => {
             s.copy_behind = None;
             let wire = crate::endpoints::line(&s.data, &s.account().unwrap_or_default(), s.wire.chain_id, &s.wire.registry.clone());
-            super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer });
+            super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer, again: true });
         }
         Some(false) => s.copy_behind = None,
         None => {}
@@ -377,7 +377,7 @@ const READ_GUILD: crate::desk_task::Read = crate::desk_task::Read::Guild;
 fn join_now(ctx: &egui::Context, s: &mut Shell) {
     let Some((pointer, _)) = s.guild_read.clone() else { return };
     let wire = crate::endpoints::line(&s.data, &s.account().unwrap_or_default(), s.wire.chain_id, &s.wire.registry.clone());
-    super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer });
+    super::studio::sign_job(ctx, s, crate::work::Signing::JoinGuild { wire, pointer, again: false });
 }
 
 fn detail(ui: &mut egui::Ui, s: &mut Shell, rows: &[Membership], versions: &[crate::amanah::Version], pointer: &str) {
@@ -487,6 +487,11 @@ fn terms_tab(ui: &mut egui::Ui, s: &mut Shell, mine: Option<&Membership>, pointe
             }
         });
     });
+    let missing = mine.filter(|m| standing(s, m) == guild::FollowState::Current).map(|m| (m.entry_id.clone(), crate::owed::whys_of_guild(&super::owed_now(s), &m.entry_id))).filter(|(_, whys)| !whys.is_empty());
+    if let Some((id, whys)) = &missing {
+        super::studio::missing_card(ui, s, id, whys);
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+    }
     let (follow, again) = crate::window::desk::common::keys_row(ui, |ui| {
         let f = mine.is_some_and(|m| behind(s, m)) && crate::window::desk::keys::write_key(ui, t(Key::GuildFollowNew), galeed_ui::button::Role::Primary, !s.worker.busy()).clicked();
         let a = crate::window::desk::keys::key(ui, t(Key::GuildReadAgain), galeed_ui::button::Role::Secondary, !s.reading_now(READ_FOLLOW)).clicked();

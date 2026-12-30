@@ -377,7 +377,12 @@ pub fn moment(ui: &mut egui::Ui, zone: crate::clock::Zone, id: &str, secs: &mut 
                 galeed_ui::input::field(ui, &mut hour, "00", MOMENT_PART_W, look(h.is_none()));
             },
             |ui, room| {
-                galeed_ui::datepick::field(ui, &format!("{id}-day"), &mut day, crate::lang::t(crate::lang::Key::MomentDayHint), room, d.today, d.words);
+                ui.spacing_mut().item_spacing.x = galeed_ui::tokens::S1;
+                let unread = !day.trim().is_empty() && galeed_ui::datepick::parse(&day).is_none();
+                let look = galeed_ui::input::Look { mono: true, search: false, bad: unread, ..Default::default() };
+                galeed_ui::input::field(ui, &mut day, crate::lang::t(crate::lang::Key::MomentDayHint), room - galeed_ui::tokens::INPUT_H - galeed_ui::tokens::S1, look);
+                let pick = galeed_ui::button::icon_key(ui, galeed_ui::icons::Glyph::Calendar, galeed_ui::tokens::INPUT_H, true, crate::lang::t(crate::lang::Key::MomentDayHint));
+                galeed_ui::datepick::hang(ui, &format!("{id}-day"), &pick, &mut day, None, d.today, d.words);
             },
         );
     });
@@ -404,7 +409,7 @@ pub fn row_control<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -
 
 pub fn moment_control<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let word = |k: crate::lang::Key| ui.painter().layout_no_wrap(crate::lang::t(k).to_string(), galeed_ui::tokens::Type::Body.font(), egui::Color32::PLACEHOLDER).size().x;
-    let parts = [super::DATE_W, MOMENT_PART_W, word(crate::lang::Key::MomentHour), MOMENT_PART_W, word(crate::lang::Key::MomentMinute)];
+    let parts = [super::DATE_W, tk::INPUT_H, MOMENT_PART_W, word(crate::lang::Key::MomentHour), MOMENT_PART_W, word(crate::lang::Key::MomentMinute)];
     let least = parts.iter().sum::<f32>() + galeed_ui::tokens::S1 * parts.len() as f32;
     let w = (ui.available_width() * ROW_CONTROL_SHARE).max(least).min(ui.available_width()).ceil();
     ui.allocate_ui_with_layout(egui::vec2(w, tk::INPUT_H), egui::Layout::left_to_right(egui::Align::Center), add).inner

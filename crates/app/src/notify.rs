@@ -13,6 +13,7 @@ pub enum Go {
     Ledger,
     Studio,
     Messages,
+    Engaged,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,6 +46,7 @@ pub fn target_of(key: &str) -> Go {
     match key.split(':').next().unwrap_or_default() {
         "unanchored" | "anchor" => Go::Ledger,
         "publish" => Go::Studio,
+        "engaged" => Go::Engaged,
         _ => Go::Nowhere,
     }
 }

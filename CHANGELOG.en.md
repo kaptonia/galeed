@@ -2,6 +2,70 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.5.3
+
+A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.5.2.
+
+This version mainly mends a guild's engagements: members are checked without reading their whole ledgers, one failing node no longer brings a network down, engaging again makes up only the networks that lack it, the default term is a year, and you are told when an engagement is out of date. Besides that, a venue's quotes read as one, and the app says plainly when a node was not read or a ruling was not sent.
+
+### Upgrading from 0.1.5.2
+
+- Install over the old version; local data is used as it is, and nothing has to be done by hand. With "Receive preview releases" on, checking for updates in 0.1.5.2 offers this version. If you come from an earlier version, read the upgrade notes of the versions below as well.
+- **Guilds should check whether their engagements have expired.** In 0.1.5.2 and earlier the default term was one day: an engagement made without changing the date expired the next day, and new cases cannot draw from it. After upgrading, look for a notice under "Panels" and press "Engage again".
+- **A judge who has seen "Ruling did not land; anchored through the registry instead" should open that case and check.** The app used to say this when a ruling failed, although the registry held no such ruling; fixed. If the case is not ruled yet, send the ruling again before its deadline.
+- Published covenants need not be published again.
+- Going back to 0.1.5.2, the data still opens. Engaging again there with the date left as it is is refused, being earlier than the one already there; with the same or a later date it sends one transaction on every network again, each with its own fee. Do not let both versions write the same data at the same time.
+
+### Guild engagements
+
+- Whether a member qualifies is decided only by the on-chain entry with which they took up the current covenant; their whole ledger is no longer read.
+- One node that is out of quota or answers wrongly no longer makes a network fail. On OP Mainnet and Base, no retry could get through before.
+- Engaging again sends only to the networks that lack it. Where the same engagement is already there, nothing is sent and no fee is paid, and the confirmation names those networks. In 0.1.5.2 and earlier, every try sent one more transaction on each network.
+- A network that did not take it is named with the reason, and "Engage again" makes it up. While engaging, the lower left says which network it is on, and whether it is reading or broadcasting.
+- The default term is a year, and the date can be typed; when the date changes, the fee is worked out again.
+- When the covenant has a new version, the roster has changed or a member has a new key, and in the last 30 days of the term (from halfway, if it is shorter than 60 days) and after it ends, "Panels" says on which network and what differs, and "Notifications" tells you once. The app never sends it again by itself; press "Engage again".
+- Pressing "Engage" before the fee is worked out now still sends to every network; it used to send to the first one only, with no word of it.
+
+### Covenants and quotes
+
+- A venue that takes several tokens on several networks reads as one quote when the terms are the same, with each token and network on its own line. Only where a term such as a rate or a window differs, or the same token is charged another amount on another network, are there more, and what differs is named.
+- When a covenant version has not reached a network, the "Covenant" publish page and the guild's page have a "Send missing" key: it sends the same version to the networks that lack it, and no new version is made.
+
+### Cases, evidence and rulings
+
+- When a network was not read this time, its cases stay listed as last read, and the page says so; they no longer vanish from the table. Automatic acceptance, reminders and withdrawals go only by what was read this time.
+- While a case's members have not been read from the chain, its evidence says "Can't be read right now" instead of "Not received", and changes by itself once they are read.
+- When a ruling was not sent, the app says "The ruling was not sent" and why. One that was sent but has no receipt yet is said to be sent.
+
+### Networks, wallet and settings
+
+- "Withdraw" names the network that was not read this time, and the total reads "without" it.
+- After a transaction is sent again at a higher fee, whichever one gets on chain first ends the wait; the older one is no longer waited for first.
+- Checking a ledger is no longer refused now and then because the nodes stand a few blocks apart; it waits until two nodes have reached the block.
+- When a step of adding a network cannot be read back and there is no log index node, the message suggests adding one and trying again.
+- The "In progress" words at the lower left are more exact: following a guild's new version says "Follow the new version", no longer "Join guild", and collecting ETH bridged back says "Collect".
+- "Appearance" in Settings is now called "Display".
+
+### Command line and AI access
+
+- `panel-engage`: each row of `chains` may have `already` (the same engagement is there, nothing was sent) and `error` (when a read failed: what was asked and what each node said); for the ledger root chain it is also in `sent.already`.
+- `panel-engage` without `--expires` means a year on. To make up a missing network on a later day, give the original time with `--expires`; without it the date moves on by a day, which is a new engagement, and it is sent on every network again.
+- `panel-engage` no longer answers `ledger-no-lineage`: a member who could not be read is `ledger-undecided`, and one with no entry for the current covenant on chain is `amanah-not-anchored`.
+- `duty` has a new item, `engaged`: a guild's engagement that is out of date or near its end; `subject` is the venue and network, `detail` what differs.
+- `amanah-publish` also answers `next` when a network was not reached: `chain-align --fix on`, which sends the same version there; running `amanah-publish` again may make another version and cost another fee.
+- `judge-evidence-list`: a `state` of `missing` with a `why` of `E_MSG_CHAIN_UNREAD` means that the case's members have not been read yet, not that nothing came.
+
+### Not verified yet
+
+- The changes of this version have been tried in a local test environment only. The changed engagement has not been through a public testnet or a mainnet, and how much time it saves when members have long ledgers has not been measured.
+- The notice of a member's new key has been tested against simulated records only; the other notices have been tried on a local chain.
+- What 0.1.5.2 lists still holds.
+
+### Known limitations
+
+- **A message record handed in by ERAVON 0.1.6.1 or earlier may lack the binding of a sending key, and its messages cannot be checked one by one; ask the party to upgrade to ERAVON 0.1.7 and hand it in again.** ERAVON 0.1.7 checks a record first, and says why instead of handing in one that cannot be checked.
+- The other items 0.1.5.2 lists still hold.
+
 ## 0.1.5.2
 
 A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.5.1.

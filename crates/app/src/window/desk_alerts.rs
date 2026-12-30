@@ -143,6 +143,9 @@ fn subject_words(s: &Shell, r: &crate::duty::Row, _labels: &[(String, String)], 
     if r.item == crate::duty::Item::PoolCheck && r.subject == crate::duty::POOL_UNREAD {
         return super::refusal_sentence(&crate::actions::Refusal::named(r.detail.clone()));
     }
+    if r.item == crate::duty::Item::Engaged {
+        return format!("{}{STATUS_JOIN}{}", r.subject, r.detail);
+    }
     if let Some((i, x)) = seat_of(s, r).and_then(|i| Some((i, s.seats.get(i)?))) {
         let named = format!("{} · {}", names.at(i), crate::window::desk::cases::seat_word(x));
         return if r.quote_apart { format!("{}{STATUS_JOIN}{named}", t(Key::QuoteNotOwn)) } else { named };
@@ -208,6 +211,10 @@ pub(crate) fn pressed(s: &mut Shell, r: &crate::duty::Row) {
     match (page == Page::Cases).then(|| seat_of(s, r)).flatten() {
         Some(i) => crate::window::desk::cases::open_case(s, i),
         None => s.go(page),
+    }
+    if let Some(target) = crate::engaged::target_in(&r.key) {
+        s.roster.section = super::roster::SECTION_ENGAGE;
+        s.push(crate::desk_nav::Frame::Engaged(target.to_string()));
     }
     crate::desk_trace::mark(galeed::marks::Feature::P2);
 }

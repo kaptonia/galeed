@@ -5,7 +5,7 @@ pub fn stampable(s: &Shell) -> Vec<Stampable> {
     s.seats
         .iter()
         .enumerate()
-        .filter(|(i, _)| s.stage_at(*i).past())
+        .filter(|(i, _)| s.stage_at(*i).past() && !crate::deskcore::cases::kept_at(s, *i))
         .map(|(i, x)| Stampable {
             chain: s.seat_items.get(i).map_or(0, |it| it.chain_id),
             case_id: x.case_id.clone(),

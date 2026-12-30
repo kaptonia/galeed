@@ -1060,6 +1060,16 @@ pub struct Ask<'a> {
     pub pulled: Option<u64>,
 }
 
+pub fn letter_waits(data: &Path, owner: &str, case: &Case) -> bool {
+    let home = laid(data, crate::deskcore::now());
+    let formers = former_boxes(data).into_iter().filter(|(o, _)| o.eq_ignore_ascii_case(owner)).map(|(_, f)| Some(f));
+    std::iter::once(None).chain(formers).any(|former| {
+        let b = Mailbox { home: &home, former };
+        let wait = post::mine_of(&b, owner).wait;
+        !wait.is_empty() && galeed_casepost::book::Me::of(&b, owner).is_ok_and(|me| wait.iter().any(|(w, _)| matches!(galeed_casepost::book::unwrap(w, &[me.comm]), galeed_casepost::book::Unwrapped::Letter { letter, .. } if letter.case == *case)))
+    })
+}
+
 impl Ask<'_> {
     fn home(&self) -> Home {
         laid(self.data, self.now)
@@ -1902,7 +1912,8 @@ mod tests {
     fn what_a_party_hid_is_one_line_in_the_conversation_the_list_and_the_notice_and_one_broken_rule_makes_it_words() {
         use galeed_casepost::hidden::{self, Before, Mark, Of};
         use galeed_casepost::letter::{Blob, Draft};
-        let (_turn, d) = crate::desk_port::bench::empty();
+        let (turn, d) = crate::desk_port::bench::empty();
+        crate::desk_port::bench::stations(&turn, "ws://127.0.0.1:9", "ws://127.0.0.1:9", "http://127.0.0.1:9");
         write_settings(&d, |p| {
             (p.set_up, p.on) = (true, true);
             Ok(())
@@ -1994,6 +2005,22 @@ mod tests {
         assert_eq!(keys_here(&h).len(), 2, "victim: a judge whose window listens for the new key alone");
         caught_up(&h, "ws://127.0.0.1:9");
         assert_eq!(post::mine_of(&Mailbox { home: &h, former: Some(old) }, &new).mark_of("ws://127.0.0.1:9"), h.now, "its mark is its own and moves with it");
+    }
+
+    #[test]
+    fn a_letter_waiting_for_its_case_to_be_read_is_known_to_be_here_for_that_case_alone() {
+        let (turn, d, me) = crate::desk_port::bench::vault(&[0x77; 16], "judge");
+        crate::desk_port::bench::stations(&turn, "ws://127.0.0.1:9", "ws://127.0.0.1:9", "http://127.0.0.1:9");
+        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let of = |n: &str| case_ref(1, "0x00000000000000000000000000000000000000aa", n).expect("a case").case;
+        let mut draft = letter::Draft::new(&of("0x01"), &Line::Group, Type::Note);
+        draft.content = "words".into();
+        let key = galeed_casepost::book::Me::of(&h, &me).expect("a messaging key").key;
+        let sealed = galeed_casepost::wrap::wrap(&draft.sign(&[7; 32], 5).expect("signed"), &[], &key, h.now).expect("sealed");
+        assert!(!letter_waits(&d, &me, &of("0x01")), "nothing waits");
+        post::save_mine(&h, &me, &post::Mine { wait: vec![(sealed, 5)], ..post::Mine::default() }).expect("a letter waits");
+        assert!(letter_waits(&d, &me, &of("0x01")), "victim: a judge told the evidence did not come while its letter is on this machine, waiting for the chain");
+        assert!(!letter_waits(&d, &me, &of("0x02")), "another case's evidence did not come");
     }
 
     #[test]

@@ -293,12 +293,19 @@ fn typed_decimals(s: &Shell) -> bool {
     s.token_needs_decimals.as_ref().is_some_and(|a| *a == s.token_address.trim().to_ascii_lowercase())
 }
 
-pub fn used_words(quotes: &[String]) -> String {
-    match quotes.len() {
-        0 => t(Key::StudioRoleNone).to_string(),
-        1 => t(Key::StudioVenueQuoteOne).to_string(),
-        n => crate::lang::fill1(Key::StudioVenueQuotes, &n.to_string()),
+pub fn used_words(s: &Shell, keys: &[String]) -> String {
+    if keys.is_empty() {
+        return t(Key::StudioRoleNone).to_string();
     }
+    let named = |q: &&crate::amanah::Quote| keys.contains(&q.key);
+    let mut quotes: Vec<crate::amanah::Quote> = s.draft.iter().map(|d| &d.quotes).chain(s.roster.draft.iter().map(|d| &d.terms_draft.quotes)).flatten().filter(named).cloned().collect();
+    if let Some(v) = s.all_versions().into_iter().max_by_key(|v| v.seq) {
+        let sent = crate::quoteset::typed(v.body.get(crate::amanah::member::QUOTES).unwrap_or(&galeed::json::Value::Null), &|k| s.quote_type_of(k)).0;
+        let more: Vec<_> = sent.iter().filter(named).filter(|q| !quotes.iter().any(|x| x.key == q.key)).cloned().collect();
+        quotes.extend(more);
+    }
+    let unread: Vec<String> = keys.iter().filter(|k| !quotes.iter().any(|q| q.key == **k)).cloned().collect();
+    super::covpages::quotes_say(crate::quoteset::count(&quotes, &unread, &|c, a| s.coin_named(c, a)))
 }
 
 pub fn reading_words(read: &crate::tokens::Reading) -> String {
@@ -360,7 +367,7 @@ fn token_sheet(ui: &mut egui::Ui, s: &mut Shell) {
         galeed_ui::card::form(ui, |ui, fm| {
             let _ = fm.info(ui, t(Key::ReadNetName), galeed_ui::card::Show::Text(&row.label));
             let _ = fm.info(ui, t(Key::U3RawType), galeed_ui::card::Show::Text(kind));
-            let used = seen.as_ref().map(|x| used_words(&x.quotes));
+            let used = seen.as_ref().map(|x| used_words(s, &x.quotes));
             let _ = fm.info(ui, t(Key::SettingsTokensUsed), used.as_deref().map_or(galeed_ui::card::Show::Mark(galeed_ui::mark::Mark::Busy, ""), galeed_ui::card::Show::Text));
             if editing {
                 got = crate::window::desk::common::setting(ui, fm, t(Key::SettingsTokensDecimals), &mut s.decimals_edit, &stored, decimals_typed);

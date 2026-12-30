@@ -18,6 +18,7 @@ pub(crate) fn clear_chain(s: &mut Shell) {
     s.seat_items.clear();
     s.amount_cap.clear();
     s.case_rows.clear();
+    s.seats_kept.clear();
     crate::venue_data::stale(s);
 }
 
@@ -205,17 +206,18 @@ pub fn lines_of(data: &std::path::Path, addr: &str, subs: &[crate::watch::Item],
 pub(crate) fn land_each(s: &mut Shell, got: Result<Each, String>) {
     let each = match got {
         Ok(each) => each,
-        Err(why) => return land(s, Err(why), Vec::new()),
+        Err(why) => return land(s, Err(why), Vec::new(), &[]),
     };
     let failed: Vec<(u64, String)> = each.iter().filter_map(|(c, r)| r.as_ref().err().map(|(e, _)| (*c, e.clone()))).collect();
     let missed: usize = each.iter().filter_map(|(_, r)| r.as_ref().err().map(|(_, n)| *n)).sum();
     let mut read: Vec<Landed> = each.into_iter().filter_map(|(_, r)| r.ok()).collect();
     if read.is_empty() {
         let why = failed.first().map(|(_, w)| w.clone()).unwrap_or_else(|| NO_VENUES.to_string());
-        return land(s, Err(why), failed);
+        return land(s, Err(why), failed, &[]);
     }
     let first = s.first_chain();
     let at = read.iter().position(|(_, c, _)| *c == first).unwrap_or(0);
+    let partly: Vec<u64> = read.iter().filter(|(f, _, _)| f.unqueried > 0).map(|(_, c, _)| *c).collect();
     let (mut found, chain, mut known) = read.remove(at);
     found.unqueried += missed;
     let mut times = vec![(chain, found.now)];
@@ -228,7 +230,7 @@ pub(crate) fn land_each(s: &mut Shell, got: Result<Each, String>) {
         found.unqueried += f.unqueried;
         found.not_ours += f.not_ours;
     }
-    land(s, Ok((found, chain, known)), failed);
+    land(s, Ok((found, chain, known)), failed, &partly);
     s.cases_unqueried_off = missed;
     for (c, t) in times {
         s.keep_time(c, t, None);
@@ -269,7 +271,9 @@ pub type Each = Vec<(u64, Result<Landed, (String, usize)>)>;
 
 pub(crate) type Landed = (crate::publish::Found, u64, crate::blocktime::Known);
 
-pub(crate) fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate::blocktime::Known), String>, failed: Vec<(u64, String)>) {
+pub(crate) fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate::blocktime::Known), String>, failed: Vec<(u64, String)>, partly: &[u64]) {
+    let before = last_read(s);
+    let unread: Vec<u64> = failed.iter().map(|(c, _)| *c).chain(partly.iter().copied()).collect();
     clear_chain(s);
     let acct = s.account().unwrap_or_default();
     s.chain_words = crate::endpoints::home_chains(&s.data, &acct).unwrap_or_default().into_iter().map(|c| (c, crate::own::chain_word(&s.data, &acct, c))).collect();
@@ -293,15 +297,67 @@ pub(crate) fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate
                 s.amount_cap.push(caps.next().flatten());
             }
             s.watch_rows = found.rows;
+            keep_last(s, before, &|chain| unread.contains(&chain));
             let seats = s.seats.clone();
             s.accept_sent.retain(|(c, n, _)| seats.iter().any(|x| x.case_id == *c && x.seat == *n && x.accepted == 0));
             crate::desk_trace::mark(galeed::marks::Feature::J5);
         }
         Err(why) => {
             s.cases_read = is_state(&why);
+            if !s.cases_read {
+                keep_last(s, before, &|_| true);
+            }
             s.chain_says = Some(why);
         }
     }
+}
+
+struct LastRead {
+    item: crate::watch::Item,
+    seat: crate::watch::Seat,
+    resolved: crate::resolve::Resolved,
+    cap: Option<String>,
+}
+
+fn last_read(s: &mut Shell) -> Vec<LastRead> {
+    let mut caps = std::mem::take(&mut s.amount_cap).into_iter();
+    let seats = std::mem::take(&mut s.seats).into_iter().zip(std::mem::take(&mut s.seat_items)).zip(std::mem::take(&mut s.resolved));
+    seats.map(|((seat, item), resolved)| LastRead { item, seat, resolved, cap: caps.next().flatten() }).collect()
+}
+
+fn keep_last(s: &mut Shell, before: Vec<LastRead>, unread: &dyn Fn(u64) -> bool) {
+    if s.desk.reading_only {
+        return;
+    }
+    for x in before.into_iter().filter(|x| unread(x.item.chain_id)) {
+        let pick = crate::verdict::Pick::of(&x.seat, Some(&x.item));
+        let key = pick.key();
+        if s.case_rows.iter().any(|(k, _, _)| *k == key) {
+            continue;
+        }
+        s.case_rows.push((key.clone(), x.seat.parties.join(PARTIES_JOIN), pick.at));
+        s.seat_items.push(x.item);
+        s.resolved.push(x.resolved);
+        s.seats.push(x.seat);
+        s.amount_cap.push(x.cap);
+        s.seats_kept.push(key);
+    }
+}
+
+pub fn kept_at(s: &Shell, i: usize) -> bool {
+    !s.seats_kept.is_empty() && s.case_rows.get(i).is_some_and(|(k, _, _)| s.seats_kept.contains(k))
+}
+
+pub fn seats_read(s: &Shell) -> (Vec<crate::watch::Seat>, Vec<crate::watch::Item>) {
+    s.seats.iter().cloned().zip(s.seat_items.iter().cloned()).enumerate().filter(|(i, _)| !kept_at(s, *i)).map(|(_, x)| x).unzip()
+}
+
+pub fn case_kept(s: &Shell, at: &str, case_id: &str) -> bool {
+    (0..s.seats.len()).any(|i| kept_at(s, i) && s.seats[i].case_id.eq_ignore_ascii_case(case_id) && s.seat_items.get(i).is_some_and(|it| s.seats[i].venue_at(it).eq_ignore_ascii_case(at)))
+}
+
+pub fn not_all_read(s: &Shell) -> bool {
+    !s.chains_unread.is_empty() || s.cases_unqueried > 0 || s.chain_says.as_deref().is_some_and(|w| !is_state(w))
 }
 
 pub(crate) fn found_on(a: &Ask, wire: &crate::publish::Wire) -> Result<Landed, String> {

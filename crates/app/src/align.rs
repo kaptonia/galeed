@@ -1152,6 +1152,23 @@ pub fn fix(seat: &Seat, signer: &crate::account::Signer, only: Option<u64>, thin
     after
 }
 
+pub fn fix_entry(seat: &Seat, signer: &crate::account::Signer, entry: &str, now: u64) -> Shown {
+    let (chains, things) = (seat.set(), [Thing::Amanah]);
+    let before = check_on(seat, &chains, &things);
+    let mut sent = Vec::new();
+    for row in before.lacking() {
+        let Have::Lack(ids) = &row.have else { continue };
+        if !ids.iter().any(|x| x.eq_ignore_ascii_case(entry)) {
+            continue;
+        }
+        let one = Row { have: Have::Lack(vec![entry.to_string()]), ..row.clone() };
+        sent.push((row.chain, row.thing, fix_row(seat, signer, &one, now)));
+    }
+    let mut after = if sent.is_empty() { before } else { check_on(seat, &chains, &things) };
+    after.sent = sent;
+    after
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Followed {
     pub on: Vec<(u64, crate::moves::Carried)>,

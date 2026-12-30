@@ -474,6 +474,78 @@ pub(super) fn pool_entries(pile: &[Vec<u8>], of_guild: &dyn Fn(&str) -> bool, sh
         .collect()
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Copied {
+    Yes,
+    No,
+    Unread(ReaderChains),
+}
+
+static COPIED: std::sync::Mutex<std::collections::BTreeSet<(String, String, String)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+fn places_of(parts: &[Value]) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = Vec::new();
+    for w in parts.iter().flat_map(|p| arr_at(p, n::I_CHAINS)) {
+        let Some(chain) = int_at(w, galeed_scan::venue::KEY_CHAIN_ID) else { continue };
+        for at in arr_at(w, n::I_REGISTRIES).iter().filter_map(Value::as_str).map(lower) {
+            if !out.contains(&(chain, at.clone())) {
+                out.push((chain, at));
+            }
+        }
+    }
+    out
+}
+
+pub fn carries_copy(entry: &[u8], keys: &[String], of_guild: &dyn Fn(&str) -> bool, sha: &str) -> bool {
+    let signed = |e: &galeed::envelope::Entry| {
+        str_at(&e.value, envelope::KEYS[2]).is_some_and(|judge| keys.iter().any(|k| k.eq_ignore_ascii_case(judge)))
+    };
+    envelope::accept(entry).is_ok_and(|e| signed(&e)) && !pool_entries(&[entry.to_vec()], of_guild, sha).is_empty()
+}
+
+pub fn copy_on_chain(net: &Net, keys: &[String], parts: &[Value], first: u64, of_guild: &dyn Fn(&str) -> bool, guild: &str, sha: &str) -> Result<Copied, Misuse> {
+    let known = (guild.to_ascii_lowercase(), sha.to_ascii_lowercase(), keys.join(","));
+    let live = !net.taped_or_replayed();
+    let mut held = COPIED.lock().unwrap_or_else(|e| e.into_inner());
+    if live && held.contains(&known) {
+        return Ok(Copied::Yes);
+    }
+    let mut places = places_of(parts);
+    places.sort_by_key(|(c, _)| *c != first);
+    let mut chains: Vec<u64> = places.iter().map(|(c, _)| *c).collect();
+    chains.dedup();
+    let more = crate::net::reader_rows();
+    let wide = (chains.len() > 1 && !more.is_empty()).then(|| Net::of_rows(&more)).transpose()?;
+    let over = wide.as_ref().unwrap_or(net);
+    let served = over.served(&chains);
+    let topics: Vec<String> = keys.iter().map(|k| n::address_topic(&lower(k))).collect();
+    let mut seen = ReaderChains::default();
+    for (chain, registry) in &places {
+        if !served.contains(chain) {
+            seen.unread.insert(*chain, galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string());
+            continue;
+        }
+        let eps = over.endpoints(&[*chain])?;
+        let q = read::LogQuery { firsts: &topics, ..read::LogQuery::of(registry, galeed_venue::abi::ANCHORED, None, eps.start(*chain)) };
+        match read::events(&over.wire, &eps, *chain, &q) {
+            Ok(logs) => {
+                if logs.value.ours.iter().filter_map(read::anchored_row).filter_map(|(_, entry)| entry).any(|entry| carries_copy(&entry, keys, of_guild, sha)) {
+                    if live {
+                        held.insert(known);
+                    }
+                    return Ok(Copied::Yes);
+                }
+                seen.read.insert(*chain);
+            }
+            Err(e) => {
+                let why = crate::codes::said_by(&cmd::read_refused(crate::codes::Reason::Scan, &e, vec![])).unwrap_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string());
+                seen.unread.insert(*chain, why);
+            }
+        }
+    }
+    Ok(if all_read(&seen) { Copied::No } else { Copied::Unread(seen) })
+}
+
 pub(super) fn track_face(state: &str, entry_id: Option<&String>, version: Value) -> Value {
     cmd::obj(vec![(n::K_ENTRY_ID, entry_id.map_or(Value::Null, |i| cmd::s(i))), (n::K_STATE, cmd::s(state)), (n::J_VERSION, version)])
 }
@@ -626,27 +698,32 @@ mod port_tests {
     }
 
     #[test]
-    fn a_ledger_with_no_genesis_is_left_out_of_the_pool() {
-        let m = Privkey::from_bytes(&[7u8; 32]).unwrap();
-        let ma = hexform::encode(&m.address());
-        let sign = |b: &[u8]| galeed::sign::sign_as(&m, b, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| hexform::encode(&s.sig));
-        let genesis = envelope::assemble(&ma, galeed::body::GENESIS, 0, None, Value::Obj(vec![("statement_md".into(), Value::Str("席".into()))]), sign).unwrap().unwrap();
-        let text = "约法";
-        let track = Value::Obj(vec![(n::T_KIND.into(), Value::Str(n::TRACK_GUILD.into())), (n::T_POINTER.into(), Value::Str(ro::pointer_string(CHAIN, A)))]);
-        let body = Value::Obj(vec![(n::B_TEXT_MD.into(), Value::Str(text.into())), (n::B_TRACK.into(), track), (n::B_VERSION.into(), Value::Int(1))]);
-        let pool_copy = envelope::assemble(&ma, galeed::body::AMANAH, 1, Some(&hexform::encode(&cryptox::sha256(&genesis))), body, sign).unwrap().unwrap();
-        let sha = hexform::encode(&cryptox::sha256(text.as_bytes()));
-        let anchored = |es: &[&Vec<u8>]| {
-            let rows = es.iter().map(|e| Value::Obj(vec![(n::J_ANCHORS.into(), Value::Arr(vec![Value::Int(1)])), (n::K_ENTRY_ID.into(), Value::Str(hexform::encode(&cryptox::sha256(e))))])).collect();
-            Value::Obj(vec![(n::K_ANCHORED.into(), Value::Arr(rows))])
+    fn a_member_is_in_by_the_one_anchor_that_carries_the_copy_and_by_nothing_else() {
+        let (m, x) = (Privkey::from_bytes(&[7u8; 32]).unwrap(), Privkey::from_bytes(&[8u8; 32]).unwrap());
+        let of = |k: &Privkey| hexform::encode(&k.address());
+        let (ma, xa) = (of(&m), of(&x));
+        let copy = |k: &Privkey, seq: u64, text: &str, kind: &str, guild: &str| {
+            let sign = |b: &[u8]| galeed::sign::sign_as(k, b, galeed::literals::SEAT_JUDGE, galeed::LAW).map(|s| hexform::encode(&s.sig));
+            let track = Value::Obj(vec![(n::T_KIND.into(), Value::Str(kind.into())), (n::T_POINTER.into(), Value::Str(ro::pointer_string(CHAIN, guild)))]);
+            let body = Value::Obj(vec![(n::B_TEXT_MD.into(), Value::Str(text.into())), (n::B_TRACK.into(), track), (n::B_VERSION.into(), Value::Int(1))]);
+            envelope::assemble(&of(k), galeed::body::AMANAH, seq, Some(&format!("0x{}", "11".repeat(32))), body, sign).unwrap().unwrap()
         };
         let none = ro::Logs::default();
         let of_guild = guild_pointer_test(vec![CHAIN], &none, A);
-        let lone = [pool_copy.clone()];
-        let why = super::seat_why(&lone, &anchored(&[&pool_copy]), &ma, &of_guild, &sha);
-        assert_eq!(why.map(|(w, (k, said))| (w, k, said)), Some((n::EXCLUDE_NO_LINEAGE, n::R_LISTED, Value::Str(ma.clone()))), "无创世:立不起世系,具名排除");
-        let whole = [genesis.clone(), pool_copy.clone()];
-        assert_eq!(super::seat_why(&whole, &anchored(&[&genesis, &pool_copy]), &ma, &of_guild, &sha), None, "有创世、池副本锚过:进池");
+        let sha = hexform::encode(&cryptox::sha256("约法".as_bytes()));
+        let keys = [ma.clone()];
+        let held = |e: &[u8], keys: &[String]| carries_copy(e, keys, &of_guild, &sha);
+        let own = copy(&m, 1, "约法", n::TRACK_GUILD, A);
+        assert!(held(&own, &keys), "his own copy of this version, on this guild's track");
+        assert!(held(&copy(&m, 6, "约法", n::TRACK_GUILD, A), &keys), "the same copy signed again further on, or beside another at the same place, is still his");
+        assert!(held(&own, &[xa.clone(), ma.clone()]), "signed with any key of his record");
+        for (what, e) in [("an older version", copy(&m, 1, "旧约法", n::TRACK_GUILD, A)), ("another guild's", copy(&m, 1, "约法", n::TRACK_GUILD, C)), ("a covenant of his own", copy(&m, 1, "约法", "own", A)), ("a stranger's", copy(&x, 1, "约法", n::TRACK_GUILD, A))] {
+            assert!(!held(&e, &keys), "victim: a party whose seat goes to a judge who never took this covenant: {what}");
+        }
+        let mut broken = own.clone();
+        let at = broken.iter().rposition(|b| b.is_ascii_digit()).unwrap();
+        broken[at] = if broken[at] == b'1' { b'2' } else { b'1' };
+        assert!(!held(&broken, &keys), "a copy whose signature does not stand");
     }
 
     #[test]

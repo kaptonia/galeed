@@ -2,9 +2,14 @@ use super::*;
 
 #[test]
 fn a_tokens_use_and_its_reading_are_said_in_words() {
-    assert_eq!(used_words(&[]), t(Key::StudioRoleNone));
-    assert_eq!(used_words(&["a".into()]), t(Key::StudioVenueQuoteOne));
-    assert_eq!(used_words(&["a".into(), "b".into(), "c".into()]), crate::lang::fill1(Key::StudioVenueQuotes, "3"));
+    let _turn = crate::desk_port::bench::turn();
+    let mut s = Shell::new(std::path::PathBuf::from("/nonexistent/galeed-token-use"));
+    assert_eq!(used_words(&s, &[]), t(Key::StudioRoleNone));
+    assert_eq!(used_words(&s, &["1:0xa".into()]), t(Key::StudioVenueQuoteOne));
+    assert_eq!(used_words(&s, &["1:0xa".into(), "1:0xb".into(), "1:0xc".into()]), crate::lang::fill1(Key::StudioVenueQuotes, "3"));
+    let quote = |chain: u64, fixed: &str| crate::amanah::Quote { key: format!("{chain}:0xa:0x01"), type_string: "(address token,uint256 feeFixed)".into(), cells: vec!["0x0000000000000000000000000000000000000001".into(), fixed.into()] };
+    s.draft = Some(crate::amanah::Draft { quotes: vec![quote(1, "5"), quote(10, "5")], ..Default::default() });
+    assert_eq!(used_words(&s, &["1:0xa:0x01".into(), "10:0xa:0x01".into()]), t(Key::StudioVenueQuoteOne), "one venue on two networks: one quote");
     assert_eq!(reading_words(&crate::tokens::Reading::Decimals(6, false)), crate::lang::fill1(Key::NeedTokenOk, "6"));
     assert!(reading_words(&crate::tokens::Reading::Decimals(6, true)).ends_with(t(Key::ChainAtSingle)));
     assert_eq!(reading_words(&crate::tokens::Reading::NoCode), t(Key::CheckNoContract));

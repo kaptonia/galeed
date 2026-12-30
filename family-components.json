@@ -9001,6 +9001,10 @@
     },
     {
      "path": "crates/app/src/verdict.rs",
+     "name": "a_ruling_never_sent_says_so_with_its_reason_and_one_that_was_sent_is_not_called_unsent"
+    },
+    {
+     "path": "crates/app/src/verdict.rs",
      "name": "extra_fits_the_venues_type_or_is_refused_by_name"
     },
     {
@@ -11153,6 +11157,7 @@
      "crates/app/src/dossier.rs",
      "crates/app/src/duty.rs",
      "crates/app/src/endpoints.rs",
+     "crates/app/src/engaged.rs",
      "crates/app/src/entry_words.rs",
      "crates/app/src/entryx.rs",
      "crates/app/src/exit.rs",
@@ -11190,6 +11195,7 @@
      "crates/app/src/protocols.rs",
      "crates/app/src/publish.rs",
      "crates/app/src/quality.rs",
+     "crates/app/src/quoteset.rs",
      "crates/app/src/reports.rs",
      "crates/app/src/resolve.rs",
      "crates/app/src/retire.rs",

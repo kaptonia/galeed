@@ -78,6 +78,7 @@ const fn read(r: Read) -> Landing {
         | Read::DutyProfiles
         | Read::DutySubscriptions
         | Read::DutyServed
+        | Read::EngagedCheck
         | Read::Wallet
         | Read::RosterHistory
         | Read::RosterMembers

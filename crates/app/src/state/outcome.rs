@@ -52,7 +52,8 @@ impl Shell {
                     }
                 }
                 if d.what == crate::work::DeskWhat::Align {
-                    self.aligned = d.gate.as_ref().and_then(crate::align::Shown::of_face);
+                    let shown = d.gate.as_ref().and_then(crate::align::Shown::of_face);
+                    self.aligned = shown.filter(|x| x.rows.iter().any(|r| r.thing != crate::align::Thing::Amanah));
                 }
                 if d.what == crate::work::DeskWhat::Carry {
                     if let Some(c) = self.carry.as_mut() {
@@ -113,6 +114,7 @@ impl Shell {
             self.key_sent();
         }
         if matches!(what, SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::CompanyExecute) {
+            self.engaged.again();
             let face = if step.ok { crate::roster::sent_of_line(&hash).map(|x| x.face) } else { galeed::json::read_open(hash.as_bytes()) };
             if face.as_ref().is_some_and(|f| crate::deskcore::company::landed(self, step.ok, f)) {
                 return;
@@ -163,7 +165,7 @@ impl Shell {
                     self.drop_top(Page::Verdicts);
                 } else {
                     let got = crate::verdict::classify(&hash, &step.says, false);
-                    self.fail(crate::actions::Refusal::named(got.says().to_string()));
+                    self.fail(crate::actions::Refusal::named(crate::verdict::unsent_said(&got)));
                     self.refused_rule = Some(got);
                 }
                 return;
@@ -590,7 +592,7 @@ impl Shell {
                     self.drop_top(Page::Verdicts);
                 } else {
                     let got = crate::verdict::classify(&hash, &step.says, false);
-                    self.fail(crate::actions::Refusal::named(got.says().to_string()));
+                    self.fail(crate::actions::Refusal::named(crate::verdict::unsent_said(&got)));
                     self.refused_rule = Some(got);
                 }
                 return;

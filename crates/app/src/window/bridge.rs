@@ -185,7 +185,8 @@ impl Win {
     }
 
     pub(super) fn bridge_next(&mut self, id: String) {
-        let what = crate::work::Signing::BridgeNext { id, now: crate::window::desk::now() };
+        let claims = self.bridge_shown().is_some_and(|b| b.rows.iter().flatten().any(|r| r.flow.id == id && matches!(r.state, bridge::Stage::Back(galeed_ethbridge::steps::State::Finalizable))));
+        let what = crate::work::Signing::BridgeNext { id, claims, now: crate::window::desk::now() };
         let _ = crate::desk_action::apply(&mut self.shell.desk, None, crate::desk_action::Action::Sign { what, key: None, batched: false });
     }
 

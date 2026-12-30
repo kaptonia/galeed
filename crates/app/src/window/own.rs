@@ -149,7 +149,16 @@ impl Win {
     }
 
     pub(super) fn own_working(&self) -> Vec<(String, Option<crate::task::Kind>)> {
-        crate::window::desk_window::working_now(&self.shell.desk).into_iter().map(|k| (t(k).to_string(), None)).collect()
+        let engaging = crate::panel::engaging_now();
+        let acct = self.shell.desk.account().unwrap_or_default();
+        let word = |k: Key| match engaging.filter(|_| k == Key::PanelFormGo) {
+            Some(e) => {
+                let at = if e.of > 1 { format!(" {}/{}", e.at, e.of) } else { String::new() };
+                format!("{} \u{b7} {}{at} \u{b7} {}", t(k), crate::own::chain_word(&self.shell.desk.data, &acct, e.chain), t(if e.sending { Key::StageBroadcast } else { Key::StageReadChain }))
+            }
+            None => t(k).to_string(),
+        };
+        crate::window::desk_window::working_now(&self.shell.desk).into_iter().map(|k| (word(k), None)).collect()
     }
 
     pub(super) fn own_rang(&mut self) -> Vec<String> {
@@ -1096,12 +1105,14 @@ impl Win {
                 sheet::title(ui, &title, &sub);
                 if run_view {
                     let now_at = cy.legs.iter().position(|(_, s)| !s.settled());
+                    let indexed = cy.record.log_indexes.iter().any(|u| crate::chainx::log_index_in_use(&cy.record, u));
                     card::form(ui, |ui, f| {
                         for (i, (leg, state)) in cy.legs.iter().enumerate() {
                             let (mark, sub) = match state {
                                 crate::align::LegState::Done => (Mark::Ok, t(Key::Done).to_string()),
                                 crate::align::LegState::Held(w) => (Mark::Warn, why_said(w)),
                                 crate::align::LegState::Failed(w) => (Mark::Bad, fill1(Key::CarryLegStopped, &why_said(w))),
+                                crate::align::LegState::Unread(w) if !indexed => (Mark::Warn, format!("{} {}", fill1(Key::CarryLegUnread, &why_said(w)), t(Key::CarryTryIndex))),
                                 crate::align::LegState::Unread(w) => (Mark::Warn, fill1(Key::CarryLegUnread, &why_said(w))),
                                 crate::align::LegState::Todo if running && Some(i) == now_at => (Mark::Work, t(Key::GuildColInFlight).to_string()),
                                 crate::align::LegState::Todo => (Mark::Todo, String::new()),
@@ -1368,7 +1379,7 @@ impl Win {
             self.shell.desk.go_wanted = Some(crate::state::Go::Page(crate::state::Page::Studio));
         }
         if fix {
-            let what = crate::work::DeskJob::AlignFix { role: seat, only: None, at: crate::window::desk::now() };
+            let what = crate::work::DeskJob::AlignFix { role: seat, only: None, entry: None, at: crate::window::desk::now() };
             let _ = crate::desk_action::apply(&mut self.shell.desk, Some(ui.ctx()), crate::desk_action::Action::Desk { what });
         }
     }

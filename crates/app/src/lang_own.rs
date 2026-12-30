@@ -1014,12 +1014,13 @@ const CHAIN_NAME: [(&str, Key); 7] = [
     ("84532", Key::ChainName84532),
 ];
 
-const DUTY_ITEM: [(&str, Key); 27] = [
+const DUTY_ITEM: [(&str, Key); 28] = [
     ("advance-due", Key::DutyItemAdvanceDue),
     ("audit", Key::DutyItemAudit),
     ("claimable", Key::DutyItemClaimable),
     ("committed", Key::DutyItemCommitted),
     ("disagreement", Key::DutyItemDisagreement),
+    ("engaged", Key::DutyItemEngaged),
     ("dispatch-deadline", Key::DutyItemDispatchDeadline),
     ("guild-venue", Key::DutyItemGuildVenue),
     ("moved", Key::DutyItemKeyrotation),
@@ -1044,12 +1045,13 @@ const DUTY_ITEM: [(&str, Key); 27] = [
     ("withdraw-stale", Key::DutyItemWithdrawStale),
 ];
 
-const DUTY_ACT: [(&str, Key); 27] = [
+const DUTY_ACT: [(&str, Key); 28] = [
     ("advance-due", Key::DutyActAdvanceDue),
     ("audit", Key::DutyActAudit),
     ("claimable", Key::DutyActClaimable),
     ("committed", Key::DutyActCommitted),
     ("disagreement", Key::DutyActDisagreement),
+    ("engaged", Key::PanelReengage),
     ("dispatch-deadline", Key::DutyActDispatchDeadline),
     ("guild-venue", Key::DutyActGuildVenue),
     ("moved", Key::DutyActKeyrotation),

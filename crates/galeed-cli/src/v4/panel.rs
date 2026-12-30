@@ -195,6 +195,20 @@ pub fn record_is(rec: &read::PanelRecord, members: &[[u8; 20]], words: &[[u8; 32
 }
 
 
+pub fn newest_on_book(net: &Net, eps: &Endpoints, chain: u64, target: &str, root: &str, terms: &[u8; 32], now: u64) -> Result<Option<read::PanelRecord>, Value> {
+    let unread = |e: read::ReadError| cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![]);
+    let count = read::panel_count(&net.wire, eps, chain, target, root, terms).map_err(unread)?.value;
+    let mut last = None;
+    for i in (0..count).rev() {
+        let rec = read::panel_at(&net.wire, eps, chain, target, root, terms, i).map_err(unread)?.value;
+        if rec.expires() > now {
+            return Ok(Some(rec));
+        }
+        last.get_or_insert(rec);
+    }
+    Ok(last)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn on_book(net: &Net, eps: &Endpoints, chain: u64, target: &str, root: &str, terms: &[u8; 32], members: &[[u8; 20]], words: &[[u8; 32]], expires: u64, look: u64) -> Result<Option<u64>, Value> {
     let unread = |e: read::ReadError| cmd::read_refused(crate::codes::Reason::VenueRead, &e, vec![]);
@@ -253,11 +267,11 @@ mod draw_tests {
     #[test]
     fn a_book_record_is_the_engagement_by_expiry_and_members_or_hash() {
         let (m, w) = (vec![[1u8; 20]], vec![[9u8; 32]]);
-        let fam = read::PanelRecord::Members { members: m.clone(), word: [9u8; 32], expires: 50 };
+        let fam = read::PanelRecord::Members { members: m.clone(), word: [9u8; 32], expires: 50, router: [0u8; 20], recorded: 1 };
         assert!(record_is(&fam, &m, &w, 50));
         assert!(!record_is(&fam, &m, &w, 51), "到期不同");
         assert!(!record_is(&fam, &[[2u8; 20]], &w, 50), "成员不同");
-        let era = read::PanelRecord::Hash { panel_hash: galeed_venue::abi::panel_hash(&m, &w), expires: 50 };
+        let era = read::PanelRecord::Hash { panel_hash: galeed_venue::abi::panel_hash(&m, &w), expires: 50, router: [0u8; 20], recorded: 1 };
         assert!(record_is(&era, &m, &w, 50));
         assert!(!record_is(&era, &[[2u8; 20]], &w, 50));
     }

@@ -21,6 +21,9 @@ pub fn read_watch(s: &mut Shell, guild: &str, draft: &roster::Draft, pressed: bo
             let data = s.data.clone();
             if s.tenure.land(&data, &g, &judges, got).is_ok() {
                 s.tenure.seen = seen;
+                if let Some(logs) = s.tenure.logs.clone() {
+                    crate::engaged::ask(s, &logs, false);
+                }
             }
         })
     });

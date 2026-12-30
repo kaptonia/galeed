@@ -1,7 +1,10 @@
 use super::*;
 
-pub fn quotes_in_force(versions: &[crate::amanah::Version]) -> Option<usize> {
-    crate::amanah::personal(versions).last().map(|v| quote_bytes(v.body.get(crate::amanah::member::QUOTES).unwrap_or(&galeed::json::Value::Null)).len())
+pub fn quotes_in_force(versions: &[crate::amanah::Version], type_of: &dyn Fn(&str) -> Option<String>, named: &crate::quoteset::Named) -> Option<usize> {
+    crate::amanah::personal(versions).last().map(|v| {
+        let (read, unread) = crate::quoteset::typed(v.body.get(crate::amanah::member::QUOTES).unwrap_or(&galeed::json::Value::Null), type_of);
+        crate::quoteset::count(&read, &unread, named)
+    })
 }
 
 pub fn quote_bytes(quotes: &galeed::json::Value) -> Vec<(String, Option<Vec<u8>>)> {
@@ -396,11 +399,24 @@ impl Shell {
         Ok(mine)
     }
 
+    pub fn coin_named(&self, chain: u64, address: &str) -> Option<(String, u8)> {
+        self.tokens_on(chain).iter().find(|r| r.address.eq_ignore_ascii_case(address)).and_then(|r| r.decimals.map(|d| (r.label.trim().to_string(), d)))
+    }
+
+    pub fn quote_type_of(&self, key: &str) -> Option<String> {
+        let part = crate::quoteset::part_of(key);
+        let drafts = || self.draft.iter().map(|d| &d.quotes).chain(self.roster.draft.iter().map(|d| &d.terms_draft.quotes)).flatten();
+        let own = drafts().find(|q| q.key == key).or_else(|| drafts().find(|q| crate::quoteset::part_of(&q.key) == part)).map(|q| q.type_string.clone());
+        let at = crate::venues::key_parts(key).map(|(c, _)| (c, part.clone()));
+        let read = || self.quote_types.iter().find(|(x, _)| Some(x) == at.as_ref()).and_then(|(_, r)| r.as_ref().ok().cloned());
+        crate::amanah::kinds::by_code(&part).map(|p| p.quote_type.clone()).or(own).or_else(read)
+    }
+
     pub fn quotes_in_force(&self) -> Option<usize> {
         if let Some(n) = self.ledger_derived.borrow().in_force_quotes {
             return n;
         }
-        let n = quotes_in_force(&self.my_versions().ok()?);
+        let n = quotes_in_force(&self.my_versions().ok()?, &|k| self.quote_type_of(k), &|c, a| self.coin_named(c, a));
         self.ledger_derived.borrow_mut().in_force_quotes = Some(n);
         n
     }
@@ -412,6 +428,7 @@ pub struct ChainReading {
     seat_items: Vec<crate::watch::Item>,
     amount_cap: Vec<Option<String>>,
     case_rows: Vec<(String, String, String)>,
+    seats_kept: Vec<String>,
     watch_rows: Vec<crate::watch::Row>,
     cases_read: bool,
     cases_unqueried: usize,
@@ -431,6 +448,7 @@ impl Shell {
             seat_items: self.seat_items.clone(),
             amount_cap: self.amount_cap.clone(),
             case_rows: self.case_rows.clone(),
+            seats_kept: self.seats_kept.clone(),
             watch_rows: self.watch_rows.clone(),
             cases_read: self.cases_read,
             cases_unqueried: self.cases_unqueried,
@@ -446,20 +464,21 @@ impl Shell {
     fn restore_chain_reading(&mut self, k: ChainReading) {
         (self.seats, self.resolved, self.seat_items, self.amount_cap, self.case_rows, self.watch_rows) = (k.seats, k.resolved, k.seat_items, k.amount_cap, k.case_rows, k.watch_rows);
         (self.cases_read, self.cases_unqueried, self.chain_now, self.chain_says) = (k.cases_read, k.cases_unqueried, k.chain_now, k.chain_says);
-        (self.chain_times, self.chains_unread) = (k.chain_times, k.chains_unread);
+        (self.chain_times, self.chains_unread, self.seats_kept) = (k.chain_times, k.chains_unread, k.seats_kept);
         (self.wallet_rows, self.wallet_gas, self.gas_at) = (k.wallet_rows, k.wallet_gas, crate::state::ReadAt::default());
     }
 }
 
 #[cfg(test)]
 mod in_force_tests {
-    use super::*;
+    
 
     #[test]
     fn the_quotes_in_force_are_the_published_versions() {
         let q = |n: usize| galeed::json::Value::Obj((0..n).map(|i| (format!("1:0x{:040x}:", i + 1), galeed::json::Value::Str("0x00".into()))).collect());
         let v = |id: &str, seq: u64, track: &str, n: usize| crate::amanah::Version { entry_id: id.into(), seq, version: seq, text_sha256: String::new(), track: track.into(), body: galeed::json::Value::Obj(vec![(crate::amanah::member::QUOTES.to_string(), q(n))]) };
         let me = galeed_cli::names::TRACK_PERSONAL;
+        let quotes_in_force = |v: &[crate::amanah::Version]| super::quotes_in_force(v, &|_| None, &|_, _| None);
         assert_eq!(quotes_in_force(&[]), None, "没发布过");
         let one = vec![v("0x1", 1, me, 2)];
         assert_eq!(quotes_in_force(&one), Some(2), "现行一版两份");

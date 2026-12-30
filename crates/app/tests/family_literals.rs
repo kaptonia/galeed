@@ -247,6 +247,7 @@ fn places() -> Vec<(&'static str, String)> {
         ("app::duty::Item::Lapse.name()", app::duty::Item::Lapse.name().into()),
         ("app::duty::Item::SubPending.name()", app::duty::Item::SubPending.name().into()),
         ("app::duty::Item::PoolCheck.name()", app::duty::Item::PoolCheck.name().into()),
+        ("app::duty::Item::Engaged.name()", app::duty::Item::Engaged.name().into()),
         ("app::duty::Item::Proposal.name()", app::duty::Item::Proposal.name().into()),
         ("app::duty::Item::NoteDeadline.name()", app::duty::Item::NoteDeadline.name().into()),
         ("app::duty::Item::PassWindow.name()", app::duty::Item::PassWindow.name().into()),

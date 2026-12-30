@@ -34,6 +34,52 @@ fn a_case_page_reading_is_said_apart_from_a_case_gone() {
 }
 
 #[test]
+fn a_chain_not_read_this_time_keeps_its_cases_as_last_read_and_never_calls_them_gone() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[6u8; 16], "judge");
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[0];
+    s.seat_key = Some(me);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let (venue, party) = (format!("0x{}", "44".repeat(20)), "0x00000000000000000000000000000000000000a1".to_string());
+    let of = |chain: u64| {
+        let item = watch::Item { chain_id: chain, contract: venue.clone(), ..watch::Item::default() };
+        (item, watch::Seat { case_id: format!("0x{:064x}", chain), at: venue.clone(), parties: vec![party.clone()], state_name: galeed_venue::seat::STATES[0].into(), ..watch::Seat::default() }, crate::resolve::Resolved { case_id: String::new(), seat: 0, hit: None, guild_copy: false, not_offered: false, covenant: None, quote_type: None, extra_type: None, chain: Some(chain), quote: crate::resolve::Quote::NotFrozen, accept: crate::resolve::Accept::Agrees })
+    };
+    let read = |chain: u64| (chain, Ok((crate::publish::Found { now: crate::chaintime::ChainNow::at(100), seats: vec![of(chain)], caps: vec![None], rows: Vec::new(), unqueried: 0, not_ours: 0 }, chain, crate::blocktime::Known::default())));
+    let down = |chain: u64| (chain, Err((crate::publish::CHAIN_UNREAD.to_string(), 1usize)));
+    let key = |chain: u64| { let (item, seat, _) = of(chain); crate::verdict::Pick::of(&seat, Some(&item)).key() };
+    let words = |s: &mut Shell, key: &str| {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0))), ..Default::default() };
+        let out = ctx.run_ui(raw, |ui| case_detail(ui, s, key));
+        crate::window::faces::texts_of(&out).into_iter().map(|d| d.text).collect::<Vec<_>>().join("\n")
+    };
+    crate::deskcore::cases::land_each(&mut s, Ok(vec![down(1), read(10)]));
+    let never = words(&mut s, &key(1));
+    assert!(never.contains(t(Key::U4ChainUnread)) && !never.contains(t(Key::CasesDetailGone)), "never read on a chain that is down: not read, not gone: {never}");
+
+    crate::deskcore::cases::land_each(&mut s, Ok(vec![read(1), read(10)]));
+    assert!(s.seats.len() == 2 && s.seats_kept.is_empty());
+    crate::deskcore::cases::land_each(&mut s, Ok(vec![down(1), read(10)]));
+    assert_eq!((s.seats.len(), &s.seats_kept), (2, &vec![key(1)]), "the chain read is this reading's, the other the last one's");
+    let kept = words(&mut s, &key(1));
+    assert!(kept.contains(t(Key::CaseLastRead)) && !kept.contains(t(Key::CasesDetailGone)), "victim: a judge told the case is not on chain because one node did not answer: {kept}");
+    assert!(!words(&mut s, &key(10)).contains(t(Key::CaseLastRead)));
+    let (seats, items) = crate::deskcore::cases::seats_read(&s);
+    assert_eq!((seats.len(), items[0].chain_id), (1, 10), "what sends, reminds and counts goes by this reading alone");
+    assert!(crate::duty::rows(&s, Some(100), 100).iter().all(|r| r.chain != Some(1)));
+
+    crate::deskcore::cases::land_each(&mut s, Ok(vec![down(1), down(10)]));
+    assert_eq!((s.seats.len(), s.seats_kept.len(), s.cases_read), (2, 2, false), "nothing read at all: every case stays as last read");
+    assert!(words(&mut s, &key(10)).contains(t(Key::CaseLastRead)));
+    crate::deskcore::cases::land_each(&mut s, Ok(vec![read(1), read(10)]));
+    assert!(s.seats.len() == 2 && s.seats_kept.is_empty(), "read again: no longer the last reading");
+    s.desk.reading_only = true;
+    crate::deskcore::cases::land_each(&mut s, Ok(vec![down(1), down(10)]));
+    assert!(s.seats.is_empty(), "a command that reads once and answers never answers an older reading");
+}
+
+#[test]
 fn the_case_search_finds_a_case_by_its_note() {
     let a = "0x00000000000000000000000000000000000000a1".to_string();
     let case = format!("0x{}", "c4".repeat(32));

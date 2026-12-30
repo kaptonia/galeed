@@ -672,6 +672,14 @@ pub fn face(got: &crate::work::Done) -> Value {
     }))
 }
 
+fn align_next(v: Value) -> Value {
+    if crate::moves::owed_on_of(&v).is_empty() {
+        return v;
+    }
+    galeed_cli::out::tell(crate::lang::t(crate::lang::Key::PublishAlignNext));
+    cmd::with(v, n::K_NEXT, s(&format!("{} --{} on", n::A_CHAIN_ALIGN, n::O_FIX)))
+}
+
 pub fn finished(v: Value) -> Value {
     if v.get(n::K_OK) != Some(&Value::Bool(true)) {
         return v;
@@ -1239,7 +1247,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
                 crate::owed::checked(&seat.data, &seat.account, &shown);
                 return Err(done(vec![(n::K_GATE, shown.face())]));
             }
-            Press::Desk(DeskJob::AlignFix { role: seat.role, only, at: at()? })
+            Press::Desk(DeskJob::AlignFix { role: seat.role, only, entry: None, at: at()? })
         }
         n::A_CHAIN_BRIDGE => {
             let amount = crate::bridge::Amount::of(&m(text(o, n::O_AMOUNT))?).map_err(rule)?;
@@ -1280,7 +1288,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
                 let tried = crate::bridge::next_trial(&d, signer.account(), signer.key(), &id, at()?).map_err(rule)?;
                 return Err(done(vec![(n::K_GATE, cmd::obj(tried.face()))]));
             }
-            Press::Sign(Signing::BridgeNext { id, now: at()? })
+            Press::Sign(Signing::BridgeNext { id, claims: false, now: at()? })
         }
         n::A_EXIT_NOTE => Press::Sign(Signing::ExitNote { body: o.req(n::O_FILE).and_then(|a| cmd::read_json(a)).map_err(Err)? }),
         n::A_COMPLAINT_ANCHOR => Press::Sign(Signing::ComplaintAnchor { wire: line()?, id: m(text(o, n::O_ID))? }),
@@ -1391,6 +1399,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
         n::V_GUILD_JOIN => Press::Sign(Signing::JoinGuild {
             wire: line()?,
             pointer: m(text(o, n::O_GUILD))?,
+            again: false,
         }),
         n::V_GUILD_LEAVE => Press::Sign(Signing::LeaveGuild {
             wire: line()?,
@@ -1465,7 +1474,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
                 standard_code_hash: shaped(n::O_STANDARD_CODE_HASH, as_word)?,
                 router: shaped(n::O_ROUTER, as_address)?,
                 expires: opt(n::O_EXPIRES)?,
-                chains: if o.get(n::O_CHAIN).is_some() { Vec::new() } else { crate::endpoints::home_chains(&d, &signer.account().to_string()).unwrap_or_default() },
+                chains: crate::endpoints::home_chains(&d, &signer.account().to_string()).unwrap_or_default(),
             };
             if on(n::O_ESTIMATE)? {
                 let w = line()?;
@@ -2182,9 +2191,9 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
             }
             if !sh.pipeline.done() {
                 let why = ran.iter().find(|(_, went, _)| !went).map_or(R_NOT_A_STEP.to_string(), |(_, _, said)| said.clone());
-                return Ok(said(crate::moves::carried_face(cmd::with(rule(&why)?, n::K_STEPS, steps), &carried)));
+                return Ok(said(align_next(crate::moves::carried_face(cmd::with(rule(&why)?, n::K_STEPS, steps), &carried))));
             }
-            done(vec![(n::K_STEPS, steps), (n::K_AMANAH_HASH, s(&sh.pipeline.entry_id)), (n::K_ENTRY_ID, s(&sh.pipeline.entry_id)), (n::K_WORD, s(&sh.pipeline.amanah_hash))]).map(|v| finished(said(crate::moves::carried_face(v, &carried))))
+            done(vec![(n::K_STEPS, steps), (n::K_AMANAH_HASH, s(&sh.pipeline.entry_id)), (n::K_ENTRY_ID, s(&sh.pipeline.entry_id)), (n::K_WORD, s(&sh.pipeline.amanah_hash))]).map(|v| finished(said(align_next(crate::moves::carried_face(v, &carried)))))
         }
         n::V_VENUE_PAYOUT | n::V_VENUE_WITHDRAW if o.on(n::O_ALL)? => {
             let signer = signer_of(o, &d)?;
@@ -3707,6 +3716,15 @@ mod not_done_tests {
         assert_eq!((v.get(n::K_FILLED), v.get(n::K_DETAIL)), (Some(&Value::Int(2)), Some(&s("1"))), "{v:?}");
         let all = filled_answer(Ok((2, Vec::new()))).expect("an answer");
         assert_eq!(all.get(n::K_OK), Some(&Value::Bool(true)), "only by hand left: listed, not a failure: {all:?}");
+    }
+
+    #[test]
+    fn a_publish_that_left_a_network_out_names_the_command_that_makes_it_up() {
+        let base = || cmd::obj(vec![(n::K_OK, Value::Bool(true))]);
+        let owed = align_next(crate::moves::carried_face(base(), &[(1, crate::moves::Carried::Landed), (10, crate::moves::Carried::Owed("send".into()))]));
+        assert_eq!(owed.get(n::K_NEXT), Some(&s("chain-align --fix on")), "victim: one who runs amanah-publish again, pays for another version, and the network still lacks the first");
+        let whole = align_next(crate::moves::carried_face(base(), &[(1, crate::moves::Carried::Landed)]));
+        assert_eq!(whole.get(n::K_NEXT), None, "nothing left out: nothing to make up");
     }
 
     #[test]

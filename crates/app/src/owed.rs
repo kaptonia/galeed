@@ -167,6 +167,14 @@ pub fn of_venue(rows: &[Row], target: &str) -> Vec<u64> {
     chains(&own)
 }
 
+pub fn whys_of_guild(rows: &[Row], entry_id: &str) -> Vec<(u64, String)> {
+    rows.iter().filter(|r| r.thing == Thing::Amanah.word() && (r.of.is_empty() || r.of.eq_ignore_ascii_case(entry_id))).map(|r| (r.chain, r.why.clone())).collect()
+}
+
+pub fn whys_of(rows: &[Row], target: &str) -> Vec<(u64, String)> {
+    rows.iter().filter(|r| r.thing == ENGAGE && r.of.eq_ignore_ascii_case(target)).map(|r| (r.chain, r.why.clone())).collect()
+}
+
 pub fn said(rows: &[Row], name: impl Fn(u64) -> String) -> Vec<String> {
     chains(rows)
         .into_iter()

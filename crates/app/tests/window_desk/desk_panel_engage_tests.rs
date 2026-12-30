@@ -94,7 +94,7 @@ fn the_engagement_card_says_its_fee_as_the_roster_publication_does() {
     assert!(!why.is_empty(), "读不成有名字");
     let at: u64 = w.p.shell().desk.panel.form.expires.parse().expect("the sheet opens with an expiry");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-    assert!(at > now + 86_000 && at <= now + 86_400, "victim: a guild whose engagement ended the next day without the sheet saying so");
+    assert!(at > now + 364 * 86_400 && at <= now + 365 * 86_400, "victim: a guild whose engagement ends the next day and is drawn from no more");
     w.idle(2);
     let said = crate::window::desk::roster::fee_not_figured(Some(why), false);
     assert!(!said.is_empty() && w.shows(&said), "卡上具名,不留空:{said} {:?}", w.painted());

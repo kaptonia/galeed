@@ -1026,7 +1026,18 @@ fn case_members(c: &CaseRef) -> Vec<(&'static str, Value)> {
 }
 
 pub fn rows_on(data: &Path, owner: &str, c: &CaseRef) -> Result<Vec<Row>, Said> {
-    ins_of(data, owner, c).map(|ins| rows(&ins))
+    let mut out = ins_of(data, owner, c).map(|ins| rows(&ins))?;
+    if out.iter().any(|r| r.state == ROW_MISSING) {
+        let ask = cp::Ask { data, me: owner, now: crate::deskcore::now(), pulled: cp::pulled_at() };
+        mark_unread(&mut out, cp::letter_waits(data, owner, &c.case) || ask.members(c).is_err_and(|e| e.0 == post::E_CHAIN_UNREAD));
+    }
+    Ok(out)
+}
+
+fn mark_unread(rows: &mut [Row], unread: bool) {
+    if unread {
+        rows.iter_mut().filter(|r| r.state == ROW_MISSING).for_each(|r| r.why = Some(post::E_CHAIN_UNREAD.to_string()));
+    }
 }
 
 pub fn list(data: &Path, owner: &str, c: &CaseRef) -> Result<Value, Said> {
@@ -1398,6 +1409,18 @@ mod tests {
         let later = rows(&ins(vec![b2.clone(), b1.clone(), s1.clone()], vec![landed(&b1, 100), landed(&s1, 50), landed(&b2, 1)], vec![]));
         let buyer = |m: &str| later.iter().find(|r| r.manifest == m).map(|r| r.n);
         assert_eq!((buyer(&b1.manifest), buyer(&b2.manifest)), (Some(1), Some(2)), "the earlier pack keeps its number");
+    }
+
+    #[test]
+    fn a_pack_not_here_while_the_case_s_members_are_not_read_is_not_said_to_be_missing() {
+        let (b1, s1) = (row(B, 5, 0, 0x11), row(S, 6, 0, 0x22));
+        let mut got = rows(&ins(vec![b1, s1.clone()], vec![landed(&s1, 50)], vec![]));
+        let of = |rows: &[Row], state: &str| rows.iter().find(|r| r.state == state).map(|r| r.why.clone());
+        mark_unread(&mut got, false);
+        assert_eq!(of(&got, ROW_MISSING), Some(None), "members read and no letter waits: not received, as before");
+        mark_unread(&mut got, true);
+        assert_eq!(of(&got, ROW_MISSING), Some(Some(post::E_CHAIN_UNREAD.to_string())), "victim: a judge told the buyer's evidence did not come, while it waits here for the chain to be read");
+        assert_eq!(of(&got, ROW_LANDED), Some(None), "one that landed is untouched");
     }
 
     #[test]

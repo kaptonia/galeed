@@ -357,7 +357,8 @@ pub fn judge_inputs(s: &crate::state::Shell) -> Result<Option<JudgeInputs>, Stri
     let entries: Vec<Vec<u8>> = rows.iter().map(|r| r.bytes.clone()).collect();
     let versions = crate::amanah::versions(rows);
     let pointers: Vec<String> = crate::guild::memberships(&crate::amanah::following(&versions, rows)).into_iter().map(|m| m.pointer).collect();
-    let seats: Vec<(Item, Seat)> = s.seat_items.iter().cloned().zip(s.seats.iter().cloned()).collect();
+    let (seats, items) = crate::deskcore::cases::seats_read(s);
+    let seats: Vec<(Item, Seat)> = items.into_iter().zip(seats).collect();
     let wire = crate::endpoints::given(&s.data, &acct, &s.wire);
     Ok(Some((acct, me, wire, entries, pointers, seats)))
 }

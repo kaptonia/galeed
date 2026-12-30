@@ -123,6 +123,9 @@ pub(crate) fn accept_waiting(s: &mut Shell, wake: Option<&dyn crate::work::Windo
     }
     let waiting = (0..s.seats.len()).find_map(|i| {
         let seat = &s.seats[i];
+        if crate::deskcore::cases::kept_at(s, i) {
+            return None;
+        }
         if crate::stage::Stage::of(seat, s.now_on(s.seat_items.get(i).map_or(0, |it| it.chain_id))) != crate::stage::Stage::Offer {
             return None;
         }

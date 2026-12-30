@@ -173,7 +173,8 @@ pub fn read_cases(s: &mut Shell, pressed: bool) {
         crate::deskcore::cases::read_chain_then(s, None, pressed, Some(|s: &mut Shell, _ctx, pressed| read_cases(s, pressed)));
         return;
     }
-    let seats = cd::seats_on(&s.seats, &s.seat_items);
+    let (seats, items) = crate::deskcore::cases::seats_read(s);
+    let seats = cd::seats_on(&seats, &items);
     let found_off: Vec<(u64, String)> = if judge { s.chains_unread.iter().map(|(c, _, why)| (*c, why.clone())).collect() } else { Vec::new() };
     crate::desk_action::read(s, None, pressed, crate::desk_task::Read::PayoutCases, move || {
         let got = if judge { cd::judge_cases_on(&data, &addr, &wire, &seats).map(|c| (c.rows, seats.iter().map(|(_, _, x)| x.parties.clone()).collect(), c.unread)) } else { cd::guild_cases_read(&data, &addr, &wire).map(|(c, parties)| (c.rows, parties, c.unread)) };

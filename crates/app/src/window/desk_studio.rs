@@ -107,7 +107,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
         let shown = super::covpages::Preview {
             text: text.into_iter().map(|(_, b)| b).collect(),
-            venues: super::covpages::venue_lines(&labels, &body, galeed_cli::names::TRACK_PERSONAL, None),
+            venues: super::covpages::venue_lines(&labels, &body, galeed_cli::names::TRACK_PERSONAL, None, &super::covpages::chains_words(s)),
             quotes: draft.quotes.iter().map(|q| (q.key.clone(), Some(q.clone()))).collect(),
             verifiers: verifiers.iter().map(|v| (crate::window::desk::cases::party_name(&labels, v), String::new())).collect(),
             raw,
@@ -414,20 +414,23 @@ enum Holder {
 
 pub(crate) fn venues_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft) -> bool {
     let cols = [Col::new(t(Key::PrecedentVenue)), Col::new(t(Key::U3RawType)), Col::new(t(Key::StudioVenuesQuotes))];
+    let declared = venues_joined(draft);
     let row_of = |i: usize| {
-        let it = &draft.items[i];
-        let quotes = draft.quotes.iter().filter(|q| venue_of(&q.key) == venue_of(&amanah::quote_key(it.chain_id, it.key_part(), None))).count();
+        let it = &draft.items[declared[i][0]];
+        let quotes: Vec<Quote> = declared[i].iter().flat_map(|x| venue_quotes(draft, *x)).map(|q| draft.quotes[q].clone()).collect();
+        let on: Vec<u64> = declared[i].iter().map(|x| draft.items[*x].chain_id).collect();
+        let name = if on.len() > 1 { format!("{} \u{b7} {}", crate::window::desk::cases::venue_word(s, it.chain_id, it.key_part()), chains_named(s, &on)) } else { venue_name(s, it) };
         vec![
-            Cell::Text(venue_name(s, it)),
+            Cell::Text(name),
             Cell::Tag(t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string()),
-            Cell::Note(quotes_say(quotes)),
+            Cell::Note(super::covpages::quotes_say(super::covpages::sets_of(s, &quotes).len())),
             Cell::Empty,
         ]
     };
-    let generation = crate::window::desk::common::gen_of(s, (draft.items.len(), draft.quotes.len()));
-    let open = crate::window::desk::common::section(ui, t(Key::StudioVenuesTitle), "", |ui| crate::window::desk::common::rows(ui, "studio.venues", &cols, true, true, t(Key::GuildFeesNone), generation, draft.items.len(), row_of).row);
+    let generation = crate::window::desk::common::gen_of(s, (draft.items.len(), draft.quotes.iter().map(|q| (&q.key, &q.cells)).collect::<Vec<_>>()));
+    let open = crate::window::desk::common::section(ui, t(Key::StudioVenuesTitle), "", |ui| crate::window::desk::common::rows(ui, "studio.venues", &cols, true, true, t(Key::GuildFeesNone), generation, declared.len(), row_of).row);
     if let Some(i) = open {
-        let key = venue_key(&draft.items[i]);
+        let key = venue_key(&draft.items[declared[i][0]]);
         s.push(crate::desk_nav::Frame::Venue(key));
         return false;
     }
@@ -576,20 +579,50 @@ pub fn chains_of(draft: &Draft, it: &amanah::Item, set: &[u64]) -> Vec<(u64, boo
     set.iter().map(|c| (*c, draft.items.iter().any(|x| x.chain_id == *c && x.standard == it.standard && x.code_hash.trim().eq_ignore_ascii_case(it.code_hash.trim())))).collect()
 }
 
+pub fn venues_joined(draft: &Draft) -> Vec<Vec<usize>> {
+    let same = |a: &amanah::Item, b: &amanah::Item| a.chain_id != b.chain_id && a.standard == b.standard && a.key_part().trim().eq_ignore_ascii_case(b.key_part().trim()) && a.code_hash.trim().eq_ignore_ascii_case(b.code_hash.trim());
+    let mut out: Vec<Vec<usize>> = Vec::new();
+    for (i, it) in draft.items.iter().enumerate() {
+        match out.iter_mut().find(|row| row.iter().all(|x| same(&draft.items[*x], it))) {
+            Some(row) => row.push(i),
+            None => out.push(vec![i]),
+        }
+    }
+    out
+}
+
+fn beside(draft: &Draft, it: &amanah::Item, chain: u64) -> Option<usize> {
+    let on = |x: &amanah::Item| x.chain_id == chain && x.standard == it.standard && x.code_hash.trim().eq_ignore_ascii_case(it.code_hash.trim());
+    draft.items.iter().position(|x| on(x) && x.key_part().trim().eq_ignore_ascii_case(it.key_part().trim())).or_else(|| draft.items.iter().position(on))
+}
+
 fn chains_section(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft, it: &amanah::Item) {
-    let set = home_set(s, s.seat_chain().unwrap_or(0));
+    let mut set = home_set(s, s.seat_chain().unwrap_or(0));
+    for row in venues_joined(draft).into_iter().filter(|row| row.iter().any(|x| venue_key(&draft.items[*x]) == venue_key(it))) {
+        for chain in row.into_iter().map(|x| draft.items[x].chain_id) {
+            if !set.contains(&chain) {
+                set.push(chain);
+            }
+        }
+    }
     if set.len() < 2 {
         return;
     }
     let rows: Vec<(u64, bool, String)> = chains_of(draft, it, &set).into_iter().map(|(c, here)| (c, here, chain_named(s, c))).collect();
-    let mut press = None;
+    let coins = |c: u64| beside(draft, it, c).map(|i| venue_quotes(draft, i).into_iter().map(|q| draft.quotes[q].clone()).collect::<Vec<Quote>>()).map(|quotes| super::covpages::coins_only(s, &quotes)).unwrap_or_default();
+    let coins: Vec<String> = rows.iter().map(|(c, ..)| coins(*c)).collect();
+    let (mut press, mut open) = (None, None);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     crate::window::desk::common::section(ui, t(Key::VenueChains), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            for (c, here, word) in &rows {
+            for ((c, here, word), coins) in rows.iter().zip(&coins) {
                 fm.key(("studio.venue.chain-row", *c));
-                if *here {
-                    fm.row_with(ui, Some(Mark::Ok), word, t(Key::VenueDeclared), galeed_ui::card::Value::None, |_| ());
+                if *here && *c != it.chain_id {
+                    if fm.row_with(ui, Some(Mark::Ok), word, t(Key::VenueDeclared), galeed_ui::card::Value::NavWith(coins), |_| ()).clicked() {
+                        open = beside(draft, it, *c).map(|i| venue_key(&draft.items[i]));
+                    }
+                } else if *here {
+                    fm.row_with(ui, Some(Mark::Ok), word, t(Key::VenueDeclared), galeed_ui::card::Value::Text(coins), |_| ());
                 } else {
                     fm.row_with(ui, Some(Mark::Todo), word, t(Key::VenueLacks), galeed_ui::card::Value::None, |ui| {
                         if crate::window::desk::keys::key(ui, &crate::lang_own::fill_chain(Key::VenueAddTo, word), galeed_ui::button::Role::Secondary, true).clicked() {
@@ -600,6 +633,9 @@ fn chains_section(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft, it: &amanah::
             }
         });
     });
+    if let Some(key) = open {
+        s.nav.retop(s.page, crate::desk_nav::Frame::Venue(key));
+    }
     if let Some(to) = press {
         let name = crate::window::desk::cases::venue_word(s, it.chain_id, it.key_part());
         need_open(ui.ctx(), s, draft, venue_key(it), to, name);
@@ -818,7 +854,7 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
     let it = draft.items[i].clone();
     let quotes = venue_quotes(draft, i);
     let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
-    galeed_ui::card::hero(ui, &venue_name(s, &it), &format!("{kind} · {}", quotes_say(quotes.len())), false, &[]);
+    galeed_ui::card::hero(ui, &venue_name(s, &it), &format!("{kind} · {}", super::covpages::quotes_and_coins(s, &quotes.iter().map(|q| draft.quotes[*q].clone()).collect::<Vec<_>>())), false, &[]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let held = quotes.first().map(|q| &draft.quotes[*q]);
     let preset = it.standard && amanah::kinds::by_code(&it.code_hash).is_some_and(amanah::kinds::Preset::deployed);
@@ -880,7 +916,10 @@ pub(crate) fn venue_page(ui: &mut egui::Ui, s: &mut Shell, draft: &mut Draft, ke
     }
     if s.case_confirm == Some(VENUE_DROP) {
         let mut rows = vec![(t(Key::PrecedentVenue).to_string(), venue_name(s, &it)), (t(Key::U3RawType).to_string(), venue_note(&it))];
-        rows.extend(venue_quotes(draft, i).into_iter().map(|q| (t(Key::GuildTabFees).to_string(), quote_title(s, &draft.quotes[q]))));
+        let gone: Vec<Quote> = venue_quotes(draft, i).into_iter().map(|q| draft.quotes[q].clone()).collect();
+        if !gone.is_empty() {
+            rows.push((t(Key::GuildTabFees).to_string(), super::covpages::quotes_and_coins(s, &gone)));
+        }
         let raw = vec![(t(if it.standard { Key::StudioItemCodeHash } else { Key::StudioItemContract }).to_string(), it.key_part().to_string())];
         let title = format!("{} · {}", t(Key::StudioVenueDrop), venue_name(s, &it));
         let c = crate::window::desk::sheets::Confirm { id: "studio.venue.drop", title: &title, rows: &rows, raw: &raw, details: t(Key::ToastDetail), cancel: t(Key::CfBack), go: t(Key::KitRemove), enabled: true, ..Default::default() };
@@ -1443,14 +1482,6 @@ pub(crate) fn note_editor_with(ui: &mut egui::Ui, id: &str, md: &mut String, hei
     });
 }
 
-fn quotes_say(n: usize) -> String {
-    if n == 1 {
-        t(Key::StudioVenueQuoteOne).to_string()
-    } else {
-        fill1(Key::StudioVenueQuotes, &n.to_string())
-    }
-}
-
 pub const TOOL_KEYS: [Key; 7] =
     [Key::StudioToolHeading, Key::StudioToolBold, Key::StudioToolItalic, Key::StudioToolList, Key::StudioToolOrdered, Key::StudioToolQuote, Key::StudioToolCode];
 
@@ -1522,6 +1553,7 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
     let current = latest.as_ref().map(|l| l.entry_id.clone()).unwrap_or_default();
     let missing: Vec<Option<String>> = (0..amanah::STEPS.len()).map(|i| (marks[i] == amanah::StepState::Done).then(|| super::owed_on(s, &amanah::step_owed(i, &current, &owed))).flatten()).collect();
     let doc_missing = missing[3].is_some();
+    let version_missing = missing[1].as_ref().map(|_| crate::owed::whys_of_guild(&owed, &current)).unwrap_or_default();
     let mut again = false;
     crate::window::desk::common::section(ui, &title, "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
@@ -1571,6 +1603,10 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
     if again {
         ask_to_sign(s, crate::state::SignAsked::Document);
     }
+    if !version_missing.is_empty() && !current.is_empty() {
+        ui.add_space(galeed_ui::tokens::CARD_GAP);
+        missing_card(ui, s, &current, &version_missing);
+    }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     card_section(ui, s);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -1578,8 +1614,8 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
     if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(PUBLISH_ASK))).unwrap_or(false) {
         let body = vec![t(Key::StudioPublishSays).to_string(), t(Key::StudioPublishFourSteps).to_string()];
         let rows = vec![
-            (t(Key::PrecedentVenue).to_string(), fill1(Key::StudioPublishVenues, &(draft.items.len()).to_string())),
-            (t(Key::GuildTabFees).to_string(), quotes_say(draft.quotes.len())),
+            (t(Key::PrecedentVenue).to_string(), fill1(Key::StudioPublishVenues, &venues_joined(draft).len().to_string())),
+            (t(Key::GuildTabFees).to_string(), super::covpages::quotes_say(super::covpages::sets_of(s, &draft.quotes).len())),
             (t(Key::StudioTabText).to_string(), fill1(Key::StudioTextChars, &(amanah::char_count(&draft.text_md)).to_string())),
         ];
         let raw = vec![(t(Key::StudioScrollDigest).to_string(), amanah::text_sha256(&draft.text_md))];
@@ -1730,6 +1766,22 @@ fn cell_words(q: &Quote, cell: usize, why: &str) -> String {
         super::said(why).to_string()
     } else {
         format!("{field} · {}", super::said(why))
+    }
+}
+
+pub fn missing_card(ui: &mut egui::Ui, s: &mut Shell, entry_id: &str, whys: &[(u64, String)]) {
+    let Some(role) = crate::roles::Role::ALL.into_iter().find(|r| r.as_str() == s.seat) else { return };
+    let mut go = false;
+    galeed_ui::card::form(ui, |ui, fm| {
+        for (chain, why) in whys {
+            let said = if why.is_empty() { String::new() } else { super::refusal_sentence(&crate::actions::Refusal::named(why.clone())) };
+            fm.row_with(ui, Some(Mark::Warn), &super::owed_on(s, &[*chain]).unwrap_or_default(), &said, galeed_ui::card::Value::None, |_| ());
+        }
+        fm.keys(ui, |ui| go = crate::window::desk::keys::write_key(ui, t(Key::AlignFix), galeed_ui::button::Role::Guide, !s.worker.busy()).clicked());
+    });
+    if go {
+        let what = crate::work::DeskJob::AlignFix { role, only: None, entry: Some(entry_id.to_string()), at: super::now() };
+        let _ = crate::desk_action::apply(s, Some(ui.ctx()), crate::desk_action::Action::Desk { what });
     }
 }
 
@@ -2427,7 +2479,9 @@ pub fn draft_carried(s: &mut Shell, got: Result<crate::align::DraftMoved, String
         }
         s.need = None;
         s.refresh();
-        s.toast.say(crate::lang::fill3(Key::NeedToDraftSaid, &name, &to_name, &m.wrote.saturating_sub(1).to_string()));
+        let added: Vec<Quote> = m.draft.quotes.iter().filter(|q| venue_of(&q.key).eq_ignore_ascii_case(&m.venue)).cloned().collect();
+        let said = super::covpages::quotes_and_coins(s, &added);
+        s.toast.say(crate::lang::fill3(Key::NeedToDraftSaid, &name, &to_name, &said));
     }));
 }
 

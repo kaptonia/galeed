@@ -395,7 +395,10 @@ fn scan_with(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value, weakest: &mut 
         let wanted = b.windows.iter().filter(|w| w.chain_id == *c).map(|w| w.to_block).max().unwrap_or(0);
         let head = match head_known(eps, *c).filter(|h| *h >= wanted) {
             Some(h) => h,
-            None => head_of(rpc, eps, *c, weakest)?,
+            None => match head_of(rpc, eps, *c, weakest)? {
+                h if h < wanted && wanted - h <= galeed_chain::consensus::MAX_HEAD_LAG => galeed_chain::consensus::head_reached(rpc.nodes, eps, *c, wanted).unwrap_or(h),
+                h => h,
+            },
         };
         heads.push((*c, head));
     }

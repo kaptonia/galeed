@@ -76,6 +76,8 @@ impl Signing {
         match self {
             Signing::Anchor { from: AnchorFor::Dispatch, .. } => Key::DispatchGoAnchor,
             Signing::SetStatus { open: true, .. } => Key::StatusReopen,
+            Signing::JoinGuild { again: true, .. } => Key::GuildFollowNew,
+            Signing::BridgeNext { claims: true, .. } => Key::FlowClaim,
             Signing::RosterStatus { active: true, .. } => Key::RosterResume,
             Signing::Sweep { leave: true, .. } => Key::SweepLeave,
             Signing::ReferralPublish { ask, .. } if !crate::align::carried_on(ask.replaces.as_deref()) => Key::RefReplace,
@@ -274,7 +276,7 @@ pub enum Signing {
     SplitRelease { wire: crate::publish::Wire, split: String, token: String },
     SignNote { draft: Box<crate::dispatching::Draft>, issued: u64 },
     DispatchEntry { note_hash: String },
-    JoinGuild { wire: crate::publish::Wire, pointer: String },
+    JoinGuild { wire: crate::publish::Wire, pointer: String, again: bool },
     LeaveGuild { wire: crate::publish::Wire, pointer: String, note_md: String },
     ReferralDeclare { wire: crate::publish::Wire, ask: Box<crate::publish::referral::DeclarationAsk> },
     ReferralClient { wire: crate::publish::Wire, ask: crate::publish::referral::ClientAsk },
@@ -299,7 +301,7 @@ pub enum Signing {
     ReportSend { wire: crate::publish::Wire, file: String },
     Resend { wire: crate::publish::Wire, tx: String, cap: u128 },
     Bridge { wire: crate::publish::Wire, amount: crate::bridge::Amount, to: Option<u64>, now: u64 },
-    BridgeNext { id: String, now: u64 },
+    BridgeNext { id: String, claims: bool, now: u64 },
     EthSend { wire: crate::publish::Wire, to: String, amount: crate::bridge::Amount },
 }
 }
@@ -797,7 +799,7 @@ pub enum DeskJob {
     ReportCommit { note: String, wire: crate::publish::Wire },
     ServicePublish { wire: crate::publish::Wire, change: crate::served::Change, at: u64 },
     ServiceMigrate { wire: crate::publish::Wire, to: crate::moves::NewKey, at: u64, out: Option<std::path::PathBuf>, steps: Option<Steps> },
-    AlignFix { role: crate::roles::Role, only: Option<u64>, at: u64 },
+    AlignFix { role: crate::roles::Role, only: Option<u64>, entry: Option<String>, at: u64 },
     Carry { role: crate::roles::Role, record: galeed_seal::ground::Chain, at: u64, given: Option<crate::align::Given>, legs: Option<Legs>, find: bool },
 }
 }
@@ -960,9 +962,12 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
             }
             DeskDone { what: DeskWhat::Migrate, ok, says, gate: Some(faces), files: Vec::new(), note: None, reread: None }
         }
-        DeskJob::AlignFix { role, only, at } => {
+        DeskJob::AlignFix { role, only, entry, at } => {
             let seat = crate::align::Seat::of(data, signer.key(), role);
-            let shown = crate::align::fix(&seat, signer, only, &[], at);
+            let shown = match &entry {
+                Some(id) => crate::align::fix_entry(&seat, signer, id, at),
+                None => crate::align::fix(&seat, signer, only, &[], at),
+            };
             crate::owed::checked(data, &seat.account, &shown);
             let left = shown.rows.iter().filter(|r| r.have != crate::align::Have::In).count();
             let failed = shown.sent.iter().find(|(_, _, s)| !s.ok).map(|(_, _, s)| s.says.clone()).or_else(|| (left > 0).then(|| crate::lang::with_detail(crate::align::R_LEFT, left.to_string())));
@@ -1098,7 +1103,7 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             let hash = if step.ok { step.says.clone() } else { String::new() };
             Outcome::Signed { what: if back { SignedKind::BridgeBack } else { SignedKind::Bridge }, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
         }
-        Signing::BridgeNext { id, now } => {
+        Signing::BridgeNext { id, now, .. } => {
             let step = crate::bridge::next(data, signer, &id, now);
             let hash = if step.ok { step.says.clone() } else { String::new() };
             Outcome::Signed { what: SignedKind::BridgeBack, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
@@ -1131,7 +1136,7 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             reread: None,
             followed: Vec::new(),
         },
-        Signing::JoinGuild { wire, pointer } => {
+        Signing::JoinGuild { wire, pointer, .. } => {
             let (minted, anchored, doc) = crate::publish::join_guild_on(data, signer, &wire, &pointer);
             let doc = doc.and_then(|d| galeed::json::canonical(&d).ok()).unwrap_or_default();
             Outcome::Signed { what: SignedKind::JoinGuild, step: two_steps(minted, anchored), anchors: none, doc, hash: pointer, reread: None, followed: Vec::new() }
@@ -1520,7 +1525,7 @@ mod tests {
             let wire = on(chain);
             match name {
                 "Anchor" => Signing::Anchor { wire, entry_id: "0xe1".into(), from: AnchorFor::Studio },
-                "JoinGuild" => Signing::JoinGuild { wire, pointer: String::new() },
+                "JoinGuild" => Signing::JoinGuild { wire, pointer: String::new(), again: false },
                 "Register" => Signing::Register { wire, doc: vec![1] },
                 "DocRepublish" => Signing::DocRepublish { wire },
                 "SetStatus" => Signing::SetStatus { wire, open: true },

@@ -18,7 +18,8 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
         }
         None => Vec::new(),
     };
-    let (data, seats, items) = (s.data.clone(), s.seats.clone(), s.seat_items.clone());
+    let (seats, items) = crate::deskcore::cases::seats_read(s);
+    let data = s.data.clone();
     let mut chains: Vec<u64> = items.iter().map(|it| it.chain_id).collect();
     chains.dedup();
     let mut seen = Vec::new();
@@ -49,6 +50,8 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
             }
         }
         Box::new(move |s: &mut Shell| {
+            submissions.extend(s.submissions.iter().filter(|c| crate::deskcore::cases::case_kept(s, &c.at, &c.case_id)).cloned());
+            committed.extend(s.committed.iter().filter(|c| crate::deskcore::cases::case_kept(s, &c.at, &c.case_id)).cloned());
             let named = |all: &[verdict::Committed]| all.iter().map(|c| (c.case_id.clone(), c.manifest.clone(), c.by.clone())).collect::<Vec<_>>();
             if named(&s.submissions) != named(&submissions) {
                 s.post.local += 1;

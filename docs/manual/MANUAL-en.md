@@ -422,7 +422,7 @@ The judge's, the guild's and the verifier's pages, a full walkthrough of each, a
 | Section | Contains |
 |---|---|
 | "Language and time" | Interface language and time zone |
-| "Appearance" | Theme: light, dark or follow the system |
+| "Display" | Theme: light, dark or follow the system |
 | "Identity key" | Identities, passcode and key backup |
 | "Network" | The home's network, and which nodes it connects to |
 | "Notification settings" | How often the ledger is checked |
@@ -432,7 +432,7 @@ The judge's, the guild's and the verifier's pages, a full walkthrough of each, a
 
 **Where settings are kept**
 
-- Appearance and the last language chosen are kept on this machine. They apply to every identity and are used on the passcode gate too. Auto-lock, the record of the last whole-machine backup, "Proxy", "Putting on chain from the command line" and the command line's two switches are kept on this machine as well, shared by every identity; they are encrypted and read only once unlocked (see Appendix B).
+- The theme and the last language chosen are kept on this machine. They apply to every identity and are used on the passcode gate too. Auto-lock, the record of the last whole-machine backup, "Proxy", "Putting on chain from the command line" and the command line's two switches are kept on this machine as well, shared by every identity; they are encrypted and read only once unlocked (see Appendix B).
 - Everything else is kept in the current data folder. Without a data folder, or when it is read-only, these cannot be changed: the page stays as it was and a toast gives the reason.
 
 #### 11.1 Language and time
@@ -442,7 +442,7 @@ The judge's, the guild's and the verifier's pages, a full walkthrough of each, a
   - Every time in the window is shown in it. The full form is `2026-09-24 23:46:12`; narrow places show only the date or `MM-DD HH:MM`.
   - If the system time zone cannot be read: "The system time zone could not be read; times show in UTC".
 
-#### 11.2 Appearance
+#### 11.2 Display
 
 The "Theme" row: "Light" (the default), "Dark" or "Follow the system". It takes effect at once.
 
@@ -717,7 +717,7 @@ The "Details" fold below the "Self-check" row: "Cores and signing domains", "Bui
 
 ## 12 · Command line (`galeed`)
 
-The command line `galeed` does on its own what the window does: every seat's work, the key store's identities and keys, local records and reading the chain, except changing or recovering the passcode, restoring a whole-machine backup, auto-lock, the refresh interval, the language and the appearance, which only the window has; on a machine with no window the key store is made by `vault-init` (see "A machine with no window" below). Its full contract (every verb, each verb's flags, exit codes, refusal reasons and output shapes) is `CLI-SCHEMA.md` in the repository.
+The command line `galeed` does on its own what the window does: every seat's work, the key store's identities and keys, local records and reading the chain, except changing or recovering the passcode, restoring a whole-machine backup, auto-lock, the refresh interval, the language and the theme, which only the window has; on a machine with no window the key store is made by `vault-init` (see "A machine with no window" below). Its full contract (every verb, each verb's flags, exit codes, refusal reasons and output shapes) is `CLI-SCHEMA.md` in the repository.
 
 **Output.** Standard output is one canonical JSON value with no trailing newline, one per run (`mcp` aside: one message per line). Misuse (a malformed argument, an unreadable path, a flag the verb does not know) writes nothing to standard output: the first line of standard error is `<reason> <subject>`, and a value or path is named only by where it stands among the arguments and its length (`#3 (40 bytes)`), so a private key or a node address carrying an access key is never echoed. The second line explains it for people, in Chinese when the system locale (the first of `LC_ALL`, `LC_MESSAGES`, `LANG` and `LANGUAGE` that is set) is Chinese and in English otherwise. A switch such as `--estimate` or `--check-only` takes only `on` or `off`; `true`, `1` or any other value is misuse: no chain is read, and nothing is signed, sent or written.
 
@@ -823,7 +823,7 @@ A query range too wide for a node is refused by it in words; the app reads from 
 
 ## Appendix B · Files on this machine and encryption
 
-**The machine folder** holds the key store, the identity registry, the machine settings and so on. The machine settings are in two files: `machine.json` holds only what the passcode gate needs, the language and the appearance; the rest (auto-lock, proxy, network, the command line's two switches, the data folders used, the whole-machine backup record) is in the encrypted `sealed-machine-<…>`, read once unlocked.
+**The machine folder** holds the key store, the identity registry, the machine settings and so on. The machine settings are in two files: `machine.json` holds only what the passcode gate needs, the language and the theme; the rest (auto-lock, proxy, network, the command line's two switches, the data folders used, the whole-machine backup record) is in the encrypted `sealed-machine-<…>`, read once unlocked.
 
 - Its location is given by the pointer file `~/.galeed-desk-pointer` (one line holding a path), which the app writes at every start. Without a pointer it is `~/.galeed-desk.d/`. A machine folder inside the folder the pointer file sits in is written as its path relative to that folder, so a copy of the whole user folder elsewhere (a synced drive, a new disk) reads and writes its own machine folder and leaves the original alone; one outside it (a place you chose) is written as an absolute path and read where it is. An absolute pointer an earlier version wrote is still read, and rewritten as a relative one at the first start. When the machine folder was copied from elsewhere, the window says once for each place it came from "Data moved here from …; it is read and written here now". On Windows both sit in `%LOCALAPPDATA%\galeed-desk\`. One set of names serves every chain a home is on. After you change computers or move a data folder, do not write the old copy any more: when the whole machine folder is copied, the app cannot tell the two computers apart, and writing on both makes one ledger branch.
 - With the environment variable `GALEED_DATA` set to a full folder path, the pointer file and the default machine folder are in that folder, made if it is not there, and the places above are neither read nor written. Give the window and the command line the same value; unset or empty, nothing changes. A value that is not a full path keeps the window from opening, and the command line answers `E_ARGS`. On the window's side: opened from the Finder, the Dock, a login item or `open` (no one reads its stderr), macOS and Windows show an alert saying why and what to do, and it quits once confirmed; started from a terminal, or with stderr going to a pipe or a file, there is no alert, only the line `E_ARGS GALEED_DATA is not a full path: <given>` on stderr. On Linux there is only the line. Arguments given to the window program, and a window that cannot open, are said the same way.
@@ -836,7 +836,7 @@ Files are written and read only in the current encrypted format. A file in any o
 
 **Files that are not encrypted this way**
 
-- Files read before unlocking: the key store itself (encrypted separately), `machine.json` (the language and the appearance only), and the data folder pointer.
+- Files read before unlocking: the key store itself (encrypted separately), `machine.json` (the language and the theme only), and the data folder pointer.
 - The command line's credential `cli-pass-<…>.json` (only while "With a credential" is on): readable and writable by you only; it holds one row for each program key (its note, when it was added, and the master key sealed under that key), never a key: whoever has the file and one program's key can write the sealed data as the command line does; the credential is also what sends a data folder's pending queue. That is why turning the switch off removes it.
 - The adoption list `blind-salt` and `taken-ledgers`: a random salt and, per adopted ledger, one line holding the SHA-256 of the salt followed by its root entry id; no ledger name, path or entry id. The handoff list `pens-handed` uses the same salt, one line per ledger handed over or taken, and holds none of these either.
 - Exports meant for others: papers (passes, reports, refusal records), archives, handoff files, key files and whole-machine backups. A whole-machine backup is encrypted with its backup password.

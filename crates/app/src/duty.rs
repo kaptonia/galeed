@@ -28,6 +28,7 @@ pub enum Item {
     Lapse,
     SubPending,
     PoolCheck,
+    Engaged,
     Proposal,
     NoteDeadline,
     PassWindow,
@@ -64,7 +65,7 @@ impl Item {
         Item::Submission,
         Item::SubPending,
     ];
-    pub const GUILD: [Item; 6] = [Item::Moved, Item::Silence, Item::Lapse, Item::SubPending, Item::PoolCheck, Item::Proposal];
+    pub const GUILD: [Item; 7] = [Item::Moved, Item::Silence, Item::Lapse, Item::SubPending, Item::PoolCheck, Item::Engaged, Item::Proposal];
     pub const VERIFIER: [Item; 8] = [Item::NoteDeadline, Item::PassWindow, Item::ReportGate, Item::ReportMissing, Item::ReportUncommitted, Item::Served, Item::Owed, Item::Unlisted];
 
     pub const fn name(self) -> &'static str {
@@ -87,6 +88,7 @@ impl Item {
             Item::Lapse => "lapse",
             Item::SubPending => "sub-pending",
             Item::PoolCheck => "pool-check",
+            Item::Engaged => "engaged",
             Item::Proposal => "proposal",
             Item::NoteDeadline => "note-deadline",
             Item::PassWindow => "pass-window",
@@ -117,7 +119,7 @@ impl Item {
             Item::AuditAlert => P::Alerts,
             Item::DualPublish => P::Studio,
             Item::Submission => P::Verdicts,
-            Item::Moved | Item::Lapse | Item::PoolCheck | Item::Proposal => P::Guild,
+            Item::Moved | Item::Lapse | Item::PoolCheck | Item::Engaged | Item::Proposal => P::Guild,
             Item::SubPending => P::Tools,
             Item::Silence => P::Home,
             Item::NoteDeadline | Item::ReportMissing => P::Tasks,
@@ -276,7 +278,7 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
             });
         }
     }
-    for (i, x) in s.seats.iter().enumerate() {
+    for (i, x) in s.seats.iter().enumerate().filter(|(i, _)| !crate::deskcore::cases::kept_at(s, *i)) {
         let who = join(&[&x.case_id, &x.seat.to_string()]);
         let window = (x.window_end != 0).then_some(x.window_end);
         let chain = s.seat_items.get(i).map_or(0, |it| it.chain_id);
@@ -380,6 +382,10 @@ fn guild(s: &Shell, me: &str, chain: Option<u64>) -> Vec<Row> {
             };
             out.push(Row::new(Item::Proposal, get(crate::company::key::HASH), deadline, 0, source::BOOK, get(crate::company::key::STATE)));
         }
+    }
+    for x in s.engaged.seen.iter().filter(|x| !x.off.is_empty()) {
+        let subject = x.place(s, me);
+        out.push(Row::new(Item::Engaged, subject, None, 0, source::REGISTRY, x.said(s).join(crate::lang::t(crate::lang::Key::RefusalDetailJoin))).keyed(x.key()));
     }
     if !draft.judges.is_empty() {
         match crate::panel::pool_ready(&s.panel, &s.data, me, s.wire.chain_id, &draft.judges) {

@@ -563,6 +563,7 @@ names! {
     SucceedReason = galeed_cli::names::R_SUCCEED_REASON => Input,
     UnknownFile = crate::passscan::WHY_UNKNOWN_FILE => File,
     RestorePendingUnmarked = crate::archive::PENDING_UNMARKED => Disk,
+    VerdictNotSent = crate::verdict::SAYS_NOT_LANDED => Retry,
     VerdictDraftUnreadable = crate::verdict::R_DRAFT_UNREADABLE => Disk,
     VerdictDraftCase = crate::verdict::R_DRAFT_CASE => Input,
     AdmissionDocUnread = crate::admission::DOC_UNREAD => Reread,

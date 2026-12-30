@@ -36,7 +36,8 @@ impl Reading {
         let Reading::Unavailable { errors } = self else { return 0 };
         let refusal = |e: &ChainError| e.trouble().and_then(crate::said::refusal);
         let reverted = |e: &ChainError| e.revert.is_some() || refusal(e) == Some(crate::said::Refusal::Reverted);
-        if errors.iter().any(|e| !reverted(e) && refusal(e).is_some_and(|r| r.about_the_call())) {
+        let of_this_call = |r: crate::said::Refusal| r.about_the_call() && !matches!(r, crate::said::Refusal::Coded(_));
+        if errors.iter().any(|e| !reverted(e) && refusal(e).is_some_and(of_this_call)) {
             return 0;
         }
         errors.iter().filter(|e| reverted(e)).count()
@@ -471,6 +472,16 @@ impl NoHead {
     }
 }
 
+pub fn head_reached(nodes: &Nodes, eps: &Endpoints, chain_id: u64, block: u64) -> Option<u64> {
+    let (urls, empty) = (eps.of(chain_id), Value::Arr(Vec::new()));
+    let mut answers = nodes.ask_at(urls, HEAD_METHOD, &empty, Some(block));
+    caught_up(nodes, block, &mut answers);
+    let height = |a: &Result<W, Trouble>| a.as_ref().ok().and_then(|w| crate::judge_own::read_as_decided(HEAD_METHOD, &empty, w)).and_then(|v| v.as_str().and_then(crate::chaintime::hex_quantity));
+    let places = |of: Vec<&String>| of.into_iter().map(|u| nodes.place(u)).collect::<std::collections::BTreeSet<String>>().len();
+    let there = places(answers.iter().filter(|(_, a)| height(a).is_some_and(|h| h >= block)).map(|(u, _)| u).collect());
+    (there > 0 && there >= places(urls.iter().collect()).min(2)).then_some(block)
+}
+
 pub fn at_head(nodes: &Nodes, eps: &Endpoints, chain_id: u64, method: &str, params: Vec<Value>) -> Reading {
     match head_block(nodes, eps, chain_id) {
         Ok((head, _)) => {
@@ -874,7 +885,13 @@ mod tests {
         assert!(!one(vec![reverted.clone()]).reverted() && one(vec![reverted.clone()]).reverted_by_one(), "victim: one told there is no such seat on the word of a single node");
         assert!(one(vec![reverted.clone(), reverted.clone(), gone.clone()]).reverted() && one(vec![reverted.clone(), gone.clone()]).reverted_by_one(), "连不上的那一家不改结论");
         assert!(one(vec![reverted.clone(), reverted.clone(), limited]).reverted(), "限流不是对这一问的答");
-        assert!(!Reading::Unavailable { errors: vec![reverted, funds] }.reverted(), "另一家对这一问另有所拒,不是回滚");
+        assert!(!Reading::Unavailable { errors: vec![reverted.clone(), reverted.clone(), funds] }.reverted(), "另一家对这一问另有所拒,不是回滚");
+        let bare = node(r#"{"code":3,"message":"execution reverted"}"#);
+        for word in [r#"{"code":-32001,"message":"You've reached the usage limit for your current plan."}"#, r#"{"code":19,"message":"Temporary internal error. Please retry"}"#, r#"{"code":-31999,"message":"words no table knows"}"#] {
+            assert!(one(vec![node(word), bare.clone(), bare.clone(), bare.clone()]).reverted(), "victim: a guild that can never engage while one of its nodes is out of quota: {word}");
+            assert!(one(vec![node(word), bare.clone()]).reverted_by_one(), "one node's word is still one node's");
+            assert!(!one(vec![node(word)]).reverted());
+        }
         assert!(!Reading::Unavailable { errors: vec![gone] }.reverted(), "只是连不上");
         assert!(!Reading::Unavailable { errors: vec![] }.reverted());
         assert!(!Reading::Agreed { value: Value::Null, endpoints: 2 }.reverted());
@@ -976,6 +993,43 @@ mod tests {
         assert!(!got.green(), "one source carries nothing");
         assert!(asked > BEHIND_PAUSES.len(), "asked again through the wait table: {asked}");
         assert_eq!(pinned_wait_most(), std::time::Duration::from_millis(15_750), "the wait has a ceiling");
+    }
+
+    struct Climbs {
+        name: &'static str,
+        heads: Vec<u64>,
+        asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl crate::rpc::Endpoint for Climbs {
+        fn call(&mut self, _: &str, _: &crate::json::Value) -> Result<W, Trouble> {
+            let n = self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(crate::wire::parse(format!("\"0x{:x}\"", self.heads[n.min(self.heads.len() - 1)]).as_bytes()).unwrap())
+        }
+        fn name(&self) -> String {
+            self.name.into()
+        }
+        fn place(&self) -> String {
+            self.name.into()
+        }
+    }
+
+    #[test]
+    fn a_block_two_nodes_reach_a_moment_later_is_waited_for_and_one_they_never_reach_is_not_claimed() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        static RUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let reached = |b: Vec<u64>, block: u64| {
+            let run = RUN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let (one, two) = (std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+            let n = Nodes::new(move |name| {
+                let ep: Box<dyn crate::rpc::Endpoint + Send> = if name == "a" { Box::new(Climbs { name: "a", heads: vec![10], asked: one.clone() }) } else { Box::new(Climbs { name: "b", heads: b.clone(), asked: two.clone() }) };
+                (format!("climbs-{run}#{name}"), Ok(ep))
+            });
+            head_reached(&n, &eps(), 1, block)
+        };
+        assert_eq!(reached(vec![9, 10], 10), Some(10), "victim: one whose scan on Base is refused because one node is a block behind");
+        assert_eq!(reached(vec![9], 10), None, "a block only one node has");
+        assert_eq!(reached(vec![10], 10), Some(10));
     }
 
     struct Down {

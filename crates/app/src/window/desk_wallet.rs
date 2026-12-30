@@ -662,6 +662,12 @@ fn row_amount(s: &Shell, r: &wallet::Row, raw: &crate::money::Raw) -> galeed_ui:
 }
 
 
+fn unread_on(s: &Shell) -> Vec<(u64, String)> {
+    let mut out: Vec<(u64, String)> = s.chains_unread.iter().map(|(c, _, why)| (*c, why.clone())).collect();
+    out.extend(s.wallet_off.iter().filter(|(c, _)| !s.chains_unread.iter().any(|(x, _, _)| x == c)).cloned());
+    out
+}
+
 fn rows_card(ui: &mut egui::Ui, s: &mut Shell) {
     let rows = s.wallet_rows.clone();
     let early_col = !s.wallet_prefs.auto_register;
@@ -699,10 +705,18 @@ fn rows_card(ui: &mut egui::Ui, s: &mut Shell) {
     if unread > 0 {
         totals.push(fill1(Key::WalletUnreadCells, &unread.to_string()));
     }
+    let off = unread_on(s);
+    if !off.is_empty() {
+        let names: Vec<String> = off.iter().map(|(c, _)| crate::window::desk::cases::chain_named(s, *c)).collect();
+        totals.push(fill1(Key::WalletTotalsWithout, &names.join(t(Key::ListJoin))));
+    }
     let mut batch = false;
     let mut early: Option<usize> = None;
     let open = crate::window::desk::common::section(ui, t(Key::WalletRows), "", |ui| {
         let empty = super::unread_or(s.cases_read && s.wallet_landed && s.wallet_says.is_none(), Key::WalletRowsNone);
+        for (c, why) in &off {
+            galeed_ui::states::hint(ui, &crate::lang_own::fill_named(Key::CasesChainOff, &[&crate::window::desk::cases::chain_named(s, *c), &super::refusal_sentence(&crate::actions::Refusal::named(why.clone()))], &[0]));
+        }
         let pressed = galeed_ui::own::table::list(ui, "wallet.rows", galeed_ui::own::table::List { cols: &cols, head: true, clickable: true, empty, wide: true, generation }, lines.len(), row_of);
         let hit = pressed.row;
         if let Some((i, _)) = pressed.key {

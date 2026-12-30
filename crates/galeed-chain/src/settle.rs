@@ -132,26 +132,39 @@ pub fn confirm(nodes: &Nodes, eps: &Endpoints, chain_id: u64, hashes: &[String],
         Confirm::NotYet => 1,
         Confirm::Unreachable(_) => 0,
     };
-    let share = wait / hashes.len() as u32;
+    let read = |h: &String| galeed::hexform::decode_digits(h.strip_prefix("0x").unwrap_or(h).as_bytes()).and_then(|b| <[u8; 32]>::try_from(b).ok()).map(|b| (h.clone(), b));
+    let mut asked: Vec<(String, [u8; 32])> = hashes.iter().filter_map(read).collect();
+    let turns = asked.len() > 1 && !wait.is_zero();
+    if turns {
+        asked.reverse();
+    }
+    let until = std::time::Instant::now() + wait;
     let mut best: Option<Confirm> = None;
-    for h in hashes {
-        let Some(bytes) = galeed::hexform::decode_digits(h.strip_prefix("0x").unwrap_or(h).as_bytes()).and_then(|b| <[u8; 32]>::try_from(b).ok()) else { continue };
-        let c = crate::send::confirm_each(&mut refs, &bytes, share, backoff);
-        if matches!(c, Confirm::Included { .. }) {
+    loop {
+        for (h, bytes) in &asked {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if turns && left.is_zero() {
+                break;
+            }
+            let c = crate::send::confirm_each(&mut refs, bytes, if turns { left.min(TURN) } else { wait }, backoff);
             if let Confirm::Included { block_number, .. } = c {
                 crate::phase::landed(chain_id, block_number);
                 crate::phase::note_landed(chain_id, &places, block_number);
                 crate::phase::keep_landed(chain_id, &places, block_number);
                 spent_on(chain_id);
+                return (c, Some(h.clone()));
             }
-            return (c, Some(h.clone()));
+            if best.as_ref().is_none_or(|was| rank(&c) > rank(was)) {
+                best = Some(c);
+            }
         }
-        if best.as_ref().is_none_or(|was| rank(&c) > rank(was)) {
-            best = Some(c);
+        if !turns || std::time::Instant::now() >= until {
+            return (best.unwrap_or(Confirm::NotYet), None);
         }
     }
-    (best.unwrap_or(Confirm::NotYet), None)
 }
+
+const TURN: std::time::Duration = crate::send::ONE_ASK;
 
 static SPENT: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
 
@@ -494,6 +507,29 @@ mod tests {
         assert_eq!(confirm(&none, &eps(), 5, &h, std::time::Duration::ZERO, &[], None).0, Confirm::NotYet);
         let silent = nodes(|_, _, _| Err(endpoint_late()));
         assert!(matches!(confirm(&silent, &eps(), 5, &h, std::time::Duration::ZERO, &[], None).0, Confirm::Unreachable(_)));
+    }
+
+    #[test]
+    fn of_several_sent_at_one_number_the_one_that_lands_ends_the_wait_whichever_it_is() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let hash = |b: &str| format!("0x{}", b.repeat(32));
+        let sent = vec![hash("a1"), hash("b2"), hash("c3")];
+        for landed in &sent {
+            let it = landed.clone();
+            let n = nodes(move |_, m, p| match m {
+                RECEIPT_METHOD if galeed::json::canonical_text(p).contains(&it) => Ok(w(r#"{"blockNumber":"0x9","status":"0x1"}"#)),
+                "eth_blockNumber" => Ok(w("\"0x9\"")),
+                _ => Ok(w("null")),
+            });
+            let began = std::time::Instant::now();
+            let got = confirm(&n, &eps(), 5, &sent, std::time::Duration::from_secs(60), &crate::send::RECEIPT_BACKOFF, None);
+            assert_eq!(got, (Confirm::Included { status: 1, block_number: 9 }, Some(landed.clone())));
+            assert!(began.elapsed() < std::time::Duration::from_secs(16), "victim: one who sent it again at a higher price, included at once, and is left waiting as long as the first one had: {:?}", began.elapsed());
+        }
+        let none = nodes(|_, m, _| Ok(w(if m == "eth_blockNumber" { "\"0x9\"" } else { "null" })));
+        let began = std::time::Instant::now();
+        assert_eq!(confirm(&none, &eps(), 5, &sent, std::time::Duration::from_secs(2), &crate::send::RECEIPT_BACKOFF, None), (Confirm::NotYet, None));
+        assert!((2..9).contains(&began.elapsed().as_secs()), "the whole wait and no more: {:?}", began.elapsed());
     }
 
     #[test]

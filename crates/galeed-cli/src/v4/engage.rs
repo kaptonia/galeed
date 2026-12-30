@@ -25,7 +25,6 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
     let mut rows = Vec::new();
     let mut roots: Vec<Value> = Vec::new();
     let _round = galeed_chain::phase::open();
-    galeed_scan::scan::expect(&g.judges.iter().map(|r| r.listed.clone()).collect::<Vec<_>>());
     for row in &g.judges {
         let id = &row.walk;
         let judge = &id.final_addr;
@@ -35,20 +34,15 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
             rows.push(SeatRow { listed: row.listed.clone(), final_addr: judge.clone(), why: Some(n::EXCLUDE_SAME_FINAL) });
             continue;
         }
-        let text = sha.to_string();
-        let wants: Wants = std::rc::Rc::new(move |_: &str, bytes: Option<&[u8]>| bytes.is_some_and(|b| covenant_copy(b, &text)));
+        let (root, parts) = member_basis(logs, chain, registry, &row.listed, id);
+        roots.push(cmd::obj(vec![(n::R_FINAL, cmd::s(judge)), (n::K_ROOT, cmd::s(&root))]));
         let mut unread = None;
-        let why = match member_fast(net, logs, chain, registry, &row.listed, id, wants)? {
-            Err(face) if no_lineage(&face) => Some((n::EXCLUDE_NO_LINEAGE, (n::R_LISTED, cmd::s(&row.listed)))),
-            Err(face) if undecided(&face) => {
-                unread = face.get(n::K_READER_CHAINS).cloned();
+        let why = match copy_on_chain(net, &member_keys(logs, &row.listed, id), &parts, chain, &of_guild, &g.guild, sha)? {
+            Copied::Yes => None,
+            Copied::No => Some((n::EXCLUDE_UNANCHORED, (n::K_GUILD_TRACK, track_face(n::GT_NOT_MINTED, None, Value::Null)))),
+            Copied::Unread(seen) => {
+                unread = Some(seen.face());
                 Some((n::EXCLUDE_UNDECIDED, (n::R_LISTED, cmd::s(&row.listed))))
-            }
-            Err(face) => return Ok(Err(cmd::refused(crate::codes::Reason::Scan, vec![(n::K_JUDGE, cmd::s(judge)), (n::K_SCAN, face)]))),
-            Ok(f) => {
-                let m = &f.ledger;
-                roots.push(cmd::obj(vec![(n::R_FINAL, cmd::s(judge)), (n::K_ROOT, cmd::s(&m.root))]));
-                seat_why(&m.entries, &m.report, &row.listed, &of_guild, sha)
             }
         };
         match why {
@@ -65,16 +59,6 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
         }
     }
     Ok(Ok(Seats { members, rows, excluded, roots }))
-}
-
-pub fn covenant_copy(bytes: &[u8], sha: &str) -> bool {
-    envelope::accept(bytes).ok().is_some_and(|e| e.body_of_type(galeed::body::AMANAH).and_then(|b| str_at(b, n::B_TEXT_MD)).is_some_and(|t| hexform::encode(&cryptox::sha256(t.as_bytes())) == sha))
-}
-
-pub fn seat_why(entries: &[Vec<u8>], report: &Value, listed: &str, of_guild: &dyn Fn(&str) -> bool, sha: &str) -> Option<(&'static str, (&'static str, Value))> {
-    let Some(own) = ledger::of_member(entries, listed) else { return Some((n::EXCLUDE_NO_LINEAGE, (n::R_LISTED, cmd::s(listed)))) };
-    let track = pool_entry(&own, report, of_guild, sha);
-    (str_at(&track, n::K_STATE) != Some(n::GT_ANCHORED_CURRENT)).then_some((n::EXCLUDE_UNANCHORED, (n::K_GUILD_TRACK, track)))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +126,21 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
             (book.clone(), n::K_BOOK, standard.clone())
         }
     };
+    match already_engaged(&net, &eps, chain, a, &g.guild, &target_addr, &members, &words, &prior) {
+        Ok(false) => {}
+        Ok(true) => {
+            return Ok(cmd::obj(vec![
+                (n::K_ENGAGEMENTS, Value::Null),
+                (n::K_EXCLUDED, Value::Arr(excluded)),
+                (n::K_MEMBER_ROOTS, Value::Arr(roots)),
+                (n::K_MEMBERS, members_face),
+                (n::K_SENT, cmd::obj(vec![(K_ALREADY, Value::Bool(true)), (n::K_OK, Value::Bool(true))])),
+                (n::K_WARNINGS, Value::Arr(Vec::new())),
+                (target_key, cmd::s(&target_addr)),
+            ]))
+        }
+        Err(refusal) => return Ok(refusal),
+    }
     let early = match target {
         Target::Book { .. } => match crate::v4::chain_record_keys(&net, &eps, chain, &g.guild).and_then(|keys| book_expires_early(&net, &eps, chain, &target_addr, &keys.into_iter().next().unwrap_or_else(|| lower(&g.guild)), &terms, expires)) {
             Ok(early) => early,
@@ -213,6 +212,33 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
         (n::K_WARNINGS, Value::Arr(warnings)),
         (target_key, cmd::s(&target_addr)),
     ]))
+}
+
+pub const BOOK_LOOK: u64 = 8;
+pub const K_ALREADY: &str = "already";
+
+#[allow(clippy::too_many_arguments)]
+fn already_engaged(net: &Net, eps: &Endpoints, chain: u64, a: &EngageIn, guild: &str, target: &str, members: &[[u8; 20]], words: &[[u8; 32]], prior: &[Value]) -> Result<bool, Value> {
+    match a.target {
+        Target::Book { .. } => {
+            let root = crate::v4::chain_record_keys(net, eps, chain, guild)?.into_iter().next().unwrap_or_else(|| lower(guild));
+            Ok(newest_on_book(net, eps, chain, target, &root, &a.terms, a.now)?.is_some_and(|rec| record_is(&rec, members, words, a.expires) && *rec.router() == a.router))
+        }
+        Target::Venue { .. } => {
+            let here = |r: &&Value| super::panel::row_chain(r, a.first) == chain && super::panel::landed_row(r) && str_at(r, n::K_VENUE).is_some_and(|v| v.eq_ignore_ascii_case(target));
+            let hexes = |r: &Value, k: &str| arr_at(r, k).iter().filter_map(Value::as_str).map(lower).collect::<Vec<_>>();
+            Ok(a.record_rows.iter().chain(prior).filter(here).last().is_some_and(|r| {
+                str_at(r, n::K_TERMS_HASH).is_some_and(|v| v.eq_ignore_ascii_case(&a.terms_hex))
+                    && int_at(r, n::R_EXPIRES) == Some(a.expires)
+                    && hexes(r, n::K_MEMBERS) == members.iter().map(|m| hexform::encode(m)).collect::<Vec<_>>()
+                    && str_at(r, n::K_ROUTER).map(lower) == Some(hexform::encode(&a.router))
+            }))
+        }
+    }
+}
+
+pub fn already_said(face: &Value) -> bool {
+    face.get(n::K_SENT).and_then(|x| x.get(K_ALREADY)) == Some(&Value::Bool(true))
 }
 
 fn send_engage(signer: &Signer, net: &Net, eps: &Endpoints, chain: u64, guild: &str, call: tx::Call) -> Result<Routed, Misuse> {

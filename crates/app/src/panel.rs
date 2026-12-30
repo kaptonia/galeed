@@ -12,7 +12,12 @@ pub const REPORTS_DIR: &str = galeed_store::places::fixed::VERIFIER_REPORTS;
 pub const CLAIMS_FILE: &str = galeed_store::places::fixed::VERIFIER_CLAIMS;
 pub const REPORT_READS_FILE: &str = galeed_store::places::fixed::VERIFIER_REPORT_READS;
 pub const ENGAGEMENTS_FILE: &str = galeed_store::places::fixed::ENGAGEMENTS;
-pub const DEFAULT_TTL: u64 = 86_400;
+const DAY: u64 = 86_400;
+const DEFAULT_DAYS: u64 = 365;
+
+pub fn default_expires(now: u64) -> u64 {
+    (now / DAY).saturating_add(DEFAULT_DAYS).saturating_mul(DAY)
+}
 pub const SUB_INVITED: &str = "invited";
 pub const SUB_LISTED: &str = "listed";
 pub const SUB_WITHDRAWN: &str = "withdrawn";
@@ -649,7 +654,7 @@ fn rows_of(data: &Path, guild: &str, now: u64, ours: &dyn Fn(&Value, &str) -> bo
 }
 
 pub fn panel_expires(typed: Option<u64>, now: u64) -> Option<u64> {
-    let e = typed.unwrap_or(now.saturating_add(DEFAULT_TTL));
+    let e = typed.unwrap_or_else(|| default_expires(now));
     (e > now).then_some(e)
 }
 
@@ -692,7 +697,7 @@ impl Target {
         if form.book { Target::on_book(&form.panel_book, &form.standard_code_hash) } else { Target { at: canon(&form.venue), standard: None } }
     }
 
-    fn of_row(r: &Value) -> Target {
+    pub(crate) fn of_row(r: &Value) -> Target {
         let text = |k: &str| r.get(k).and_then(Value::as_str);
         match text(n::K_VENUE) {
             Some(v) => Target { at: canon(v), standard: None },
@@ -738,15 +743,45 @@ pub fn lacking_on(data: &Path, guild: &str, form: &EngageForm, chains: &[u64]) -
 
 pub const R_NO_TARGET: &str = "panel-target-absent";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Engaging {
+    pub chain: u64,
+    pub at: usize,
+    pub of: usize,
+    pub sending: bool,
+}
+
+static ENGAGING: std::sync::Mutex<Option<Engaging>> = std::sync::Mutex::new(None);
+
+pub fn engaging_now() -> Option<Engaging> {
+    *ENGAGING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn engaging(now: Option<Engaging>) {
+    *ENGAGING.lock().unwrap_or_else(|e| e.into_inner()) = now;
+}
+
+struct Engaged;
+
+impl Drop for Engaged {
+    fn drop(&mut self) {
+        engaging(None);
+    }
+}
+
 pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &crate::publish::Wire, form: &EngageForm, now: u64, ask: crate::company::Ask) -> Result<Sent, Value> {
     let others: Vec<u64> = form.chains.iter().copied().filter(|c| *c != w.chain_id).collect();
+    let _done = Engaged;
+    let of = others.len() + 1;
+    engaging(Some(Engaging { chain: w.chain_id, at: 1, of, sending: false }));
     let mut head = engage_now(data, guild, key, w, form, now, ask)?;
     if others.is_empty() {
         return Ok(head);
     }
     let lacking = lacking_on(data, guild, form, &others);
-    let mut rows = vec![chain_row(w.chain_id, "landed", None)];
-    for c in others {
+    let mut rows = vec![landed_on(w.chain_id, &head.face)];
+    for (i, c) in others.into_iter().enumerate() {
+        engaging(Some(Engaging { chain: c, at: i + 2, of, sending: false }));
         if let Some((_, why)) = lacking.iter().find(|(x, _)| *x == c) {
             rows.push(chain_row(c, "absent", Some(why)));
             continue;
@@ -756,7 +791,7 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
             continue;
         };
         match engage_now(data, guild, key, &line, form, now, ask) {
-            Ok(_) => rows.push(chain_row(c, "landed", None)),
+            Ok(sent) => rows.push(landed_on(c, &sent.face)),
             Err(face) => rows.push(owed_row(c, &face)),
         }
     }
@@ -767,10 +802,19 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
     Ok(head)
 }
 
+fn landed_on(chain: u64, face: &Value) -> Value {
+    let mut row = chain_row(chain, "landed", None);
+    if let (true, Value::Obj(m)) = (v4::already_said(face), &mut row) {
+        m.push((v4::K_ALREADY.to_string(), Value::Bool(true)));
+        m.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    row
+}
+
 fn owed_row(chain: u64, face: &Value) -> Value {
     let mut row = chain_row(chain, "owed", Some(&roster::reason_of(face)));
     if let Value::Obj(m) = &mut row {
-        for k in [n::K_EXCLUDED, n::K_MEMBER_ROOTS] {
+        for k in [n::K_ERROR, n::K_EXCLUDED, n::K_MEMBER_ROOTS] {
             if let Some(v) = face.get(k) {
                 m.push((k.to_string(), v.clone()));
             }
@@ -800,7 +844,7 @@ pub fn logs_for(line: &Line, chain: u64, registry: &str, guild: &str, judges: &[
     crate::tenure::successions_on(line, chain, registry, &who)
 }
 
-fn record_rows(data: &Path, logs: &ro::Logs, at: &str) -> Vec<Value> {
+pub(crate) fn record_rows(data: &Path, logs: &ro::Logs, at: &str) -> Vec<Value> {
     ro::record_keys(logs, &canon(at))
         .iter()
         .filter(|k| canon(k) != canon(at))
@@ -863,6 +907,10 @@ fn prepared(data: &Path, guild: &str, key: Option<&galeed::cryptox::Privkey>, li
 }
 
 pub fn engage_estimate(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<(u64, u128, bool), String> {
+    Ok(engage_estimate_on(data, guild, w, form, now)?.unwrap_or((0, 0, false)))
+}
+
+fn engage_estimate_on(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<Option<(u64, u128, bool)>, String> {
     let unread = || crate::publish::CHAIN_UNREAD.to_string();
     let guild = canon(guild);
     let Some(draft) = crate::roster::Draft::read(data, &guild) else { return Err(crate::cli_app::R_NO_DRAFT.to_string()) };
@@ -877,17 +925,21 @@ pub fn engage_estimate(data: &Path, guild: &str, w: &crate::publish::Wire, form:
     }
     let got = gathered_call(data, &guild, &line, w.chain_id, &logs, &draft.judges, form, now, copy);
     let _ = std::fs::remove_dir_all(&dir);
-    let (from, to, call) = got?;
+    let Some((from, to, call)) = got? else { return Ok(None) };
     let sender = galeed::hexform::decode_form(&from).try_into().map_err(|_| unread())?;
-    roster::estimate_call(w, &sender, &to, &call).map_err(str::to_string)
+    roster::estimate_call(w, &sender, &to, &call).map(Some).map_err(str::to_string)
 }
 
-pub fn engage_estimate_each(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64, chains: &[u64]) -> Result<(u64, u128, bool), String> {
+pub fn engage_estimate_each(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64, chains: &[u64]) -> Result<((u64, u128, bool), Vec<u64>), String> {
     let lines = chains.iter().map(|c| (*c, if *c == w.chain_id { Some(w.clone()) } else { crate::endpoints::chain_line(data, guild, *c) })).collect();
     let (d, g, f) = (data.to_path_buf(), guild.to_string(), form.clone());
-    let got = crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| engage_estimate(&d, &g, &w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &f, now));
-    got.into_iter().try_fold((0u64, 0u128, false), |sum, (_, one)| match one {
-        crate::endpoints::Got::Read((n, wei, fell)) => Ok((sum.0.saturating_add(n), sum.1.saturating_add(wei), sum.2 || fell)),
+    let got = crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| engage_estimate_on(&d, &g, &w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &f, now));
+    got.into_iter().try_fold(((0u64, 0u128, false), Vec::new()), |(sum, mut there), (chain, one)| match one {
+        crate::endpoints::Got::Read(Some((n, wei, fell))) => Ok(((sum.0.saturating_add(n), sum.1.saturating_add(wei), sum.2 || fell), there)),
+        crate::endpoints::Got::Read(None) => {
+            there.push(chain);
+            Ok((sum, there))
+        }
         other => Err(crate::endpoints::said_of(&other).unwrap_or_default()),
     })
 }
@@ -906,15 +958,18 @@ pub fn not_engaged_on(face: &Value) -> Vec<u64> {
 static FEE_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 #[allow(clippy::too_many_arguments)]
-fn gathered_call(data: &Path, guild: &str, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, book_file: PathBuf) -> Result<(String, [u8; 20], Vec<u8>), String> {
+fn gathered_call(data: &Path, guild: &str, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, book_file: PathBuf) -> Result<Option<(String, [u8; 20], Vec<u8>)>, String> {
     let (_, net, eps, a) = prepared(data, guild, None, line, chain, logs, judges, form, now, book_file).map_err(|f| crate::roster::reason_of(&f))?;
     let c = v4::Collect::new(None);
     let face = v4::engage_run(&v4::Signer::Company(&c), &mut v4::Conn::Held(&net, &eps), &a, &mut |_| Ok(())).map_err(|m| m.text())?;
     if face.get(n::K_OK) == Some(&Value::Bool(false)) || face.get(n::K_SENT).and_then(|x| x.get(n::K_OK)) == Some(&Value::Bool(false)) {
         return Err(crate::roster::reason_of(&face));
     }
+    if v4::already_said(&face) {
+        return Ok(None);
+    }
     let (to, call) = c.take().into_iter().next().ok_or_else(|| crate::publish::CHAIN_UNREAD.to_string())?;
-    Ok((a.guild.clone(), to, call))
+    Ok(Some((a.guild.clone(), to, call)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -928,6 +983,9 @@ pub fn engage(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &L
     if let Some(cm) = cm {
         let c = v4::Collect::new(Some(key));
         let face = v4::engage_run(&v4::Signer::Company(&c), &mut v4::Conn::Held(&net, &eps), &a, &mut |_| Ok(())).map_err(|m| roster::refused(&m.text()))?;
+        if v4::already_said(&face) {
+            return Ok(Sent { face, calls: None });
+        }
         let part = v4::engage_part(&face, &c.take(), &a)?;
         galeed::marks::mark(galeed::marks::Feature::G11);
         let face = crate::company::export(data, &guild, &cm, Some(key), &net, &eps, chain, part, ask, now);
@@ -939,6 +997,7 @@ pub fn engage(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &L
     let mut calls: Vec<Value> = Vec::new();
     let face = v4::engage_run(&v4::Signer::Key(Some(key)), &mut v4::Conn::Held(&net, &eps), &a, &mut |c: &[Value]| {
         calls.extend_from_slice(c);
+        engaging(engaging_now().map(|e| Engaging { sending: true, ..e }));
         Ok(())
     })
     .map_err(|m| roster::refused(&m.text()))?;
@@ -1166,7 +1225,7 @@ pub fn landed_by_tx(data: &Path, guild: &str, line: &Line, chain: u64, tx: &str)
     Ok(landed.len())
 }
 
-pub const BOOK_LOOK: u64 = 8;
+use v4::BOOK_LOOK;
 
 fn on_target(r: &Value, target: &str, terms: &str, expires: u64) -> bool {
     let text = |k: &str| r.get(k).and_then(Value::as_str).map(str::to_ascii_lowercase);
@@ -1197,7 +1256,7 @@ pub fn engagements(data: &Path, guild: &str) -> Result<Vec<Value>, String> {
     }
 }
 
-fn engage_rows(rows: &[Value]) -> impl Iterator<Item = &Value> {
+pub(crate) fn engage_rows(rows: &[Value]) -> impl Iterator<Item = &Value> {
     rows.iter().filter(|r| r.get(n::K_KIND).and_then(Value::as_str) == Some(n::ENGAGEMENT_ENGAGE))
 }
 
@@ -1329,7 +1388,9 @@ pub struct Desk {
     pub confirming: bool,
     pub fee: Option<Result<(u64, u128, bool), String>>,
     pub fee_asked: bool,
+    pub fee_of: (String, String),
     pub on: Option<(Vec<u64>, Vec<(u64, String)>)>,
+    pub there: Vec<u64>,
     pub router_rules: String,
     pub router_confirming: bool,
     pub logs: Option<ro::Logs>,

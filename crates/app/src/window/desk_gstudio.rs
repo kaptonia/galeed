@@ -143,18 +143,28 @@ fn allocation_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &mut roster::Draft) {
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let cols = [Col::new(t(Key::PrecedentVenue)), Col::new(t(Key::GstudioAcceptRow))];
+    let rules = quotes.iter().fold(Vec::<(String, Option<bool>, u64, Vec<u64>)>::new(), |mut all, q| {
+        let (part, accepts) = (crate::quoteset::part_of(&q.key), q.accepts());
+        match all.iter_mut().find(|x| x.0 == part && x.1 == accepts) {
+            Some(x) if x.3.contains(&q.chain()) => {}
+            Some(x) => x.3.push(q.chain()),
+            None => all.push((part, accepts, q.chain(), vec![q.chain()])),
+        }
+        all
+    });
     let row_of = |i: usize| {
-        let q = &quotes[i];
-        let venue = crate::window::desk::cases::venue_of_quote_key(s, &q.key);
-        let after = match q.accepts() {
+        let (part, accepts, chain, on) = &rules[i];
+        let venue = crate::window::desk::cases::venue_word(s, *chain, part);
+        let venue = super::covpages::chains_words(s)(on).map_or(venue.clone(), |said| format!("{venue} \u{b7} {said}"));
+        let after = match accepts {
             Some(true) => Cell::Text(t(Key::GstudioAcceptAuto).to_string()),
             Some(_) => Cell::Text(t(Key::GstudioAcceptOffer).to_string()),
             None => Cell::Note(t(Key::GstudioRulesNoCell).to_string()),
         };
         vec![Cell::Text(venue), after]
     };
-    let generation = crate::window::desk::common::gen_of(s, (&said, quotes.len()));
-    crate::window::desk::common::section(ui, t(Key::GstudioRules), "", |ui| crate::window::desk::common::rows(ui, "gstudio.rules", &cols, true, false, t(Key::StudioQuoteNone), generation, quotes.len(), row_of));
+    let generation = crate::window::desk::common::gen_of(s, (&said, quotes.len(), rules.len()));
+    crate::window::desk::common::section(ui, t(Key::GstudioRules), "", |ui| crate::window::desk::common::rows(ui, "gstudio.rules", &cols, true, false, t(Key::StudioQuoteNone), generation, rules.len(), row_of));
 }
 
 fn on_chain(s: &Shell) -> Option<galeed_roster::Covenant> {
@@ -405,9 +415,7 @@ fn covenant_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
             super::covpages::lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &lines);
         }
         2 => {
-            let cols = [Col::new(t(Key::PrecedentVenue)), Col::new(t(Key::StudioQuoteBytes))];
-            let generation = crate::window::desk::common::gen_of(s, quotes.len());
-            open = crate::window::desk::common::rows(ui, "gcovenant.quotes", &cols, true, true, t(Key::StudioQuoteNone), generation, quotes.len(), |i| { let (k, b) = &quotes[i]; vec![Cell::Text(quote_words(s, k)), Cell::Mono(b.as_ref().map_or_else(|| "—".to_string(), |b| fill1(Key::SizeBytes, &b.len().to_string())))] }).row;
+            open = super::covpages::quote_rows(ui, s, "gcovenant.quotes", &quotes, key, true);
         }
         3 => {
             let lines = s.roster.draft.as_ref().map(verifier_lines).unwrap_or_default();
@@ -436,22 +444,18 @@ fn covenant_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     if preview {
         s.scroll.open = true;
     }
-    if let Some(k) = open {
-        if let Some((q, _)) = quotes.get(k) {
-            s.push(crate::desk_nav::Frame::QuoteOf(format!("{QUOTE_OF}~{key}~{q}")));
-        }
+    if let Some(q) = open {
+        s.push(crate::desk_nav::Frame::QuoteOf(format!("{QUOTE_OF}~{key}~{q}")));
     }
 }
 
 const VERSION_W: f32 = 96.0;
 
-fn quote_words(s: &Shell, key: &str) -> String {
-    let venue = crate::window::desk::cases::venue_of_quote_key(s, key);
-    let mut parts = key.split(amanah::KEY_SEP).skip(2);
-    match parts.next() {
-        Some(tok) => format!("{venue} · {}", crate::tokens::label_in(&s.tokens_on(key.split(amanah::KEY_SEP).next().and_then(|c| c.parse().ok()).unwrap_or(0)), tok).unwrap_or_else(|| super::rail::short(tok))),
-        None => venue,
-    }
+
+pub fn quotes_beside(s: &Shell, which: &str) -> Option<(Vec<(String, Option<Vec<u8>>)>, String)> {
+    let (version, key) = which.split_once('~')?;
+    let v = past(s).into_iter().find(|v| v.key == version)?;
+    Some((crate::state::reads::quote_bytes(v.covenant.quotes.as_ref()?), key.to_string()))
 }
 
 pub fn quote_source(s: &Shell, which: &str) -> Option<(Option<Vec<u8>>, Option<String>, String)> {
@@ -461,7 +465,7 @@ pub fn quote_source(s: &Shell, which: &str) -> Option<(Option<Vec<u8>>, Option<S
         Some(galeed::json::Value::Obj(rows)) => rows.iter().find(|(k, _)| k == key).and_then(|(_, x)| x.as_str().and_then(galeed::hexform::decode)),
         _ => None,
     };
-    let ty = s.roster.draft.as_ref().and_then(|d| d.terms_draft.quotes.iter().find(|q| q.key == key).map(|q| q.type_string.clone()));
+    let ty = s.quote_type_of(key);
     Some((bytes, ty, key.to_string()))
 }
 

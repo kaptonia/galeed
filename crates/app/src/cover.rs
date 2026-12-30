@@ -165,7 +165,7 @@ pub const FAMILY: [Row; 90] = [
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 207] = [
+pub const DESK: [Row; 208] = [
     ("Read.CasePost", Cli(n::A_MSG_LIST), false),
     ("Read.CasePostSend", Cli(n::A_MSG_SEND), false),
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
@@ -246,6 +246,7 @@ pub const DESK: [Row; 207] = [
     ("Read.DutyProfiles", Cli(n::A_DUTY), false),
     ("Read.DutySubscriptions", Cli(n::A_DUTY), false),
     ("Read.DutyServed", Cli(n::A_DUTY), false),
+    ("Read.EngagedCheck", Cli(n::A_DUTY), false),
     ("Read.Wallet", Cli(n::A_WALLET), false),
     ("Read.RosterHistory", Cli(n::A_ROSTER_HISTORY), false),
     ("Read.CaseChain", Cli(n::A_CASES), false),

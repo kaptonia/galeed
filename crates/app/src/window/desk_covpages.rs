@@ -29,22 +29,172 @@ pub fn type_read<'a>(s: &'a Shell, key: &str) -> Option<&'a Result<String, Strin
 }
 
 pub fn quote_list(ui: &mut egui::Ui, s: &Shell, rows: &[(String, Option<Vec<u8>>)], entry: &str) -> Option<String> {
-    let row_of = |i: usize| {
-        let (k, b) = &rows[i];
-        let size = b.as_ref().map_or_else(|| "—".to_string(), |b| fill1(Key::SizeBytes, &b.len().to_string()));
-        let size = match type_read(s, k) {
-            Some(Err(_)) => format!("{} · {size}", t(Key::StudioQuoteNoType)),
-            _ => size,
-        };
-        vec![galeed_ui::own::table::Cell::Text(key_words(s, k)), galeed_ui::own::table::Cell::Mono(size)]
-    };
-    let cols = [galeed_ui::own::table::Col::new(t(Key::PrecedentVenue)), galeed_ui::own::table::Col::new(t(Key::StudioQuoteBytes))];
-    let generation = crate::window::desk::common::gen_of(s, (entry, rows.len(), s.quote_types.len()));
     let mut open = None;
     crate::window::desk::common::section(ui, t(Key::StudioVenuesQuotes), "", |ui| {
-        open = crate::window::desk::common::rows(ui, "guild.quotes", &cols, true, true, t(Key::StudioQuoteNone), generation, rows.len(), row_of).row;
+        open = quote_rows(ui, s, "guild.quotes", rows, entry, true);
     });
-    open.and_then(|k| rows.get(k).map(|(key, _)| key.clone()))
+    open
+}
+
+pub fn quote_rows(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[(String, Option<Vec<u8>>)], entry: &str, clickable: bool) -> Option<String> {
+    let (quotes, unread) = read_quotes(s, rows);
+    let sets = sets_of(s, &quotes);
+    let sized = |k: &String| {
+        let size = rows.iter().find(|(x, _)| x == k).and_then(|(_, b)| b.as_ref()).map_or_else(|| "—".to_string(), |b| fill1(Key::SizeBytes, &b.len().to_string()));
+        if matches!(type_read(s, k), Some(Err(_))) { format!("{} · {size}", t(Key::StudioQuoteNoType)) } else { size }
+    };
+    let each: Vec<(String, String, String)> = (0..sets.len()).map(|i| (set_title(s, &quotes, &sets, i), coins_say(s, &quotes, &sets[i]), quotes[sets[i][0]].key.clone())).chain(unread.iter().map(|k| (key_words(s, k), sized(k), k.clone()))).collect();
+    let mut open = None;
+    galeed_ui::card::form(ui, |ui, fm| {
+        if each.is_empty() {
+            fm.note(ui, t(Key::StudioQuoteNone));
+        }
+        for (title, coins, key) in &each {
+            fm.key((id, entry, key));
+            let value = if clickable { galeed_ui::card::Value::Nav } else { galeed_ui::card::Value::None };
+            if fm.row(ui, title, coins, value).clicked() && clickable {
+                open = Some(key.clone());
+            }
+        }
+    });
+    open
+}
+
+fn coin_named(s: &Shell) -> impl Fn(u64, &str) -> Option<(String, u8)> + '_ {
+    move |chain, at| s.coin_named(chain, at)
+}
+
+pub fn sets_of(s: &Shell, quotes: &[Quote]) -> Vec<Vec<usize>> {
+    crate::quoteset::sets(quotes, &coin_named(s))
+}
+
+fn read_quotes(s: &Shell, rows: &[(String, Option<Vec<u8>>)]) -> (Vec<Quote>, Vec<String>) {
+    let (mut read, mut unread) = (Vec::new(), Vec::new());
+    for (key, bytes) in rows {
+        match s.quote_type_of(key).zip(bytes.as_ref()).and_then(|(ty, b)| galeed_venue::quote::cells_of(&ty, b).map(|cells| Quote { key: key.clone(), type_string: ty, cells })) {
+            Some(q) => read.push(q),
+            None => unread.push(key.clone()),
+        }
+    }
+    (read, unread)
+}
+
+fn chains_said(s: &Shell, on: &[u64]) -> String {
+    on.iter().map(|c| crate::window::desk::cases::chain_named(s, *c)).collect::<Vec<_>>().join(t(Key::ListJoin))
+}
+
+fn many_chains(s: &Shell, on: &[u64]) -> bool {
+    s.chains_now().len() > 1 || on.len() > 1
+}
+
+fn chains_in(quotes: &[Quote], line: &[usize]) -> Vec<u64> {
+    line.iter().filter_map(|i| quotes.get(*i)).map(Quote::chain).fold(Vec::new(), |mut v, c| {
+        if !v.contains(&c) {
+            v.push(c);
+        }
+        v
+    })
+}
+
+fn coin_said(s: &Shell, q: &Quote) -> Option<String> {
+    let at = q.cell(&[amanah::field::TOKEN]).or_else(|| q.key.split(amanah::KEY_SEP).nth(2)).filter(|a| !amanah::is_zero_address(a))?;
+    Some(crate::tokens::label_in(&s.tokens_on(q.chain()), at.trim()).unwrap_or_else(|| crate::window::desk::rail::short(at.trim())))
+}
+
+pub fn coins_say(s: &Shell, quotes: &[Quote], set: &[usize]) -> String {
+    let mut by_chains: Vec<(Vec<u64>, Vec<String>)> = Vec::new();
+    for line in crate::quoteset::lines(quotes, set, &coin_named(s)) {
+        let on = chains_in(quotes, &line);
+        let coin = line.first().and_then(|i| coin_said(s, &quotes[*i]));
+        match by_chains.iter_mut().find(|(x, _)| *x == on) {
+            Some((_, coins)) => coins.extend(coin),
+            None => by_chains.push((on, coin.into_iter().collect())),
+        }
+    }
+    let many = many_chains(s, &chains_in(quotes, set));
+    let said = |(on, coins): &(Vec<u64>, Vec<String>)| [coins.join(t(Key::ListJoin)), if many { chains_said(s, on) } else { String::new() }].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
+    by_chains.iter().map(said).collect::<Vec<_>>().join("; ")
+}
+
+pub fn coins_only(s: &Shell, quotes: &[Quote]) -> String {
+    let coins = quotes.iter().filter_map(|q| coin_said(s, q)).fold(Vec::<String>::new(), |mut v, c| {
+        if !v.contains(&c) {
+            v.push(c);
+        }
+        v
+    });
+    let mut coins = coins;
+    coins.sort_by_key(|c| (c.starts_with("0x"), c.clone()));
+    coins.join(t(Key::ListJoin))
+}
+
+pub fn quotes_say(n: usize) -> String {
+    if n == 1 { t(Key::StudioVenueQuoteOne).to_string() } else { fill1(Key::StudioVenueQuotes, &n.to_string()) }
+}
+
+pub fn quotes_and_coins(s: &Shell, quotes: &[Quote]) -> String {
+    [quotes_say(sets_of(s, quotes).len()), coins_only(s, quotes)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+fn set_title(s: &Shell, quotes: &[Quote], sets: &[Vec<usize>], at: usize) -> String {
+    let venue = sets.get(at).and_then(|set| set.first()).and_then(|i| crate::venues::key_parts(&quotes[*i].key)).map(|(chain, v)| crate::window::desk::cases::venue_word(s, chain, v)).unwrap_or_default();
+    match crate::quoteset::nth(quotes, sets, at) {
+        Some((n, _)) => format!("{venue} \u{b7} {}", fill1(Key::QuoteNth, &n.to_string())),
+        None => venue,
+    }
+}
+
+fn apart_said(quotes: &[Quote], sets: &[Vec<usize>], at: usize, s: &Shell) -> Option<String> {
+    let (_, first) = crate::quoteset::nth(quotes, sets, at).filter(|(n, _)| *n > 1)?;
+    let q = quotes.get(*sets.get(at)?.first()?)?;
+    let words: Vec<String> = crate::quoteset::apart(quotes, &sets[first], &sets[at], &coin_named(s)).iter().map(|name| if name.is_empty() { t(Key::StudioQuoteType).to_string() } else { q.words(name).map_or_else(|| name.clone(), |k| t(k).to_string()) }).collect();
+    Some(fill1(Key::QuoteApart, &words.join(t(Key::ListJoin))))
+}
+
+pub fn set_section(ui: &mut egui::Ui, s: &Shell, title: &str, quotes: &[Quote], sets: &[Vec<usize>], at: usize) {
+    let Some(set) = sets.get(at) else { return };
+    let Some(lead) = set.first().and_then(|i| quotes.get(*i)) else { return };
+    let apart = apart_said(quotes, sets, at, s);
+    cells_section(ui, s, title, lead, true, apart.as_deref());
+    let every = chains_in(quotes, set);
+    let many = many_chains(s, &every);
+    let lines = crate::quoteset::lines(quotes, set, &coin_named(s));
+    crate::window::desk::common::section(ui, t(Key::QuoteCoins), "", |ui| {
+        for (n, line) in lines.iter().enumerate() {
+            let Some(q) = line.first().and_then(|i| quotes.get(*i)) else { continue };
+            if n > 0 {
+                ui.add_space(galeed_ui::tokens::S2);
+            }
+            galeed_ui::card::form(ui, |ui, fm| {
+                let on = chains_in(quotes, line);
+                let networks = if many { chains_said(s, &on) } else { String::new() };
+                fm.row(ui, &coin_said(s, q).unwrap_or_else(|| t(Key::StudioCurrencyThese).to_string()), "", if networks.is_empty() { galeed_ui::card::Value::None } else { galeed_ui::card::Value::Text(&networks) });
+                let fields = q.fields();
+                for family in ORDER.iter().filter(|f| !f.contains(&amanah::field::TOKEN)) {
+                    let Some(name) = fields.iter().map(|(_, n)| n.as_str()).find(|n| amanah::field::is(n, family) && coin_cell(n)) else { continue };
+                    let Some(label) = q.words(name) else { continue };
+                    if amanah::field::is(name, &amanah::field::FEED_TOKEN) || amanah::field::is(name, &amanah::field::FEED_UNIT) {
+                        for i in line {
+                            let q = &quotes[*i];
+                            let Some(at) = q.cell(family).filter(|a| !amanah::is_zero_address(a)) else { continue };
+                            let chain = if many { crate::window::desk::cases::chain_named(s, q.chain()) } else { String::new() };
+                            fm.row(ui, t(label), &chain, galeed_ui::card::Value::Mono(&crate::window::desk::rail::short(at)));
+                        }
+                        continue;
+                    }
+                    if amanah::field::is(name, &amanah::field::FEE_UNIT) && q.cell(family).is_none_or(amanah::is_zero_address) {
+                        continue;
+                    }
+                    fm.row(ui, t(label), "", galeed_ui::card::Value::Text(&cell_said(s, q, name)));
+                }
+            });
+        }
+    });
+    ui.add_space(galeed_ui::tokens::CARD_GAP);
+}
+
+fn coin_cell(name: &str) -> bool {
+    name == amanah::field::TOKEN || [&amanah::field::FEE_UNIT, &amanah::field::FEED_TOKEN, &amanah::field::FEED_UNIT].iter().any(|f| amanah::field::is(name, *f)) || amanah::field::ABSOLUTE.iter().any(|f| amanah::field::is(name, f))
 }
 
 fn version_of(s: &Shell, entry: &str) -> Option<amanah::Version> {
@@ -82,28 +232,49 @@ pub fn lines_section(ui: &mut egui::Ui, title: Key, none: Key, lines: &[(String,
 }
 
 fn venues_section(ui: &mut egui::Ui, labels: &[(String, String)], body: &Value, track: &str, only: Option<&crate::watch::Item>) {
-    lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &venue_lines(labels, body, track, only));
+    lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &venue_lines(labels, body, track, only, &|_| None));
 }
 
-pub fn venue_lines(labels: &[(String, String)], body: &Value, track: &str, only: Option<&crate::watch::Item>) -> Vec<(String, String)> {
+type OnChains<'a> = &'a dyn Fn(&[u64]) -> Option<String>;
+
+fn venues_joined(lines: Vec<(String, u64, String, String)>, chains: OnChains) -> Vec<(String, String)> {
+    let mut out: Vec<(String, Vec<u64>, String, String)> = Vec::new();
+    for (part, chain, name, words) in lines {
+        match out.iter_mut().find(|x| x.0.eq_ignore_ascii_case(&part) && x.2 == name && x.3 == words) {
+            Some(x) => x.1.push(chain),
+            None => out.push((part, vec![chain], name, words)),
+        }
+    }
+    out.into_iter().map(|(_, on, name, words)| (name, match chains(&on) {
+        Some(said) => format!("{words} \u{b7} {said}"),
+        None => words,
+    })).collect()
+}
+
+pub fn chains_words(s: &Shell) -> impl Fn(&[u64]) -> Option<String> + '_ {
+    move |on| many_chains(s, on).then(|| chains_said(s, on))
+}
+
+pub fn venue_lines(labels: &[(String, String)], body: &Value, track: &str, only: Option<&crate::watch::Item>, chains: OnChains) -> Vec<(String, String)> {
     let items: Vec<crate::watch::Item> = crate::watch::declared(body, track).into_iter().filter(|it| only.is_none_or(|o| o.standard == it.standard && o.contract.eq_ignore_ascii_case(&it.contract) && o.code_hash.eq_ignore_ascii_case(&it.code_hash))).collect();
     let line = |it: &crate::watch::Item| {
         let who = if it.standard { &it.code_hash } else { &it.contract };
         let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
         if track != galeed_cli::names::TRACK_PERSONAL {
-            return (crate::venues::name_of(labels, it.chain_id, who), kind.to_string());
+            return (who.clone(), it.chain_id, crate::venues::name_of(labels, it.chain_id, who), kind.to_string());
         }
         let mode = crate::resolve::mode_of(body, &it.contract, &it.code_hash, it.standard);
         let mode_word = crate::window::desk::said_in(Key::of_studio_mode(&mode), &mode);
         let cap = crate::resolve::cap_of(body, &it.contract, &it.code_hash, it.standard).map_or_else(|| t(Key::StudioAcceptanceUnlimited).to_string(), |n| n.to_string());
-        (crate::venues::name_of(labels, it.chain_id, who), format!("{kind} · {mode_word} · {} {cap}", t(Key::StudioAcceptanceMaxOpen)))
+        (who.clone(), it.chain_id, crate::venues::name_of(labels, it.chain_id, who), format!("{kind} · {mode_word} · {} {cap}", t(Key::StudioAcceptanceMaxOpen)))
     };
-    items.iter().map(line).collect()
+    venues_joined(items.iter().map(line).collect(), chains)
 }
 
 pub fn guild_venue_lines(s: &Shell, items: &[amanah::Item]) -> Vec<(String, String)> {
     let kind = |i: &amanah::Item| t(if i.standard { Key::StudioItemStandard } else { Key::StudioItemAddress }).to_string();
-    items.iter().filter(|i| !i.key_part().trim().is_empty()).map(|i| (crate::window::desk::cases::venue_titled(s, i.chain_id, i.key_part()), kind(i))).collect()
+    let lines = items.iter().filter(|i| !i.key_part().trim().is_empty()).map(|i| (i.key_part().trim().to_string(), i.chain_id, crate::window::desk::cases::venue_word(s, i.chain_id, i.key_part()), kind(i))).collect::<Vec<_>>();
+    venues_joined(lines, &chains_words(s))
 }
 
 pub struct Preview {
@@ -123,11 +294,14 @@ pub fn preview(ctx: &egui::Context, s: &mut Shell, id: &str, title: &str, p: &Pr
         if p.quotes.is_empty() {
             lines_section(ui, Key::StudioVenuesQuotes, Key::StudioQuoteNone, &[]);
         }
-        for (key, q) in &p.quotes {
-            match q.as_ref().filter(|q| !q.fields().is_empty()) {
-                Some(q) => cells_section(ui, s, &format!("{} · {}", t(Key::CovQuoteDetail), key_words(s, key)), q),
-                None => lines_section(ui, Key::StudioVenuesQuotes, Key::StudioQuoteNone, &[(key_words(s, key), t(Key::StudioQuoteNoType).to_string())]),
-            }
+        let quotes: Vec<Quote> = p.quotes.iter().filter_map(|(_, q)| q.clone()).filter(|q| !q.fields().is_empty()).collect();
+        let sets = sets_of(s, &quotes);
+        for at in 0..sets.len() {
+            set_section(ui, s, &format!("{} · {}", t(Key::CovQuoteDetail), set_title(s, &quotes, &sets, at)), &quotes, &sets, at);
+        }
+        let unread: Vec<(String, String)> = p.quotes.iter().filter(|(_, q)| q.as_ref().is_none_or(|q| q.fields().is_empty())).map(|(key, _)| (key_words(s, key), t(Key::StudioQuoteNoType).to_string())).collect();
+        if !unread.is_empty() {
+            lines_section(ui, Key::StudioVenuesQuotes, Key::StudioQuoteNone, &unread);
         }
         if !p.verifiers.is_empty() {
             lines_section(ui, Key::IdSeatVerifier, Key::RosterVerifiersNone, &p.verifiers);
@@ -168,16 +342,9 @@ fn version_page(ui: &mut egui::Ui, s: &mut Shell, v: &amanah::Version, latest: O
     let rows = quote_bytes(v.body.get(amanah::member::QUOTES).unwrap_or(&Value::Null));
     match at {
         0 => text_section(ui, &v.body),
-        1 => venues_section(ui, &crate::window::desk::cases::party_labels(s).unwrap_or_default(), &v.body, &v.track, None),
+        1 => lines_section(ui, Key::StudioScrollVenues, Key::GuildFeesNone, &venue_lines(&crate::window::desk::cases::party_labels(s).unwrap_or_default(), &v.body, &v.track, None, &chains_words(s))),
         2 => {
-            let row_of = |i: usize| {
-                let (k, b) = &rows[i];
-                let size = b.as_ref().map_or_else(|| "—".to_string(), |b| fill1(Key::SizeBytes, &b.len().to_string()));
-                vec![galeed_ui::own::table::Cell::Text(key_words(s, k)), galeed_ui::own::table::Cell::Mono(size)]
-            };
-            let cols = [galeed_ui::own::table::Col::new(t(Key::PrecedentVenue)), galeed_ui::own::table::Col::new(t(Key::StudioQuoteBytes))];
-            let generation = crate::window::desk::common::gen_of(s, (&v.entry_id, rows.len()));
-            open = crate::window::desk::common::rows(ui, "covenant.quotes", &cols, true, own, t(Key::StudioQuoteNone), generation, rows.len(), row_of).row;
+            open = quote_rows(ui, s, "covenant.quotes", &rows, &v.entry_id, own);
             ui.add_space(galeed_ui::tokens::CARD_GAP);
         }
         3 => {
@@ -200,10 +367,8 @@ fn version_page(ui: &mut egui::Ui, s: &mut Shell, v: &amanah::Version, latest: O
             });
         });
     }
-    if let Some(k) = open {
-        if let Some((key, _)) = rows.get(k) {
-            s.push(crate::desk_nav::Frame::QuoteOf(version_quote(&v.entry_id, key)));
-        }
+    if let Some(key) = open {
+        s.push(crate::desk_nav::Frame::QuoteOf(version_quote(&v.entry_id, &key)));
     }
 }
 
@@ -275,8 +440,42 @@ pub fn case_locked(ui: &mut egui::Ui, s: &mut Shell, case_key: &str) {
     }
 }
 
+fn set_page(ui: &mut egui::Ui, s: &Shell, rows: &[(String, Option<Vec<u8>>)], key: &str) -> bool {
+    let (quotes, _) = read_quotes(s, rows);
+    let sets = sets_of(s, &quotes);
+    let Some(at) = sets.iter().position(|set| set.iter().any(|i| quotes[*i].key == key)) else { return false };
+    galeed_ui::card::hero(ui, &set_title(s, &quotes, &sets, at), t(Key::CovQuoteDetail), false, &[]);
+    set_section(ui, s, "", &quotes, &sets, at);
+    let mut raw: Vec<(&str, galeed_ui::kv::Val)> = Vec::new();
+    for (n, i) in sets[at].iter().enumerate() {
+        let q = &quotes[*i];
+        if n == 0 {
+            raw.push((t(Key::StudioQuoteType), galeed_ui::kv::Val::mono(q.type_string.clone())));
+            if let Some(cell) = q.lapse() {
+                raw.push((amanah::field::LAPSE_DEFAULT, galeed_ui::kv::Val::mono(cell.to_string())));
+            }
+        }
+        raw.push((t(Key::StudioQuoteKey), galeed_ui::kv::Val::mono(q.key.clone())));
+        if let Some(b) = rows.iter().find(|(k, _)| *k == q.key).and_then(|(_, b)| b.as_ref()) {
+            raw.push((t(Key::StudioQuoteBytes), galeed_ui::kv::Val::mono(galeed::hexform::encode(b))));
+        }
+    }
+    crate::window::common::details_card(ui, "quote.detail.raw", &raw);
+    true
+}
+
 pub fn quote(ui: &mut egui::Ui, s: &mut Shell, which: &str) {
     let Some((head, tail)) = which.split_once(JOIN) else { return crate::window::desk::gone(ui) };
+    let whole = if head == super::gstudio::QUOTE_OF {
+        super::gstudio::quotes_beside(s, tail)
+    } else if head == CASE_QUOTE {
+        None
+    } else {
+        version_of(s, head).map(|v| (quote_bytes(v.body.get(amanah::member::QUOTES).unwrap_or(&Value::Null)), tail.to_string()))
+    };
+    if whole.is_some_and(|(rows, key)| set_page(ui, s, &rows, &key)) {
+        return;
+    }
     let (q, bytes, key) = if head == super::gstudio::QUOTE_OF {
         let Some((b, ty, key)) = super::gstudio::quote_source(s, tail) else { return crate::window::desk::gone(ui) };
         let q = ty.zip(b.as_ref()).and_then(|(ty, b)| galeed_venue::quote::cells_of(&ty, b).map(|cells| Quote { key: key.clone(), type_string: ty, cells }));
@@ -289,13 +488,13 @@ pub fn quote(ui: &mut egui::Ui, s: &mut Shell, which: &str) {
     } else {
         let Some(v) = version_of(s, head) else { return crate::window::desk::gone(ui) };
         let b = quote_bytes(v.body.get(amanah::member::QUOTES).unwrap_or(&Value::Null)).into_iter().find(|(k, _)| k == tail).and_then(|(_, b)| b);
-        let ty = s.draft.as_ref().and_then(|d| d.quotes.iter().find(|q| q.key == tail).map(|q| q.type_string.clone())).or_else(|| type_read(s, tail).and_then(|r| r.as_ref().ok().cloned()));
+        let ty = s.quote_type_of(tail);
         let q = ty.zip(b.as_ref()).and_then(|(ty, b)| galeed_venue::quote::cells_of(&ty, b).map(|cells| Quote { key: tail.to_string(), type_string: ty, cells }));
         (q, b, tail.to_string())
     };
     galeed_ui::card::hero(ui, &key_words(s, &key), t(Key::CovQuoteDetail), false, &[]);
     match &q {
-        Some(q) => cells_section(ui, s, "", q),
+        Some(q) => cells_section(ui, s, "", q, false, None),
         None => {
             galeed_ui::states::hint(ui, t(Key::StudioQuoteNoType));
             ui.add_space(galeed_ui::tokens::CARD_GAP);
@@ -332,41 +531,46 @@ const ORDER: [&[&str]; 15] = [
     &[amanah::field::LAPSE_DEFAULT],
 ];
 
-fn cells_section(ui: &mut egui::Ui, s: &Shell, title: &str, q: &Quote) {
-    let fields = q.fields();
-    let amount_token = q.amount_token().unwrap_or_default().to_string();
+fn cell_said(s: &Shell, q: &Quote, name: &str) -> String {
+    use amanah::field;
     let coins = s.tokens_on(q.chain());
-    let address = |v: &str| if amanah::is_zero_address(v) { "—".to_string() } else { crate::tokens::label_in(&coins, v).unwrap_or_else(|| crate::window::desk::rail::short(v)) };
+    let cell = q.fields().iter().position(|(_, n)| n == name).and_then(|i| q.cells.get(i)).map(String::as_str).unwrap_or_default();
+    if cell.trim().is_empty() {
+        "—".to_string()
+    } else if name == field::TOKEN || [&field::FEE_UNIT, &field::FEED_TOKEN, &field::FEED_UNIT].iter().any(|f| field::is(name, *f)) {
+        if amanah::is_zero_address(cell) { "—".to_string() } else { crate::tokens::label_in(&coins, cell).unwrap_or_else(|| crate::window::desk::rail::short(cell)) }
+    } else if field::ABSOLUTE.iter().any(|f| field::is(name, f)) {
+        crate::money::show(&coins, q.amount_token().unwrap_or_default(), &crate::money::Raw::of(cell))
+    } else if name == field::RULING_WINDOW || name == field::OFFER_WINDOW {
+        cell.trim().parse::<u64>().map_or_else(|_| cell.to_string(), |n| s.duration_text(n))
+    } else if name == field::LAPSE_DEFAULT {
+        let w = amanah::lapse_words(cell);
+        w.split_once(':').map_or(w.clone(), |(_, b)| b.trim().to_string())
+    } else if name == field::AUTO_ACCEPT {
+        t(if matches!(cell.trim(), "true" | "1") { Key::CommonYes } else { Key::CommonNo }).to_string()
+    } else {
+        cell.to_string()
+    }
+}
+
+fn cells_section(ui: &mut egui::Ui, s: &Shell, title: &str, q: &Quote, terms_only: bool, apart: Option<&str>) {
+    let fields = q.fields();
     crate::window::desk::common::section(ui, title, "", |ui| {
+        if let Some(words) = apart {
+            galeed_ui::states::hint(ui, words);
+        }
         galeed_ui::card::form(ui, |ui, fm| {
             let mut shown = Vec::new();
             for family in ORDER {
                 let Some(i) = fields.iter().position(|(_, n)| amanah::field::is(n, family)) else { continue };
                 shown.push(i);
                 let name = fields[i].1.as_str();
-                let cell = q.cells.get(i).map(String::as_str).unwrap_or_default();
+                if terms_only && coin_cell(name) {
+                    continue;
+                }
                 let Some(label) = q.words(name) else { continue };
-                let said = if cell.trim().is_empty() {
-                    "—".to_string()
-                } else if name == amanah::field::TOKEN || amanah::field::is(name, &amanah::field::FEE_UNIT) || amanah::field::is(name, &amanah::field::FEED_TOKEN) || amanah::field::is(name, &amanah::field::FEED_UNIT) {
-                    address(cell)
-                } else if amanah::field::ABSOLUTE.iter().any(|f| amanah::field::is(name, f)) {
-                    crate::money::show(&coins, &amount_token, &crate::money::Raw::of(cell))
-                } else if name == amanah::field::RULING_WINDOW || name == amanah::field::OFFER_WINDOW {
-                    match cell.trim().parse::<u64>() {
-                        Ok(n) => s.duration_text(n),
-                        Err(_) => cell.to_string(),
-                    }
-                } else if name == amanah::field::LAPSE_DEFAULT {
-                    let w = amanah::lapse_words(cell);
-                    w.split_once(':').map_or(w.clone(), |(_, b)| b.trim().to_string())
-                } else if name == amanah::field::AUTO_ACCEPT {
-                    t(if matches!(cell.trim(), "true" | "1") { Key::CommonYes } else { Key::CommonNo }).to_string()
-                } else {
-                    cell.to_string()
-                };
                 let sub = if name == amanah::field::RULING_WINDOW { t(Key::StudioFieldRulingWindowSub) } else if name == amanah::field::OFFER_WINDOW { t(Key::StudioFieldOfferWindowSub) } else { "" };
-                fm.row(ui, t(label), sub, galeed_ui::card::Value::Text(&said));
+                fm.row(ui, t(label), sub, galeed_ui::card::Value::Text(&cell_said(s, q, name)));
             }
             for (i, (_, name)) in fields.iter().enumerate().filter(|(i, _)| !shown.contains(i)) {
                 fm.row(ui, name, "", galeed_ui::card::Value::Mono(q.cells.get(i).map(String::as_str).unwrap_or_default()));

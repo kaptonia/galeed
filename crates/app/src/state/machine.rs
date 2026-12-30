@@ -151,7 +151,7 @@ impl Shell {
             return;
         };
         let first = if self.chain_id == 0 { crate::endpoints::listed(&self.data, &addr).first().map_or(0, |(c, _)| *c) } else { self.first_chain() };
-        let (seats, items) = (self.seats.clone(), self.seat_items.clone());
+        let (seats, items) = crate::deskcore::cases::seats_read(self);
         let data = self.data.clone();
         let still = crate::wallet::polled(&self.wallet_rows);
         let settled: Vec<crate::wallet::Row> = self.wallet_rows.iter().filter(|r| !still.contains(r)).cloned().collect();
@@ -166,6 +166,7 @@ impl Shell {
                 crate::money::learn(&data, &addr, item.chain_id, &seat.token);
             }
             let mut says = None;
+            let mut off: Vec<(u64, String)> = Vec::new();
             let mut rows = Vec::new();
             let accounts = crate::wallet::accounts(&seats, &items, &me);
             let unsettled: Vec<(String, String, String)> = accounts
@@ -219,7 +220,12 @@ impl Shell {
                         });
                         fresh.extend(rows.last().map(crate::wallet::key_of));
                     }
-                    Err(why) => says = Some(why),
+                    Err(why) => {
+                        says = Some(why);
+                        if !off.iter().any(|(c, _)| *c == item.chain_id) {
+                            off.push((item.chain_id, why.to_string()));
+                        }
+                    }
                 }
             }
             for c in &on {
@@ -255,6 +261,7 @@ impl Shell {
                 s.wallet_splits_unread = splits_unread;
                 s.wallet_pushed = pushed;
                 s.wallet_says = says;
+                s.wallet_off = off;
                 s.wallet_landed = true;
                 s.wallet_chain_at = read_against;
                 crate::desk_trace::mark(galeed::marks::Feature::J14);
@@ -350,7 +357,7 @@ impl Shell {
     }
 
     pub fn taken_up(&self, r: &crate::wallet::Row) -> bool {
-        r.seats.iter().any(|(case, seat, _)| self.seats.iter().any(|x| x.case_id.eq_ignore_ascii_case(case) && x.seat == *seat && x.accepted > 0))
+        r.seats.iter().any(|(case, seat, _)| self.seats.iter().enumerate().any(|(i, x)| x.case_id.eq_ignore_ascii_case(case) && x.seat == *seat && x.accepted > 0 && !crate::deskcore::cases::kept_at(self, i)))
     }
 
     pub fn wallet_register(&mut self, ctx: Option<&dyn crate::work::Window>, key: &str, auto: bool) -> bool {

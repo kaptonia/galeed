@@ -142,6 +142,7 @@ fn a_verifier_key_change_ticks_its_three_steps_on_the_sheet() {
 
 #[test]
 fn an_old_keys_row_names_its_chain_and_an_unread_one_is_said_unread_without_keys() {
+    let _turn = crate::desk_port::bench::turn();
     let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2858-sweep-{}", std::process::id())));
     let of = |k: &str| crate::moves::Former { household: String::new(), from: k.to_string(), to: String::new(), pay_to: "0x00000000000000000000000000000000000000b2".into() };
     let (a, b) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000a2");
@@ -326,4 +327,34 @@ fn the_keys_offered_leave_out_one_that_has_retired() {
         v.identities.push(galeed_cli::vault_own::Ident { address: address.into(), current: address.into(), label: address.into(), retired, current_retired: retired, primary: false, ..own.clone() });
     }
     assert_eq!(others(d, &me), [TO.to_string()], "victim: a judge offered the key just retired as the new one");
+}
+
+#[test]
+fn the_key_change_sheet_says_what_goes_out_on_each_chain_before_the_press() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5cu8; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[0];
+    s.seat_key = Some(me);
+    crate::window::desk::settings::rotate_key(&mut s);
+    let next = "0x00000000000000000000000000000000000000c3";
+    s.rotate_to = next.into();
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let said = |s: &mut Shell, cost: Option<Result<Vec<crate::keycost::OnChain>, String>>| {
+        for _ in 0..4 {
+            s.rotate_cost = Some(((next.to_string(), crate::keycost::Taker::Held), cost.clone()));
+            let _ = frame(&ctx, s);
+        }
+        words(&frame(&ctx, s))
+    };
+    let has = |w: &[String], want: &str| w.iter().any(|x| x.contains(want));
+    let reading = said(&mut s, None);
+    assert!(has(&reading, t(Key::RotateSends)) && has(&reading, t(Key::PeekReading)), "{reading:?}");
+    let row = |chain, sends, fee, old_short, new_short| crate::keycost::OnChain { chain, sends, fee, old_short, new_short };
+    let rows = vec![row(1, 6, Ok(1_200_000_000_000_000), 0, 0), row(10, 4, Ok(20_000_000_000_000), 0, 20_000_000_000_000), row(8453, 0, Err("net".into()), 0, 0)];
+    let told = said(&mut s, Some(Ok(rows)));
+    assert!(has(&told, "6 笔") && has(&told, "4 笔") && has(&told, "0.0012"), "victim: a judge on several chains who learns what the change costs from the balance afterwards: {told:?}");
+    assert!(has(&told, "新钥还差"), "victim: one whose new key is empty on an added chain: {told:?}");
+    assert!(has(&told, t(Key::RotateFeeUnread)), "a chain that was not read says so: {told:?}");
 }

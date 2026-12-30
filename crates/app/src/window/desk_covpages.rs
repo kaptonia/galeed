@@ -89,10 +89,13 @@ pub fn venue_lines(labels: &[(String, String)], body: &Value, track: &str, only:
     let items: Vec<crate::watch::Item> = crate::watch::declared(body, track).into_iter().filter(|it| only.is_none_or(|o| o.standard == it.standard && o.contract.eq_ignore_ascii_case(&it.contract) && o.code_hash.eq_ignore_ascii_case(&it.code_hash))).collect();
     let line = |it: &crate::watch::Item| {
         let who = if it.standard { &it.code_hash } else { &it.contract };
+        let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
+        if track != galeed_cli::names::TRACK_PERSONAL {
+            return (crate::venues::name_of(labels, it.chain_id, who), kind.to_string());
+        }
         let mode = crate::resolve::mode_of(body, &it.contract, &it.code_hash, it.standard);
         let mode_word = crate::window::desk::said_in(Key::of_studio_mode(&mode), &mode);
         let cap = crate::resolve::cap_of(body, &it.contract, &it.code_hash, it.standard).map_or_else(|| t(Key::StudioAcceptanceUnlimited).to_string(), |n| n.to_string());
-        let kind = t(if it.standard { Key::StudioItemStandard } else { Key::StudioItemAddress });
         (crate::venues::name_of(labels, it.chain_id, who), format!("{kind} · {mode_word} · {} {cap}", t(Key::StudioAcceptanceMaxOpen)))
     };
     items.iter().map(line).collect()

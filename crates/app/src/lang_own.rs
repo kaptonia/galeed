@@ -389,7 +389,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 587] = [
+const REFUSAL: [(&str, Key); 592] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -684,6 +684,10 @@ const REFUSAL: [(&str, Key); 587] = [
     (crate::bridge::R_IN_FLIGHT, Key::RefusalBridgeInFlight),
     (crate::bridge::R_UNSAVED, Key::RefusalBridgeUnsaved),
     (crate::bridge::R_UNREAD, Key::RefusalBridgeUnread),
+    (crate::ethsend::R_ADDRESS, Key::RefusalEthSendAddress),
+    (crate::ethsend::R_SELF, Key::RefusalEthSendSelf),
+    (crate::ethsend::R_AGAIN, Key::RefusalEthSendAgain),
+    (crate::ethsend::R_REVERTED, Key::RefusalEthSendReverted),
     (crate::bridge::R_SHORT, Key::RefusalBridgeShort),
     (crate::bridge::R_ALL_UNSETTLED, Key::RefusalBridgeAllUnsettled),
     (crate::bridge::R_ZERO, Key::RefusalBridgeZero),
@@ -792,6 +796,7 @@ const REFUSAL: [(&str, Key); 587] = [
     ("start-block-bad", Key::RefusalStartBlockBad),
     ("store", Key::RefusalStore),
     (galeed_cli::names::R_SEND_UNKEPT, Key::RefusalSendUnkept),
+    (galeed_cli::names::R_IN_THE_WAY, Key::RefusalInTheWay),
     ("studio.no-draft", Key::RefusalStudioNoDraft),
     ("subdir", Key::RefusalSubdir),
     ("subscription-already-listed", Key::RefusalSubscriptionAlreadyListed),

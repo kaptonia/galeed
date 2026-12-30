@@ -5,6 +5,7 @@ use crate::local::Unread;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Next {
     Network,
+    Stations,
     Passcode,
     Recover,
     Wait,
@@ -26,8 +27,9 @@ pub enum Next {
 }
 
 impl Next {
-    pub const ALL: [Next; 19] = [
+    pub const ALL: [Next; 20] = [
         Next::Network,
+        Next::Stations,
         Next::Passcode,
         Next::Recover,
         Next::Wait,
@@ -51,6 +53,7 @@ impl Next {
     pub const fn key(self) -> Key {
         match self {
             Next::Network => Key::FaultNextNetwork,
+            Next::Stations => Key::FaultNextStations,
             Next::Passcode => Key::FaultNextPasscode,
             Next::Recover => Key::FaultNextRecover,
             Next::Wait => Key::FaultNextWait,
@@ -411,6 +414,7 @@ names! {
     TxVoid = "tx-void" => Other,
     NonceGap = galeed_cli::names::R_NONCE_GAP => FillGap,
     SendUnkept = galeed_cli::names::R_SEND_UNKEPT => Disk,
+    InTheWay = galeed_cli::names::R_IN_THE_WAY => Wait,
     RequestGap = crate::moves::R_REQUEST_GAP => SignAgain,
     AlreadyRooted = "already-rooted" => Input,
     NotEmpty = "not-empty" => Input,
@@ -472,6 +476,10 @@ names! {
     BridgeInFlight = crate::bridge::R_IN_FLIGHT => Retry,
     BridgeUnsaved = crate::bridge::R_UNSAVED => Disk,
     BridgeUnread = crate::bridge::R_UNREAD => Reread,
+    EthSendAddress = crate::ethsend::R_ADDRESS => Input,
+    EthSendSelf = crate::ethsend::R_SELF => Input,
+    EthSendAgain = crate::ethsend::R_AGAIN => Input,
+    EthSendReverted = crate::ethsend::R_REVERTED => Input,
     BridgeShort = crate::bridge::R_SHORT => Funds,
     BridgeAllUnsettled = crate::bridge::R_ALL_UNSETTLED => Retry,
     BridgeZero = crate::bridge::R_ZERO => Input,
@@ -515,7 +523,7 @@ names! {
     MsgTooLarge = galeed_casepost::refuse::TOO_LARGE => Input,
     MsgFilesMedia = galeed_casepost::refuse::FILES_MEDIA => Settings,
     MsgFilesRefused = galeed_casepost::refuse::FILES_REFUSED => Settings,
-    MsgFilesDown = galeed_casepost::refuse::FILES_DOWN => Network,
+    MsgFilesDown = galeed_casepost::refuse::FILES_DOWN => Stations,
     MsgFileGone = galeed_casepost::refuse::FILE_GONE => Network,
     MsgFileHash = galeed_casepost::refuse::FILE_HASH => File,
     MsgFileName = galeed_casepost::refuse::FILE_NAME => File,
@@ -524,9 +532,9 @@ names! {
     MsgHiddenLine = galeed_casepost::refuse::HIDDEN_LINE => Input,
     MsgHiddenNoJudge = galeed_casepost::refuse::HIDDEN_NO_JUDGE => Input,
     MsgNotMember = galeed_casepost::refuse::NOT_MEMBER => Other,
-    MsgRelayDown = galeed_casepost::refuse::RELAY_DOWN => Network,
-    MsgRelayRefused = galeed_casepost::refuse::RELAY_REFUSED => Network,
-    MsgAuthRefused = galeed_casepost::refuse::AUTH_REFUSED => Network,
+    MsgRelayDown = galeed_casepost::refuse::RELAY_DOWN => Stations,
+    MsgRelayRefused = galeed_casepost::refuse::RELAY_REFUSED => Stations,
+    MsgAuthRefused = galeed_casepost::refuse::AUTH_REFUSED => Stations,
     MsgShape = galeed_casepost::refuse::SHAPE => Network,
     MsgUrl = galeed_casepost::refuse::URL => Input,
     MsgConflict = galeed_casepost::refuse::CONFLICT => Network,
@@ -737,7 +745,7 @@ impl Known {
             Known::Chain(c) => {
                 use crate::desk_chainx::Known as C;
                 match c {
-                    C::NoEndpoint | C::Address | C::Name | C::Connect | C::Handshake | C::Certificate | C::Timeout | C::Overlong | C::NotJson | C::Shape | C::Closed | C::Status | C::OtherChain | C::Behind | C::ReceiptNotKept | C::Unreadable | C::IndexNoReceipt | C::IndexNotInReceipt | C::IndexNoTxHash | C::IndexBehind | C::NoAddress => Next::Network,
+                    C::NoEndpoint | C::Address | C::Name | C::Connect | C::Handshake | C::Certificate | C::Timeout | C::Overlong | C::NotJson | C::Shape | C::Closed | C::Status | C::OtherChain | C::Behind | C::ReceiptNotKept | C::Unreadable | C::IndexBehind | C::NoAddress => Next::Network,
                     C::NotRecorded | C::Contradiction => Next::Other,
                     C::OverAsks => Next::OverAsks,
                     C::Node(k) if crate::fault::Known::NETWORK.contains(&k) => Next::Network,
@@ -847,7 +855,7 @@ impl Fault {
     }
 
     pub fn is_network(&self) -> bool {
-        self.which.is_some_and(|k| k.next() == Next::Network)
+        self.which.is_some_and(|k| matches!(k.next(), Next::Network | Next::Stations))
     }
 }
 
@@ -946,6 +954,10 @@ mod tests {
         assert!(!Fault::known(Known::Chain(crate::desk_chainx::Known::Node(funds)), "f").is_network());
         assert!(!Fault::of("anything else").is_network(), "未知支不归网络族");
         assert!(Fault::of(galeed_cli::names::R_VENUE_READ).is_network());
+        for relay in [Name::MsgRelayDown, Name::MsgRelayRefused, Name::MsgAuthRefused, Name::MsgFilesDown] {
+            assert_eq!(relay.next(), Next::Stations, "{relay:?}; victim: a judge sent to Settings > Network, where no relay is listed");
+            assert!(Fault::of(relay.as_str()).is_network(), "{relay:?}: the command line answers it as before");
+        }
     }
 }
 

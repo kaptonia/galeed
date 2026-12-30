@@ -1158,7 +1158,7 @@ impl Shell {
         if now - self.followed_at < FOLLOW_EVERY || self.swapping || !self.unlocked() || self.tasks.in_flight(crate::task::Kind::Look) {
             return;
         }
-        let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) else { return };
+        let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()).filter(|r| !crate::desk_port::landing_in(r)) else { return };
         self.followed_at = now;
         let base = Base { r#gen: self.seen_gen, entries: self.seen_entries, queue: self.seen_queue, pens: self.seen_pens, rooted: self.rooted };
         let _ = crate::action::behind(self, crate::task::Kind::Look, move || Ok(Done::Looked(Box::new(look(&root, base)))));
@@ -1194,7 +1194,7 @@ impl Shell {
 
     pub fn looked(&mut self, l: &Looked) -> bool {
         let here = self.home_is(&l.root);
-        if l.base.r#gen != self.seen_gen || !here || !self.unlocked() || self.swapping {
+        if l.base.r#gen != self.seen_gen || !here || !self.unlocked() || self.swapping || crate::desk_port::landing_in(&l.root) {
             self.looks_dropped += 1;
             return false;
         }
@@ -1334,7 +1334,7 @@ impl Shell {
         if self.settings.chain_id().is_none() || self.settings.registry().is_none() || self.endpoints.is_empty() {
             return false;
         }
-        !self.tasks.in_flight(crate::task::Kind::Audit)
+        !self.tasks.in_flight(crate::task::Kind::Audit) && !self.home.as_ref().is_some_and(|h| crate::desk_port::landing_in(h.root()))
     }
 
     pub fn audit_stale(&self) -> bool {
@@ -2117,7 +2117,7 @@ impl Shell {
                     self.stuck = None;
                     self.reread(Reread::Landed);
                 }
-                Ok(Done::Submitted { tx, chain, url, ids, gas, queue }) => {
+                Ok(Done::Submitted { tx, chain, url, ids, gas, queue, .. }) => {
                     self.queue = queue.clone();
                     if let Some(root) = self.home.as_ref().map(|h| h.root().to_path_buf()) {
                         self.leave(Keep::Queue { root });

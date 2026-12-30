@@ -100,6 +100,7 @@ impl Win {
         }
         self.carry_sheet(ctx, now);
         self.bridge_sheet(ctx, now);
+        self.eth_sheet(ctx);
         self.consent_sheet(ctx, now);
         let status = self.shell.status.take();
         self.shell.status = self.shell.desk.net_turn(status);
@@ -920,7 +921,7 @@ impl Win {
             let plan = crate::align::plan(&seat, &record, None, &given);
             let legs = if held.is_some() { crate::align::legs_now(&seat, &record, &crate::align::given_kept(&seat, chain)) } else { Vec::new() };
             let rows = crate::ledger::read(&seat.data, &seat.account).rows().map(|r| r.to_vec()).unwrap_or_default();
-            let body = crate::amanah::versions(&rows).into_iter().max_by_key(|v| v.seq).map(|v| v.body);
+            let body = crate::align::carried_body(&rows);
             let need = match (seed, body, crate::endpoints::record_line(&record)) {
                 (true, Some(body), Some(w)) => {
                     let src = crate::window::desk::studio::Src::Body(body);

@@ -98,14 +98,24 @@ fn io<E: std::fmt::Display>(e: E) -> BundleError {
     BundleError::Io(e.to_string())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HalfWritten {
+    Named,
+    LeftOut,
+}
+
 pub fn walk(root: &Path) -> Result<Vec<(String, PathBuf)>, BundleError> {
+    walk_as(root, HalfWritten::Named)
+}
+
+fn walk_as(root: &Path, half: HalfWritten) -> Result<Vec<(String, PathBuf)>, BundleError> {
     let mut out = Vec::new();
-    walk_into(root, root, 0, &mut out)?;
+    walk_into(root, root, 0, half, &mut out)?;
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
-fn walk_into(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathBuf)>) -> Result<(), BundleError> {
+fn walk_into(root: &Path, dir: &Path, depth: usize, half: HalfWritten, out: &mut Vec<(String, PathBuf)>) -> Result<(), BundleError> {
     if depth > DEPTH_MAX {
         return Err(BundleError::TooDeep(rel_of(root, dir)));
     }
@@ -114,6 +124,9 @@ fn walk_into(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathB
         if c.raw && std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(BundleError::Symlink(rel_of(root, &p)));
         }
+        if half == HalfWritten::LeftOut && !c.dir && places::is_tmp_file(&c.name) {
+            continue;
+        }
         if c.raw {
             if places::is_tmp_file(&c.name) {
                 return Err(BundleError::Unclean(rel_of(root, &p)));
@@ -121,7 +134,7 @@ fn walk_into(root: &Path, dir: &Path, depth: usize, out: &mut Vec<(String, PathB
             continue;
         }
         if c.dir {
-            walk_into(root, &p, depth + 1, out)?;
+            walk_into(root, &p, depth + 1, half, out)?;
         } else {
             out.push((rel_of(root, &p), p));
         }
@@ -179,9 +192,9 @@ fn carried_name(rel: &str) -> String {
 
 fn carried_files(root: &Path, addr: &str, idd: &Path) -> Result<Vec<(String, PathBuf)>, BundleError> {
     let mut out = Vec::new();
-    for (dir, rel) in [(places::ledger_dir(root, addr), places::LEDGER), (places::papers_dir(root, addr), places::PAPERS)] {
+    for (dir, rel, half) in [(places::ledger_dir(root, addr), places::LEDGER, HalfWritten::Named), (places::papers_dir(root, addr), places::PAPERS, HalfWritten::LeftOut)] {
         let Some(dir) = dir.filter(|d| local::is_dir(d)) else { continue };
-        for (r, p) in walk(&dir)? {
+        for (r, p) in walk_as(&dir, half)? {
             out.push((format!("{rel}/{r}"), p));
         }
     }
@@ -614,6 +627,33 @@ mod tests {
         fs::write(places::ledger_dir(&root, A).unwrap().join(&tmp), b"half").unwrap();
         assert_eq!(export(&root, A, &out).unwrap_err(), BundleError::Unclean(format!("{}/{tmp}", places::LEDGER)));
         for d in [root, out] {
+            let _ = fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn a_half_written_paper_stays_out_of_the_bundle_and_never_stops_it() {
+        let (root, clean, out, back) = (tmpdir("half-src"), outdir("half-clean"), outdir("half-out"), tmpdir("half-back"));
+        make(&root);
+        let post = places::papers_dir(&root, A).unwrap().join("case-post").join("post").join("post-self");
+        fs::create_dir_all(&post).unwrap();
+        fs::write(post.join("seen"), b"[]").unwrap();
+        let whole = export(&root, A, &clean).unwrap();
+        let half = |at: &Path| fs::write(places::random_tmp(at).unwrap(), b"half").unwrap();
+        half(&post);
+        half(&places::papers_dir(&root, A).unwrap());
+        let got = export(&root, A, &out).expect("victim: a judge whose case messages were cut off while being written, who can never hand his evidence over again");
+        assert_eq!(got, whole, "the bundle is the one made without them");
+        let bytes = |d: &Path| walk(d).unwrap().into_iter().map(|(rel, p)| (rel, fs::read(p).unwrap())).collect::<Vec<_>>();
+        assert_eq!(bytes(&out), bytes(&clean));
+        import(&out, &back, A).expect("and it comes in on another machine");
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_dir_all(&out);
+            std::os::unix::fs::symlink(post.join("seen"), places::random_tmp(&post).unwrap()).unwrap();
+            assert_eq!(export(&root, A, &out).unwrap_err().kind(), "symlink", "a link by such a name is still a link");
+        }
+        for d in [root, clean, out, back] {
             let _ = fs::remove_dir_all(d);
         }
     }

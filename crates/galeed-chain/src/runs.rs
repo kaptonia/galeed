@@ -1,5 +1,4 @@
 pub fn new_run() {
-    crate::endpoints::forget_lacks();
     for place in crate::consensus::served_places() {
         crate::patience::forget_answered(&place);
     }

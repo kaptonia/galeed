@@ -927,6 +927,50 @@ pub fn panels_frozen(rpc: &Nodes, eps: &Endpoints, chain_id: u64, guilds: &[Stri
     Ok(Sourced { value: (rows, bad), sourcing: got.said() })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeatedAt {
+    pub address: String,
+    pub case_id: String,
+    pub seat: u64,
+    pub judge: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NewCases {
+    pub panels: Vec<FrozenPanel>,
+    pub seated: Vec<SeatedAt>,
+}
+
+fn seated_row(log: &Value, judges: &[String]) -> Option<SeatedAt> {
+    let want = seated_topic0();
+    judges.iter().find_map(|j| match instance_of(log, &want, &topic_of_address(j)) {
+        Take::Yes(address, case_id, seat) => Some(SeatedAt { address, case_id, seat, judge: j.to_ascii_lowercase() }),
+        _ => None,
+    })
+}
+
+pub fn new_cases(rpc: &Nodes, eps: &Endpoints, chain_id: u64, guilds: &[String], judges: &[String], from: u64, to: u64) -> Result<Sourced<NewCases>, ReadError> {
+    let mut who: Vec<Value> = Vec::new();
+    for a in guilds.iter().chain(judges).filter_map(|a| address_topic(a)).map(Value::Str) {
+        if !who.contains(&a) {
+            who.push(a);
+        }
+    }
+    let mut events: Vec<Value> = Vec::new();
+    if !guilds.is_empty() {
+        events.push(Value::Str(hexform::encode(&abi::topic0(abi::PANEL_FROZEN))));
+    }
+    if !judges.is_empty() {
+        events.push(Value::Str(seated_topic0()));
+    }
+    let filter = vec![("topics".to_string(), Value::Arr(vec![Value::Arr(events), Value::Arr(who)]))];
+    let got = galeed_chain::logs::logs(rpc, eps, chain_id, &filter, galeed_chain::logs::Subject::At(1), from, Some(to), &mut |_, _| {}).map_err(|e| logs_error("new-cases", e))?;
+    let sourcing = got.said();
+    let panels = got.logs.iter().filter_map(frozen_row).filter(|r| guilds.iter().any(|g| g.eq_ignore_ascii_case(&r.guild))).collect();
+    let seated = got.logs.iter().filter_map(|l| seated_row(l, judges)).collect();
+    Ok(Sourced { value: NewCases { panels, seated }, sourcing })
+}
+
 pub(crate) fn cases_said(rpc: &Nodes, eps: &Endpoints, chain_id: u64, address: &str, block: u64) -> Result<Vec<[u8; 32]>, ReadError> {
     let filter = [("address".to_string(), Value::Str(address.to_ascii_lowercase()))];
     let got = galeed_chain::logs::logs(rpc, eps, chain_id, &filter, galeed_chain::logs::Wide::WholeCase.subject(), block, Some(block), &mut |_, _| {}).map_err(|e| logs_error("opened", e))?;
@@ -1344,7 +1388,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t177_ahead_tests {
+mod t178_ahead_tests {
     use super::*;
     use galeed_chain::rpc::{Ask, Batched, Endpoint, Trouble};
     use galeed_chain::wire::W;

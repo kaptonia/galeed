@@ -237,7 +237,11 @@ pub fn ask_ahead(eps: &[Endpoint], chain: u64, asks: &(dyn Fn(&mut dyn Way, u64,
 
 pub fn head_block(eps: &[Endpoint], chain: u64) -> Result<(u64, usize), Trouble> {
     crate::here();
-    zikaron_anchor::node::head_block(eps, chain)
+    let got = zikaron_anchor::node::head_block(eps, chain);
+    if let Ok((head, _)) = &got {
+        crate::phase::note_head(chain, eps.iter().filter(|e| e.chain == chain).map(|e| crate::endpoints::place_of(e.url.for_transport())).collect(), *head);
+    }
+    got
 }
 
 pub fn head_time(eps: &[Endpoint], chain: u64) -> Result<(u64, u64, usize), Trouble> {

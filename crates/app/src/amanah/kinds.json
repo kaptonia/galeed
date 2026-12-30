@@ -58,7 +58,11 @@
       "quote_type": "(address token,uint16 premiumBps,address feeUnit,address feedToken,address feedUnit,uint32 maxStale,uint256 feeFixed,uint16 feeBps,uint256 feeMin,uint256 feeMax,uint256 amountCap,uint32 rulingWindow,uint32 offerWindow,bool autoAccept)",
       "code_hash": "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281",
       "panel": "0xC8B495E85131520d795E9779b47Fc71AdDCA22D9",
-      "chains": []
+      "chains": [
+        { "chain": 11155111, "code_hash": "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281", "first_block": 12435348, "panel": "0xC8B495E85131520d795E9779b47Fc71AdDCA22D9" },
+        { "chain": 11155420, "code_hash": "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281", "first_block": 53364225, "panel": "0xC8B495E85131520d795E9779b47Fc71AdDCA22D9" },
+        { "chain": 84532, "code_hash": "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281", "first_block": 78045705, "panel": "0xC8B495E85131520d795E9779b47Fc71AdDCA22D9" }
+      ]
     }
   ]
 }

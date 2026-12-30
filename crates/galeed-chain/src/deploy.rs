@@ -12,35 +12,29 @@ pub struct Row {
 }
 
 pub const ROWS: [Row; 4] = [
-    Row { name: "mainnet", chain_id: 1, registry: REGISTRY, from_block: 26_496_122, nodes: &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"], log_indexes: &["https://logs.galeed.xyz/mainnet"], block_ms: 12_000 },
-    Row { name: "sepolia", chain_id: 11_155_111, registry: REGISTRY, from_block: 11_936_067, nodes: &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"], log_indexes: &["https://logs.galeed.xyz/sepolia"], block_ms: 12_000 },
-    Row { name: "op-mainnet", chain_id: 10, registry: REGISTRY, from_block: 160_086_536, nodes: &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com", "https://optimism.drpc.org"], log_indexes: &["https://logs.galeed.xyz/optimism"], block_ms: 2_000 },
-    Row { name: "base", chain_id: 8_453, registry: REGISTRY, from_block: 70_877_419, nodes: &["https://base.gateway.tenderly.co", "https://base-rpc.publicnode.com", "https://base.public.blockpi.network/v1/rpc/public"], log_indexes: &["https://logs.galeed.xyz/base"], block_ms: 200 },
+    Row { name: "mainnet", chain_id: 1, registry: REGISTRY, from_block: 26_496_122, nodes: &["https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com", "https://1rpc.io/eth", "https://mainnet.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/mainnet"], block_ms: 12_000 },
+    Row { name: "sepolia", chain_id: 11_155_111, registry: REGISTRY, from_block: 11_936_067, nodes: &["https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.drpc.org", "https://sepolia.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/sepolia"], block_ms: 12_000 },
+    Row { name: "op-mainnet", chain_id: 10, registry: REGISTRY, from_block: 160_086_536, nodes: &["https://mainnet.optimism.io", "https://optimism-rpc.publicnode.com", "https://1rpc.io/op", "https://optimism.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/optimism"], block_ms: 2_000 },
+    Row { name: "base", chain_id: 8_453, registry: REGISTRY, from_block: 70_877_419, nodes: &["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://1rpc.io/base", "https://base.gateway.tenderly.co"], log_indexes: &["https://logs.galeed.xyz/base"], block_ms: 200 },
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Added {
-    pub chain_id: u64,
-    pub node: &'static str,
-    pub shipped: &'static [&'static [&'static str]],
-}
-
-pub const ADDED: [Added; 2] = [
-    Added {
-        chain_id: 11_155_111,
-        node: "https://sepolia.drpc.org",
-        shipped: &[
-            &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io"],
-            &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com"],
-            &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io"],
-        ],
-    },
-    Added { chain_id: 10, node: "https://optimism.drpc.org", shipped: &[&["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"]] },
+pub const SHIPPED: [(u64, &[&str]); 12] = [
+    (1, &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io"]),
+    (1, &["https://mainnet.gateway.tenderly.co", "https://rpc.mevblocker.io", "https://ethereum-rpc.publicnode.com"]),
+    (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io"]),
+    (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"]),
+    (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com"]),
+    (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://rpc.sepolia.ethpandaops.io", "https://ethereum-sepolia-rpc.publicnode.com", "https://sepolia.drpc.org"]),
+    (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io"]),
+    (11_155_111, &["https://sepolia.gateway.tenderly.co", "https://ethereum-sepolia-rpc.publicnode.com", "https://rpc.sepolia.ethpandaops.io", "https://sepolia.drpc.org"]),
+    (10, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co"]),
+    (10, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com"]),
+    (10, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co", "https://optimism-rpc.publicnode.com", "https://optimism.drpc.org"]),
+    (8_453, &["https://base.gateway.tenderly.co", "https://base-rpc.publicnode.com", "https://base.public.blockpi.network/v1/rpc/public"]),
 ];
 
-pub fn added_to(chain_id: u64, registry: &[u8; 20]) -> impl Iterator<Item = &'static Added> {
-    let preset = preset_registry(chain_id, registry);
-    ADDED.iter().filter(move |a| preset && a.chain_id == chain_id)
+pub fn shipped(chain_id: u64, registry: &[u8; 20], nodes: &[String]) -> bool {
+    preset_registry(chain_id, registry) && SHIPPED.iter().any(|(c, table)| *c == chain_id && nodes == *table)
 }
 
 pub const BLOCK_MS_UNLISTED: u64 = 12_000;

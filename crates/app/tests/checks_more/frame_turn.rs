@@ -434,3 +434,23 @@ fn a_window_that_reads_writes_once_the_first_is_gone() {
     drop(by_press);
     let _ = std::fs::remove_dir_all(&at);
 }
+
+#[test]
+fn a_ledger_still_being_brought_in_is_neither_looked_at_nor_checked() {
+    if super::alone_in(module_path!(), "a_ledger_still_being_brought_in_is_neither_looked_at_nor_checked") {
+        return;
+    }
+    let at = base("landing");
+    let root = at.join("home");
+    let mut shell = author(&root);
+    let moved = queue_moved_elsewhere(&root);
+    let look = |shell: &app::shell::Shell| app::shell::look(&root, base_now(shell));
+    let half = app::desk_port::importing(&at, || {
+        shell.follow_disk(1.0e9);
+        (shell.tasks.in_flight(app::task::Kind::Look), { let l = look(&shell); shell.looked(&l) }, shell.audit_stale())
+    });
+    assert_eq!(half, (false, false, false), "victim: a judge restoring from an archive, told the ledger has not been opened while its entries are still landing");
+    let l = look(&shell);
+    assert!(shell.looked(&l), "taken once everything is there");
+    assert_eq!(shell.queue.items, moved.items);
+}

@@ -131,3 +131,51 @@ fn an_entry_leaves_only_when_every_node_that_answered_says_the_chain_holds_it() 
     assert!(held_by_the_answered(&[at("a", &[h]), at("b", &[h]), at("c", &[])], &h), "two places of three alike: theirs");
     assert!(!held_by_the_answered(&[], &h), "no node answered: none");
 }
+
+#[test]
+fn what_left_and_what_is_still_owed_go_with_the_answer_on_every_road() {
+    use galeed_cli::sealedsend::left_and_owed;
+    use galeed_seal::queue::{Queue, Queued, Step};
+    let id = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let row = |b: u8, chain: u64| Queued { id: id(b), at: 1, step: Step::Queued, chain };
+    let q = Queue { items: vec![row(2, 31337), row(3, 31337), row(2, 10)], chain: 31337, ..Queue::default() };
+    let both = vec![id(2), id(3)];
+    assert_eq!(left_and_owed(vec![id(1)], None), (vec![id(1)], Vec::new()), "the rest went: what left is named");
+    assert_eq!(left_and_owed(vec![id(1), id(4), id(1), id(4)], None).0, vec![id(1), id(4)], "m74 · one that left on two networks of the home is named once; victim: one who counts four gone where two were");
+    assert_eq!(left_and_owed(vec![id(1)], Some((None, &q))), (vec![id(1)], both.clone()), "victim: a script told only why the rest did not go, and not that they are still owed");
+    assert_eq!(left_and_owed(Vec::new(), Some((Some(&[]), &q))), (Vec::new(), both), "said by one node alone: nothing left, all still to send");
+    assert_eq!(left_and_owed(Vec::new(), Some((None, &q))), (Vec::new(), Vec::new()), "a refusal of another kind with nothing cleared is answered as before");
+    assert_eq!(left_and_owed(Vec::new(), Some((Some(&[id(2), id(3)]), &q))), (Vec::new(), Vec::new()), "all of them there: as before");
+}
+
+#[test]
+fn an_entry_queued_before_a_network_was_set_leaves_like_the_others() {
+    use galeed_seal::queue::{Queue, Queued, Step};
+    let id = format!("0x{}", "a1".repeat(32));
+    let q = Queue { items: vec![Queued { id: id.clone(), at: 1, step: Step::Queued, chain: 0 }], chain: 31337, ..Queue::default() };
+    assert_eq!(galeed_cli::sealedsend::leaving(&q, std::slice::from_ref(&id), 31337), vec![(id, 31337)], "victim: one who recorded before a network was set, whose row names no chain and never leaves");
+}
+
+#[test]
+fn a_succession_that_leaves_one_network_after_another_is_named_once() {
+    use galeed_cli::sealedsend::{leaving, left_and_owed};
+    use galeed_seal::queue::{Place, Queue};
+    let id = |b: u8| format!("0x{}", format!("{b:02x}").repeat(32));
+    let mut q = Queue { chain: 1, ..Queue::default() };
+    for (b, alone) in [(1, true), (2, true), (3, false)] {
+        let _ = q.push_entry(&id(b), alone, &[10], 1);
+    }
+    let place = |x: &str| (1..=3u8).find(|b| id(*b) == x).map(|b| Place { seq: u64::from(b), alone: b < 3, carried_on: None });
+    let (there, mut gone, mut turns) = (vec![id(1), id(2)], Vec::new(), 0);
+    while let Some((chain, ids)) = q.next_batch(usize::MAX, place) {
+        let on: Vec<String> = leaving(&q, &there, chain).into_iter().map(|(x, _)| x).filter(|x| ids.contains(x)).collect();
+        if on.is_empty() {
+            break;
+        }
+        q.seen_out_on(&on, chain);
+        gone.extend(on);
+        turns += 1;
+    }
+    assert_eq!((turns, gone.len()), (4, 4), "each leaves the queue of each network in a turn of its own");
+    assert_eq!(left_and_owed(gone, None), (there, Vec::new()), "victim: one who counts four gone where two were");
+}

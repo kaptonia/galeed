@@ -843,6 +843,8 @@ pub enum Key {
     Swept,
     Settled,
     Unkept,
+    Held,
+    Owed,
 }
 
 impl Key {
@@ -1045,12 +1047,14 @@ impl Key {
             Key::Proposal => crate::names::K_PROPOSAL,
             Key::Handoff => crate::names::K_HANDOFF,
             Key::Names => crate::names::K_NAMES,
+            Key::Held => crate::names::K_HELD,
+            Key::Owed => crate::names::K_OWED,
             Key::Swept => crate::names::K_SWEPT,
             Key::Settled => crate::names::K_SETTLED,
             Key::Unkept => crate::names::K_UNKEPT,
         }
     }
-    pub const ALL: [Key; 200] = [
+    pub const ALL: [Key; 202] = [
         Key::Receipt,
         Key::Address,
         Key::Role,
@@ -1251,6 +1255,8 @@ impl Key {
         Key::Swept,
         Key::Settled,
         Key::Unkept,
+        Key::Held,
+        Key::Owed,
     ];
 
 }

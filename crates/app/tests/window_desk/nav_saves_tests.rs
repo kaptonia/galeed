@@ -76,6 +76,27 @@ fn n4_changed_in_both_is_refused_and_kept_apart() {
 }
 
 #[test]
+fn the_way_seats_are_taken_changed_alone_is_unsaved_and_is_what_is_saved_either_way() {
+    use crate::amanah::{field::AUTO_ACCEPT, quote_key, Item, Quote};
+    let (_turn, mut s, me) = guild();
+    let on = |d: &Option<Draft>| d.as_ref().unwrap().terms_draft.quotes[0].accepts();
+    let mut held = s.roster.draft.clone().unwrap();
+    held.terms_draft.items = vec![Item { chain_id: 1, contract: A.into(), ..Item::default() }];
+    held.terms_draft.quotes = vec![Quote { key: quote_key(1, A, None), type_string: format!("(uint256 fee,bool {AUTO_ACCEPT})"), cells: vec!["7".into(), "false".into()] }];
+    held.write(&s.data, &me).expect("saved with the offer first");
+    s.reread_roster_draft();
+    for to in [true, false] {
+        assert!(!s.roster_unsaved());
+        s.roster.draft.as_mut().unwrap().terms_draft.quotes[0].set_accepts(to);
+        assert!(s.roster_unsaved(), "{to}: the page says it is not saved");
+        s.follow_roster_disk();
+        assert_eq!(on(&s.roster.draft), Some(to), "{to}: a command run through the desk leaves the hand alone");
+        assert!(s.save_draft_here().is_ok());
+        assert_eq!((on(&s.roster.draft), on(&Draft::read(&s.data, &me))), (Some(to), Some(to)), "{to}: victim: a guild that turns this one switch and publishes the opposite, told it was saved");
+    }
+}
+
+#[test]
 fn a_hand_left_empty_takes_the_disk_whatever_copy_was_kept() {
     let (mut hand, mut kept) = (None::<u8>, Some(1));
     assert!(!super::follow_disk(&mut hand, &mut kept, Some(1), |a, b| a == b));

@@ -2,6 +2,102 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.5.2
+
+A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.5.1.
+
+This version can send the ETH held by the current key to another address, says before a key change how many transactions go out on each network and about what fee, and shows new cases within half a minute or so. It also mends deleting an identity, the acceptance setting of a guild's covenant, and several ways a transaction could fail to go out or hang.
+
+### Upgrading from 0.1.5.1
+
+- Install over the old version; local data is used as it is, and nothing has to be done by hand. With "Receive preview releases" on, checking for updates in 0.1.5.1 offers this version. If you come from an earlier version, read the upgrade notes of the versions below as well.
+- **A guild that has used the app should check the acceptance in its current covenant.** When only "After draw" was changed ("Accept on draw" or "Offer first"), the change used not to be saved, with no word of it, and the covenant went out with the earlier setting; fixed. If the current version is wrong, correct it and publish again.
+- **In 0.1.5.1 and earlier, do not delete an old identity after a key change; upgrade first.** Deleting could also remove a key that another identity on this machine still uses, or a current key with no backup; fixed. A key already removed comes back only from its recovery words or an exported key file.
+- The four preset networks (Ethereum mainnet, Sepolia, OP Mainnet, Base) have four public nodes each. Where you never changed the nodes, the whole set is replaced the first time the data opens; where you did, nothing is touched.
+- An old key's balance sent before the upgrade and hanging because the L1 fee rose: if 0.1.5.1 sent it, send it again (`succession-sweep` on the command line); if an earlier version did, this one does not recognise it, and it gets on chain by itself when the L1 fee falls back. No money is lost either way.
+- A judge who joined a guild earlier sees "Venue data" on cases the guild drew only after the guild publishes its covenant again and the judge presses "Follow the new version".
+- Going back to 0.1.5.1, the data still opens. A judge who joined a guild or pressed "Follow the new version" in this version should not add a network there: 0.1.5.1 would carry the guild's covenant to the new network as your own. Do not let both versions write the same data at the same time.
+
+### Sending ETH, and fees
+
+- On the judge window's "Wallet" page, each network under "Gas balance" has a "Send ETH" key: it sends the current key's ETH to another address, or all of it. The address is typed twice, once for one in the address book or a seat on this machine. On the command line it is `wallet-send`, for all three seats. ETH only, and once on chain it cannot be taken back.
+- When all the ETH is sent on a network that also charges an L1 data fee, such as Base or OP Mainnet, twice that fee is set aside, so a rise of the L1 fee no longer strands it easily; what is not used stays with the key it came from. If it does hang, sending "All" again replaces it at a higher price: slightly less arrives, and it never pays twice. Moving an old key's balance works the same way.
+- The gas limit of every transaction is one and a half times the nodes' estimate, with no other ceiling; the app used to refuse one with a very large estimate. Clearing a delegation used a fixed 50,000 and now goes by the estimate too.
+- When there is too little to bridge or to send, the message gives what is needed and what is held in ETH, no longer as a long figure in the smallest unit.
+
+### Putting on chain, and sending again
+
+- A transaction cut off before any node had it, because the app was closed, goes out when you do the same thing again, and never pays twice; it used to wait for ever.
+- When a transaction raised to a higher fee reached no node, it can be raised again.
+- A transaction the network dropped can be sent again even when some node does not answer: two nodes saying they do not have it are enough. Every node used to have to answer.
+- Pending entries that are already on chain leave the queue and the rest are sent in the same go; the whole batch used to be refused.
+- Putting on chain is no longer refused now and then because two nodes stood one block apart.
+- The first transaction the command line sent from a new data folder could be refused as `send-unkept`; fixed.
+
+### Key changes and identities
+
+- The confirmation has a new part, "Transactions on each chain": how many go out on each network, about what fee, and how much either key is short. The shortfall already has a fifth added, so topping up by that much is enough. A network that could not be read says "The fee was not read".
+- **When a judge who has published a judge document changes keys, the document is now published again on every network, at the cost of one more transaction on each.** It used to go to the ledger root chain only, and nothing said that the other networks lacked it. Where it did not arrive, "Covenant › Publish" names the network, and it can be sent again.
+- Deleting an identity keeps a key that another identity on this machine still uses. An identity whose current key has no backup cannot be deleted, and the message says which backup to make first.
+- When another machine writes this data (also after a restore from a whole-machine backup), Settings > "Command line and AI control" says that it is read-only here and which key to press.
+- Restoring from an archive no longer brings up "The ledger has not been opened." by mistake, and the yellow bar about a failed reading goes away once a check has passed.
+
+### Cases and guilds
+
+- With the app open, on whatever page, a new case shows within half a minute or so, and automatic acceptance follows as soon; it could take about five minutes before. A guild sees its members' new cases just as fast.
+- While a guild has no case waiting for a draw, each network is checked about every 12 seconds instead of at every block; when one is waiting, it follows the blocks as before.
+- Cases drawn by a guild have "Venue data" too. When you leave an ERAVON case before a dispute, the confirmation gives the amounts instead of only "By the venue's own rules".
+- "MIKNAH - Service contract" can be added and engaged on the test networks Sepolia, OP Sepolia and Base Sepolia; it is not on a mainnet yet.
+- In the case tables for shares and dues, "Verdict" is the first column; in a narrow window "Segment applied" and "Case fees" are inside the row, and a click opens it.
+
+### Case messages and evidence
+
+- When you turn case messages on or off, or add or remove a relay or file server, and no relay takes it, the app now says that it was not sent and why for each relay; the setting is kept, and doing it again sends it. It used to show success. Where only some did not take it, they are named.
+- When a relay or file server cannot be reached, the message points to Settings > "Messages and notifications", no longer to "Network".
+- A message record that lacks the binding of a sending key says "The binding of a sending key is missing; cannot be checked" and is no longer lumped together with changed records. It does not mean the record was changed; ask the party to hand it in again.
+- A half-written file left when the command line fetched messages no longer stops the archive from being exported.
+
+### Nodes and update checks
+
+- Update checks: two Ethereum nodes giving the same answer are enough.
+- Records given by a log index node are used as given, not checked one by one against the nodes. What an entry says is still proved by its hash and signatures, and amounts and seats are still read from the contracts; a record the index leaves out goes unnoticed.
+- A node that once says it lacks a method is asked again after a few seconds, no longer left out for a day.
+- A node that does not say which network it is on is asked once in an action, and no longer waited for at every step.
+
+### Window
+
+- The sync icon at the lower left now also reads again the cases, declarations and lists the page shows. While a declaration on the "Broker" page waits for the other side's consent, the page looks for it every minute.
+- The covenant draft no longer says it was changed elsewhere when it was not.
+- While "Create the judge ledger" is grey, the page says that the book is being read; when it cannot be read, it names the network and has "Retry".
+- With the light appearance over a dark desktop, the small text of the sidebar can be read.
+
+### Command line and AI access
+
+- New verb `wallet-send`: `--to`, `--to-again`, `--amount` or `--all on`; `--estimate on` only prices it. Refused `eth-send.address`, `eth-send.self`, `eth-send.again`, `eth-send.reverted`, and `bridge.zero`, `bridge.short`, `bridge.all-unsettled`.
+- `judge-succeed`, `roster-succeed` and `papers-service-migrate` take `--estimate on`: for each network how many transactions, about what fee, and what each key is short (`newShort`, `oldShort`).
+- When a key change stops on a network because the new key cannot pay and the old key still has ETH there, `why` has `next=succession-sweep --chain <chain id>`; otherwise `fundTo` as before.
+- `anchor` has two more members: `held`, the entries that left the queue because they are on chain, and `owed`, those still to send; through the desktop (`--home`) too.
+- `E_SEND` has a new token, `in-the-way`: an earlier transfer of the whole balance is still in the way and this price was not enough to replace it; `txHash` names it, and each try raises the price.
+- When another machine writes the data, a command with `--home` answers `E_HOME_OTHER_MACHINE` (exit 1); it used to answer `E_DESKTOP`.
+- `judge-settings-messages` and the verbs that add or remove a relay or file server have `why` in each item of `published`; when no relay took it they refuse with `E_MSG_RELAY_DOWN`, `E_MSG_RELAY_REFUSED` or `E_MSG_AUTH_REFUSED`, where they used to answer `ok`.
+- Each item of `judge-evidence-list` has `unverifiedWhy`; a record that lacks a binding says `E_MSG_TRANSCRIPT_UNBOUND`.
+- `E_GAS_OVER_CAP` now means only that the nodes' estimate is larger than a transaction can carry.
+- AI access: every parameter says what it is and what kind of value it takes, and all the required ones are listed; a whole number is taken as a number or as text; `now` left out is this machine's clock; on connecting, the order the tools are used in is given. A parameter that takes a path needs an absolute one, and a relative path is refused.
+
+### Not verified yet
+
+- Replacing a hanging transfer of all the ETH has been tried twice on Base Sepolia from the command line, and each time only one was paid. Those two hung because their price was held down; one that hangs because the L1 fee itself rose has not come up yet. The same replacement for an old key's balance has been tested against simulated nodes only.
+- Also tried on public testnets, from the command line: putting a batch on chain (with some entries already there), a key change, and sending a dropped transaction again. What was changed after that (the gas limit for clearing a delegation, the shortfall and the hint of a key change) and the other changes of this version have been tested in a local test environment only.
+- What 0.1.5.1 lists still holds, apart from what is named above as tried.
+
+### Known limitations
+
+- **If the binding of a sending key cannot be found at the moment a party hands in a message record, ERAVON 0.1.6.1 and earlier hand in a record without it, and its messages cannot be checked one by one; ask the party to hand it in again.** The next ERAVON version fixes this.
+- For a seat whose key was changed to one that does not come from the recovery phrase, "Backup status" still says "Recovery phrase confirmed", although the phrase does not bring that key back: export its key file as well.
+- For a judge who had a covenant of their own and joined a guild later, adding a network does not carry their own covenant to it.
+- When a withdrawal of "All" over the bridge hangs because the fee rose, doing it again cannot replace it; it waits until the fee falls back.
+- What 0.1.5.1 lists still holds, with one change: the MIKNAH service contract is now available on three test networks.
+
 ## 0.1.5.1
 
 A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.5.
@@ -73,7 +169,7 @@ Most of what this version mends is sending: a transaction no longer steps past a
 
 ### Known limitations
 
-- **With ERAVON 0.1.6.1 itself, a message record a party hands in shows "Message record failed verification", for ordinary messages too. The cause is being looked into. It does not mean the record was changed.**
+- **If the binding of a sending key cannot be found at the moment a party hands in a message record (the directory station is unreachable, for example), ERAVON 0.1.6.1 and earlier still hand in a record that lacks the binding, and the judge's side shows "Message record failed verification". It does not mean the record was changed; ask the party to hand it in again.** The next ERAVON preview release fixes this.
 - The app already knows the MIKNAH service contract, but it is not available on any network yet, so "Add venue" and "Engage a venue" do not list it for now.
 - What 0.1.5 lists still holds, with one change: case messages are no longer limited to standard venues.
 

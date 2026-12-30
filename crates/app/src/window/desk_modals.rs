@@ -274,6 +274,7 @@ pub(crate) fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
             let _ = fm.info(ui, t(Key::SettingsRotateAfter), galeed_ui::card::Show::Text(t(*after)));
         });
         let new = rotate_new(s);
+        let priced = new.as_ref().is_none_or(|new| rotate_costs(ui, s, &me, new));
         let reason = galeed_cli::names::SUCCESSION_REASONS[s.rotate_reason.min(1)];
         let refused = if new.is_none() { Some(t(Key::SettingsRotateNeedKey).to_string()) } else if judge { crate::publish::rotate_refusal(reason, &s.rotate_statement).map(|r| super::said(r)) } else { None };
         let filled = refused.is_none() && !s.worker.busy();
@@ -286,7 +287,7 @@ pub(crate) fn rotate_key(ctx: &egui::Context, s: &mut Shell) {
             keys.push((Role::Secondary, t(Key::MoveEntryOnly), filled));
         }
         keys.push((Role::Secondary, t(Key::CfBack), true));
-        keys.push((Role::Commit, t(Key::SettingsRotateGo), filled));
+        keys.push((Role::Commit, t(Key::SettingsRotateGo), filled && priced));
         let back = keys.len() - 2;
         match crate::window::desk::sheets::sheet_keys(ui, &keys) {
             Some(i) if i == back => go = Some(false),
@@ -339,6 +340,55 @@ fn rotate_new(s: &Shell) -> Option<crate::moves::NewKey> {
         Some(b) => Some(crate::moves::NewKey::Request(b.clone())),
         None => (!s.rotate_to.trim().is_empty()).then(|| crate::moves::NewKey::Held(crate::account::Signer::of(&s.data, s.rotate_to.trim()))),
     }
+}
+
+pub fn rotate_ask(s: &Shell, me: &str, new: &crate::moves::NewKey) -> Result<crate::keycost::Ask, String> {
+    let role = crate::desk_port::role_of(s.seat).ok_or_else(|| crate::publish::SHAPE.to_string())?;
+    let to = new.address().ok_or_else(|| galeed_cli::names::R_REQUEST_FORM.to_string())?;
+    let wire = if role == crate::roles::Role::Verifier { crate::served::wire_of(&s.data, me)? } else { s.line_first() };
+    let taker = crate::keycost::Taker::of(new, s.rotate_declare_only);
+    Ok(crate::keycost::Ask { data: s.data.clone(), account: s.account().unwrap_or_default(), role, wire, from: me.to_string(), to, taker, statement: s.rotate_statement.len() })
+}
+
+fn rotate_costs(ui: &mut egui::Ui, s: &mut Shell, me: &str, new: &crate::moves::NewKey) -> bool {
+    let Some(to) = new.address() else { return true };
+    let to = (to, crate::keycost::Taker::of(new, s.rotate_declare_only));
+    if s.rotate_cost.as_ref().is_none_or(|(of, _)| *of != to) && !s.reading_now(crate::desk_task::Read::RotateCost) {
+        let ask = rotate_ask(s, me, new);
+        s.rotate_cost = Some((to.clone(), None));
+        let ctx = ui.ctx().clone();
+        crate::desk_action::read(s, Some(&ctx), true, crate::desk_task::Read::RotateCost, move || {
+            let got = ask.and_then(|a| crate::keycost::read(&a));
+            Box::new(move |s: &mut Shell| {
+                if let Some((_, cost)) = s.rotate_cost.as_mut().filter(|(of, _)| *of == to) {
+                    *cost = Some(got);
+                }
+            })
+        });
+    }
+    let got = s.rotate_cost.as_ref().and_then(|(_, got)| got.clone());
+    if matches!(&got, Some(Ok(rows)) if rows.is_empty()) {
+        return true;
+    }
+    crate::window::desk::common::section(ui, t(Key::RotateSends), "", |ui| {
+        galeed_ui::card::form(ui, |ui, fm| match &got {
+            None => drop(fm.info(ui, t(Key::StampGas), galeed_ui::card::Show::Text(t(Key::PeekReading)))),
+            Some(Err(_)) => drop(fm.info(ui, t(Key::StampGas), galeed_ui::card::Show::Text(t(Key::RotateFeeUnread)))),
+            Some(Ok(rows)) => {
+                for r in rows {
+                    let eth = |wei: u128| crate::own::gas_said(Some(r.chain), &crate::window::common::eth_cap(wei));
+                    let short: Vec<String> = [(Key::RotateOldShort, r.old_short), (Key::RotateNewShort, r.new_short)].into_iter().filter(|(_, x)| *x > 0).map(|(k, x)| fill1(k, &eth(x))).collect();
+                    let value = match &r.fee {
+                        Ok(wei) => crate::lang_own::fill_named(Key::RotateSendsOn, &[&r.sends.to_string(), &fill1(Key::RefFeeAbout, &eth(*wei))], &[]),
+                        Err(_) => t(Key::RotateFeeUnread).to_string(),
+                    };
+                    let lead = (!short.is_empty() || r.fee.is_err()).then_some(galeed_ui::mark::Mark::Warn);
+                    fm.row_with(ui, lead, &s.chain_words(&[r.chain]), &short.join(t(Key::ListJoin)), galeed_ui::card::Value::Text(&value), |_| ());
+                }
+            }
+        });
+    });
+    got.is_some()
 }
 
 fn rotate_go(ctx: &egui::Context, s: &mut Shell, judge: bool, guild: bool, me: &str, new: crate::moves::NewKey) {
@@ -447,6 +497,7 @@ pub fn close(s: &mut Shell) {
     s.modal = None;
     s.rotate_failed = None;
     s.rotate_steps = None;
+    s.rotate_cost = None;
     s.pin.clear();
     s.pin_first = None;
     s.pin_current = None;

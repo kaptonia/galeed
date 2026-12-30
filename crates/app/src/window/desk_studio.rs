@@ -1518,17 +1518,23 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
     }
     let busy = s.worker.busy();
     let whose = s.account();
+    let owed = super::owed_now(s);
+    let current = latest.as_ref().map(|l| l.entry_id.clone()).unwrap_or_default();
+    let missing: Vec<Option<String>> = (0..amanah::STEPS.len()).map(|i| (marks[i] == amanah::StepState::Done).then(|| super::owed_on(s, &amanah::step_owed(i, &current, &owed))).flatten()).collect();
+    let doc_missing = missing[3].is_some();
+    let mut again = false;
     crate::window::desk::common::section(ui, &title, "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
             for (i, key) in amanah::STEPS.iter().enumerate() {
                 let mark = match marks[i] {
+                    amanah::StepState::Done if missing[i].is_some() => Mark::Warn,
                     amanah::StepState::Done => Mark::Ok,
                     amanah::StepState::Failed => Mark::Bad,
                     amanah::StepState::Running => Mark::Busy,
                     amanah::StepState::Waiting => Mark::Todo,
                 };
                 fm.key(("publish-step", &whose, next_version, i));
-                fm.row_with(ui, Some(mark), &super::said_in(Key::of_studio_step(key), key), "", galeed_ui::card::Value::None, |_| {});
+                fm.row_with(ui, Some(mark), &super::said_in(Key::of_studio_step(key), key), missing[i].as_deref().unwrap_or_default(), galeed_ui::card::Value::None, |_| {});
             }
             if matches!(subject, amanah::Subject::InFlight(_)) && s.pipeline.minted.as_deref().is_some_and(|m| !m.same_said(draft, &s.templates)) {
                 fm.note(ui, t(Key::StudioPublishingMinted));
@@ -1542,6 +1548,9 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
                     }
                     amanah::CardKey::Step(next) => {
                         go = crate::window::desk::keys::key(ui, t(go_key(next)), galeed_ui::button::Role::Secondary, !busy).clicked();
+                    }
+                    amanah::CardKey::None if doc_missing => {
+                        again = crate::window::desk::keys::write_key(ui, t(Key::StudioDocRepublish), galeed_ui::button::Role::Guide, !busy).clicked();
                     }
                     amanah::CardKey::None => {}
                 }
@@ -1559,6 +1568,9 @@ fn publish_tab(ui: &mut egui::Ui, s: &mut Shell, draft: &Draft) {
             }
         });
     });
+    if again {
+        ask_to_sign(s, crate::state::SignAsked::Document);
+    }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     card_section(ui, s);
     ui.add_space(galeed_ui::tokens::CARD_GAP);

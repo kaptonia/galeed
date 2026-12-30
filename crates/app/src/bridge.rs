@@ -52,7 +52,7 @@ const M_CALL: &str = "eth_call";
 const M_BLOCK: &str = "eth_getBlockByNumber";
 const M_PROOF: &str = "eth_getProof";
 
-mod key {
+pub(crate) mod key {
     pub const FLOWS: &str = "flows";
     pub const ID: &str = "id";
     pub const KIND: &str = "kind";
@@ -310,6 +310,16 @@ impl On {
         self.net.read_value(&self.eps, self.chain, method, Value::Arr(params), &mut weakest).map_err(|f| (R_UNREAD.to_string(), crate::publish::says_of(&f)))
     }
 
+    pub(crate) fn sent(&self, key: &galeed::cryptox::Privkey, call: &galeed_anchor::tx::Call, fees: galeed_chain::send::Fees, note: &dyn Fn(&str) -> Result<(), Value>) -> Result<(String, Value), Value> {
+        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+        self.net.send_call_noted(&self.eps, self.chain, key, call, Some(fees), note, &mut weakest).map(|(signed, receipt)| (galeed::hexform::encode(&signed.tx_hash), receipt))
+    }
+
+    pub(crate) fn emptied(&self, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees) -> Result<(String, Value), Value> {
+        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+        self.net.send_rest(&self.eps, self.chain, key, to, value, fees, &mut weakest, &mut |_| ()).map(|(sent, receipt)| (sent.tx, receipt))
+    }
+
     pub fn has_code(&self, at: &str) -> Result<bool, Said> {
         let code = self.read(M_CODE, vec![s(at), s("latest")])?;
         Ok(code.as_str().and_then(galeed::hexform::decode).is_some_and(|c| !c.is_empty()))
@@ -541,9 +551,7 @@ impl Sender for Funnel<'_> {
         let to = crate::key::Address::parse(&call.to).ok_or_else(|| bad(&call.to))?.0;
         let value = value.parse::<u128>().map_err(|_| bad(value))?;
         let c = galeed_anchor::tx::Call::WithValue { to, value, data: call.data.clone() };
-        let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-        let noted = |tx: &str| note(tx).map_err(|why| bad(&why));
-        self.on.net.send_call_noted(&self.on.eps, self.on.chain, self.key, &c, Some(self.fees), &noted, &mut weakest).map(|(signed, receipt)| (galeed::hexform::encode(&signed.tx_hash), receipt))
+        self.on.sent(self.key, &c, self.fees, &|tx: &str| note(tx).map_err(|why| bad(&why)))
     }
     fn tx_of(&self, sent: &Self::Sent) -> String {
         sent.0.clone()
@@ -708,27 +716,32 @@ fn opened_back(data: &Path, account: &str, w: &crate::publish::Wire) -> Result<(
     Ok((lane, l2, l1))
 }
 
-fn priced(on: &On, call: abi::Call, me: &[u8; 20], amount: Amount) -> Result<(u128, galeed_chain::send::Fees, u128, abi::Call), String> {
+fn short(name: &str, chain: u64, need: u128, have: u128) -> String {
+    use galeed_cli::names as n;
+    crate::lang::with_detail(name, format!("{}={chain}:{}={need}:{}={have}", n::K_CHAIN, n::K_NEED, n::K_HAVE))
+}
+
+pub(crate) fn priced(on: &On, call: abi::Call, me: &[u8; 20], amount: Amount) -> Result<(u128, galeed_chain::send::Fees, u128, abi::Call), String> {
     let to = crate::key::Address::parse(&call.to).ok_or_else(|| call.to.clone())?.0;
     let said = |f: Value| crate::publish::says_of(&f);
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     let me_hex = galeed::hexform::encode(me);
     match amount {
-        Amount::All => match galeed_cli::succession::sweep_reading_of(&on.net, &on.eps, on.chain, me, &to, &call.data, galeed_chain::send::limit_for, &mut weakest).map_err(said)? {
+        Amount::All => match galeed_cli::succession::sweep_reading_of(&on.net, &on.eps, on.chain, me, &to, &call.data, &mut weakest).map_err(said)? {
             galeed_cli::succession::Sweep::Send { held, value, fees } => Ok((value, fees, held, call)),
-            galeed_cli::succession::Sweep::Short { held, cost } => Err(crate::lang::with_detail(R_SHORT, format!("{held}<{cost}"))),
-            galeed_cli::succession::Sweep::Unsettled { held } => Err(crate::lang::with_detail(R_ALL_UNSETTLED, held)),
+            galeed_cli::succession::Sweep::Short { held, cost } => Err(short(R_SHORT, on.chain, cost, held)),
+            galeed_cli::succession::Sweep::Unsettled { held } => Err(crate::lang::with_detail(R_ALL_UNSETTLED, format!("{}={}:{}={held}", galeed_cli::names::K_CHAIN, on.chain, galeed_cli::names::K_HAVE))),
         },
         Amount::Wei(0) => Err(R_ZERO.to_string()),
         Amount::Wei(value) => {
             let held = on.held(&me_hex).map_err(|(n, d)| crate::lang::with_detail(&n, d))?;
             if held <= value {
-                return Err(crate::lang::with_detail(R_SHORT, format!("{held}<{}", value.saturating_add(1))));
+                return Err(short(R_SHORT, on.chain, value.saturating_add(1), held));
             }
             let fees = on.net.plan_fees_valued(&on.eps, on.chain, me, &to, value, &call.data, &mut weakest).map_err(said)?;
             let need = fees.cap_wei().saturating_add(value);
             if held < need {
-                return Err(crate::lang::with_detail(R_SHORT, format!("{held}<{need}")));
+                return Err(short(R_SHORT, on.chain, need, held));
             }
             Ok((value, fees, held, call))
         }
@@ -739,8 +752,16 @@ fn said_text((n, d): Said) -> String {
     crate::lang::with_detail(&n, d)
 }
 
+fn proving_short(name: &str, detail: &str, chain: u64) -> Option<String> {
+    let wei: Vec<u128> = detail.split(' ').filter_map(|w| w.parse().ok()).collect();
+    match (name == ws::E_FLOW_L1_SHORT, wei.as_slice()) {
+        (true, [have, need]) => Some(short(name, chain, *need, *have)),
+        _ => None,
+    }
+}
+
 fn checked_back(l1: &On, l2: &On, lane: &WithdrawLane, me: &str) -> Result<ws::Checked, String> {
-    ws::check(&Pv { l1: Ok(l1), l2 }, lane, me, false).map_err(said_text)
+    ws::check(&Pv { l1: Ok(l1), l2 }, lane, me, false).map_err(|(n, d)| proving_short(&n, &d, l1.chain).unwrap_or_else(|| said_text((n, d))))
 }
 
 pub fn trial(data: &Path, account: &str, me: &str, w: &crate::publish::Wire, amount: Amount, to: Option<u64>) -> Result<Trial, String> {
@@ -892,7 +913,7 @@ fn next_ready(data: &Path, account: &str, me: &str, id: &str, now: u64) -> Resul
     let fees = galeed_chain::send::Fees { gas_limit: fees.gas_limit.max(next.floor), ..fees };
     let held = l1.held(me).map_err(said_text)?;
     if held < fees.cap_wei() {
-        return Err(crate::lang::with_detail(ws::E_FLOW_L1_SHORT, format!("{held}<{}", fees.cap_wei())));
+        return Err(short(ws::E_FLOW_L1_SHORT, l1.chain, fees.cap_wei(), held));
     }
     Ok(Ready { id: f.id.clone(), step: next.step, call: next.call, fees, held, l1 })
 }
@@ -1281,6 +1302,16 @@ pub fn find_tx(data: &Path, account: &str, me: &str, chain: u64, tx: &str, now: 
 
 pub const DECIMALS: u8 = 18;
 
+pub fn amount_asked(typed: &str, all: bool) -> Result<Option<Amount>, &'static str> {
+    if all {
+        return Ok(Some(Amount::All));
+    }
+    if typed.trim().is_empty() {
+        return Ok(None);
+    }
+    wei_of(typed).map(|w| Some(Amount::Wei(w)))
+}
+
 pub fn wei_of(text: &str) -> Result<u128, &'static str> {
     galeed_cli::units::units_of(text, DECIMALS)?.parse().map_err(|_| galeed_cli::units::AMOUNT_TOO_LARGE)
 }
@@ -1382,13 +1413,7 @@ impl Sheet {
     }
 
     pub fn asked(&self) -> Result<Option<Amount>, &'static str> {
-        if self.all {
-            return Ok(Some(Amount::All));
-        }
-        if self.typed.trim().is_empty() {
-            return Ok(None);
-        }
-        wei_of(&self.typed).map(|w| Some(Amount::Wei(w)))
+        amount_asked(&self.typed, self.all)
     }
 
     pub fn tried(&self) -> Option<&Result<Trial, String>> {

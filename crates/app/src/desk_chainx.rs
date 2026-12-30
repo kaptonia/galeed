@@ -5,12 +5,6 @@ use galeed_chain::errors::{self, ChainError};
 use galeed_chain::said::{self, Refusal};
 
 
-const INDEX_NO_RECEIPT: &str = "NO_RECEIPT";
-
-const INDEX_NOT_IN_RECEIPT: &str = "LOG_NOT_IN_RECEIPT";
-
-const INDEX_NO_TX_HASH: &str = "NO_TX_HASH";
-
 const INDEX_BEHIND: &str = "BEHIND";
 
 const NO_ADDRESS: &str = "eth_getLogs NO_ADDRESS";
@@ -37,15 +31,12 @@ pub enum Known {
     NotRecorded,
     Contradiction,
     Unreadable,
-    IndexNoReceipt,
-    IndexNotInReceipt,
-    IndexNoTxHash,
     IndexBehind,
     NoAddress,
 }
 
 impl Known {
-    pub const ALL: [Known; 24] = [
+    pub const ALL: [Known; 21] = [
         Known::NoEndpoint,
         Known::Address,
         Known::Name,
@@ -65,9 +56,6 @@ impl Known {
         Known::NotRecorded,
         Known::Contradiction,
         Known::Unreadable,
-        Known::IndexNoReceipt,
-        Known::IndexNotInReceipt,
-        Known::IndexNoTxHash,
         Known::IndexBehind,
         Known::NoAddress,
     ];
@@ -94,9 +82,6 @@ impl Known {
             Known::NotRecorded => "chain.not-recorded",
             Known::Contradiction => "chain.recording-contradicts",
             Known::Unreadable => "chain.unreadable",
-            Known::IndexNoReceipt => "chain.index-no-receipt",
-            Known::IndexNotInReceipt => "chain.index-log-not-in-receipt",
-            Known::IndexNoTxHash => "chain.index-no-tx-hash",
             Known::IndexBehind => "chain.index-behind",
             Known::NoAddress => "chain.no-address",
         }
@@ -124,9 +109,6 @@ impl Known {
             Known::NotRecorded => Key::ChainNotRecorded,
             Known::Contradiction => Key::ChainRecordingContradicts,
             Known::Unreadable => Key::ChainUnreadable,
-            Known::IndexNoReceipt => Key::ChainIndexNoReceipt,
-            Known::IndexNotInReceipt => Key::ChainIndexNotInReceipt,
-            Known::IndexNoTxHash => Key::ChainIndexNoTxHash,
             Known::IndexBehind => Key::ChainIndexBehind,
             Known::NoAddress => Key::ChainNoAddress,
         }
@@ -204,13 +186,7 @@ impl Known {
     fn of_unreadable(words: &str) -> Known {
         let said: Vec<&str> = words.split(' ').collect();
         let Some(at) = said.iter().position(|w| *w == galeed_chain::scan::LOG_INDEX) else { return Known::Unreadable };
-        match (said.get(at + 1).copied(), said.get(at + 2).copied(), said.get(at + 3).copied()) {
-            (_, _, Some(INDEX_NO_RECEIPT)) => Known::IndexNoReceipt,
-            (_, _, Some(INDEX_NOT_IN_RECEIPT)) => Known::IndexNotInReceipt,
-            (_, _, Some(INDEX_NO_TX_HASH)) => Known::IndexNoTxHash,
-            (_, Some(INDEX_BEHIND), _) => Known::IndexBehind,
-            _ => Known::Unreadable,
-        }
+        if said.get(at + 2) == Some(&INDEX_BEHIND) { Known::IndexBehind } else { Known::Unreadable }
     }
 
     pub fn of_face(face: &Value) -> Option<Known> {
@@ -270,16 +246,9 @@ mod tests {
         assert_eq!(Known::of(&refuses), Known::Node(crate::fault::Known::ProxyCredentialsRefused));
         assert_ne!(Known::of(&Trouble::Transport(galeed_chain::rpc::Broke::Proxy { node: "http://n".into(), said: "down".into() })), Known::Connect);
         assert_eq!(Known::of_error(&ChainError::no_endpoint(1)), Known::NoEndpoint);
-        let doubted = |words: &str| ChainError::of("https://logs.example/", galeed_chain::judge::Missing::Unreadable(format!("logs.example {} {} node.example {words} 0x{}", galeed_chain::scan::LOG_INDEX, galeed_chain::chaintime::RECEIPT_METHOD, "ab".repeat(32))));
-        for (words, want) in [(INDEX_NO_RECEIPT, Known::IndexNoReceipt), (INDEX_NOT_IN_RECEIPT, Known::IndexNotInReceipt)] {
-            let e = doubted(words);
-            assert_eq!((Known::of_error(&e), Known::of_face(&e.face())), (want, Some(want)), "victim: one told only that a node's answer did not read, never that the log index gave a log the node does not hold");
-        }
         let index_said = |said: &str| ChainError::of("https://logs.example/", galeed_chain::judge::Missing::Unreadable(format!("logs.example {} {said}", galeed_chain::scan::LOG_INDEX)));
-        for (said, want) in [("eth_getLogs node.example NO_TX_HASH", Known::IndexNoTxHash), ("eth_blockNumber BEHIND 90", Known::IndexBehind)] {
-            let e = index_said(said);
-            assert_eq!((Known::of_error(&e), Known::of_face(&e.face())), (want, Some(want)), "{said}: victim: one told only that an answer did not read");
-        }
+        let e = index_said("eth_blockNumber BEHIND 90");
+        assert_eq!((Known::of_error(&e), Known::of_face(&e.face())), (Known::IndexBehind, Some(Known::IndexBehind)), "victim: one told only that an answer did not read");
         let unaddressed = ChainError::of("https://node.example/", galeed_chain::judge::Missing::Trouble(Trouble::Transport(rpc::Broke::Said("chain 1 eth_getLogs NO_ADDRESS".into()))));
         assert_eq!((Known::of_error(&unaddressed), Known::of_face(&unaddressed.face())), (Known::NoAddress, Some(Known::NoAddress)), "victim: one told a node failed while no public node was asked");
         let not_kept = ChainError::of("https://node.example/", galeed_chain::judge::Missing::Trouble(Trouble::Transport(rpc::Broke::ReceiptNotKept { node: "node.example".into(), block: 5 })));

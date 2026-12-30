@@ -27,6 +27,28 @@ impl Need {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Takes {
+    Text,
+    Path,
+    Whole,
+    Moment { by_clock: bool },
+    OnOff,
+    Words(&'static [&'static str]),
+    Address,
+    Hash,
+}
+
+pub(crate) fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+pub fn asked(verb: &str) -> Vec<Need> {
+    let filled = |n: &Need| n.flags().iter().any(|f| crate::desk_own::STRIPPED.contains(f));
+    let itself = crate::verbs_own::ASKED.iter().filter(|(v, _)| *v == verb).flat_map(|(_, n)| n.iter());
+    required(verb, false).iter().chain(itself).copied().filter(|n| !filled(n)).collect()
+}
+
 pub fn required(verb: &str, homed: bool) -> &'static [Need] {
     if homed && (crate::desk_own::home_flags(verb).is_some() || BY_HAND.contains(&verb)) {
         return home_needs(verb);

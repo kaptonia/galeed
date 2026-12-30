@@ -54,7 +54,61 @@ fn each_chore_says_when_it_is_next_due_and_starts_then_with_nothing_else_stirrin
 }
 
 #[test]
-fn a_guild_draws_at_every_block_of_the_chains_it_is_engaged_on_and_one_engaged_nowhere_is_not_woken_for_it() {
+fn a_guild_looks_for_draws_at_a_steady_beat_and_at_every_block_only_where_one_is_waiting() {
+    let (_turn, mut s) = judge(0x65);
+    let start = crate::deskcore::now();
+    s.background_tick(start, None);
+    s.audit.last = start;
+    s.seat = SEATS[1];
+    s.bg.draw_chains = Some((start, vec![1, 10]));
+    s.bg.last_draws = vec![(1, start), (10, start)];
+    assert_eq!(s.next_chore_at(start), Some(start + crate::background::DRAW_EVERY), "victim: every other window on the machine, throttled by the public nodes this one asks at every block of a fast chain");
+    s.bg.draws_waiting = vec![10];
+    assert_eq!(s.next_chore_at(start), Some(start + 2), "victim: the parties of a case whose judge is drawn blocks later than it could be");
+    assert_eq!([1, 10].map(|c| s.draw_every(c, 1)), [12, 2], "only the chain whose case waits");
+}
+
+#[test]
+fn a_members_new_seat_told_by_the_beat_is_wanted_until_the_page_has_it() {
+    let (_turn, mut s) = judge(0x66);
+    let start = crate::deskcore::now();
+    s.background_tick(start, None);
+    s.audit.last = start;
+    s.seat = SEATS[1];
+    let (member, case) = (format!("0x{}", "a1".repeat(20)), format!("0x{}", "c1".repeat(32)));
+    let at = galeed_venue::read::SeatedAt { address: format!("0x{}", "ee".repeat(20)), case_id: case.clone(), seat: 0, judge: member.clone() };
+    s.bg.draw_chains = Some((start, Vec::new()));
+    s.bg.last_cases = start;
+    s.cases_told(10, vec![at.clone(), at.clone()]);
+    assert_eq!(s.bg.cases_wanted.len(), 1);
+    assert_eq!(s.next_chore_at(start), Some(start + crate::background::CASES_EVERY), "victim: a guild whose member took on a case, woken for it minutes later");
+    let seat = crate::quality::Profile { listed: member.clone(), ..Default::default() };
+    s.quality.profiles = vec![seat.clone()];
+    s.cases_seen();
+    assert_eq!(s.bg.cases_wanted.len(), 1, "a node a block behind: asked for once more");
+    let (item, held) = (crate::watch::Item { chain_id: 10, contract: at.address.clone(), ..Default::default() }, crate::watch::Seat { case_id: case, seat: 0, at: at.address.clone(), ..Default::default() });
+    s.quality.profiles = vec![crate::quality::Profile { seats: vec![(item, held)], ..seat }];
+    s.cases_seen();
+    assert!(s.bg.cases_wanted.is_empty(), "on the page: nothing more is asked");
+    s.cases_told(10, vec![at]);
+    assert!(s.bg.cases_wanted.is_empty(), "nor for one already there");
+}
+
+#[test]
+fn opening_the_cases_page_of_a_guild_asks_at_once() {
+    let (_turn, mut s) = judge(0x67);
+    let start = crate::deskcore::now();
+    s.background_tick(start, None);
+    s.audit.last = start;
+    s.seat = SEATS[1];
+    s.bg.draw_chains = Some((start, vec![1]));
+    s.bg.last_draws = vec![(1, start)];
+    s.page_entered(crate::state::Page::Cases);
+    assert_eq!(s.next_chore_at(start), Some(start), "victim: a guild that opens the page to see a new case and does not");
+}
+
+#[test]
+fn a_guild_draws_on_the_chains_it_is_engaged_on_and_one_engaged_nowhere_is_not_woken_for_a_draw() {
     let (_turn, mut s) = judge(0x62);
     let start = crate::deskcore::now();
     s.background_tick(start, None);
@@ -64,7 +118,7 @@ fn a_guild_draws_at_every_block_of_the_chains_it_is_engaged_on_and_one_engaged_n
     s.bg.last_draws = vec![(1, start)];
     assert_eq!(s.next_chore_at(start), Some(start + crate::background::DRAW_EVERY), "victim: a guild whose draw comes minutes late because no one looks at its window");
     s.bg.draw_chains = Some((start, Vec::new()));
-    assert_eq!(s.next_chore_at(start), Some(start + 60), "engaged nowhere: the next is the minute's");
+    assert_eq!(s.next_chore_at(start), Some(start + crate::background::CASES_EVERY), "engaged nowhere: the next is the look for its members' new cases");
 }
 
 #[test]
@@ -129,7 +183,7 @@ fn wait_of(ctx: &egui::Context, p: &mut Painter, t: &mut f64) -> f64 {
 }
 
 #[test]
-fn b1527_a_window_left_alone_asks_for_the_minute_and_not_twice_a_second_past_the_lock_that_is_off() {
+fn a_window_left_alone_asks_for_the_minute_and_not_twice_a_second_past_the_lock_that_is_off() {
     let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x65; 16], "judge");
     let ctx = egui::Context::default();
     let mut p = Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));

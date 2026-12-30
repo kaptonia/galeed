@@ -986,6 +986,10 @@ pub fn told_anywhere(h: &dyn Host, owner: &str, set: &Set) -> bool {
 }
 
 pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, bool)> {
+    publish_told(h, owner, set, force).into_iter().map(|(u, why)| (u, why.is_none())).collect()
+}
+
+pub fn publish_told(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
     let now = h.now();
     let targets = book::targets(&directory(), &set.inbox);
     let self_rec = mine_of(h, owner);
@@ -996,13 +1000,16 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
     let Ok(m) = Me::of(h, owner) else { return Vec::new() };
     let Ok(evs) = book::statements(h, owner, &m, set.on, &set.inbox, &set.files, now) else { return Vec::new() };
     let mut sess = Session::directory(&due, now);
-    let mut out: Vec<(String, bool)> = due.iter().map(|u| (u.clone(), true)).collect();
+    let mut out: Vec<(String, Option<Said>)> = due.iter().map(|u| (u.clone(), None)).collect();
     for e in &evs {
         for (url, r) in sess.publish_all(e, Some(&m.comm)) {
-            if !matches!(r, Ok(crate::relay::Put::Taken))
-                && let Some(x) = out.iter_mut().find(|(u, _)| *u == url)
-            {
-                x.1 = false;
+            let why = match r {
+                Ok(crate::relay::Put::Taken) => continue,
+                Ok(crate::relay::Put::Refused(why)) => (crate::refuse::RELAY_REFUSED.to_string(), why),
+                Err(e) => said(e),
+            };
+            if let Some(x) = out.iter_mut().find(|(u, _)| *u == url) {
+                x.1.get_or_insert(why);
             }
         }
     }
@@ -1011,8 +1018,8 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
         if set.on && self_rec.since == 0 {
             self_rec.since = self_rec.published.iter().map(|(_, t)| *t).min().unwrap_or(now);
         }
-        for (u, ok) in &out {
-            if *ok {
+        for (u, why) in &out {
+            if why.is_none() {
                 self_rec.told(owner, u, now);
             }
         }
@@ -1020,16 +1027,16 @@ pub fn publish(h: &dyn Host, owner: &str, set: &Set, force: bool) -> Vec<(String
     out
 }
 
-pub fn publish_every(h: &dyn Host, set: &Set, force: bool) -> Vec<(String, bool)> {
-    let mut out: Vec<(String, bool)> = Vec::new();
+pub fn publish_every(h: &dyn Host, set: &Set, force: bool) -> Vec<(String, Option<Said>)> {
+    let mut out: Vec<(String, Option<Said>)> = Vec::new();
     let mut owners: Vec<String> = h.locals().into_iter().map(|(o, _)| o).collect();
     owners.sort();
     owners.dedup();
     for owner in owners {
-        for (u, ok) in publish(h, &owner, set, force) {
+        for (u, why) in publish_told(h, &owner, set, force) {
             match out.iter_mut().find(|(x, _)| *x == u) {
-                Some(x) => x.1 &= ok,
-                None => out.push((u, ok)),
+                Some(x) => x.1 = x.1.take().or(why),
+                None => out.push((u, why)),
             }
         }
     }
@@ -1476,8 +1483,13 @@ pub fn station(list: &mut Vec<String>, url: &str, add: bool, relay: bool) -> Res
 }
 
 pub fn bindings_of(pubkeys: &[[u8; 32]], now: u64) -> Vec<Event> {
+    bindings_asked(pubkeys, now).0
+}
+
+pub fn bindings_asked(pubkeys: &[[u8; 32]], now: u64) -> (Vec<Event>, bool) {
     let mut dir = Session::directory(&directory(), now);
     let mut out = Vec::new();
+    let mut answered = true;
     let mut seen: Vec<[u8; 32]> = Vec::new();
     for k in pubkeys {
         if seen.contains(k) {
@@ -1485,13 +1497,14 @@ pub fn bindings_of(pubkeys: &[[u8; 32]], now: u64) -> Vec<Event> {
         }
         seen.push(*k);
         let f = crate::relay::filter(&[crate::KIND_BINDING], &[hexs::lower(k)], &[], None);
-        let (evs, _) = dir.query_all(&f, &[]);
+        let (evs, n) = dir.query_all(&f, &[]);
+        answered &= n > 0;
         if let Some(b) = evs.into_iter().filter(|e| crate::key::read(e).is_some()).max_by_key(|e| e.created_at) {
             out.push(b);
         }
     }
     dir.close();
-    out
+    (out, answered)
 }
 
 pub fn live_filter(keys: &[[u8; 32]], since: u64) -> Value {

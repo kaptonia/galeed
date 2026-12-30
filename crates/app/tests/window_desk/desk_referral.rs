@@ -662,6 +662,7 @@ fn a_registry_not_deployed_is_said_in_each_table_with_no_node_asked() {
 
 #[test]
 fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_its_unit() {
+    let _turn = crate::desk_port::bench::turn();
     let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-verify-{}", std::process::id())));
     let token = "0x00000000000000000000000000000000000000c7";
     let seat = |tok: &str| Value::Obj(vec![
@@ -685,7 +686,8 @@ fn a_verifications_fees_go_through_the_token_table_and_an_unlisted_token_says_it
 
 #[test]
 fn a_reading_that_did_not_come_back_is_named_and_is_never_out_of_scope() {
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t199-unread-{}", std::process::id())));
+    let _turn = crate::desk_port::bench::turn();
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t200-unread-{}", std::process::id())));
     crate::lang::set(crate::lang::Lang::Zh);
     let unread = |item: &str| Value::Obj(vec![(n::K_ITEM.into(), Value::Str(item.into())), (n::K_WHY.into(), Value::Str(crate::publish::CHAIN_UNREAD.into()))]);
     let whole = Ok(Value::Obj(vec![(n::K_VERDICT.into(), Value::Null), (n::K_SEATS.into(), Value::Arr(vec![])), (n::K_UNREAD.into(), unread("consents"))]));
@@ -711,7 +713,8 @@ fn verdict_of(cover: Vec<(&str, Value)>, more: Vec<(&str, Value)>) -> Value {
 
 #[test]
 fn a_split_is_checked_row_for_row_and_an_own_contract_is_said_to_be_left_unchecked() {
-    let s = Shell::new(std::env::temp_dir().join(format!("gd-t199-split-{}", std::process::id())));
+    let _turn = crate::desk_port::bench::turn();
+    let s = Shell::new(std::env::temp_dir().join(format!("gd-t200-split-{}", std::process::id())));
     crate::lang::set(crate::lang::Lang::Zh);
     let at = |n: u8| format!("0x{}", format!("{n:02x}").repeat(20));
     let share = |bps: u64| Value::Arr(vec![Value::Obj(vec![(m::BPS.into(), Value::Int(bps)), (m::PAYEE.into(), Value::Str(at(0xb1)))])]);
@@ -742,6 +745,7 @@ fn an_answer_is_shown_beside_the_question_it_was_asked_and_no_other() {
 
 #[test]
 fn a_case_address_copied_in_small_letters_is_taken_and_a_wrong_checksum_is_not() {
+    let _turn = crate::desk_port::bench::turn();
     let good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
     crate::lang::set(crate::lang::Lang::Zh);
     assert_eq!(case_address_says(&good.to_ascii_lowercase()), Ok(good.to_ascii_lowercase()), "victim: one who pastes the address the case page itself copied");
@@ -848,6 +852,7 @@ fn eight_segments_are_drawn_whole_and_a_ninth_is_not_offered() {
 
 #[test]
 fn a_guilds_share_above_the_whole_is_said_at_the_segment_it_breaks() {
+    let _turn = crate::desk_port::bench::turn();
     crate::lang::set(crate::lang::Lang::Zh);
     let f = Form { guild_pct: "10".into(), payee: "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed".into(), segs: vec![SegForm { days: "30".into(), pct: "95".into() }, SegForm { days: "30".into(), pct: "90".into() }], ..Form::default() };
     let says = judge_form(&f, false, 0, crate::clock::Zone::Utc);
@@ -873,6 +878,7 @@ fn the_window_and_the_command_line_write_one_declaration_in_the_same_bytes() {
 
 #[test]
 fn the_coverage_table_goes_with_the_seats_and_declarations_it_was_read_over() {
+    let _turn = crate::desk_port::bench::turn();
     let mut s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-cover-{}", std::process::id())));
     s.desk.referral.cases = Some(Ok(Vec::new()));
     crate::window::desk::cases::clear_chain(&mut s);
@@ -924,4 +930,92 @@ fn an_address_read_as_a_wallet_is_read_again_when_publishing_is_pressed() {
     assert!(w.shows(t(Key::RefNoCode)), "{:?}", w.painted());
     w.press(t(Key::RefPublish), 0);
     assert!(!w.p.shell().desk.desk.referral.code.iter().any(|(_, _, r)| *r == Ok(None)), "victim: a judge whose contract stands by now, told it is a wallet until the program is opened again");
+}
+
+fn read_moments_ago(s: &mut Shell, status: &str) {
+    let row = Decl { id: "0xd1".into(), status: status.into(), ..Decl::default() };
+    s.desk.referral.owner = (s.seat.to_string(), s.account().unwrap_or_default());
+    s.desk.referral.mine = Some(Ok(Listing { decls: vec![row], ..Listing::default() }));
+    s.desk.referral.cases = Some(Ok(Vec::new()));
+    s.desk.referral.guilds = Some(Ok(Vec::new()));
+    s.desk.referral.at = Some((s.read_at(), std::time::Instant::now(), s.synced));
+}
+
+#[test]
+fn a_sync_rereads_the_list_at_the_new_chain_time_without_waiting_a_minute() {
+    let (_t, mut s, _) = judge(0x4d);
+    read_moments_ago(&mut s, "live");
+    let first = s.line_first().chain_id;
+    s.keep_time(first, crate::chaintime::ChainNow::at(2_000_000_000), None);
+    let reads = |s: &Shell| s.desk.referral.at.as_ref().map(|(at, _, _)| at.now) == Some(s.read_at().now);
+    read_again(&mut s);
+    assert!(!reads(&s), "within the minute a moved chain time alone reads nothing again");
+    s.synced += 1;
+    read_again(&mut s);
+    assert!(reads(&s), "victim: a guild whose broker has consented, pressing Sync while the list still says it waits for the consent");
+}
+
+#[test]
+fn only_a_list_with_something_waiting_on_the_chain_looks_again_by_itself() {
+    let (_t, mut s, _) = judge(0x4e);
+    let ctx = egui::Context::default();
+    let looks = |s: &mut Shell| {
+        s.desk.referral.looked = None;
+        look_while_waiting(&ctx, s);
+        s.desk.referral.looked.is_some()
+    };
+    read_moments_ago(&mut s, "live");
+    assert!(!looks(&mut s), "nothing waits: no node is asked on a clock");
+    read_moments_ago(&mut s, rr::STATUS_AWAITING);
+    assert!(looks(&mut s), "a consent awaited is looked for while the page is open");
+}
+
+fn told_at(width: f32, rows: &[CaseRow], dues: bool, press: Option<&str>) -> Vec<(String, egui::Pos2)> {
+    let (_t, s, _) = judge(47);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let mut at: Vec<(String, egui::Pos2)> = Vec::new();
+    for i in 0..8 {
+        let events = match press.and_then(|w| at.iter().find(|(x, _)| x == w)).filter(|_| i == 3) {
+            Some((_, p)) => {
+                let button = |pressed| egui::Event::PointerButton { pos: *p, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                vec![egui::Event::PointerMoved(*p), button(true), button(false)]
+            }
+            None => Vec::new(),
+        };
+        let raw = egui::RawInput { time: Some(i as f64 * 0.2), events, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 900.0))), ..Default::default() };
+        let out = ctx.run_ui(raw, |ui| cases_table(ui, &s, "test.cases", rows, true, dues, ""));
+        at = crate::window::faces::texts_of(&out).into_iter().map(|d| (d.text, d.rect.center())).collect();
+    }
+    at
+}
+
+fn a_breach() -> CaseRow {
+    CaseRow { chain: 1, contract: format!("0x{}", "51".repeat(20)), case: format!("0x{}", "c0".repeat(32)), judge: format!("0x{}", "d8".repeat(20)), client: format!("0x{}", "9f".repeat(20)), at: Some(1_790_000_000), token: String::new(), verdict: Verdict::Broken.word().to_string(), credited: Some(1_000_000), due: Some(200_000), segment: Some(0), bps: Some(2000), ..CaseRow::default() }
+}
+
+#[test]
+fn the_verdict_opens_every_row_and_what_does_not_fit_is_inside_it() {
+    let rows = [a_breach(), CaseRow { contract: format!("0x{}", "52".repeat(20)), verdict: Verdict::Undetermined.word().to_string(), why: "unread".into(), ..a_breach() }];
+    let of = |at: &[(String, egui::Pos2)], w: &str| at.iter().find(|(x, _)| x == w).map(|(_, p)| p.x);
+    for dues in [false, true] {
+        for width in [820.0, 1500.0] {
+            let at = told_at(width, &rows, dues, None);
+            let verdict = of(&at, t(Key::RefColVerdict)).unwrap_or_else(|| panic!("{width}: {at:?}"));
+            let others = [Key::ColCase, Key::IdSeatAuthor, Key::GcasesSeatedAt];
+            assert!(others.iter().all(|k| of(&at, t(*k)).is_some_and(|x| x > verdict)), "victim: a guild that looks at a list of cases and does not see which are breaches: {at:?}");
+            assert!(verdict < width / 3.0, "{width}: in sight without scrolling");
+        }
+    }
+    let wide = told_at(1500.0, &rows, false, None);
+    assert!(of(&wide, t(Key::RefUsedSegment)).is_some() && of(&wide, t(Key::RefColFees)).is_some(), "all eight when they fit: {wide:?}");
+    let narrow = told_at(820.0, &rows, false, None);
+    assert!(of(&narrow, t(Key::RefUsedSegment)).is_none() && of(&narrow, t(Key::RefColFees)).is_none(), "{narrow:?}");
+    let opened = told_at(820.0, &rows, false, Some(&short(&rows[0].contract)));
+    let segment = segment_words(rows[0].segment.zip(rows[0].bps));
+    assert!(of(&opened, t(Key::RefUsedSegment)).is_some() && of(&opened, t(Key::RefColFees)).is_some() && of(&opened, &segment).is_some(), "victim: one who needs the segment and finds it nowhere: {opened:?}");
+    assert_eq!(opened.iter().filter(|(x, _)| *x == segment).count(), 1, "only the row pressed");
+    let y = |k: Key| opened.iter().find(|(x, _)| x == t(k)).map(|(_, p)| p.y).unwrap_or_default();
+    assert!((y(Key::RefColFees) - y(Key::RefUsedSegment) - galeed_ui::tokens::Type::Body.line() - galeed_ui::tokens::KV_ROW_GAP).abs() < 1.5, "the two lines stand apart as on every page");
 }

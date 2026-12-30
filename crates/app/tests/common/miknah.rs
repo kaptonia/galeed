@@ -39,7 +39,7 @@ pub const RULING_FEE: u128 = 1_000_000;
 
 pub fn preset_here() -> app::amanah::kinds::Preset {
     let p = app::amanah::kinds::by_code(PROXY_CODE_HASH).expect("the shipped preset");
-    assert!(!p.deployed(), "no chain of its own yet: this one is the scene's");
+    assert!(p.on(CHAIN).is_none(), "not listed there: this one is the scene's");
     app::amanah::kinds::Preset { chains: vec![(CHAIN, PROXY_CODE_HASH.to_string(), 1)], panels: vec![(CHAIN, p.panel.clone())], ..p.clone() }
 }
 

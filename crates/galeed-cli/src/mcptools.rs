@@ -15,6 +15,8 @@ pub static TABLE: std::sync::LazyLock<Table> = std::sync::LazyLock::new(|| Table
     alone_params: &[crate::names::O_AS, crate::names::O_ROOT],
     alone_home,
     door_reads: &crate::desk_own::READS,
+    says: crate::flagsays::says,
+    guide,
 });
 
 
@@ -30,6 +32,13 @@ fn alone_home(verb: &str, home: &str) -> Vec<String> {
         out.extend([format!("--{}", crate::names::O_VAULT), machine]);
     }
     out
+}
+
+fn guide() -> &'static str {
+    out::say(
+        "home 是一个数据目录的路径,多数工具都要;key-list 列出本机身份。判官:amanah-publish 发布约法,cases 列案件,venue-accept 接单,judge-message-list 与 judge-evidence-list 看消息与证据,venue-rule 作出裁决,venue-withdraw 提取费用。行会:covenant-publish 发布约法,roster-publish 发布名单,panel-engage 承接场所。验证人:papers-import 收派单,papers-report-pack 与 papers-report-commit 交报告。写进账本的条目经 anchor-pending 上链。会发交易的工具花 gas,发出后撤不回;带 estimate 的先给 on 试算。",
+        "home is the path of a data folder, and most tools need it; key-list lists this machine's identities. A judge: amanah-publish publishes the covenant, cases lists the cases, venue-accept takes one, judge-message-list and judge-evidence-list show messages and evidence, venue-rule rules, venue-withdraw draws the fees. A guild: covenant-publish publishes its covenant, roster-publish its roster, panel-engage engages on a venue. A verifier: papers-import takes a dispatch note in, papers-report-pack and papers-report-commit hand the report over. Entries written to the ledger go on chain with anchor-pending. A tool that sends a transaction spends gas and cannot be undone; where it takes estimate, price it first with on.",
+    )
 }
 
 pub const WITHHELD: [&str; 1] = [crate::names::VAULT_INIT];
@@ -49,10 +58,7 @@ const READS: [(&str, &[&str]); 12] = [
     ("contract", &[]),
 ];
 
-const PATHS: [(&str, &str); 135] = [
-    ("judge-message-send-file", "file"),
-    ("judge-evidence-add", "file"),
-    ("judge-evidence-add", "from"),
+const PATHS: [(&str, &str); 162] = [
     ("", "dir"),
     ("", "doc-out"),
     ("", "home"),
@@ -81,6 +87,8 @@ const PATHS: [(&str, &str); 135] = [
     ("audit", "doc"),
     ("audit", "kits"),
     ("audit-options", "kits"),
+    ("bench-report", "engagements"),
+    ("bench-report", "logs"),
     ("case-pack", "file"),
     ("clause-template", "file"),
     ("complaint-receive", "file"),
@@ -97,10 +105,14 @@ const PATHS: [(&str, &str); 135] = [
     ("guild-card-draft-save", "note-md"),
     ("guild-card-publish", "note-md"),
     ("guild-leave", "note-md"),
+    ("hand-over", "ledger"),
     ("import-bundle", "bundle"),
     ("init", "statement"),
     ("invitation-receive", "file"),
     ("judge-card-save", "note-md"),
+    ("judge-evidence-add", "file"),
+    ("judge-evidence-add", "from"),
+    ("judge-message-send-file", "file"),
     ("judge-succeed", "request"),
     ("judge-succeed", "statement"),
     ("judge-succeed", "to-key-file"),
@@ -123,6 +135,7 @@ const PATHS: [(&str, &str); 135] = [
     ("papers-door", "audit"),
     ("papers-door", "basis"),
     ("papers-door", "bench"),
+    ("papers-door", "contract"),
     ("papers-door", "kits"),
     ("papers-door", "note"),
     ("papers-door", "pass"),
@@ -141,6 +154,11 @@ const PATHS: [(&str, &str); 135] = [
     ("papers-pair-refusal", "refusal"),
     ("papers-pass-check", "pass"),
     ("papers-pass-sign", "note"),
+    ("papers-qr-decode", "note-out"),
+    ("papers-qr-decode", "pass-out"),
+    ("papers-qr-decode", "payload"),
+    ("papers-qr-encode", "note"),
+    ("papers-qr-encode", "pass"),
     ("papers-refusal-check", "refusal"),
     ("papers-refusal-sign", "note"),
     ("papers-refusal-sign", "pass"),
@@ -153,26 +171,43 @@ const PATHS: [(&str, &str); 135] = [
     ("papers-report-pack", "text"),
     ("papers-report-sign", "note"),
     ("papers-report-sign", "text"),
+    ("papers-resolve-bench", "logs"),
     ("papers-service-check", "file"),
     ("papers-service-migrate", "request"),
     ("papers-service-migrate", "to-key-file"),
     ("proofkit", "kit"),
     ("protocol-save", "file"),
+    ("quote-encode", "values"),
     ("referral-declare", "note-md"),
     ("referral-publish", "note-md"),
     ("registry-doc", "basis"),
     ("registry-doc", "check"),
     ("registry-doc", "entry"),
     ("resignation", "statement"),
+    ("rest-add", "rest-key-file"),
+    ("roster-build", "base"),
+    ("roster-build", "doc"),
+    ("roster-diff", "build"),
+    ("roster-diff", "logs"),
+    ("roster-diff", "receipt-out"),
     ("roster-draft-save", "file"),
     ("roster-dues", "logs"),
+    ("roster-proposal-status", "file"),
     ("roster-publish", "build"),
     ("roster-publish", "receipt"),
     ("roster-succeed", "request"),
     ("roster-succeed", "to-key-file"),
+    ("roster-verify", "logs"),
     ("router-deploy", "rules"),
     ("seat-report-save", "file"),
+    ("succession", "data"),
+    ("succession", "key-file"),
+    ("succession", "ledger"),
+    ("succession", "statement"),
+    ("succession", "vault"),
     ("succession-accede", "declaration"),
+    ("take-over", "handoff"),
+    ("take-over", "ledger"),
     ("terms-verify", "file"),
     ("vault-backup", "backup-password-file"),
     ("vault-backup-peek", "backup-password-file"),
@@ -180,6 +215,7 @@ const PATHS: [(&str, &str); 135] = [
     ("venue-accept-auto", "amanah"),
     ("venue-accept-auto", "doc"),
     ("venue-commit", "amanah"),
+    ("venue-outcome", "extra"),
     ("venue-resign", "statement"),
     ("venue-rule", "extra"),
     ("venue-rule", "verdict"),
@@ -189,7 +225,7 @@ const PATHS: [(&str, &str); 135] = [
 
 static SENDS_ALL: std::sync::LazyLock<Vec<&str>> = std::sync::LazyLock::new(|| SENDS.iter().chain(crate::names::SIGNED_OUT.iter()).copied().collect());
 
-const SENDS: [&str; 45] = [
+const SENDS: [&str; 46] = [
     "anchor",
     "clear-delegation",
     "router-deploy",
@@ -235,6 +271,7 @@ const SENDS: [&str; 45] = [
     "chain-align",
     "chain-bridge",
     "chain-bridge-next",
+    "wallet-send",
 ];
 
 fn told(tool: &str) -> &'static str {
@@ -396,10 +433,10 @@ fn told(tool: &str) -> &'static str {
         "account-take-over" => ("接管另一台机器上的席位", "Take over a seat from another machine"),
         "account-hand-over" => ("把本机的席位交给另一台机器", "Hand this machine's seat over to another machine"),
         "dossier-destroy" => ("销毁一份判官文件", "Destroy a judge's dossier"),
-        "papers-service-migrate" => ("把验证服务迁到新钥", "Move the verifier service to a new key"),
-        "judge-succeed" => ("判官换钥:把本席交给继任的钥", "Rekey the judge: hand this seat to its successor key"),
+        "papers-service-migrate" => ("把验证服务迁到新钥;带 --estimate on 只试算", "Move the verifier service to a new key; --estimate on only prices it"),
+        "judge-succeed" => ("判官换钥:把本席交给继任的钥;带 --estimate on 只试算", "Rekey the judge: hand this seat to its successor key; --estimate on only prices it"),
         "resend" => ("加价重发一笔卡住的交易", "Resend a stuck transaction at a higher fee"),
-        "roster-succeed" => ("行会换钥:把行会交给继任的钥", "Rekey the guild: hand it to its successor key"),
+        "roster-succeed" => ("行会换钥:把行会交给继任的钥;带 --estimate on 只试算", "Rekey the guild: hand it to its successor key; --estimate on only prices it"),
         "ledger-retrieve" => ("从备份取回一本账本", "Retrieve a ledger from a backup"),
         "registry-save" => ("存下这本账本的链与登记合约", "Save this ledger's chain and registry"),
         "endpoints-set" => ("存下这本账本的节点", "Save this ledger's nodes"),
@@ -490,6 +527,7 @@ fn told(tool: &str) -> &'static str {
         crate::names::A_CHAIN_REMOVE => ("移除一条链(一律拒)", "Remove a chain (always refused)"),
         crate::names::A_CHAIN_ALIGN => ("多链对齐检查,带 --fix on 即补发;--home-rulings 开关「在账本根链同步锚定裁决」", "Check that every chain holds the same set; --fix on sends what is missing; --home-rulings on|off sets whether rulings are also anchored on the ledger root chain"),
         crate::names::A_CHAIN_BRIDGE => ("经官方桥把 ETH 从 --chain 所指的链(不给即家的写入链)搬到 --to-chain:从主网到 L2 是存入,从 OP 回主网是提取,要等七天;--amount 填 ETH 数或 all,带 --estimate on 只试算", "Move ETH over the official bridge from the chain --chain names (the home's writing chain without it) to --to-chain: mainnet to an L2 is a deposit, OP back to mainnet a withdrawal that takes seven days; --amount takes an ETH figure or all; --estimate on only prices it"),
+        crate::names::A_WALLET_SEND => ("把现行钥在 --chain 所指的链(不给即家的写入链)上的 ETH 转给 --to;--to-again 照抄一遍 --to,地址簿里的、本机席位的可不给;--amount 填 ETH 数,或 --all on 转全部;带 --estimate on 只试算。转出后收不回", "Send ETH of the current key on the chain --chain names (the home's writing chain without it) to --to; --to-again repeats --to, not needed for an address in the address book or a seat on this machine; --amount is an ETH figure, or --all on sends everything; --estimate on only prices it. It cannot be taken back"),
         crate::names::A_CHAIN_BRIDGE_NEXT => ("发一笔提取的下一步(证明或领取);--id 给记录号,带 --estimate on 只试算", "Send a withdrawal's next step (prove or claim); --id names the record; --estimate on only prices it"),
         crate::names::A_ADDRBOOK_LIST => ("列出地址簿;--query 按备注名或地址筛选", "List the address book; --query narrows it by saved name or address"),
         crate::names::A_ADDRBOOK_ADD => ("把一个地址加进地址簿;地址已在簿中即拒并说出它的备注名", "Add an address to the address book; an address already in it is refused with its saved name"),

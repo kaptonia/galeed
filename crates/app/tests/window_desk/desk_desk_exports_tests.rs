@@ -5,7 +5,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(tag: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("gl-t174-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("gl-t175-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("建得了临时目录");
         Scratch(dir)
@@ -221,6 +221,7 @@ fn only_a_task_given_up_hands_out_a_withdrawal() {
 
 #[test]
 fn the_task_pages_scan_is_the_products_own_read() {
+    let _turn = crate::desk_port::bench::turn();
     let d = std::env::temp_dir().join(format!("gl-b7-scan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -242,6 +243,7 @@ fn the_task_pages_scan_is_the_products_own_read() {
 
 #[test]
 fn an_unread_scan_starts_again_when_the_task_page_comes_back() {
+    let _turn = crate::desk_port::bench::turn();
     let d = std::env::temp_dir().join(format!("gl-b8-scan-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();

@@ -294,6 +294,7 @@ pub enum Said {
     KeyFileOpen,
     NotWithHome,
     DesktopLocked,
+    DesktopReadOnly,
     DoorAlone,
     DesktopClosed,
     DoorPathLong,
@@ -391,7 +392,7 @@ pub enum Said {
 }
 
 impl Said {
-    pub const ALL: [Said; 118] = [
+    pub const ALL: [Said; 119] = [
         Said::Usage,
         Said::NotAVerb,
         Said::NotAFlag,
@@ -416,6 +417,7 @@ impl Said {
         Said::KeyFileOpen,
         Said::NotWithHome,
         Said::DesktopLocked,
+        Said::DesktopReadOnly,
         Said::DoorAlone,
         Said::DesktopClosed,
         Said::DoorPathLong,
@@ -538,6 +540,7 @@ impl Said {
             Said::KeyFileOpen => ("此文件可被其他账户读取(只允许本人可读)", "other accounts can read this file (it must be readable by its owner only)"),
             Said::NotWithHome => ("这一旗不随 --home 用(经桌面做时只收那一行的旗)", "not taken with --home (through the desktop the verb takes its row's flags only)"),
             Said::DesktopLocked => ("桌面锁着或没有打开", "The desktop is locked or not open"),
+            Said::DesktopReadOnly => ("此数据在本机只读,桌面不接命令行;请在桌面按「改由本机写」后再试", "This data is read-only here, so the desktop takes no commands; press “Write from this machine” on the desktop, then try again"),
             Said::DoorAlone => ("纯命令行写入已开启,桌面不接受 --home;请去掉 --home 直接写入", "Writing alone is on, so the desktop takes no --home; write without --home"),
             Said::DesktopClosed => ("桌面在响应之前已锁定、关闭此数据目录或退出", "The desktop locked, closed this data folder or quit before it responded"),
             Said::DoorPathLong => ("本机数据所在文件夹的路径太长,无法连接桌面", "The path of this machine's data folder is too long to reach the desktop"),

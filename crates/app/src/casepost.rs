@@ -871,7 +871,9 @@ pub fn round(data: &Path, now: u64) -> Result<post::Pulled, Said> {
     let h = laid(data, now);
     let got = galeed_casepost::listen::round(&Mailbox { home: &h, former: None }, None).and_then(|p| pulled_with_formers(&h, p));
     galeed_casepost::listen::facts_changed(&Mailbox { home: &h, former: None }, None, &Threads);
-    live_start(data);
+    if live() {
+        live_start(data);
+    }
     if got.as_ref().is_ok_and(|p| !p.closing) {
         crate::exhibits::check_all(data, now);
     }
@@ -1272,11 +1274,34 @@ pub fn out_of(o: &Out) -> Value {
     obj(vec![("ok", Value::Bool(true)), ("id", s(&o.id)), ("seq", Value::Int(o.seq)), ("to", rows_of(o))])
 }
 
-pub fn published_of(rows: &[(String, bool)]) -> Value {
-    Value::Arr(rows.iter().map(|(u, ok)| obj(vec![("url", s(u)), ("ok", Value::Bool(*ok))])).collect())
+pub struct Put {
+    out: Vec<(&'static str, Value)>,
+    published: Vec<(String, Option<Said>)>,
 }
 
-pub fn switch(data: &Path, now: u64, on: bool) -> Result<Value, Said> {
+impl Put {
+    pub fn untaken(&self) -> Option<Said> {
+        let whys: Vec<(&String, &Said)> = self.published.iter().map(|(u, why)| why.as_ref().map(|w| (u, w))).collect::<Option<_>>()?;
+        let (_, (name, _)) = whys.first()?;
+        let each: Vec<String> = whys.iter().map(|(u, (_, d))| if d.starts_with(u.as_str()) { d.clone() } else { format!("{u}: {d}") }).collect();
+        Some(no(name, each.join("; ")))
+    }
+
+    pub fn members(&self) -> Vec<(&'static str, Value)> {
+        let why = |w: &Said| obj(vec![("token", s(&w.0)), ("detail", s(&w.1))]);
+        let rows = self.published.iter().map(|(u, w)| obj(vec![("url", s(u)), ("ok", Value::Bool(w.is_none())), ("why", w.as_ref().map_or(Value::Null, why))])).collect();
+        self.out.iter().cloned().chain([("published", Value::Arr(rows))]).collect()
+    }
+
+    pub fn told(self) -> Result<Value, Said> {
+        match self.untaken() {
+            Some(said) => Err(said),
+            None => Ok(obj([vec![("ok", Value::Bool(true))], self.members()].concat())),
+        }
+    }
+}
+
+pub fn switch(data: &Path, now: u64, on: bool) -> Result<Put, Said> {
     let p = write_settings(data, |p| {
         p.set_up = true;
         p.on = on;
@@ -1289,7 +1314,7 @@ pub fn switch(data: &Path, now: u64, on: bool) -> Result<Value, Said> {
     if on {
         back();
     }
-    Ok(obj(vec![("ok", Value::Bool(true)), ("on", Value::Bool(p.on)), ("setUp", Value::Bool(p.set_up)), ("published", published_of(&published))]))
+    Ok(Put { out: vec![("on", Value::Bool(p.on)), ("setUp", Value::Bool(p.set_up))], published })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1298,7 +1323,7 @@ pub enum Station {
     Files,
 }
 
-pub fn station(data: &Path, now: u64, which: Station, url: &str, add: bool) -> Result<Value, Said> {
+pub fn station(data: &Path, now: u64, which: Station, url: &str, add: bool) -> Result<Put, Said> {
     let p = write_settings(data, |p| {
         let list = match which {
             Station::Inbox => &mut p.inbox,
@@ -1310,13 +1335,8 @@ pub fn station(data: &Path, now: u64, which: Station, url: &str, add: bool) -> R
         Some(set) => post::publish_every(&laid(data, now), &set, true),
         None => Vec::new(),
     };
-    Ok(obj(vec![
-        ("ok", Value::Bool(true)),
-        ("setUp", Value::Bool(p.set_up)),
-        ("inbox", Value::Arr(p.inbox.iter().map(|u| s(u)).collect())),
-        ("files", Value::Arr(p.files.iter().map(|u| s(u)).collect())),
-        ("published", published_of(&published)),
-    ]))
+    let list = |l: &[String]| Value::Arr(l.iter().map(|u| s(u)).collect());
+    Ok(Put { out: vec![("setUp", Value::Bool(p.set_up)), ("inbox", list(&p.inbox)), ("files", list(&p.files))], published })
 }
 
 pub fn land_file(dir: &Path, name: &str, plain: &[u8]) -> Result<PathBuf, Said> {
@@ -1362,7 +1382,7 @@ fn cards_kept_out(h: &Home) {
     }
 }
 
-fn listening(data: &Path) -> bool {
+pub fn listening(data: &Path) -> bool {
     STATIONS.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(d, _)| d == data)
 }
 

@@ -83,6 +83,7 @@ fn the_guild_cards_editor_is_on_a_card_with_its_count_inside() {
 
 #[test]
 fn a_roster_checks_issued_moment_is_written_as_the_page_writes_moments() {
+    let _turn = crate::desk_port::bench::turn();
     let s = Shell::new(std::env::temp_dir().join(format!("gd-r2221-issued-{}", std::process::id())));
     let issued = galeed::json::Value::Int(1_790_000_000);
     let said = verify_value(&s, galeed_roster::key::ISSUED, &issued).expect("said");

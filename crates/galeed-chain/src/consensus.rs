@@ -785,6 +785,9 @@ pub fn kept_out(nodes: &Nodes, served: &[(String, Served)], chain_id: u64) {
 fn chain_of(ep: &mut dyn crate::rpc::Endpoint, run: u64) -> Option<Result<u64, Trouble>> {
     let empty = Value::Arr(Vec::new());
     let place = ep.place();
+    if let Some(t) = crate::action::unnamed(&place) {
+        return Some(Err(t));
+    }
     if crate::endpoints::limited_in_action(&place, CHAIN_ID_METHOD) {
         return Some(Err(crate::endpoints::resting(&place, CHAIN_ID_METHOD).unwrap_or(Trouble::Transport(crate::rpc::Broke::Short))));
     }
@@ -802,6 +805,7 @@ fn chain_of(ep: &mut dyn crate::rpc::Endpoint, run: u64) -> Option<Result<u64, T
     if matches!(got, Err(Trouble::Transport(crate::rpc::Broke::Short))) && crate::endpoints::stopped() {
         return None;
     }
+    crate::action::chain_asked(&place, &got);
     if let Err(t) = &got {
         if crate::patience::class_of(t) == crate::patience::Class::RateLimited {
             crate::endpoints::note_limited(&place, CHAIN_ID_METHOD, t);
@@ -1236,7 +1240,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod t178_tests {
+mod t179_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1288,7 +1292,7 @@ mod t178_tests {
         let counted = c_heads.clone();
         let n = Nodes::new(move |name| {
             let (behind, heads) = if name == "c" { (usize::MAX, counted.clone()) } else { (0, Arc::new(AtomicUsize::new(0))) };
-            (format!("t197-two-{name}"), Ok(Box::new(Behind { name: name.to_string(), behind, low: 8, high: 9, heads }) as Box<dyn crate::rpc::Endpoint + Send>))
+            (format!("t198-two-{name}"), Ok(Box::new(Behind { name: name.to_string(), behind, low: 8, high: 9, heads }) as Box<dyn crate::rpc::Endpoint + Send>))
         });
         let three = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b","c"]}]}"#).unwrap();
         let places: Vec<String> = three.of(1).iter().map(|u| n.place(u)).collect();
@@ -1305,7 +1309,7 @@ mod t178_tests {
     fn a_node_a_few_hundred_milliseconds_behind_is_not_slept_two_seconds_for() {
         assert!(BEHIND_PAUSES[0] <= std::time::Duration::from_millis(250), "追头从短拍起:{:?}", BEHIND_PAUSES[0]);
         assert!(BEHIND_PAUSES.iter().sum::<std::time::Duration>() >= std::time::Duration::from_secs(12), "各拍之和仍过一个公共链块时");
-        let (n, b_heads) = nodes("t162-behind", 1, 8, 9);
+        let (n, b_heads) = nodes("t163-behind", 1, 8, 9);
         let places: Vec<String> = eps().of(1).iter().map(|u| n.place(u)).collect();
         crate::phase::note_landed(1, &places, 9);
         let (h, r) = head_block(&n, &eps(), 1).expect("both reach it");
@@ -1322,7 +1326,7 @@ mod t178_tests {
         let got = crate::send::confirm_each(&mut [&mut a, &mut b], &[5u8; 32], std::time::Duration::from_secs(30), &[]);
         assert!(matches!(got, crate::send::Confirm::Included { block_number: 11, .. }), "{got:?}");
         assert_eq!(b_heads.load(Ordering::SeqCst), 0, "头一家给出之后,第二家不先问头,当拍问回执");
-        let (n, read_heads) = nodes("t162-whole", 1, 10, 11);
+        let (n, read_heads) = nodes("t163-whole", 1, 10, 11);
         let places: Vec<String> = eps().of(1).iter().map(|u| n.place(u)).collect();
         crate::phase::note_landed(1, &places, 11);
         let (h, r) = head_block(&n, &eps(), 1).expect("both reach it");
@@ -1405,7 +1409,7 @@ mod t178_tests {
     #[test]
     fn the_chain_step_has_enough_with_two_places_and_keeps_a_late_answer() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, asked) = saying(&[("t148-a", Some(1), 0), ("t148-b", Some(1), 0), ("t148-c", Some(1), 2000)]);
+        let (n, names, asked) = saying(&[("t149-a", Some(1), 0), ("t149-b", Some(1), 0), ("t149-c", Some(1), 2000)]);
         let started = std::time::Instant::now();
         let got = chain_ids_for(&n, &names, Some(1));
         assert!(started.elapsed() < std::time::Duration::from_millis(1500), "the slow node not waited for: {:?}", started.elapsed());
@@ -1413,7 +1417,7 @@ mod t178_tests {
         std::thread::sleep(std::time::Duration::from_millis(2300));
         let again = chain_ids_for(&n, &names, Some(1));
         assert_eq!(again[2].1, Served::Said(1), "the late answer kept as it came");
-        assert_eq!(asked["t148-c"].load(Ordering::SeqCst), 1, "asked once, never again");
+        assert_eq!(asked["t149-c"].load(Ordering::SeqCst), 1, "asked once, never again");
     }
 
     #[test]
@@ -1433,13 +1437,13 @@ mod t178_tests {
     #[test]
     fn a_node_whose_chain_question_never_went_is_asked_it_once_next_time() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
-        let (n, names, asked) = saying(&[("t151-c", Some(1), 0)]);
+        let (n, names, asked) = saying(&[("t152-c", Some(1), 0)]);
         let line = Line::new(Some(1), RUN.load(Ordering::SeqCst));
         line.set(Asked::Open);
-        LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(n.place("t151-c"), line);
+        LINES.lock().unwrap_or_else(|e| e.into_inner()).insert(n.place("t152-c"), line);
         let got = chain_ids_for(&n, &names, Some(1));
         assert_eq!(got[0].1, Served::Said(1), "{got:?}");
-        assert_eq!(asked["t151-c"].load(Ordering::SeqCst), 1, "asked once, never twice");
+        assert_eq!(asked["t152-c"].load(Ordering::SeqCst), 1, "asked once, never twice");
     }
 
     #[test]
@@ -1498,7 +1502,7 @@ mod t178_tests {
                 "b" => (std::time::Duration::ZERO, "\"0x61\"", Arc::new(AtomicUsize::new(0))),
                 _ => (std::time::Duration::ZERO, "\"0x60\"", Arc::new(AtomicUsize::new(0))),
             };
-            (format!("t150-{name}"), Ok(crate::endpoints::remembering(&format!("t150-{name}"), Box::new(NoBatch(name.to_string(), pause, code, chain)))))
+            (format!("t151-{name}"), Ok(crate::endpoints::remembering(&format!("t151-{name}"), Box::new(NoBatch(name.to_string(), pause, code, chain)))))
         });
         let names: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         let got = chain_ids_for(&n, &names, Some(1));
@@ -1514,11 +1518,54 @@ mod t178_tests {
     fn a_node_that_limits_is_asked_once_in_an_action() {
         crate::patience::set_waits(Some(std::time::Duration::ZERO));
         let _action = crate::action::open(None);
-        let (n, names, asked) = saying(&[("t149-a", Some(1), 0), ("t149-b", Some(1), 0), ("t149-c", None, 0)]);
+        let (n, names, asked) = saying(&[("t150-a", Some(1), 0), ("t150-b", Some(1), 0), ("t150-c", None, 0)]);
         let got = chain_ids_for(&n, &names, Some(1));
         assert!(matches!(got[2].1, Served::Silent(_) | Served::Pending), "{got:?}");
         let _ = chain_ids_for(&n, &names, Some(1));
-        assert!(asked["t149-c"].load(Ordering::SeqCst) <= 1, "asked once in the action: {}", asked["t149-c"].load(Ordering::SeqCst));
+        assert!(asked["t150-c"].load(Ordering::SeqCst) <= 1, "asked once in the action: {}", asked["t150-c"].load(Ordering::SeqCst));
+    }
+
+    struct Spent(String, Option<u64>, Arc<AtomicUsize>, Arc<AtomicUsize>);
+
+    impl crate::rpc::Endpoint for Spent {
+        fn call(&mut self, method: &str, _: &crate::json::Value) -> Result<W, Trouble> {
+            let count = if method == CHAIN_ID_METHOD { &self.2 } else { &self.3 };
+            count.fetch_add(1, Ordering::SeqCst);
+            match self.1 {
+                None => Err(Trouble::Node(r#"{"code":-32001,"message":"You've reached the usage limit for your current plan"}"#.into())),
+                Some(c) if method == CHAIN_ID_METHOD => Ok(crate::wire::parse(format!("\"0x{c:x}\"").as_bytes()).unwrap()),
+                Some(_) => Ok(crate::wire::parse(b"\"0x10\"").unwrap()),
+            }
+        }
+        fn name(&self) -> String {
+            self.0.clone()
+        }
+        fn place(&self) -> String {
+            self.0.clone()
+        }
+    }
+
+    #[test]
+    fn a_node_that_does_not_say_its_chain_is_asked_for_it_once_an_action() {
+        crate::patience::set_waits(Some(std::time::Duration::ZERO));
+        let (chain, other) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (c, o) = (chain.clone(), other.clone());
+        let n = Nodes::new(move |name| {
+            let silent = name == "m67-s";
+            let count = |x: &Arc<AtomicUsize>| if silent { x.clone() } else { Arc::default() };
+            (name.to_string(), Ok(Box::new(Spent(name.to_string(), (!silent).then_some(1), count(&c), count(&o))) as Box<dyn crate::rpc::Endpoint + Send>))
+        });
+        let names: Vec<String> = ["m67-s", "m67-a", "m67-b"].iter().map(|s| s.to_string()).collect();
+        for action in 1..=2 {
+            let _action = crate::action::open(None);
+            for method in ["eth_getBalance", "eth_getCode", "eth_getTransactionCount"] {
+                let _ = chain_ids_for(&n, &names, None);
+                let r = judged(&n, &names, 1, method, &Value::Arr(vec![]), None);
+                assert!(matches!(&r, Reading::Agreed { endpoints: 2, .. }), "the other two make the reading: {r:?}");
+            }
+            assert_eq!(chain.load(Ordering::SeqCst), action, "victim: one with a node past its limit in the table, for whom every step asks it again and waits");
+            assert_eq!(other.load(Ordering::SeqCst), 0, "and it is asked nothing else: which chain it is on is not known");
+        }
     }
 
     #[derive(Default)]

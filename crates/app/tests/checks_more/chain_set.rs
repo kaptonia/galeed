@@ -108,41 +108,53 @@ fn an_old_home_on_a_preset_row_takes_its_log_index_node_on_opening_and_one_remov
 }
 
 #[test]
-fn an_old_home_on_the_nodes_shipped_before_reads_through_the_added_one_from_its_first_opening_and_one_removed_stays_removed() {
-    if super::alone_in(module_path!(), "an_old_home_on_the_nodes_shipped_before_reads_through_the_added_one_from_its_first_opening_and_one_removed_stays_removed") {
+fn an_old_home_on_the_nodes_it_was_shipped_with_reads_through_todays_from_its_first_opening_and_what_its_owner_sets_after_stays() {
+    if super::alone_in(module_path!(), "an_old_home_on_the_nodes_it_was_shipped_with_reads_through_todays_from_its_first_opening_and_what_its_owner_sets_after_stays") {
         return;
     }
     vault_open();
-    let dir = std::env::temp_dir().join(format!("gl-chains-added-node-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let base = std::env::temp_dir().join(format!("gl-chains-shipped-nodes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
     let (sepolia, op) = (app::deploy::named("sepolia").expect("a row"), app::deploy::named("op-mainnet").expect("a row"));
-    let added = |id: u64| galeed_chain::deploy::ADDED.iter().find(|a| a.chain_id == id).expect("a node added");
-    let shipped = |id: u64| added(id).shipped[0].iter().map(|x| x.to_string()).collect::<Vec<_>>();
-    let today = |id: u64| [shipped(id), vec![added(id).node.to_string()]].concat();
+    let shipped = |id: u64| galeed_chain::deploy::SHIPPED.iter().find(|(c, _)| *c == id).map(|(_, t)| t.iter().map(|x| x.to_string()).collect::<Vec<_>>()).expect("a table shipped before");
+    let today = |d: &app::deploy::Deployment| d.nodes.iter().map(|x| x.to_string()).collect::<Vec<_>>();
     let laid = |d: &app::deploy::Deployment, standing, nodes: Vec<String>| galeed_seal::ground::Chain { nodes, ..galeed_seal::ground::Chain::new(d.chain_id, standing, d.registry_address().0, d.from_block) };
     let own = vec!["https://own.example".to_string()];
-    let h = app::home::Home::open_or_create(&dir).expect("a home");
-    let mut s = app::settings::Settings::read(&h).expect("reads");
-    s.chains = vec![laid(sepolia, Standing::Write, shipped(sepolia.chain_id)), laid(op, Standing::Watch, own.clone())];
-    s.write(&h).expect("a home written before the node was added");
-    drop(h);
+    let write = |at: &std::path::Path, chains: Vec<galeed_seal::ground::Chain>| {
+        let h = app::home::Home::open_or_create(at).expect("a home");
+        let mut s = app::settings::Settings::read(&h).expect("reads");
+        s.chains = chains;
+        s.write(&h).expect("a home written by an older version");
+    };
     let nodes = |s: &app::settings::Settings, id: u64| s.chain(id).map(|c| c.nodes.clone()).unwrap_or_default();
+    let specs = |list: Vec<String>| list.iter().map(|u| format!("{}={u}", sepolia.chain_id)).collect::<Vec<_>>().join(" ");
+    let dir = base.join("shipped");
+    write(&dir, vec![laid(sepolia, Standing::Write, shipped(sepolia.chain_id)), laid(op, Standing::Watch, own.clone())]);
     let shell = opened_test_home(&dir);
-    assert_eq!(nodes(&shell.settings, sepolia.chain_id), today(sepolia.chain_id), "opened, the old home has the added node; victim: one whose old receipts only one node still answers for");
+    assert_eq!(nodes(&shell.settings, sepolia.chain_id), today(sepolia), "opened, the old home is on today's table; victim: one whose reads wait on a node that answers nothing");
     let asked: Vec<String> = shell.endpoints.iter().filter(|e| e.chain == sepolia.chain_id).map(|e| e.url.for_transport().to_string()).collect();
-    assert_eq!(asked, today(sepolia.chain_id), "and asks it from this opening on");
+    assert_eq!(asked, today(sepolia), "and asks it from this opening on");
     assert_eq!(nodes(&shell.settings, op.chain_id), own, "a chain on the owner's own nodes is as it was");
     let on_disk = app::settings::Settings::read(shell.home.as_ref().expect("a home")).expect("reads");
-    assert_eq!(nodes(&on_disk, sepolia.chain_id), today(sepolia.chain_id), "kept on disk");
+    assert_eq!(nodes(&on_disk, sepolia.chain_id), today(sepolia), "kept on disk");
     drop(shell);
+    for after in [today(sepolia)[..2].to_vec(), shipped(sepolia.chain_id)] {
+        let mut shell = opened_test_home(&dir);
+        assert!(!matches!(apply(&mut shell, Action::SetEndpoints { specs: specs(after.clone()) }), Applied::Trouble(_)), "the owner sets them");
+        drop(shell);
+        let shell = opened_test_home(&dir);
+        assert_eq!(nodes(&shell.settings, sepolia.chain_id), after, "left as set; victim: one whose change is undone at each opening");
+        drop(shell);
+    }
+    let dir = base.join("own-then-old");
+    write(&dir, vec![laid(sepolia, Standing::Write, own.clone())]);
     let mut shell = opened_test_home(&dir);
-    let specs = shipped(sepolia.chain_id).iter().map(|u| format!("{}={u}", sepolia.chain_id)).collect::<Vec<_>>().join(" ");
-    assert!(!matches!(apply(&mut shell, Action::SetEndpoints { specs }), Applied::Trouble(_)), "the owner removes it");
+    assert!(!matches!(apply(&mut shell, Action::SetEndpoints { specs: specs(shipped(sepolia.chain_id)) }), Applied::Trouble(_)), "nodes typed that are the old table's");
     drop(shell);
     let shell = opened_test_home(&dir);
-    assert_eq!(nodes(&shell.settings, sepolia.chain_id), shipped(sepolia.chain_id), "not put back; victim: one whose removal is undone at each opening");
+    assert_eq!(nodes(&shell.settings, sepolia.chain_id), shipped(sepolia.chain_id), "typed by the owner, so theirs");
     drop(shell);
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&base);
 }
 
 fn opened_test_home(dir: &std::path::Path) -> app::shell::Shell {

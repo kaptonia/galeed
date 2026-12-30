@@ -147,7 +147,7 @@ struct Bench {
 
 impl Bench {
     fn new(tag: &str, emitters: &[&'static str]) -> Bench {
-        let root = std::env::temp_dir().join(format!("galeed-t200-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("galeed-t201-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let secret = [0x53u8; 32];

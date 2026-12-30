@@ -281,12 +281,23 @@ pub fn table(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: 
 }
 
 pub fn stacked(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool, clickable: bool, empty: &str) -> Option<usize> {
-    laid(ui, id, cols, rows, head, clickable, empty, false).0
+    laid(ui, id, cols, rows, head, clickable, empty, false, None).0
 }
 
 pub fn stacked_wide(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool, clickable: bool, empty: &str) -> Option<usize> {
-    laid(ui, id, cols, rows, head, clickable, empty, true).0
+    laid(ui, id, cols, rows, head, clickable, empty, true, None).0
 }
+
+pub fn overflows(ui: &Ui, cols: &[Col<'_>], rows: &[Vec<Cell>]) -> bool {
+    !rows.is_empty() && need_of(ui, cols, rows, false, f32::INFINITY).widths.iter().sum::<f32>() > ui.available_width() - 2.0 * tokens::LIST_PAD_X
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn unfolding(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], empty: &str, open: Option<usize>, mut inside: impl FnMut(&mut Ui, usize)) -> Option<usize> {
+    laid(ui, id, cols, rows, true, true, empty, true, Some((open, &mut inside))).0
+}
+
+type Inside<'a> = (Option<usize>, &'a mut dyn FnMut(&mut Ui, usize));
 
 const UNEVEN: &str = "galeed-own-table-uneven";
 
@@ -310,7 +321,8 @@ const KEY_PAD: f32 = 32.0;
 const KEY_H: f32 = 32.0;
 
 #[allow(clippy::too_many_arguments)]
-fn laid(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool, clickable: bool, empty: &str, wide: bool) -> (Option<usize>, Option<(usize, usize)>, Option<usize>) {
+fn laid(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool, clickable: bool, empty: &str, wide: bool, mut inside: Option<Inside<'_>>) -> (Option<usize>, Option<(usize, usize)>, Option<usize>) {
+    let _folds_open = inside.is_some();
     let mut hit = None;
     let mut keyed = None;
     let mut headed = None;
@@ -366,7 +378,7 @@ fn laid(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool,
             let k = motion::flag(ui.ctx(), base.with(("hover", i)), hovered, tokens::FAST);
             if k > 0.0 {
                 let fill = if resp.is_pointer_button_down_on() { c(C::Press) } else { c(C::Hover) };
-                let (block, corners, _) = crate::table::lit_block(card_x, rect, head_rule.filter(|_| i == 0), i == 0, i == last_i);
+                let (block, corners, _) = crate::table::lit_block(card_x, rect, head_rule.filter(|_| i == 0), i == 0, i == last_i && inside.as_ref().is_none_or(|(open, _)| *open != Some(i)));
                 ui.painter().rect_filled(block, corners, fill.gamma_multiply(k));
             }
             if hovered {
@@ -390,7 +402,11 @@ fn laid(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool,
                 }
                 paint_cell(ui, base.with(("cell", i)), cr, cell, p.side);
             }
-            if clickable && k > 0.0 && tail > 0.0 {
+            if let (true, Some((open, _))) = (tail > 0.0, &inside) {
+                let turned = motion::flag(ui.ctx(), base.with(("open", i)), *open == Some(i), tokens::FAST);
+                let a = Rect::from_center_size(pos2(rect.right() - EDGE - 6.0, rect.center().y), vec2(12.0, 12.0));
+                icons::draw_glyph_turned(ui.painter(), Glyph::Chev, a, c(C::Ink3), turned * std::f32::consts::FRAC_PI_2);
+            } else if clickable && k > 0.0 && tail > 0.0 {
                 let a = Rect::from_center_size(pos2(rect.right() - EDGE - 6.0 + 2.0 * k, rect.center().y), vec2(12.0, 12.0));
                 icons::draw_glyph(ui.painter(), Glyph::Chev, a, c(C::Ink3).gamma_multiply(k));
             }
@@ -398,6 +414,9 @@ fn laid(ui: &mut Ui, id: &str, cols: &[Col<'_>], rows: &[Vec<Cell>], head: bool,
                 hit = Some(i);
             }
             rects.push((rect, resp.hovered()));
+            if let Some((_, draw)) = inside.as_mut().filter(|(open, _)| *open == Some(i)) {
+                egui::Frame::new().inner_margin(egui::Margin { left: EDGE as i8, right: EDGE as i8, top: tokens::S2 as i8, bottom: tokens::S3 as i8 }).show(ui, |ui| draw(ui, i));
+            }
         }
         for w in rects.windows(2) {
             if (w[0].1 || w[1].1) && clickable {

@@ -111,7 +111,7 @@ pub fn estimate(a: &GasAsk) -> Result<Estimate, Trouble> {
         NoGas::Refused((t, _)) => Trouble::new(Code::GasRefused, t.why),
         NoGas::NotText(other) => Trouble::new(Code::ChainShape, Why::GasNotText(format!("{:?}", other))),
         NoGas::Unreadable(hex) => Trouble::new(Code::ChainShape, Why::GasNotQty(hex)),
-        NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", galeed_chain::send::GAS_LIMIT)),
+        NoGas::OverCap(n) => Trouble::text(Code::GasRefused, format!("{n} > {}", galeed_chain::send::GAS_MAX)),
     })?;
     let head_time = node::head_time(eps, chain).ok().map(|(time, _, _)| time);
     let (fees, more_left) = node::fees(eps, chain);
@@ -1455,7 +1455,7 @@ pub(crate) mod tests {
         assert_eq!(funds_check(u128::MAX, u128::MAX - 1).map_err(|t| t.code), Err(Code::InsufficientFunds));
     }
 
-    fn rpc_node(answer: fn(&str) -> Option<&'static str>) -> NodeAddr {
+    pub(crate) fn rpc_node(answer: fn(&str) -> Option<&'static str>) -> NodeAddr {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", l.local_addr().expect("addr"));

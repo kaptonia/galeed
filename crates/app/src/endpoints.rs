@@ -346,6 +346,7 @@ pub fn into_family(st: &mut crate::settings::Settings, table: &Endpoints, sectio
     if st.chain_id().is_some_and(|w| w != chain) {
         if let Some(c) = st.chain_mut(chain) {
             c.nodes = nodes;
+            crate::own::mark_nodes(c);
         }
         return;
     }

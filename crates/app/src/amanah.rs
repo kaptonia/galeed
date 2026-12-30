@@ -194,6 +194,16 @@ pub fn publish_card(subject: Subject, pipeline: &Pipeline) -> ([StepState; 4], C
     }
 }
 
+pub fn step_owed(step: usize, entry_id: &str, owed: &[crate::owed::Row]) -> Vec<u64> {
+    use crate::align::Thing;
+    let of = |r: &&crate::owed::Row| match step {
+        1 => r.thing == Thing::Amanah.word() && (r.of.is_empty() || r.of.eq_ignore_ascii_case(entry_id)),
+        3 => r.thing == Thing::Doc.word(),
+        _ => false,
+    };
+    crate::owed::chains(&owed.iter().filter(of).cloned().collect::<Vec<_>>())
+}
+
 pub fn subject(versions: &[Version], pipeline: &Pipeline, same: bool, unchanged: impl Fn(&Version) -> bool) -> Subject {
     let latest = personal(versions).last().cloned();
     if pipeline.minted_here() {

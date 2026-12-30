@@ -145,6 +145,7 @@ impl Win {
         };
         let desktop_say = match (alone, desktop, self.shell.door_why()) {
             (true, _, _) => t(Key::SetCliDesktopGrey).to_string(),
+            (false, true, Some(crate::door::DoorWhy::ReadOnly)) => fill1(Key::SetCliDoorReadOnly, t(Key::SetTakeWriter)),
             (false, true, Some(crate::door::DoorWhy::TooLong)) => t(Key::SetCliDoorLong).to_string(),
             (false, true, Some(crate::door::DoorWhy::Refused(w))) => fill1(Key::SetCliDoorShut, &w),
             _ => String::new(),

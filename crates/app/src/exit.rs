@@ -540,7 +540,7 @@ pub fn retrieve(data: &Path, addr: &str, source: &Source<'_>, replace: bool, w: 
             return Ok(Retrieved::Clashes(clashes));
         }
     }
-    let placed = crate::desk_port::importing(|| galeed_cli::bundle::place_checked(data, &root, &incoming, String::new(), replace)).map_err(|e| Refusal::named(e.kind().to_string()))?;
+    let placed = crate::desk_port::importing(data, || galeed_cli::bundle::place_checked(data, &root, &incoming, String::new(), replace)).map_err(|e| Refusal::named(e.kind().to_string()))?;
     let aside = placed.aside;
     crate::desk_trace::mark(galeed::marks::Feature::H4);
     let g = check(data, addr, w)?;
@@ -750,7 +750,7 @@ mod tests {
     fn retrieving_lands_its_entries_as_an_import() {
         let src = include_str!("exit.rs");
         let body = &src[src.find("pub fn retrieve(").expect("retrieve")..src.find("const ASIDE_ROOM").expect("its end")];
-        assert!(body.contains("crate::desk_port::importing(|| galeed_cli::bundle::place_checked("), "取回落成照导入落");
+        assert!(body.contains("crate::desk_port::importing(data, || galeed_cli::bundle::place_checked("), "取回落成照导入落");
     }
 
     #[test]

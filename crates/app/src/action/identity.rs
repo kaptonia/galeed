@@ -165,20 +165,7 @@ pub(super) fn delete_identity(shell: &mut Shell, id: &str) -> Result<String, cra
     for a in row.seats().into_iter().filter_map(|s| row.address(s)) {
         crate::actions::delete_gate(&a.hex(), (shell.clock)()).map_err(|r| r.as_family())?;
     }
-    let handed = !row.backed() && {
-        let mut items: Vec<Vec<u8>> = Vec::new();
-        for s in row.seats() {
-            let Some(home) = row.home(s) else { continue };
-            let dir = home.join(crate::home::Slot::Ledger.as_str());
-            if dir.is_dir() {
-                items.extend(crate::local::Ledger::open(&dir)?.survey()?.items);
-            }
-        }
-        row.seats()
-            .into_iter()
-            .filter_map(|s| row.current(s))
-            .any(|a| crate::succeedx::handed_over(&items, Some(a)).is_some())
-    };
+    let handed = crate::desk_port::handed_over(&row)?;
     let stood = shell.identities.as_ref().and_then(crate::identity::now_row).is_some_and(|(r, _)| r.id.eq_ignore_ascii_case(id));
     let (gone, next) = crate::register::change(|reg| crate::identity::delete(reg, id, handed))?;
     match next {

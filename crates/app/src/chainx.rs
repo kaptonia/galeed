@@ -244,6 +244,7 @@ pub fn said_of(w: &Why) -> String {
         Why::NoNodes => t(Key::Tail084).to_string(),
         Why::NonceUnread { node } => filln(Key::TailNonceUnread, &[node]),
         Why::NonceGap { next, nonce } => format!("nextNonce={next} nonce={nonce}"),
+        Why::InTheWay { tx, why } => format!("{} \u{b7} {tx}", said_of(why)),
         Why::Scan { unanswered, .. } => unanswered.iter().map(said_of).collect::<Vec<_>>().join(" · "),
     }
 }

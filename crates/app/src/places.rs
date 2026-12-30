@@ -65,6 +65,10 @@ pub fn seed_next_slot(identity: &str) -> String {
     format!("{}-seed-next-{}", key_account(), identity)
 }
 
+pub fn word_slots(identity: &str) -> [String; 1] {
+    [seed_slot(identity)]
+}
+
 pub fn seed_reseal_slot(identity: &str) -> String {
     format!("{}-seed-reseal-{}", key_account(), identity)
 }

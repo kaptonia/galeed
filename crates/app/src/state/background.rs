@@ -16,6 +16,9 @@ impl Shell {
         self.wallet_says = None;
         (self.audit.report, self.audit.says, self.audit.last) = (None, None, 0);
         self.duty_extra = crate::duty::Extra::default();
+        self.bg.cases_wanted.clear();
+        self.bg.cases_through.clear();
+        self.bg.last_watch = None;
         self.notified = None;
         self.notify_status.clear();
         self.duty = crate::duty::rows(self, None, crate::deskcore::now());
@@ -36,6 +39,8 @@ impl Shell {
                 ran.push(c);
             }
         }
+        self.watch_cases(now, &wake);
+        self.follow_cases(now, crate::work::of(&wake));
         self.tell_pushed(&wake);
         crate::deskcore::accept::accept_waiting(self, crate::work::of(&wake));
         ran
@@ -45,7 +50,10 @@ impl Shell {
         if self.locked() || self.account().is_none() {
             return None;
         }
-        crate::background::Chore::ALL.into_iter().filter_map(|c| self.chore_at(c, now)).min()
+        let after = |last: u64| last.saturating_add(crate::background::CASES_EVERY).max(now);
+        let wanted = (!self.bg.cases_wanted.is_empty()).then(|| after(self.bg.last_cases));
+        let watched = (self.seat != SEATS[2]).then(|| self.bg.last_watch.map_or(now, after));
+        crate::background::Chore::ALL.into_iter().filter_map(|c| self.chore_at(c, now)).chain(wanted).chain(watched).min()
     }
 
     fn chore_at(&self, c: crate::background::Chore, now: u64) -> Option<u64> {
@@ -59,7 +67,7 @@ impl Shell {
             Chore::Draw => {
                 let (_, chains) = self.bg.draw_chains.as_ref().filter(|_| self.seat == SEATS[1])?;
                 let first = self.first_chain();
-                chains.iter().map(|c| after(self.bg.last_draws.iter().find(|(x, _)| x == c).map_or(0, |(_, at)| *at), crate::background::draw_every(*c, self.interval_on(*c), first))).min()
+                chains.iter().map(|c| after(self.bg.last_draws.iter().find(|(x, _)| x == c).map_or(0, |(_, at)| *at), self.draw_every(*c, first))).min()
             }
         }
     }
@@ -141,7 +149,7 @@ impl Shell {
                     self.bg.draw_chains = Some((now, crate::panel::engaged_chains(&rows, crate::panel::first_of(&self.data, &acct, first))));
                 }
                 let chains = self.bg.draw_chains.as_ref().map(|(_, c)| c.clone()).unwrap_or_default();
-                let due = if forced { chains } else { crate::background::draws_due(&chains, &self.bg.last_draws, now, |c| crate::background::draw_every(c, self.interval_on(c), first)) };
+                let due = if forced { chains } else { crate::background::draws_due(&chains, &self.bg.last_draws, now, |c| self.draw_every(c, first)) };
                 if due.is_empty() {
                     return false;
                 }
@@ -153,6 +161,138 @@ impl Shell {
                 self.draw_tick_on(wake, due)
             }
         }
+    }
+
+    pub fn draw_every(&self, chain: u64, first: u64) -> u64 {
+        crate::background::draw_every(chain, self.interval_on(chain), first, self.bg.draws_waiting.contains(&chain))
+    }
+
+    pub fn case_keys(&self) -> Vec<String> {
+        if self.seat == SEATS[0] {
+            let (Some(key), Some(addr)) = (self.key(), self.account()) else { return Vec::new() };
+            return crate::ledger::seat_lineage(&self.data, &addr, key).unwrap_or_default();
+        }
+        let mut out: Vec<String> = Vec::new();
+        for j in self.roster.draft.iter().flat_map(|d| &d.judges) {
+            let listed = crate::roster::written_address(&j.addr);
+            let read = self.quality.profiles.iter().find(|p| p.listed.eq_ignore_ascii_case(&listed)).map(crate::quality::Profile::keys).unwrap_or_default();
+            for k in read.into_iter().chain([listed]) {
+                if !out.iter().any(|x| x.eq_ignore_ascii_case(&k)) {
+                    out.push(k);
+                }
+            }
+        }
+        out
+    }
+
+    fn watch_cases(&mut self, now: u64, wake: &Option<crate::work::Handle>) {
+        if self.seat == SEATS[2] || self.bg.last_watch.is_some_and(|at| now.saturating_sub(at) < crate::background::CASES_EVERY) || self.reading_now(crate::desk_task::Read::NewCases) {
+            return;
+        }
+        self.bg.last_watch = Some(now);
+        let Some(acct) = self.account() else { return };
+        let first = self.first_chain();
+        let mut chains = crate::endpoints::home_chains(&self.data, &acct).unwrap_or_default();
+        if self.seat == SEATS[1] {
+            let rows = crate::panel::engagements(&self.data, &acct).unwrap_or_default();
+            let drawn = crate::panel::engaged_chains(&rows, crate::panel::first_of(&self.data, &acct, first));
+            chains.retain(|c| !drawn.contains(c));
+        } else if !self.cases_read || self.chain_says.as_deref().is_some_and(crate::deskcore::cases::is_state) {
+            return;
+        }
+        let keys = self.case_keys();
+        if chains.is_empty() || keys.is_empty() {
+            return;
+        }
+        self.load_wire();
+        let lines: Vec<(u64, crate::publish::Wire)> = chains.iter().map(|c| (*c, self.line_on(*c))).collect();
+        let (seat, through) = (self.seat, self.bg.cases_through.clone());
+        crate::desk_action::read(self, crate::work::of(wake), false, crate::desk_task::Read::NewCases, move || {
+            let got = crate::endpoints::together(lines, move |chain, wire: crate::publish::Wire| crate::panel::seated_since(&wire, chain, &keys, through.iter().find(|(c, _)| *c == chain).map(|(_, b)| *b)));
+            Box::new(move |s: &mut Shell| {
+                if s.seat != seat || s.account().as_deref() != Some(acct.as_str()) {
+                    return;
+                }
+                for (c, g) in got {
+                    if let crate::endpoints::Got::Read((tip, seated)) = g {
+                        s.bg.cases_through.retain(|(x, _)| *x != c);
+                        s.bg.cases_through.push((c, tip));
+                        s.cases_told(c, seated);
+                    }
+                }
+            })
+        });
+    }
+
+    fn case_shown(&self, w: &crate::background::Wanted) -> bool {
+        let same = |it: &crate::watch::Item, x: &crate::watch::Seat| it.chain_id == w.chain && x.seat == w.at.seat && x.case_id.eq_ignore_ascii_case(&w.at.case_id) && x.venue_at(it).eq_ignore_ascii_case(&w.at.address);
+        if self.seat == SEATS[0] {
+            return self.seat_items.iter().zip(&self.seats).any(|(it, x)| same(it, x));
+        }
+        self.quality.profiles.iter().flat_map(|p| &p.seats).any(|(it, x)| same(it, x))
+    }
+
+    pub(crate) fn cases_told(&mut self, chain: u64, seated: Vec<galeed_venue::read::SeatedAt>) {
+        for at in seated {
+            let w = crate::background::Wanted { chain, at, missed: 0 };
+            if !self.case_shown(&w) && !self.bg.cases_wanted.iter().any(|x| (x.chain, &x.at) == (w.chain, &w.at)) {
+                self.bg.cases_wanted.push(w);
+            }
+        }
+    }
+
+    pub(crate) fn cases_seen(&mut self) {
+        let mut left = std::mem::take(&mut self.bg.cases_wanted);
+        left.retain(|w| !self.case_shown(w));
+        for w in &mut left {
+            w.missed += 1;
+        }
+        let whole = |w: &crate::background::Wanted| {
+            if self.seat == SEATS[0] {
+                return self.chain_says.is_none() && self.chains_unread.is_empty() && self.cases_unqueried == 0;
+            }
+            self.quality.profiles.iter().any(|p| p.whole() && p.keys().iter().any(|k| k.eq_ignore_ascii_case(&w.at.judge)))
+        };
+        left.retain(|w| w.missed < if whole(w) { 2 } else { crate::background::WANTED_TRIES });
+        self.bg.cases_wanted = left;
+    }
+
+    pub fn follow_cases(&mut self, now: u64, ctx: Option<&dyn crate::work::Window>) {
+        if self.bg.cases_wanted.is_empty() || now.saturating_sub(self.bg.last_cases) < crate::background::CASES_EVERY {
+            return;
+        }
+        let (Some(me), Some(acct)) = (self.key().map(str::to_string), self.account()) else { return };
+        if self.seat == SEATS[0] && !self.reading_now(crate::deskcore::cases::READ_CHAIN) {
+            self.bg.last_cases = now;
+            crate::deskcore::cases::read_chain_then(self, ctx, false, Some(after_judge_chain));
+        }
+        if let Some(draft) = self.roster.draft.clone().filter(|_| self.seat == SEATS[1] && !self.reading_now(crate::duty::READ_PROFILES)) {
+            self.read_members(now, ctx, me, &acct, &draft);
+        }
+    }
+
+    fn read_members(&mut self, now: u64, ctx: Option<&dyn crate::work::Window>, guild: String, acct: &str, draft: &crate::roster::Draft) {
+        self.bg.last_cases = now;
+        let (data, acct) = (self.data.clone(), acct.to_string());
+        let wire = self.reader_line().with_kits(crate::guildaudit::kits(&data, &acct));
+        let pointer = crate::quality::pool_pointer(&data, &acct, wire.chain_id);
+        let who: Vec<String> = draft.judges.iter().map(|j| j.addr.clone()).collect();
+        crate::desk_action::read(self, ctx, false, crate::duty::READ_PROFILES, move || {
+            let chains = crate::panel::guild_chains(&data, &acct, wire.chain_id);
+            let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who, &chains, &crate::quality::other_lines(&data, &acct, wire.chain_id))).map(|p| crate::quality::counted(&data, &acct, p));
+            Box::new(move |s: &mut Shell| {
+                if s.key() == Some(guild.as_str()) {
+                    match profiles {
+                        Ok(p) => {
+                            s.quality.profiles = crate::quality::landed(&s.quality.profiles, p);
+                            s.cases_seen();
+                        }
+                        Err(why) => s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_PROFILES.as_str(), &why])),
+                    }
+                    s.duty_landed();
+                }
+            })
+        });
     }
 
     pub fn draws_shown(&mut self, guild: &str) -> Result<crate::panel::Draws, String> {
@@ -187,20 +327,31 @@ impl Shell {
         let lines: Vec<(u64, crate::publish::Wire)> = chains.iter().map(|c| (*c, self.line_on(*c))).collect();
         let first = crate::panel::first_of(&self.data, &acct, self.first_chain());
         let data = self.data.clone();
+        let (known, members, now) = (self.bg.draw_known.clone(), self.case_keys(), self.bg.last_draw);
         crate::desk_action::read(self, crate::work::of(&wake), false, crate::desk_task::Read::GuildDraw, move || {
             let (d, a) = (data.clone(), acct.clone());
-            let got = crate::endpoints::together(lines, move |chain, wire: crate::publish::Wire| crate::panel::draw_now(&d, &a, &crate::publish::Line::Wire(&wire), chain, None, None));
+            let got = crate::endpoints::together(lines, move |chain, wire: crate::publish::Wire| {
+                let watch = crate::panel::Watch { known: known.iter().find(|(c, _)| *c == chain).map(|(_, k)| k.clone()), members: members.clone(), now };
+                crate::panel::draw_beat(&d, &a, &crate::publish::Line::Wire(&wire), chain, None, None, &watch)
+            });
             Box::new(move |s: &mut Shell| {
                 if s.seat != SEATS[1] || s.account().as_deref() != Some(acct.as_str()) {
                     return;
                 }
                 let mut rows = Vec::new();
                 let mut shown: Option<Result<crate::panel::Draws, String>> = None;
+                s.bg.draws_waiting.retain(|c| got.iter().all(|(x, _)| x != c));
                 for (c, g) in got {
                     let landed = match g {
-                        crate::endpoints::Got::Read((st, r)) => {
-                            rows.extend(r);
-                            Ok(st)
+                        crate::endpoints::Got::Read(beat) => {
+                            if crate::panel::draw_waits(&beat.rows) {
+                                s.bg.draws_waiting.push(c);
+                            }
+                            rows.extend(beat.rows);
+                            s.bg.draw_known.retain(|(x, _)| *x != c);
+                            s.bg.draw_known.extend(beat.known.map(|k| (c, k)));
+                            s.cases_told(c, beat.seated);
+                            Ok(beat.draws)
                         }
                         other => Err(crate::endpoints::said_of(&other).unwrap_or_default()),
                     };
@@ -254,6 +405,7 @@ impl Shell {
         if self.seat == SEATS[0] {
             self.read_ledger();
             self.read_studio();
+            self.bg.last_cases = now;
             crate::deskcore::cases::read_chain_then(self, ctx, false, Some(after_judge_chain));
         } else if self.seat == SEATS[1] {
             self.duty_chain_time(ctx);
@@ -261,26 +413,13 @@ impl Shell {
             if let Some(draft) = self.roster.draft.clone() {
                 crate::deskcore::tenure::read_watch(self, &me, &draft, false);
                 let wire = self.reader_line().with_kits(crate::guildaudit::kits(&data, &acct));
-                let pointer = crate::quality::pool_pointer(&data, &acct, wire.chain_id);
                 let who: Vec<String> = draft.judges.iter().map(|j| j.addr.clone()).collect();
                 let guild = me.clone();
                 if crate::guildaudit::auto(&data, &acct) {
                     let finals: Vec<String> = who.iter().map(|a| self.quality.profiles.iter().find(|p| p.listed.eq_ignore_ascii_case(&crate::roster::written_address(a))).map(|p| p.final_addr()).unwrap_or_else(|| crate::roster::written_address(a))).collect();
                     crate::guildaudit::ask(&wire, &finals, wake.clone());
                 }
-                crate::desk_action::read(self, ctx, false, crate::duty::READ_PROFILES, move || {
-                    let chains = crate::panel::guild_chains(&data, &acct, wire.chain_id);
-                    let profiles = pointer.map(|p| crate::quality::profiles_on(&wire, &p, &who, &chains, &crate::quality::other_lines(&data, &acct, wire.chain_id))).map(|p| crate::quality::counted(&data, &acct, p));
-                    Box::new(move |s: &mut Shell| {
-                        if s.key() == Some(guild.as_str()) {
-                            match profiles {
-                                Ok(p) => s.quality.profiles = crate::quality::landed(&s.quality.profiles, p),
-                                Err(why) => s.duty_extra.says.push(crate::duty::join(&[crate::duty::READ_PROFILES.as_str(), &why])),
-                            }
-                            s.duty_landed();
-                        }
-                    })
-                });
+                self.read_members(now, ctx, guild, &acct, &draft);
             }
         } else if self.seat == SEATS[2] {
             self.duty_chain_time(ctx);
@@ -377,7 +516,15 @@ impl Shell {
         }
     }
 
-    pub(super) fn duty_chain_time(&mut self, ctx: Option<&dyn crate::work::Window>) {
+    pub fn sync_pages(&mut self, ctx: Option<&dyn crate::work::Window>, now: u64) {
+        self.synced = self.synced.wrapping_add(1);
+        self.duty_refresh(now, ctx.map(|c| c.handle()), true);
+        if self.seat == SEATS[1] && matches!(self.page, crate::state::Page::Stats | crate::state::Page::Cases) && !self.reading_now(crate::desk_task::Read::GuildFigures) {
+            crate::gstats::read_guild(self, ctx, true);
+        }
+    }
+
+    pub(crate) fn duty_chain_time(&mut self, ctx: Option<&dyn crate::work::Window>) {
         let Some(me) = self.account() else { return };
         let listed: Vec<u64> = crate::endpoints::listed(&self.data, &me).into_iter().map(|(c, _)| c).collect();
         if listed.is_empty() {

@@ -132,21 +132,20 @@ impl Draft {
     }
 
     fn stored(&self) -> Value {
-        Draft { carried: self.out_carried(), terms_draft: self.terms_draft.clone().by_acceptance().draft, ..self.clone() }.value()
+        Draft { carried: self.out_carried(), ..self.clone() }.value()
     }
 
     pub fn same_stored(&self, other: &Draft) -> bool {
-        self == other || self.stored() == other.stored()
+        self == other || amanah::same_bytes(&self.stored(), &other.stored())
     }
 
     pub fn write(&mut self, data: &Path, guild: &str) -> Result<(), String> {
-        self.carried = self.out_carried();
         let path = Draft::path(data, guild).ok_or_else(|| guild.to_string())?;
         if let Some(parent) = path.parent() {
             galeed_store::local::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         crate::kept::load(Some(&path))?;
-        let bytes = json::canonical(&self.value()).map_err(|t| t.name().to_string())?;
+        let bytes = json::canonical(&self.stored()).map_err(|t| t.name().to_string())?;
         galeed_store::local::write(&path, &bytes).map_err(|e| e.to_string())?;
         if let Some(v) = json::read_open(&bytes) {
             *self = Draft::of(&v);
@@ -1081,7 +1080,7 @@ pub fn estimate_call(w: &crate::publish::Wire, sender: &[u8; 20], to: &[u8; 20],
 pub const ESTIMATE_REVERT: &str = galeed_cli::names::R_ESTIMATE_REVERT;
 pub const GAS_OVER_CAP: &str = galeed_cli::names::R_GAS_OVER_CAP;
 
-fn estimate_refused(face: &Value) -> &'static str {
+pub(crate) fn estimate_refused(face: &Value) -> &'static str {
     match galeed::answer::name_of(face).map(|n| galeed_cli::codes::word_of_str(&n).to_string()).as_deref() {
         Some(ESTIMATE_REVERT) => ESTIMATE_REVERT,
         Some(GAS_OVER_CAP) => GAS_OVER_CAP,
@@ -1315,7 +1314,7 @@ fn quote_type_of(key: &str, typed: &[amanah::Quote]) -> Option<String> {
         .or_else(|| amanah::kinds::by_code(part).map(|p| p.quote_type.clone()))
 }
 
-fn standards_of(quotes: &Value, held: &[amanah::Item]) -> Vec<amanah::Item> {
+pub(crate) fn standards_of(quotes: &Value, held: &[amanah::Item]) -> Vec<amanah::Item> {
     let mut out: Vec<amanah::Item> = Vec::new();
     for (key, _) in obj_of(Some(quotes)) {
         let Ok(ro::QuoteKey { chain, item: ro::QuoteItem::Standard(hash), .. }) = ro::quote_key(&key) else { continue };

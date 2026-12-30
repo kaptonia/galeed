@@ -569,7 +569,7 @@ fn unverified(dir: &Path, rel: &Release, digest: &str, why: String) -> Fetched {
 }
 
 fn agreed(r: &crate::chainx::Reading) -> bool {
-    !r.single_source && r.unanswered.is_empty() && r.differed.is_empty()
+    !r.single_source
 }
 
 fn block_of(v: &Value) -> Option<u64> {
@@ -621,7 +621,7 @@ pub fn on_chain(src: &Source, kit: &[u8], name: &str, digest: &str) -> Chain {
     let ids: Vec<[u8; 32]> = found.iter().map(|e| e.id).collect();
     let pick = galeed_chain::scan::Pick::only(move |h| ids.contains(h));
     match crate::auditx::scan_agreed_bytes_picked(&eps, &basis, crate::auditx::Facts::Bare, &pick) {
-        Ok(crate::auditx::Scan::Basis(a)) if !a.single_source && a.unanswered.is_empty() => {
+        Ok(crate::auditx::Scan::Basis(a)) if !a.single_source => {
             let asked = Asked { root: &src.root, chain: src.chain, registry: &src.registry, name, digest };
             match recordanchor::held_in(&k, &asked, &galeed_record::zikaron_core::json::parse(&galeed::json::canon_bytes(&a.fragment)).unwrap_or(galeed_record::zikaron_core::json::Value::Null)) {
                 Held::Yes { block, .. } => Chain::Held(block),

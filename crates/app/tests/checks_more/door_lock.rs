@@ -283,7 +283,7 @@ fn a_command_begun_when_the_desktop_locks_is_told_it_may_have_gone_out_and_one_n
         shell.drain();
         assert!(shell.door.is_some());
     };
-    let sent = in_hand(&mut shell, "anchor", &[], |answer| Doing::Send { answer, serial: 9_001 });
+    let sent = in_hand(&mut shell, "anchor", &[], |answer| Doing::Send { answer, serial: 9_001, held: Vec::new() });
     let _ = apply(&mut shell, Action::Lock);
     assert!(unsure(sent.try_recv().ok(), "anchor", "anchor-resume"), "victim: a program told the desktop had closed, which sends the same thing a second time");
     unlock(&mut shell);
@@ -315,11 +315,11 @@ fn a_command_begun_when_another_home_opens_is_answered_before_the_door_shuts() {
     use app::door::Doing;
     let (b, mut shell) = Bench::new("moved");
     let first = b.place();
-    let rx = in_hand(&mut shell, "anchor", &[], |answer| Doing::Send { answer, serial: 9_005 });
+    let rx = in_hand(&mut shell, "anchor", &[], |answer| Doing::Send { answer, serial: 9_005, held: Vec::new() });
     let _ = home_with_genesis(&mut shell, &b.root.join("h2"));
     shell.drain();
     assert!(rx.try_recv().is_err() && galeed_os::door::connect(&first).is_ok(), "the vault is open and the send goes on: the door waits for it");
-    shell.door_turn(&[app::task::Outcome { kind: app::task::Kind::Anchor, serial: 9_005, result: Ok(app::task::Done::Submitted { tx: "0xgone".into(), chain: 31337, url: app::chainx::NodeAddr::new("http://127.0.0.1:1"), ids: Vec::new(), gas: None, queue: Default::default() }), epoch: 0, stale: true, earlier: true, nodes: 0, renoded: false, cut_short: false, seen: None, part: false }]);
+    shell.door_turn(&[app::task::Outcome { kind: app::task::Kind::Anchor, serial: 9_005, result: Ok(app::task::Done::Submitted { tx: "0xgone".into(), chain: 31337, url: app::chainx::NodeAddr::new("http://127.0.0.1:1"), ids: Vec::new(), gas: None, queue: Default::default(), held: Vec::new() }), epoch: 0, stale: true, earlier: true, nodes: 0, renoded: false, cut_short: false, seen: None, part: false }]);
     assert_eq!(rx.try_recv().ok(), Some(Reply::NotYet { tx: "0xgone".into(), waited: 0 }), "with what became of it");
     assert_eq!(galeed_os::door::connect(&first).err().map(|e| e.kind()), Some(std::io::ErrorKind::NotFound), "then the first home's door is shut");
 }
@@ -369,6 +369,24 @@ fn anchor_goes_the_way_the_setting_says() {
     answers!(apply(&mut shell, Action::SetCliAnchor { to: app::machine::CliAnchor::Send }), Applied::CliAnchorSet(_));
     let r = served(&mut shell, send(&b.place(), b.ask("anchor", &[]).to_bytes().expect("a request in range")));
     assert_eq!(code(r), app::fault::Known::NoChainId.as_str(), "sent the send key's way: the estimate first, refused by its name");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_door_shut_because_another_machine_writes_says_so() {
+    if super::alone_in(module_path!(), "a_door_shut_because_another_machine_writes_says_so") {
+        return;
+    }
+    let (b, mut shell) = Bench::new("other");
+    let home = app::home::Home::bare(b.home.clone());
+    shell.drain();
+    assert!(shell.door.is_some() && shell.door_why().is_none(), "this machine writes: the door is open");
+    shell.lock = None;
+    std::fs::write(app::lock::mark_path(&home), format!("{}\n", app::pen::RESTORED_ELSEWHERE)).expect("a mark of no machine");
+    shell.lock = Some(app::lock::take(&home).expect("a lock"));
+    shell.drain();
+    assert!(shell.door.is_none(), "read only: the door is shut");
+    assert_eq!(shell.door_why(), Some(app::door::DoorWhy::ReadOnly), "victim: a judge whose data came from a whole-machine backup, whose switch shows on while every command is refused");
 }
 
 #[cfg(unix)]

@@ -148,7 +148,7 @@ impl Win {
         }
         self.ux.search.insert("queue", query);
         if sync {
-            self.refresh_chain(now);
+            self.refresh_chain(&ui.ctx().clone(), now);
         }
         if let Some(cf) = confirm {
             self.u3_open_confirm(cf);

@@ -940,6 +940,7 @@ mod tests {
 
     #[test]
     fn the_window_removes_a_judge_listed_again_after_its_removal_went_out() {
+        let _turn = crate::desk_port::bench::turn();
         let (guild, judge) = ("0x1111111111111111111111111111111111111111", "0x2222222222222222222222222222222222222222");
         let (data, d) = listed_once("window", guild, &[judge]);
         let id = removed_by(&data, guild, judge, b"old", 1);

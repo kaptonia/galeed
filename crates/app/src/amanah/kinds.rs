@@ -183,13 +183,16 @@ mod tests {
     }
 
     #[test]
-    fn a_standard_on_no_chain_yet_is_known_by_its_code_and_deployed_nowhere() {
+    fn a_standard_on_the_test_networks_alone_is_known_by_its_code_and_offered_there_and_nowhere_else() {
         let p = &presets()[2];
         let code = "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281";
         assert_eq!((p.name.as_str(), p.name_en.as_str(), p.kind.as_str(), p.standard), ("MIKNAH - 服务合同", "MIKNAH - Service contract", "MIKNAH", true));
         assert_eq!((by_code(code), p.panel.as_str()), (Some(p), "0xc8b495e85131520d795e9779b47fc71addca22d9"));
-        assert!(!p.deployed() && presets()[..2].iter().all(Preset::deployed));
-        assert_eq!((p.deployed_at(code, 1), p.on(1), p.panel_on(1)), (None, None, None), "victim: a judge offered a venue on a chain where nobody has deployed it");
+        assert_eq!(p.chains, [(11155111, 12435348), (11155420, 53364225), (84532, 78045705)].map(|(c, b)| (c, code.to_string(), b)), "the block the standard's own contract stands from, read on each chain by two nodes, 2026-12-29");
+        assert!(presets().iter().all(Preset::deployed) && p.chains.iter().all(|(c, ..)| p.panel_on(*c) == Some(p.panel.as_str())));
+        for c in [1, 10, 8_453] {
+            assert_eq!((p.deployed_at(code, c), p.on(c), p.panel_on(c)), (None, None, None), "victim: a judge offered a venue on a chain it is not listed for");
+        }
         let names = |ty: &str| galeed_venue::abi::tuple_types(ty).unwrap().into_iter().map(|(t, n)| format!("{t} {n}")).collect::<Vec<_>>();
         let less: Vec<String> = names(&presets()[0].quote_type).into_iter().filter(|c| !c.ends_with("lapseDefault")).collect();
         assert_eq!((names(&p.quote_type), less.len()), (less, 14), "the escrow standard's quote without what a lapse does");

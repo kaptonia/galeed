@@ -137,6 +137,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_entry_has_a_title_a_reader_can_use_and_its_whole_text() {
+        let _turn = crate::desk_port::bench::turn();
         crate::lang::set(crate::lang::Lang::Zh);
         let hash = "ab".repeat(32);
         let long = "长".repeat(200);
@@ -167,6 +168,7 @@ mod tests {
 
     #[test]
     fn the_words_follow_the_language_without_reading_the_ledger_again() {
+        let _turn = crate::desk_port::bench::turn();
         crate::lang::set(crate::lang::Lang::Zh);
         assert_eq!(fixed(EntryType::Amanah, "3"), "约法第 3 版");
         crate::lang::set(crate::lang::Lang::En);

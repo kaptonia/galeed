@@ -125,6 +125,10 @@ impl Call {
         Value::Obj(m)
     }
 
+    pub fn goes_to(&self, at: &[u8; 20]) -> bool {
+        matches!(self, Call::WithValue { to, data, .. } if to == at && data.is_empty())
+    }
+
     pub fn of_face(v: &galeed::json::Value) -> Option<Call> {
         use galeed::json::Value;
         let text = |k: &str| v.get(k).and_then(Value::as_str);
@@ -191,7 +195,7 @@ fn unsigned(plan: &Plan, call: &Call, sender: &[u8; 20]) -> galeed_chain::send::
 pub fn sign_and_encode(key: &Privkey, plan: &Plan, call: &Call) -> Option<Signed> {
     let sender = key.address();
     let (raw, tx_hash) = match call {
-        Call::ClearDelegation => galeed_chain::delegation::Clear { chain_id: plan.chain_id, nonce: plan.nonce, max_priority_fee: plan.max_priority, max_fee: plan.max_fee }.sign(key.bytes())?,
+        Call::ClearDelegation => galeed_chain::delegation::Clear { chain_id: plan.chain_id, nonce: plan.nonce, max_priority_fee: plan.max_priority, max_fee: plan.max_fee, gas: plan.gas_limit }.sign(key.bytes())?,
         _ => unsigned(plan, call, &sender).sign(key.bytes())?,
     };
     Some(Signed { tx_hash, raw, sender, kind: call.kind() })
@@ -284,7 +288,7 @@ mod tests {
         assert_eq!(clear.raw[0], 0x04, "类型 4");
         let items = galeed::rlp::decode(&clear.raw[1..]).unwrap();
         let items = items.list().unwrap();
-        assert_eq!(items[4].uint().unwrap(), galeed_chain::delegation::CLEAR_GAS, "定额,不取计划里的");
+        assert_eq!(items[4].uint().unwrap(), plan().gas_limit, "the plan's own limit, as for every other kind");
         assert_eq!(items[5].bytes().unwrap(), k.address(), "打给自己");
         assert_eq!(items[7].bytes().unwrap(), b"", "不带数据");
     }

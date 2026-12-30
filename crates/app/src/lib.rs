@@ -9,6 +9,8 @@ pub mod exitgate;
 pub mod backup;
 pub mod addrbook;
 pub mod bridge;
+pub mod ethsend;
+pub mod keycost;
 pub mod chainpages;
 pub mod chainx;
 pub mod cryptx;

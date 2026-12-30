@@ -106,6 +106,7 @@ fn place_of(verb: &str, flag: &str) -> Option<Place> {
     let by_verb = match (flag, verb) {
         (n::O_AMANAH, n::V_AUDIT | n::V_VENUE_ACCEPT_AUTO | n::V_VENUE_COMMIT) => Some(File),
         (n::O_CASE, n::P_NOTE_SIGN) => Some(File),
+        (n::O_CONTRACT, n::P_DOOR) => Some(File),
         (n::O_DECLARATION, n::A_SUCCESSION_ACCEDE) => Some(File),
         (n::O_ENTRY, n::V_REGISTRY_DOC | n::V_JUDGMENT_EXPORT) => Some(File),
         (n::O_NOTE, n::P_PASS_SIGN | n::P_REFUSAL_SIGN | n::P_REPORT_SIGN | n::P_DOOR) => Some(File),
@@ -133,7 +134,7 @@ fn place_of(verb: &str, flag: &str) -> Option<Place> {
     match flag {
         n::O_BUNDLE | n::O_KITS => Some(Folder),
         n::O_AUDIT | n::O_BACKUP_PASSWORD_FILE | n::O_BASIS | n::O_BENCH | n::O_BODY | n::O_BUILD | n::O_CHECK | n::O_DOC | n::O_DRAFT | n::O_EVIDENCE | n::O_EXTRA | n::O_HANDOFF | n::O_KEYSTORE
-        | n::O_KEYSTORE_PASSPHRASE_FILE | n::O_LOGS | n::O_MNEMONIC_FILE | n::O_NOTE_MD | n::O_PASS | n::O_PLACE | n::O_QUOTES | n::O_RECEIPT | n::O_RECIPIENT_FILE | n::O_REPLAY | n::O_REQUEST | n::O_RULES | n::O_SCOPE
+        | n::O_KEYSTORE_PASSPHRASE_FILE | n::O_LOGS | n::O_MNEMONIC_FILE | n::O_NOTE_MD | n::O_PASS | n::O_PLACE | n::O_QUOTES | n::O_RECEIPT | n::O_RECIPIENT_FILE | n::O_REPLAY | n::O_REQUEST | n::O_REST_KEY_FILE | n::O_RULES | n::O_SCOPE
         | n::O_TEXT | n::O_TO_KEY_FILE | n::O_TRACK | n::O_VERDICT => Some(File),
         _ => None,
     }

@@ -11,7 +11,25 @@ enum LedgerWay {
     Fresh { unread: bool },
 }
 
+impl LedgerWay {
+    fn waits_for(&self) -> Option<Key> {
+        matches!(self, LedgerWay::Reading).then_some(Key::WizBookReading)
+    }
+}
+
 impl Win {
+    fn book_row(&mut self, ui: &mut egui::Ui, f: &mut galeed_ui::card::Form, way: &LedgerWay) {
+        let on = || crate::own::chain_in(Some(&self.shell.settings), self.shell.desk.line_first().chain_id);
+        if let Some(k) = way.waits_for() {
+            let _ = f.info(ui, t(k), card::Show::Mark(Mark::Busy, &on()));
+        } else if *way == (LedgerWay::Fresh { unread: true }) {
+            let title = crate::lang::with_detail(t(Key::WizBookUnread), on());
+            if f.act(ui, &title, "", key::Key::new(t(Key::U3Retry), Role::Secondary)).clicked() {
+                self.shell.desk.declared = None;
+            }
+        }
+    }
+
     fn ledger_way(&mut self) -> LedgerWay {
         if let Some(home) = crate::window::desk_window::continued_ledger(&self.shell) {
             return LedgerWay::Continue(home);
@@ -86,7 +104,7 @@ impl Win {
             }
             OwnStep::Genesis if self.shell.settings.role == crate::roles::Role::Judge => {
                 let way = self.ledger_way();
-                if way == LedgerWay::Reading {
+                if way.waits_for().is_some() {
                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
                 }
                 if matches!(way, LedgerWay::Fresh { .. } | LedgerWay::Reading) {
@@ -105,10 +123,9 @@ impl Win {
                     }
                     LedgerWay::Taken => {}
                     LedgerWay::Reading | LedgerWay::Fresh { .. } => {
-                        if way == (LedgerWay::Fresh { unread: true }) {
-                            let _ = f.info(ui, t(Key::WizBookUnread), card::Show::Mark(Mark::Warn, ""));
-                        }
-                        adopt = f.go(ui, t(Key::AdoptGroup), "", self.shell.home.is_some() && way != LedgerWay::Reading, "").clicked();
+                        self.book_row(ui, f, &way);
+                        let waits = way.waits_for();
+                        adopt = f.go(ui, t(Key::AdoptGroup), "", self.shell.home.is_some() && waits.is_none(), waits.map_or("", t)).clicked();
                     }
                 });
                 match pressed {
@@ -134,10 +151,11 @@ impl Win {
                     return;
                 }
                 paint::text(ui, t(Key::WizOpenSeatSays), Type::Note, c(C::Ink2));
-                if way == (LedgerWay::Fresh { unread: true }) {
-                    galeed_ui::fields::rows(ui, |ui, f| {
-                        let _ = f.info(ui, t(Key::WizBookUnread), card::Show::Mark(Mark::Warn, ""));
-                    });
+                if way.waits_for().is_some() {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+                }
+                if way.waits_for().is_some() || way == (LedgerWay::Fresh { unread: true }) {
+                    galeed_ui::fields::rows(ui, |ui, f| self.book_row(ui, f, &way));
                 }
             }
             OwnStep::Gas => self.gas_step_card(ui),

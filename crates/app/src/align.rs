@@ -2060,7 +2060,7 @@ fn int_of(v: &Value, k: &str) -> Option<u64> {
 fn current_body(seat: &Seat) -> Result<Option<Value>, String> {
     match seat.role {
         Role::Guild => Ok(guild_covenant(seat)?.map(|c| covenant_body(&c))),
-        Role::Judge | Role::Verifier => Ok(latest_version(&seat.ledger()).map(|v| v.body)),
+        Role::Judge | Role::Verifier => Ok(carried_body(&seat.ledger())),
     }
 }
 
@@ -2108,6 +2108,10 @@ fn covenant_moved(c: &galeed_roster::Covenant, body: &Value) -> crate::roster::D
         })
         .collect();
     draft
+}
+
+pub(crate) fn carried_body(rows: &[crate::ledger::Row]) -> Option<Value> {
+    latest_version(rows).filter(|v| v.track == galeed_cli::names::TRACK_PERSONAL).map(|v| v.body)
 }
 
 fn latest_version(rows: &[crate::ledger::Row]) -> Option<crate::amanah::Version> {
@@ -4007,6 +4011,27 @@ mod carry_resume_tests {
         let step = mint_version(seat, &signer, draft.body());
         assert!(step.ok, "{}", step.says);
         (code, token)
+    }
+
+    #[test]
+    fn a_guilds_copy_is_never_carried_to_an_added_chain_as_the_judges_own_covenant() {
+        let (_turn, d, me, held) = half_added(0x76);
+        let seat = Seat::here(&d, &me);
+        let signer = crate::account::Signer::of(&d, &me);
+        let (code, token) = versioned(&d, &me, &seat);
+        let first = galeed_cli::chain::ROWS[0].id;
+        let given = Given { from_blocks: vec![(code.clone(), FromBlock::of(7).unwrap())], ..Given::default() };
+        assert!(version_for(&seat, &Fresh(6), ADDED, &given).expect("read").is_some(), "his own covenant is carried");
+        let quotes = Value::Obj(vec![(crate::amanah::quote_key(first, &code, Some(&token.address)), Value::Str("0x01".into()))]);
+        let copy = crate::guild::copy_body("galeed:guild:1:0x00000000000000000000000000000000000000aa", 1, "the guild's terms".into(), Vec::new(), Some(quotes), first, 9);
+        assert!(!items(&copy, crate::amanah::member::STANDARDS).is_empty());
+        assert!(mint_version(&seat, &signer, copy).ok);
+        let rows = seat.ledger().len();
+        assert!(matches!(version_for(&seat, &Fresh(6), ADDED, &given), Ok(None)), "victim: a member whose record holds a guild's covenant the guild never wrote, with quotes of its own making on the added chain");
+        assert!(carried_body(&seat.ledger()).is_none());
+        let w = crate::endpoints::record_line(&held).expect("a line");
+        assert_eq!(not_carried(&seat, &w, &given), Ok(LeftBehind::default()), "nothing of the guild's is asked of him");
+        assert_eq!(seat.ledger().len(), rows);
     }
 
     #[test]

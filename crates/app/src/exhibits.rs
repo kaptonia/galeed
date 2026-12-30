@@ -491,7 +491,7 @@ pub struct Landed {
     pub sealed: bool,
     pub refused: Option<String>,
     pub papers: Vec<(String, Paper)>,
-    pub unverified: Vec<String>,
+    pub unverified: Vec<Unverified>,
     pub listed: Vec<([u8; 32], bool)>,
 }
 
@@ -701,7 +701,7 @@ pub struct Row {
     pub why: Option<String>,
     pub refused: Option<String>,
     pub letters: Vec<Handed>,
-    pub unverified: Vec<String>,
+    pub unverified: Vec<Unverified>,
 }
 
 impl Row {
@@ -726,7 +726,8 @@ impl Row {
             ("why", self.why.clone().map_or(Value::Null, Value::Str)),
             ("refused", self.refused.clone().map_or(Value::Null, Value::Str)),
             ("letters", Value::Arr(self.letters.iter().map(Handed::face).collect())),
-            ("unverified", Value::Arr(self.unverified.iter().map(|n| s(n)).collect())),
+            ("unverified", Value::Arr(self.unverified.iter().map(|u| s(&u.file)).collect())),
+            ("unverifiedWhy", Value::Arr(self.unverified.iter().map(|u| obj(vec![("file", s(&u.file)), (galeed_cli::names::K_TOKEN, s(u.why))])).collect())),
         ])
     }
 }
@@ -823,10 +824,16 @@ pub fn entered(rows: &[Row], every: &[Committed], _: &[Committed]) -> Vec<Commit
 }
 
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unverified {
+    pub file: String,
+    pub why: &'static str,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Records {
     pub papers: Vec<(String, Paper)>,
-    pub unverified: Vec<String>,
+    pub unverified: Vec<Unverified>,
     pub others: u64,
 }
 
@@ -836,8 +843,8 @@ impl Records {
     }
 }
 
-fn failed(out: &mut Records, name: &str) {
-    out.unverified.push(name.to_string());
+fn failed(out: &mut Records, name: &str, why: &'static str) {
+    out.unverified.push(Unverified { file: name.to_string(), why });
 }
 
 
@@ -850,7 +857,7 @@ pub fn records_in(files: &[(galeed_evidence::FileItem, Vec<u8>)]) -> Records {
                 out.papers.push((item.name().to_string(), paper));
                 continue;
             }
-            Some(Err(_)) => failed(&mut out, item.name()),
+            Some(Err(r)) => failed(&mut out, item.name(), r.name),
             None => {}
         }
         out.others += 1;
@@ -1703,6 +1710,10 @@ mod handed_tests {
         render(&Paper { params: Params { zone_minutes: 480, made: NOW, line: "group".into(), by: by[0].1.address.clone(), people: Vec::new(), words: vec![("title".into(), "聊天记录".into())] }, letters, bindings }).expect("rendered")
     }
 
+    fn short_of_bindings(html: &str) -> String {
+        render(&Paper { bindings: Vec::new(), ..galeed_casepost::transcript::read(html).expect("a record") }).expect("rendered")
+    }
+
     fn landed_with(tag: &str, c: &Case, by: &str, files: &[(&str, &[u8])]) -> (PathBuf, Committed) {
         let data = std::env::temp_dir().join(format!("galeed-handed-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
@@ -1739,6 +1750,46 @@ mod handed_tests {
     }
 
     #[test]
+    fn a_machine_backup_brings_the_record_of_a_cases_messages_to_an_empty_machine_letter_for_letter() {
+        use galeed_casepost::post;
+        const PW: &str = "a long backup password";
+        let (buyer, seller, own) = (side(0x61), side(0x62), side(0x63));
+        let c = case("0x9");
+        let (address, open, never) = (buyer.note(&c, "收货地址:杭州市余杭区文一西路 12 号", NOW), seller.note(&c, "书脊有破损", NOW + 1), seller.note(&c, "没有寄到的一句", NOW + 2));
+        let stand = buyer.stand(&c, Of::Address, &address, NOW);
+        let out = std::env::temp_dir().join(format!("galeed-book-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&out);
+        let (turn, data, me) = crate::desk_port::bench::vault(&[0x64; 16], "judge");
+        crate::desk_port::bench::no_station(&turn);
+        let r = CaseRef { case: c.clone(), title: "一册书".into(), seat: "judge".into() };
+        let mut b = post::fresh(&me, &r);
+        b.push(Line::Group, stand, vec![[7; 32]], &buyer.1.address, false, 1_120, 1_121);
+        b.push(Line::Group, open.clone(), Vec::new(), &seller.1.address, false, 1_130, 1_131);
+        b.set_read(&Line::Group, 1);
+        b.save(&crate::casepost::laid(&data, NOW)).map_err(|e| e.1).expect("kept");
+        let was = post::book_of(&crate::casepost::laid(&data, NOW), &me, &r).map_err(|e| e.1).expect("read");
+        assert_eq!(was.entries.len(), 2);
+        let made = crate::backup::export(&out, PW, NOW).expect("a backup");
+        drop(turn);
+        let (_turn, data) = crate::desk_port::bench::empty();
+        crate::kept::forget();
+        assert!(!data.join("papers").exists() && crate::register::now_row_listed().ok().flatten().is_none(), "an empty machine");
+        crate::keybox::set_pin(crate::desk_port::bench::PIN).expect("a passcode");
+        crate::backup::restore(&made.path, PW, crate::backup::From::FirstRun).expect("restored");
+        crate::kept::forget();
+        let now = post::book_of(&crate::casepost::laid(&data, NOW), &me, &r).map_err(|e| e.1).expect("read");
+        assert_eq!(now, was, "victim: a judge who moved to another machine by a backup and cannot check what a party hands in");
+        let html = record(vec![address, open, never], &[&buyer, &seller]);
+        let (store, on) = landed_with("restored", &c, &buyer.1.address, &[("talk.html", html.as_bytes())]);
+        let row = row_of(&store, &on, &c, [&buyer, &seller], &own, Some(now));
+        let mut seen: Vec<Option<Seen>> = row.letters.iter().map(|h| h.seen).collect();
+        seen.sort_by_key(|s| format!("{s:?}"));
+        assert_eq!(seen, [Some(Seen::Hidden(1_120)), Some(Seen::None), Some(Seen::Same(1_130))], "the letters it had are known again, and the one it never had is not");
+        let _ = std::fs::remove_dir_all(&out);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
+    #[test]
     fn each_message_handed_over_is_set_against_what_this_machine_received() {
         let (buyer, seller, own, other) = (side(0x51), side(0x52), side(0x53), side(0x54));
         let (c, elsewhere) = (case("0x1"), case("0x2"));
@@ -1755,7 +1806,8 @@ mod handed_tests {
         let all = vec![address.clone(), slip.clone(), photo.clone(), open.clone(), never.clone(), as_address.clone(), aside.clone(), foreign, outside, mine.clone()];
         let html = record(all, &[&buyer, &seller, &own, &other]);
         let edited = record(vec![open.clone()], &[&buyer]).replacen("破损", "完好", 1);
-        let (data, on) = landed_with("each", &c, &buyer.1.address, &[("talk.html", html.as_bytes()), ("edited.html", edited.as_bytes()), ("slip.pdf", b"the slip"), ("note.txt", b"plain")]);
+        let unbound = short_of_bindings(&record(vec![open.clone(), never.clone()], &[&buyer]));
+        let (data, on) = landed_with("each", &c, &buyer.1.address, &[("talk.html", html.as_bytes()), ("edited.html", edited.as_bytes()), ("unbound.html", unbound.as_bytes()), ("slip.pdf", b"the slip"), ("note.txt", b"plain")]);
         let stands = [
             (buyer.stand(&c, Of::Address, &address, NOW), &buyer, 1_120),
             (buyer.stand(&c, Of::Address, &address, NOW + 50), &buyer, 1_900),
@@ -1782,7 +1834,17 @@ mod handed_tests {
         let roles: Vec<Option<(&str, &str)>> = row.letters.iter().map(|h| h.role.as_ref().map(|(k, r)| (*k, r.as_str()))).collect();
         let (b, s) = (Some((CLASS_PARTY, "buyer")), Some((CLASS_PARTY, "seller")));
         assert_eq!(roles, [b, s, s, b, b, s, b, b, None, Some((CLASS_SEAT, ""))]);
-        assert_eq!((row.messages, row.files, row.unverified.clone()), (Some(10), Some(3), vec!["edited.html".to_string()]), "victim: a judge shown a changed record as one more plain file");
+        assert_eq!((row.messages, row.files), (Some(10), Some(4)), "victim: a judge shown a changed record as one more plain file");
+        let mut told: Vec<(&str, &str)> = row.unverified.iter().map(|u| (u.file.as_str(), u.why)).collect();
+        told.sort_unstable();
+        assert_eq!(told, [("edited.html", galeed_casepost::refuse::TRANSCRIPT_CHANGED), ("unbound.html", galeed_casepost::refuse::TRANSCRIPT_UNBOUND)], "victim: a party whose two untouched messages came with no binding, told to the judge as a changed record");
+        let face = row.face();
+        let cell = |k: &str| face.get(k).and_then(Value::as_arr).cloned().unwrap_or_default();
+        let mut names: Vec<String> = cell("unverified").iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        names.sort();
+        assert_eq!(names, ["edited.html", "unbound.html"], "the names as they were");
+        let why = |f: &str| cell("unverifiedWhy").iter().find(|r| r.get("file").and_then(Value::as_str) == Some(f)).and_then(|r| r.get("token").and_then(Value::as_str).map(str::to_string));
+        assert_eq!((why("edited.html").as_deref(), why("unbound.html").as_deref()), (Some("E_MSG_TRANSCRIPT_CHANGED"), Some("E_MSG_TRANSCRIPT_UNBOUND")), "victim: a script that reads one answer for both");
         let text = galeed::json::canonical_text(&row.face());
         assert!(!text.contains("文一西路") && !text.contains("slip.pdf") && text.contains("edited.html"), "victim: a party whose address is printed in a listing: {text}");
         assert_eq!(row.letters[0].words, "收货地址:杭州市余杭区文一西路 12 号", "the page has the words");

@@ -33,8 +33,36 @@ pub fn why_said(why: &str) -> String {
     };
     let head = crate::desk_fault::Fault::of(name.to_string()).human();
     match detail {
-        Some(d) if !d.is_empty() => format!("{head}:{d}"),
+        Some(d) if !d.is_empty() => crate::lang::with_detail(&head, amounts_said(d).unwrap_or_else(|| d.to_string())),
         _ => head,
+    }
+}
+
+fn amounts_said(detail: &str) -> Option<String> {
+    let mut parts: Vec<&str> = detail.split(crate::lang::DETAIL_JOIN).collect();
+    let of_chain = |d: &str| d.split_once('=').filter(|(k, _)| *k == galeed_cli::names::K_CHAIN).and_then(|(_, v)| v.parse::<u64>().ok());
+    let chain = parts.iter().find_map(|d| of_chain(d));
+    parts.retain(|d| of_chain(d).is_none());
+    let amount = |d: &&str| d.split_once('=').is_some_and(|(k, _)| [galeed_cli::names::K_NEED, galeed_cli::names::K_HAVE].contains(&k));
+    if parts.is_empty() || !parts.iter().all(amount) {
+        return None;
+    }
+    let said: Option<Vec<String>> = parts.iter().map(|d| detail_said_on(d, chain)).collect();
+    said.map(|s| s.join(t(Key::RefusalDetailJoin)))
+}
+
+#[cfg(test)]
+mod amount_words {
+    #[test]
+    fn a_short_balance_is_said_in_the_chains_coin_not_in_its_smallest_unit() {
+        let _turn = crate::desk_port::bench::turn();
+        let why = "bridge.short:chain=11155111:need=100000000000000000000001:have=34999793595825656";
+        for l in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            crate::lang::set(l);
+            let said = super::why_said(why);
+            assert!(said.contains("0.0349 ETH") && said.contains("ETH") && !said.contains("34999793595825656") && !said.contains("chain="), "victim: one who has to count zeros to read what the wallet holds: {said}");
+        }
+        assert!(super::why_said("bridge.short:0xab").ends_with(":0xab"), "a detail that is no amount is said as it is");
     }
 }
 
@@ -169,6 +197,9 @@ pub(crate) fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
     }
     if let Some(method) = d.strip_prefix(crate::publish::K_NEEDS).and_then(|m| m.strip_prefix('=')) {
         return Some(crate::lang::fill1(Key::RefusalDetailNeedsMethod, method));
+    }
+    if let Some(c) = d.strip_prefix(galeed_cli::names::K_NEXT).and_then(|x| x.strip_prefix('=')).filter(|x| x.starts_with(galeed_cli::names::A_SUCCESSION_SWEEP)) {
+        return Some(crate::lang::fill1(Key::RefusalDetailSweepFirst, c));
     }
     if let Some((k, v)) = d.split_once('=') {
         let wei = v.trim().parse::<u128>().ok()?;

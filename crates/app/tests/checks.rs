@@ -2005,13 +2005,19 @@ fn a_backup_counts_only_when_the_file_is_really_on_disk() {
 
 #[test]
 fn deleting_an_identity_looks_at_the_ledgers_of_every_seat_it_holds() {
-    let code = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
-    let at = code.find("fn delete_identity").expect("删除那一段");
-    let body = &code[at..code[at..].find("\n}\n").map(|e| at + e).unwrap_or(code.len())];
+    let window = code_only(&read_src_file("action.rs").expect("读不出 action.rs"));
+    let code = code_only(&read_src_file("desk_port.rs").expect("读不出 desk_port.rs"));
+    let piece = |code: &str, name: &str| {
+        let at = code.find(name).unwrap_or_else(|| panic!("{name}"));
+        code[at..code[at..].find("\n}\n").map(|e| at + e).unwrap_or(code.len())].to_string()
+    };
+    assert!(piece(&window, "fn delete_identity").contains("crate::desk_port::handed_over(&row)?"), "the window asks the one place");
+    assert_eq!(code.matches("handed_over(&row)").count(), 1, "and so does the command line");
+    let body = piece(&code, "fn handed_over(row: &Row)");
     assert!(body.contains("for s in row.seats()"), "账本该按这一行占着的每一席逐席读");
-    assert!(!body.contains("row.home(crate::roles::Role::Author)"), "不许再写死记录者那一席");
+    assert!(!body.contains("row.home(Role::") && !body.contains("row.home(crate::roles::Role::"), "不许写死哪一席");
     assert_eq!(body.matches("crate::local::Ledger::open(").count(), 1, "the ledger is opened in exactly one place (through the local data module's single entry point)");
-    assert!(body.contains("crate::succeedx::handed_over"), "移交那一问照旧交给 succeedx");
+    assert!(body.contains("row.current(s)") && body.contains("crate::succeedx::handed_over"), "移交那一问交给 succeedx,问的是现行钥");
 }
 
 #[test]
@@ -3630,6 +3636,10 @@ mod seat_landing;
 mod unsafe_confined;
 #[path = "checks_more/recovery_seals.rs"]
 mod recovery_seals;
+#[path = "checks_more/tool_params.rs"]
+mod tool_params;
+#[path = "checks_more/shared_key.rs"]
+mod shared_key;
 #[path = "checks_more/window_habits.rs"]
 mod window_habits;
 #[path = "checks_more/segments_in_place.rs"]

@@ -101,6 +101,17 @@ pub fn spawn(s: &mut Shell, run: impl FnOnce() -> Result<Value, Said> + Send + '
     spawn_as(s, true, run, then);
 }
 
+fn left_out(v: &Value) -> Option<String> {
+    let left: Vec<String> = arr(v, "published").iter().filter(|x| x.get("ok") == Some(&Value::Bool(false))).map(|x| txt(x, "url")).collect();
+    (!left.is_empty()).then(|| fill1(Key::MsgNotTaken, &left.join(", ")))
+}
+
+fn left_said(s: &mut Shell, v: &Value) {
+    if let Some(l) = left_out(v) {
+        s.toast.say_alert(l, "");
+    }
+}
+
 fn receiving_said(s: &mut Shell, v: &Value) {
     if v.get("told") == Some(&Value::Bool(false)) {
         let on = v.get("receiving") == Some(&Value::Bool(true));
@@ -460,7 +471,10 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
                     s.book_party = Some((a.clone(), String::new()));
                 }
             }
-            (cc::Hit::BlockKey, _) if !post.set_up => spawn(s, move || cp::switch(&data, now, true), |s, _| s.toast.say(t(Key::MsgSetUpDone))),
+            (cc::Hit::BlockKey, _) if !post.set_up => spawn(s, move || cp::switch(&data, now, true)?.told(), |s, v| match left_out(v) {
+                Some(l) => s.toast.say_alert(format!("{} \u{b7} {l}", t(Key::MsgSetUpDone)), ""),
+                None => s.toast.say(t(Key::MsgSetUpDone)),
+            }),
             (cc::Hit::BlockKey, _) => s.go_wanted = Some(crate::state::Go::Settings(crate::nav::Section::Notify)),
             (cc::Hit::Mute, Some(c)) => spawn(s, move || cp::mute(&data, now, &me2, &c, !muted), |_, _| {}),
             (cc::Hit::More(_), _) => s.post.closing = Some(h.key.clone()),
@@ -639,10 +653,10 @@ fn stations(ui: &mut egui::Ui, s: &mut Shell, which: cp::Station, list: &[String
     });
     let (data, now) = (s.data.clone(), crate::deskcore::now());
     if let Some(url) = remove {
-        spawn(s, move || cp::station(&data, now, which, &url, false), |_, _| {});
+        spawn(s, move || cp::station(&data, now, which, &url, false)?.told(), left_said);
     } else if added && !typed.trim().is_empty() {
         let url = std::mem::take(&mut typed);
-        spawn(s, move || cp::station(&data, now, which, url.trim(), true), |_, _| {});
+        spawn(s, move || cp::station(&data, now, which, url.trim(), true)?.told(), left_said);
     }
     match which {
         cp::Station::Inbox => s.post.typed_inbox = typed,
@@ -666,7 +680,7 @@ pub fn settings_rows(ui: &mut egui::Ui, s: &mut Shell) {
     });
     if flip {
         let (data, now, on) = (s.data.clone(), crate::deskcore::now(), !(post.set_up && post.on));
-        spawn(s, move || cp::switch(&data, now, on), |_, _| {});
+        spawn(s, move || cp::switch(&data, now, on)?.told(), left_said);
     }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     stations(ui, s, cp::Station::Inbox, &post.inbox, status.as_ref());

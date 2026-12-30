@@ -28,6 +28,7 @@ pub enum Read {
     Guild,
     GuildFigures,
     GuildDraw,
+    NewCases,
     GuildCase,
     QuoteType,
     VenueCode,
@@ -88,12 +89,14 @@ pub enum Read {
     TokenList,
     Bridge,
     BridgeTrial,
+    EthSendTrial,
+    RotateCost,
     CasePost,
     CasePostSend,
 }
 
 impl Read {
-    pub const ALL: [Read; 87] = [
+    pub const ALL: [Read; 90] = [
         Read::DutyUncommitted,
         Read::DutyChainTime,
         Read::DutyProfiles,
@@ -119,6 +122,7 @@ impl Read {
         Read::Guild,
         Read::GuildFigures,
         Read::GuildDraw,
+        Read::NewCases,
         Read::GuildCase,
         Read::QuoteType,
         Read::VenueCode,
@@ -179,6 +183,8 @@ impl Read {
         Read::TokenList,
         Read::Bridge,
         Read::BridgeTrial,
+        Read::EthSendTrial,
+        Read::RotateCost,
         Read::CasePost,
         Read::CasePostSend,
     ];
@@ -214,6 +220,7 @@ impl Read {
             Read::Guild => false,
             Read::GuildFigures => false,
             Read::GuildDraw => false,
+            Read::NewCases => false,
             Read::GuildCase => false,
             Read::QuoteType => false,
             Read::VenueCode => false,
@@ -274,6 +281,8 @@ impl Read {
             Read::TokenList => false,
             Read::Bridge => false,
             Read::BridgeTrial => false,
+            Read::EthSendTrial => false,
+            Read::RotateCost => false,
             Read::CasePost | Read::CasePostSend => false,
         }
     }
@@ -305,6 +314,7 @@ impl Read {
             Read::Guild => "guild",
             Read::GuildFigures => "guild-figures",
             Read::GuildDraw => "guild-draw",
+            Read::NewCases => "new-cases",
             Read::GuildCase => "guild-case",
             Read::QuoteType => "quote-type",
             Read::VenueCode => "venue-code",
@@ -365,6 +375,8 @@ impl Read {
             Read::TokenList => "token-list",
             Read::Bridge => "chain-bridge",
             Read::BridgeTrial => "chain-bridge-trial",
+            Read::EthSendTrial => "eth-send-trial",
+            Read::RotateCost => "rotate-cost",
             Read::CasePost => "case-post",
             Read::CasePostSend => "case-post-send",
         }
@@ -381,6 +393,7 @@ impl Read {
             Read::Wallet => Key::GuildRefresh,
             Read::RosterHistory => Key::GuildRefresh,
             Read::CaseChain => Key::GuildRefresh,
+            Read::NewCases => Key::GuildRefresh,
             Read::Stuck => Key::StuckCheck,
             Read::RosterEstimate => Key::RosterPublish,
             Read::EngageEstimate => Key::PanelFormGo,
@@ -458,6 +471,8 @@ impl Read {
             Read::TokenList => Key::SettingsHomeTokens,
             Read::Bridge => Key::BridgeToOp,
             Read::BridgeTrial => Key::BridgeDepositKey,
+            Read::EthSendTrial => Key::SweepSend,
+            Read::RotateCost => Key::RotateSends,
             Read::CasePost | Read::CasePostSend => Key::MsgTab,
         }
     }

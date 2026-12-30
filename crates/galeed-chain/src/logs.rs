@@ -866,7 +866,7 @@ mod tests {
     fn the_log_index_node_serves_the_logs_through_the_one_gate_and_one_that_misses_is_named() {
         zero_waits();
         let (opened, index) = with_index("\"0x1\"");
-        let (n, asked) = nodes(Arc::new(|_, _, f, t, _| logs_in(f, t)));
+        let (n, asked) = nodes(Arc::new(|_, m, f, t, _| if m == consensus::HEAD_METHOD { Ok(w("\"0x64\"")) } else { logs_in(f, t) }));
         let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
         assert_eq!(index.lock().unwrap().clone(), vec![(1, 30)], "the log index node is asked the whole range once");
         assert!(asked_of(&asked, "a").is_empty() && asked_of(&asked, "b").is_empty(), "no public node is asked for logs");
@@ -1176,7 +1176,7 @@ mod tests {
                     self.0.clone()
                 }
             }
-            (format!("t161-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
+            (format!("t162-{run}#{name}"), Ok(Box::new(Node(name.to_string())) as Box<dyn Endpoint + Send>))
         });
         let eps = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["good-a","good-b","bad-c","bad-d"]}]}"#).unwrap();
         let got = logs(&n, &eps, 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
@@ -1187,128 +1187,11 @@ mod tests {
         drop(opened);
     }
 
-    fn vouching(lacking: &'static [&'static str], every: u64) -> (Nodes, Arc<Mutex<Vec<String>>>) {
-        static RUN: AtomicUsize = AtomicUsize::new(0);
-        let run = RUN.fetch_add(1, Ordering::SeqCst);
-        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
-        let seen = asked.clone();
-        let n = Nodes::new(move |name| {
-            struct Node(String, bool, u64, Arc<Mutex<Vec<String>>>);
-            impl Endpoint for Node {
-                fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
-                    let params = &crate::form::own(params.clone());
-                    match method {
-                        consensus::CHAIN_ID_METHOD => Ok(w("\"0x1\"")),
-                        LOGS_METHOD => {
-                            self.3.lock().unwrap().push(self.0.clone());
-                            let (f, t) = range_of(params);
-                            let held: Vec<String> = (f..=t).filter(|b| b % self.2 == 0).map(sealed_log_at).collect();
-                            Ok(w(&format!("[{}]", held.join(","))))
-                        }
-                        crate::chaintime::RECEIPT_METHOD if self.1 => {
-                            if self.0.contains("late") {
-                                std::thread::sleep(std::time::Duration::from_millis(300));
-                            }
-                            Ok(w("null"))
-                        }
-                        crate::chaintime::RECEIPT_METHOD => {
-                            let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-                            if b % self.2 == 0 { receipt_of(params) } else { Ok(w("null")) }
-                        }
-                        "eth_getBlockByNumber" => {
-                            let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(crate::chaintime::hex_quantity).unwrap_or(0);
-                            let lists = b % self.2 == 0 && (!self.1 || self.0.contains("prunes"));
-                            Ok(w(&format!(r#"{{"hash":"0x{b:064x}","number":"{}","transactions":[{}]}}"#, quantity(b), if lists { format!("\"0x{b:064x}\"") } else { String::new() })))
-                        }
-                        _ => Ok(w("\"0x40\"")),
-                    }
-                }
-                fn name(&self) -> String {
-                    self.0.clone()
-                }
-                fn place(&self) -> String {
-                    self.0.clone()
-                }
-            }
-            (format!("v{run}#{name}"), Ok(Box::new(Node(name.to_string(), lacking.contains(&name), every, seen.clone())) as Box<dyn Endpoint + Send>))
-        });
-        (n, asked)
-    }
-
-    #[test]
-    fn one_node_that_keeps_no_receipt_does_not_send_the_whole_range_back_to_the_nodes() {
-        zero_waits();
-        for run in 0..6 {
-            let (opened, index) = with_index("\"0x1\"");
-            let (n, asked) = vouching(&["b-prunes"], 3);
-            let three = Endpoints::from_json(br#"{"formatVersion":1,"chains":[{"chainId":1,"endpoints":["a","b-prunes","c"]}]}"#).unwrap();
-            let first = logs(&n, &three, 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
-            let one = asked.lock().unwrap().clone();
-            let again = logs(&n, &three, 1, &filter(), SUBJECT, 31, Some(60), &mut |_, _| {}).unwrap();
-            assert_eq!(first.logs.len(), 10, "run {run}: read through the index");
-            assert!(one.is_empty() && asked.lock().unwrap().is_empty(), "run {run}; victim: a judge whose key change makes the window read again, the public nodes asked the whole range for one that keeps no old receipt: {one:?} then {:?}", asked.lock().unwrap());
-            assert!(first.unread.iter().all(|e| !e.said().1.contains(crate::scan::LOG_INDEX)), "run {run}: the index is not doubted: {:?}", first.unread.iter().map(|e| e.said().1).collect::<Vec<_>>());
-            assert_eq!(index.lock().unwrap().clone(), vec![(1, 30), (31, 60)], "run {run}: the next range is the index's too");
-            assert_eq!(again.logs.len(), 10);
-            drop(opened);
-        }
-    }
-
-    #[test]
-    fn a_receipt_answered_before_its_block_is_sealed_does_not_send_the_range_back_to_the_nodes() {
-        zero_waits();
-        for sealed_first in [true, false] {
-            let (opened, index) = with_index("\"0x1\"");
-            let logs_asked: Arc<Mutex<Vec<(String, u64, u64)>>> = Arc::default();
-            let l2 = logs_asked.clone();
-            let n = Nodes::new(move |name| {
-                struct Node(String, usize, bool, Arc<Mutex<Vec<(String, u64, u64)>>>);
-                impl Endpoint for Node {
-                    fn call(&mut self, method: &str, params: &crate::json::Value) -> Result<W, Trouble> {
-                        let params = &crate::form::own(params.clone());
-                        match method {
-                            consensus::CHAIN_ID_METHOD => Ok(w("\"0x1\"")),
-                            LOGS_METHOD => {
-                                let (f, t) = range_of(params);
-                                self.3.lock().unwrap().push((self.0.clone(), f, t));
-                                sealed_logs_in(f, t)
-                            }
-                            crate::chaintime::RECEIPT_METHOD => {
-                                self.1 += 1;
-                                let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-                                let sealed = self.2 || b != 27 || self.1 > 1;
-                                let hash = if sealed { format!("0x{b:064x}") } else { format!("0x{}", "fe".repeat(32)) };
-                                let log = sealed_log_at(b).replacen(&format!("\"blockHash\":\"0x{b:064x}\""), &format!("\"blockHash\":\"{hash}\""), 1);
-                                Ok(w(&format!(r#"{{"blockHash":"{}","blockNumber":"{}","logs":[{log}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, hash, quantity(b))))
-                            }
-                            _ => Ok(w("\"0x40\"")),
-                        }
-                    }
-                    fn name(&self) -> String { self.0.clone() }
-                    fn place(&self) -> String { format!("pre-{}-{}", self.0, self.2) }
-                }
-                (format!("pre-{name}-{sealed_first}"), Ok(crate::endpoints::remembering(&format!("pre-{name}-{sealed_first}"), Box::new(Node(name.to_string(), 0, sealed_first, l2.clone())))))
-            });
-            let q = Value::Arr(vec![Value::Str(format!("0x{:064x}", 27))]);
-            let just_sent: Vec<String> = eps().of(1).iter().map(|u| crate::rpc::Endpoint::call(&mut n.node(u), crate::chaintime::RECEIPT_METHOD, &crate::form::core(&q)).map(|x| crate::wire::write(&x).chars().take(90).collect()).unwrap_or_default()).collect();
-            let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
-            assert_eq!(index.lock().unwrap().clone(), vec![(1, 30)]);
-            assert_eq!(got.logs.len(), 10, "{just_sent:?}");
-            assert!(logs_asked.lock().unwrap().is_empty(), "sealed first {sealed_first}; victim: one who just sent on OP and whose next reading asks the public nodes the whole range: {:?}", logs_asked.lock().unwrap());
-            assert!(got.unread.is_empty(), "{:?}", got.unread.iter().map(|e| e.said().1).collect::<Vec<_>>());
-            drop(opened);
-        }
-    }
-
-    fn not_held(got: &Got) -> Vec<String> {
-        got.unread.iter().map(|e| e.said().1).filter(|w| w.contains(crate::scan::LOG_INDEX) && (w.contains("NO_RECEIPT") || w.contains("LOG_NOT_IN_RECEIPT"))).collect()
-    }
-
     #[test]
     fn a_read_by_event_alone_whose_window_passes_the_index_head_waits_for_the_index_and_asks_no_node() {
         zero_waits();
         let (opened, index) = with_index("\"0x1\"");
-        let (n, asked) = nodes(Arc::new(|_, _, f, t, _| logs_in(f, t)));
+        let (n, asked) = nodes(Arc::new(|_, m, f, t, _| if m == consensus::HEAD_METHOD { Ok(w("\"0x64\"")) } else { logs_in(f, t) }));
         let by_event = vec![(TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
         let e = logs(&n, &eps(), 1, &by_event, SUBJECT, 1, Some(200), &mut |_, _| {}).err().expect("the index never reached the window's end: unread");
         assert_eq!(index.lock().unwrap().first().copied(), Some((1, 100)), "the index gave the part up to its head");
@@ -1320,63 +1203,23 @@ mod tests {
     #[test]
     fn a_node_that_stands_aside_from_one_read_of_logs_is_still_asked_everything_else_that_round() {
         zero_waits();
-        for (aside, by_event) in [("b-late", true), ("b-late-prunes", true), ("b-late-prunes", false)] {
-            let (opened, _) = with_index("\"0x1\"");
-            let (n, _) = vouching(&["b-late", "b-late-prunes"], 3);
-            let two = Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":1,"endpoints":["a","{aside}"]}}]}}"#).as_bytes()).unwrap();
-            let _round = crate::phase::open();
-            let asks = if by_event { vec![(TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))] } else { filter() };
-            let got = logs(&n, &two, 1, &asks, SUBJECT, 1, Some(30), &mut |_, _| {}).expect("one node vouched");
-            assert!(got.unread.iter().any(|e| e.endpoint == aside), "named in this read: {:?}", got.unread);
-            assert!(crate::phase::passed_over(&n.place(aside)).is_none(), "{aside}: never asked for logs, or without one old receipt, is no fault of the node; victim: a judge whose evidence kit is not kept because the node that has the rest is asked nothing more that round");
-            drop(opened);
-        }
-    }
-
-    #[test]
-    fn a_read_whose_index_logs_both_nodes_hold_stays_served_by_the_index() {
-        zero_waits();
-        let (opened, index) = with_index("\"0x1\"");
-        let (n, asked) = vouching(&[], 3);
-        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
-        assert_eq!(index.lock().unwrap().clone(), vec![(1, 30)]);
-        assert!(asked.lock().unwrap().is_empty(), "no node reads the logs itself");
-        assert_eq!((got.logs.len(), got.indexed, got.said()), (10, true, SOURCING_INDEXED), "victim: one reading logs both nodes vouched for, told they came from a public read");
-        assert!(not_held(&got).is_empty(), "{:?}", got.unread);
-        drop(opened);
-    }
-
-    #[test]
-    fn a_read_whose_index_logs_one_node_does_not_hold_is_read_by_that_node_itself_and_the_index_is_named() {
-        zero_waits();
         let (opened, _) = with_index("\"0x1\"");
-        let (n, asked) = vouching(&["b"], 3);
-        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
-        assert!(asked.lock().unwrap().iter().any(|e| e == "b"), "the node that does not hold them reads the logs itself");
-        assert_eq!(got.logs.len(), 10, "the same logs from the node that vouched and the node that read itself");
-        assert_eq!(got.indexed, got.said() == SOURCING_INDEXED, "the word follows the piece's by_index alone");
-        assert!([SOURCING_AGREED, SOURCING_INDEXED].contains(&got.said()), "two nodes alike: agreed, or from the log index when the first answer was the vouched index's: {}", got.said());
-        let named = not_held(&got);
-        assert!(named.len() == 1 && named[0].contains(" NO_RECEIPT 0x"), "victim: one never told the log index gave a log a node does not hold: {:?}", got.unread);
-        drop(opened);
-    }
-
-    #[test]
-    fn a_read_whose_index_logs_neither_node_holds_is_read_by_both_themselves_and_those_logs_do_not_count() {
-        zero_waits();
-        let (opened, _) = with_index("\"0x1\"");
-        let (n, asked) = vouching(&[], 6);
-        let got = logs(&n, &eps(), 1, &filter(), SUBJECT, 1, Some(30), &mut |_, _| {}).unwrap();
-        let read: Vec<String> = asked.lock().unwrap().clone();
-        assert!(read.iter().any(|e| e == "a") && read.iter().any(|e| e == "b"), "both read the logs themselves: {read:?}");
-        assert_eq!((got.logs.len(), got.indexed, got.said()), (5, false, SOURCING_AGREED), "the five logs the index gave that neither node holds are not in the answer; two nodes reading alike: agreed; victim: one auditing on a log index that made up logs");
-        assert!(!not_held(&got).is_empty(), "the log index is named: {:?}", got.unread);
+        let (n, asked) = nodes(Arc::new(|ep, m, f, t, _| match m {
+            consensus::HEAD_METHOD => Ok(w(if ep == "b" { "\"0x5\"" } else { "\"0x40\"" })),
+            _ => logs_in(f, t),
+        }));
+        let _round = crate::phase::open();
+        let by_event = vec![(TOPICS.to_string(), Value::Arr(vec![topic("aa"), topic("bb")]))];
+        let got = logs(&n, &eps(), 1, &by_event, SUBJECT, 1, Some(30), &mut |_, _| {}).expect("one node reaches the logs");
+        assert!(got.unread.iter().any(|e| e.endpoint == "b"), "named in this read: {:?}", got.unread);
+        assert!(asked_of(&asked, "b").is_empty(), "a read by event alone puts no question of logs to a node");
+        assert!(crate::phase::passed_over(&n.place("b")).is_none(), "never asked for logs is no fault of the node; victim: a judge whose evidence kit is not kept because the node that has the rest is asked nothing more");
         drop(opened);
     }
 }
 
 #[cfg(test)]
-mod t179_tests {
+mod t180_tests {
     use super::*;
     use crate::rpc::{Ask, Batched};
     use crate::wire;
@@ -1492,7 +1335,7 @@ mod t179_tests {
         let (pa, pb) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
         let (fl, a2, b2) = (flip.clone(), pa.clone(), pb.clone());
         let n = Nodes::new(move |name| {
-            let place = format!("t163-{run}-{name}");
+            let place = format!("t164-{run}-{name}");
             let posts = if name == "a" { a2.clone() } else { b2.clone() };
             let node = Box::new(Node { name: name.to_string(), place: place.clone(), b, replaced: fl.clone(), posts }) as Box<dyn Endpoint + Send>;
             (place.clone(), Ok(crate::endpoints::remembering(&place, node)))

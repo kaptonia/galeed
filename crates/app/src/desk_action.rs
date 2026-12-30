@@ -338,7 +338,8 @@ fn signing_writes_ledger(s: &Signing) -> bool {
         | Signing::ReportSend { .. }
         | Signing::Resend { .. }
         | Signing::Bridge { .. }
-        | Signing::BridgeNext { .. } => false,
+        | Signing::BridgeNext { .. }
+        | Signing::EthSend { .. } => false,
     }
 }
 

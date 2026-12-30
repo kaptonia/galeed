@@ -1,5 +1,4 @@
 use crate::lang::Key;
-#[cfg(test)]
 use galeed::json::Value;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -8,6 +7,15 @@ pub struct Membership {
     pub my_version: u64,
     pub my_sha256: String,
     pub entry_id: String,
+}
+
+pub fn copy_body(pointer: &str, version: u64, text_md: String, venues: Vec<Value>, quotes: Option<Value>, chain: u64, head: u64) -> Value {
+    use crate::amanah::member;
+    let standards = crate::roster::standards_of(quotes.as_ref().unwrap_or(&Value::Null), &[]);
+    let views = |it: &crate::amanah::Item| Value::Arr(it.views.iter().map(crate::amanah::view_value).collect());
+    let declared: Vec<Value> = standards.iter().filter(|it| !it.views.is_empty()).map(|it| galeed_cli::cmd::obj(vec![(member::CHAIN_ID, Value::Int(it.chain_id)), (member::CODE_HASH, Value::Str(it.code_hash.to_ascii_lowercase())), (member::VIEWS, views(it))])).collect();
+    let body = galeed_cli::v3::guild_track_body(pointer, version, text_md, venues, quotes, chain, head);
+    if declared.is_empty() { body } else { galeed_cli::cmd::with(body, member::STANDARDS, Value::Arr(declared)) }
 }
 
 pub mod track {
@@ -129,6 +137,44 @@ pub const TABS: [Key; 4] = [Key::GuildTabTerms, Key::GuildTabFees, Key::GuildTab
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_copy_of_a_guilds_covenant_says_what_the_app_ships_of_each_venue_and_changes_nothing_else_that_is_read_of_it() {
+        use crate::amanah::{self, member};
+        let (eravon, miknah, other) = ("0x231091139f91a9d0914d6e477cb7b93aaac3dc3bbffd0cf452fe6f1fd0cf5519", "0xda5d2dea137975e82a70010ac0f469e3ab7d075e7f9e06d6c8ed26c9e8b59281", format!("0x{}", "ab".repeat(32)));
+        let (token, pinned) = ("0x00000000000000000000000000000000000000e1", "0x00000000000000000000000000000000000000c1");
+        let quotes = Value::Obj([amanah::quote_key(1, eravon, Some(token)), amanah::quote_key(1, eravon, None), amanah::quote_key(1, miknah, Some(token)), amanah::quote_key(10, eravon, Some(token)), amanah::quote_key(1, &other, None), amanah::quote_key(1, pinned, None)].into_iter().map(|k| (k, Value::Str("0x01".into()))).collect());
+        let (pointer, text) = ("galeed:guild:1:0x00000000000000000000000000000000000000aa", "行会判法。\n  第二行 \n");
+        let made = |quotes: Option<Value>| (copy_body(pointer, 3, text.into(), Vec::new(), quotes.clone(), 1, 9), galeed_cli::v3::guild_track_body(pointer, 3, text.into(), Vec::new(), quotes, 1, 9));
+        let (new, old) = made(Some(quotes));
+        assert_eq!(new.get(member::TEXT_MD).and_then(Value::as_str), Some(text), "victim: a member whose copy no longer matches the guild's text");
+        let Value::Obj(mut rest) = new.clone() else { panic!("an object") };
+        rest.retain(|(k, _)| k != member::STANDARDS);
+        assert_eq!(Value::Obj(rest), old, "one member more, and the rest as it was");
+        let of = |chain: u64, code: &str| crate::resolve::views_of(&new, chain, "", code, true).into_iter().map(|v| (v.function, v.decl.is_some())).collect::<Vec<_>>();
+        let shipped = |code: &str| amanah::kinds::by_code(code).expect("shipped").views().into_iter().map(|v| (v.function, true)).collect::<Vec<_>>();
+        assert_eq!((of(1, eravon), of(10, eravon), of(1, miknah)), (shipped(eravon), shipped(eravon), shipped(miknah)), "victim: a judge a guild drew, who reads none of what the venue answers");
+        assert_eq!(new.get(member::STANDARDS).and_then(Value::as_arr).map(Vec::len), Some(3), "one item for each venue on each chain, and none for a contract the app knows nothing of: {new:?}");
+        let track = [pointer];
+        for t in track {
+            assert_eq!(galeed_cli::v3::declared_by([(&new, t)]), galeed_cli::v3::declared_by([(&old, t)]), "victim: a judge whose desk takes cases at a venue the guild did not quote");
+            assert_eq!(crate::watch::from_quote_keys(&new, t), crate::watch::from_quote_keys(&old, t));
+        }
+        let window = |b: &Value| [1u64, 10].map(|c| {
+            let mut m = galeed_cli::basisgen::SeatMaterial::default();
+            m.declare(b);
+            m.window(c, None, 5)
+        });
+        assert_eq!(window(&new), window(&old), "the same contracts are read for the seat");
+        for code in [eravon, miknah, other.as_str()] {
+            let read = |b: &Value| (crate::resolve::mode_of(b, "", code, true), crate::resolve::cap_of(b, "", code, true), crate::resolve::quote_keys_of(b, code, true), amanah::declared_submitters(b, 1, "", code, true));
+            assert_eq!(read(&new), read(&old), "how a seat is taken and which quote it rests on are the guild's quote's to say");
+        }
+        for quotes in [None, Some(Value::Obj(Vec::new()))] {
+            let (new, old) = made(quotes);
+            assert_eq!(new, old, "a guild that quotes no venue: the copy as it was");
+        }
+    }
 
     fn version(track: &str, version: u64, sha: &str, seq: u64) -> crate::amanah::Version {
         let body = Value::Obj(vec![(

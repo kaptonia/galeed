@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn a_refusal_carries_the_network_as_its_number_and_the_page_says_its_name() {
+    let _turn = crate::desk_port::bench::turn();
     crate::lang::set(crate::lang::Lang::Zh);
     for why in [crate::endpoints::R_NO_NODES, "chain-unreadable"] {
         let bare = refusal_sentence(&Refusal::named(why.to_string()));
@@ -14,6 +15,7 @@ fn a_refusal_carries_the_network_as_its_number_and_the_page_says_its_name() {
 
 #[test]
 fn a_node_named_in_a_scans_answer_is_carried_by_its_networks_number_and_read_by_its_name() {
+    let _turn = crate::desk_port::bench::turn();
     let place = crate::lang::who_named(&crate::lang::at_chain(10, "one.example"));
     let detail = crate::lang::who_detail(&[(place, "null".to_string())]);
     assert!(detail.starts_with("@10 \u{b7} one.example="), "victim: a script whose detail reads differently in each language: {detail}");

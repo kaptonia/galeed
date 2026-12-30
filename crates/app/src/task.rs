@@ -192,6 +192,7 @@ pub enum Done {
         ids: Vec<String>,
         gas: Option<u64>,
         queue: crate::queue::Queue,
+        held: Vec<String>,
     },
     Anchored {
         tx: String,

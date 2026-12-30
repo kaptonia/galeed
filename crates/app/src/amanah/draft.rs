@@ -65,7 +65,7 @@ impl Item {
     }
 }
 
-pub(super) fn view_value(v: &ViewDecl) -> Value {
+pub(crate) fn view_value(v: &ViewDecl) -> Value {
     let s = |x: &str| Value::Str(x.to_string());
     let mut m = vec![
         (member::AT.to_string(), Value::Int(v.at as u64)),
@@ -180,8 +180,12 @@ impl Draft {
         d
     }
 
+    fn stored(&self) -> Value {
+        self.clone().by_acceptance().draft.value()
+    }
+
     pub fn same_stored(&self, other: &Draft) -> bool {
-        self == other || self.clone().by_acceptance().draft.value() == other.clone().by_acceptance().draft.value()
+        self == other || same_bytes(&self.stored(), &other.stored())
     }
 
     pub fn same_said(&self, other: &Draft, templates: &[Clause]) -> bool {
@@ -196,7 +200,7 @@ impl Draft {
         if let Some(parent) = path.parent() {
             galeed_store::local::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        galeed_store::local::write(&path, &json::canonical(&self.clone().by_acceptance().draft.value()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
+        galeed_store::local::write(&path, &json::canonical(&self.stored()).map_err(|t| t.name().to_string())?).map_err(|e| e.to_string())
     }
 
     pub fn settle_amounts(&mut self, decimals: &mut dyn FnMut(u64, &str) -> Result<u8, &'static str>) -> Result<(), (&'static str, crate::lang::Key)> {
@@ -317,6 +321,13 @@ impl Draft {
         ]
     }
 
+}
+
+pub fn same_bytes(a: &Value, b: &Value) -> bool {
+    match (json::canonical(a), json::canonical(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
 }
 
 pub fn preview_text(v: &Value) -> String {
@@ -494,5 +505,33 @@ mod preview_tests {
         assert_eq!(preview_text(&Value::Str("0xe3b0".into())), "0xe3b0");
         assert_eq!(preview_text(&Value::Arr(vec![Value::Str("a".into())])), "[\"a\"]");
         assert_eq!(preview_text(&Value::Int(7)), "7");
+    }
+}
+
+#[cfg(test)]
+mod stored_form_tests {
+    use super::*;
+
+    fn quote(key: &str) -> Quote {
+        Quote::blank(key, "(address token, uint256 fee)")
+    }
+
+    fn back(d: &Draft) -> Draft {
+        Draft::of(&json::read_open(&json::canonical(&d.stored()).expect("a stored form")).expect("read back"))
+    }
+
+    #[test]
+    fn a_draft_saved_and_read_back_is_the_same_draft_whatever_order_its_venues_were_added_in() {
+        let item = |chain: u64, contract: &str| super::super::Item { chain_id: chain, contract: contract.to_string(), submitters: vec!["0xB0".into(), "0xa0".into()], ..Default::default() };
+        let hand = Draft { items: vec![item(11_155_111, "0xBb"), item(10, "0xAa")], quotes: vec![quote("eip155:11155111/0xbb"), quote("eip155:10/0xaa")], ..Draft::default() };
+        assert!(hand.same_stored(&back(&hand)), "a venue added after one whose key sorts later: saved, then read back from the disk");
+        let other = Draft { quotes: vec![quote("eip155:10/0xaa")], ..hand.clone() };
+        assert!(!other.same_stored(&back(&hand)), "a fee table taken away is a change");
+
+        let (mut now, mut kept) = (Some(hand.clone()), Some(hand.clone()));
+        now.as_mut().unwrap().text_md = "one more line".into();
+        let moved = crate::state::nav::follow_disk(&mut now, &mut kept, Some(back(&hand)), Draft::same_stored);
+        assert!(!moved, "the disk holds what this window saved; victim: a judge told the draft changed elsewhere, who reads it again and loses the line");
+        assert_eq!(now.unwrap().text_md, "one more line");
     }
 }

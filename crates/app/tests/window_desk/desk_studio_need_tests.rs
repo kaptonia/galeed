@@ -287,6 +287,7 @@ fn a_result_lands_only_on_the_row_it_was_checked_for_and_the_sheet_then_rests() 
 #[test]
 fn the_preset_rows_are_one_per_home_chain_where_the_preset_is_found_or_already_held() {
     let rows = |d: &Draft, set: &[u64], used: &[(u64, String)]| preset_rows(d, set, used).into_iter().map(|(p, c, added)| (p.name_en.as_str(), c, added)).collect::<Vec<_>>();
+    let rows = |d: &Draft, set: &[u64], used: &[(u64, String)]| rows(d, set, used).into_iter().filter(|(p, ..)| p.starts_with("ERAVON")).collect::<Vec<_>>();
     let (new, earlier) = ("ERAVON - Escrow", "ERAVON - Escrow (earlier contract)");
     let (_, code) = eravon();
     let all = [1, SEPOLIA, OP_SEPOLIA, 8453];
@@ -305,14 +306,15 @@ fn the_preset_rows_are_one_per_home_chain_where_the_preset_is_found_or_already_h
 }
 
 #[test]
-fn a_standard_deployed_on_no_chain_yet_is_offered_nowhere_and_one_added_by_hand_keeps_its_own_page() {
-    let set = [1, SEPOLIA, OP_SEPOLIA];
-    let p = amanah::kinds::presets().iter().find(|p| !p.deployed()).expect("a standard waiting for its deployment");
+fn a_standard_on_the_test_networks_alone_is_offered_there_and_on_no_other() {
+    let _turn = crate::desk_port::bench::turn();
+    let set = [1, SEPOLIA, OP_SEPOLIA, 10, 84532, 8453];
+    let p = amanah::kinds::presets().iter().find(|p| p.deployed() && p.on(1).is_none()).expect("a standard on the test networks alone");
     let rows = |d: &Draft| preset_rows(d, &set, &[]).into_iter().filter(|(x, _, _)| *x == p).map(|(_, c, added)| (c, added)).collect::<Vec<_>>();
-    assert_eq!(rows(&Draft::default()), [], "victim: a judge who presses Add for a venue that is on no chain");
-    let item = amanah::Item { chain_id: SEPOLIA, code_hash: p.code_hash.clone(), from_block: 7, standard: true, ..Default::default() };
-    let d = Draft { items: vec![item], ..Default::default() };
-    assert_eq!(rows(&d), [(SEPOLIA, true)], "held by hand: where it is, and no key for the chains it is not on");
+    assert_eq!(rows(&Draft::default()), [(SEPOLIA, false), (OP_SEPOLIA, false), (84532, false)], "victim: a judge who presses Add for a venue on a chain it is not listed for");
+    let mut d = Draft::default();
+    assert!(add_preset_to(&mut d, OP_SEPOLIA, p));
+    assert_eq!((d.items[0].from_block, d.items[0].views.len()), (53364225, 3), "victim: a judge whose cases are looked for from the wrong block");
     let q = amanah::Quote::blank(&amanah::quote_key(SEPOLIA, &p.code_hash, None), &p.quote_type);
     crate::lang::set(crate::lang::Lang::Zh);
     assert_eq!((q.words("amountCap").map(t), q.words("premiumBps").map(t)), (Some("期费上限"), Some("待命费（基点，按每期期费）")), "victim: a judge who writes the cap of a whole deal and takes on a contract of that much every month");

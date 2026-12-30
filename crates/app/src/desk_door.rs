@@ -305,7 +305,7 @@ fn run(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
         {
             let fill = [filled(shell), line_filled(shell, &ask)].concat();
             let (tx, rx) = std::sync::mpsc::channel();
-            let wake = shell.door_waker.clone();
+            let (wake, data) = (shell.door_waker.clone(), shell.desk.data.clone());
             let Ask { verb, args } = ask;
             let started = crate::desk_task::start_named("door-verb", move || {
                 let missed = Missed::default();
@@ -314,7 +314,7 @@ fn run(shell: &mut Shell, ask: Ask) -> crate::action::Applied {
                     let _round = galeed_chain::phase::open();
                     let imports = verb == galeed_cli::names::V_IMPORT;
                     let run = || galeed_cli::desk_own::run_in(&verb, &args, &fill);
-                    if imports { crate::desk_port::importing(run) } else { run() }
+                    if imports { crate::desk_port::importing(&data, run) } else { run() }
                 };
                 let body = missed.into(body);
                 let _ = tx.send(Reply::Answer { body });
@@ -887,7 +887,15 @@ fn open_home_for(given: &std::path::Path) -> Option<std::path::PathBuf> {
         return None;
     }
     let dirs = |at: &std::path::Path| -> Vec<std::path::PathBuf> { std::fs::read_dir(at).map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect()).unwrap_or_default() };
-    dirs(&machine).iter().flat_map(|d| dirs(d)).find(|home| galeed_os::door::connect(&galeed_glue::door::place(&machine, home)).is_ok())
+    let homes: Vec<std::path::PathBuf> = dirs(&machine).iter().flat_map(|d| dirs(d)).collect();
+    let served = homes.iter().find(|home| galeed_os::door::connect(&galeed_glue::door::place(&machine, home)).is_ok());
+    served.or_else(|| homes.iter().find(|home| a_window_stands_on(home))).cloned()
+}
+
+fn a_window_stands_on(home: &std::path::Path) -> bool {
+    let mut o = galeed_os::Options::new();
+    o.read(true).write(true);
+    galeed_os::LockFile::open(&o, &galeed_seal::writer::window_path(home)).is_ok_and(|f| !galeed_os::lock_now(f.file()))
 }
 
 #[cfg(test)]

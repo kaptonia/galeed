@@ -143,7 +143,7 @@ app_verbs! {
     papers_abandon_export = n::A_PAPERS_ABANDON_EXPORT { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_NOTE, n::O_DIR], multi: [] };
     papers_report_pack = n::A_PAPERS_REPORT_PACK { single: [n::O_CHECK_ONLY as switch, n::O_DATA, n::O_AS, n::O_KEY, n::O_NOTE, n::O_BODY, n::O_TEXT, n::O_FILE, n::O_RECIPIENT, n::O_RECIPIENT_FILE, n::O_KIT, n::O_KIT_DIR, n::O_DIR, n::O_NOW, n::O_REPLAY, n::O_RECORD], multi: [] };
     papers_report_commit = n::A_PAPERS_REPORT_COMMIT { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_NOTE], multi: [] };
-    papers_service_migrate = n::A_PAPERS_SERVICE_MIGRATE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST, n::O_OUT, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [] };
+    papers_service_migrate = n::A_PAPERS_SERVICE_MIGRATE { single: [n::O_ESTIMATE as switch, n::O_DATA, n::O_AS, n::O_KEY, n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST, n::O_OUT, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [] };
     succession_accede = n::A_SUCCESSION_ACCEDE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_HOLDER, n::O_DECLARATION, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     succession_request = n::A_SUCCESSION_REQUEST { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_HOLDER, n::O_OUT, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     succession_sweep = n::A_SUCCESSION_SWEEP { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CHAIN, n::O_PAYOUT, n::O_LEAVE as switch, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
@@ -153,7 +153,7 @@ app_verbs! {
     split_release = n::V_SPLIT_RELEASE { single: [n::O_ESTIMATE as switch, n::O_DATA, n::O_AS, n::O_KEY, n::O_SPLIT, n::O_CHAIN, n::O_TOKEN, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     venue_resign = n::V_VENUE_RESIGN { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CONTRACT, n::O_CHAIN, n::O_CASE, n::O_SEAT, n::O_CATEGORY, n::O_CLAUSE, n::O_STATEMENT, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     venue_rule = n::V_VENUE_RULE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CONTRACT, n::O_CHAIN, n::O_CASE, n::O_SEAT, n::O_RUNG, n::O_VERDICT, n::O_EXTRA, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
-    judge_succeed = n::V_JUDGE_SUCCEED { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST, n::O_OUT, n::O_REASON, n::O_STATEMENT, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
+    judge_succeed = n::V_JUDGE_SUCCEED { single: [n::O_ESTIMATE as switch, n::O_DATA, n::O_AS, n::O_KEY, n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST, n::O_OUT, n::O_REASON, n::O_STATEMENT, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     resend = n::V_RESEND { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_TX, n::O_CAP, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     guild_join = n::V_GUILD_JOIN { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_GUILD, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     guild_leave = n::V_GUILD_LEAVE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_GUILD, n::O_NOTE_MD, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
@@ -169,7 +169,7 @@ app_verbs! {
     roster_publish = n::R_PUBLISH_VERB { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_BUILD, n::O_RECEIPT, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     roster_retire = n::R_RETIRE_VERB { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     roster_resume = n::R_RESUME_VERB { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
-    roster_succeed = n::R_SUCCEED_VERB { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST, n::O_OUT, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
+    roster_succeed = n::R_SUCCEED_VERB { single: [n::O_ESTIMATE as switch, n::O_DATA, n::O_AS, n::O_KEY, n::O_TO, n::O_TO_KEY_FILE, n::O_REQUEST, n::O_OUT, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     panel_engage = n::P_ENGAGE_VERB { single: [n::O_ESTIMATE as switch, n::O_DATA, n::O_AS, n::O_KEY, n::O_VENUE, n::O_VENUE_CODE_HASH, n::O_PANEL_BOOK, n::O_STANDARD_CODE_HASH, n::O_ROUTER, n::O_EXPIRES, n::O_ASK, n::O_NOW, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     panel_engage_landed = n::P_ENGAGE_LANDED_VERB { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_TX, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     roster_proposal_execute = n::R_PROPOSAL_EXECUTE_VERB { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_HASH, n::O_START_BLOCK, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
@@ -266,6 +266,7 @@ app_verbs! {
     chain_remove = n::A_CHAIN_REMOVE { single: [n::O_DATA, n::O_CHAIN], multi: [] };
     chain_align = n::A_CHAIN_ALIGN { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_FIX as switch, n::O_HOME_RULINGS as switch, n::O_CHAIN, n::O_REPLAY, n::O_RECORD], multi: [] };
     chain_bridge = n::A_CHAIN_BRIDGE { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CHAIN, n::O_TO_CHAIN, n::O_AMOUNT, n::O_ESTIMATE as switch, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
+    wallet_send = n::A_WALLET_SEND { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_CHAIN, n::O_TO, n::O_TO_AGAIN, n::O_AMOUNT, n::O_ALL as switch, n::O_ESTIMATE as switch, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     chain_bridge_next = n::A_CHAIN_BRIDGE_NEXT { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_ID, n::O_ESTIMATE as switch, n::O_NOW, n::O_SENDS_OUT, n::O_REPLAY, n::O_RECORD], multi: [] };
     chain_bridge_list = n::A_CHAIN_BRIDGE_LIST { single: [n::O_DATA, n::O_AS, n::O_KEY, n::O_SCAN as switch, n::O_TX, n::O_CHAIN, n::O_NOW, n::O_REPLAY, n::O_RECORD], multi: [] };
     addrbook_list = n::A_ADDRBOOK_LIST { single: [n::O_DATA, n::O_ROOT, n::O_QUERY], multi: [] };

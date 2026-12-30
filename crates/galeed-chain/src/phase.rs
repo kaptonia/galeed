@@ -108,6 +108,22 @@ pub fn landed(chain_id: u64, block: u64) {
     });
 }
 
+thread_local! {
+    static HEADS: RefCell<Vec<(u64, Vec<String>, u64)>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn note_head(chain_id: u64, places: Vec<String>, head: u64) {
+    HEADS.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|(c, _, _)| *c != chain_id);
+        h.push((chain_id, places, head));
+    });
+}
+
+pub fn head_read(chain_id: u64, places: &[String]) -> Option<u64> {
+    HEADS.with(|h| h.borrow().iter().find(|(c, at, _)| *c == chain_id && at.iter().any(|p| places.contains(p))).map(|(_, _, n)| *n))
+}
+
 static FLOOR: std::sync::Mutex<BTreeMap<(u64, String), u64>> = std::sync::Mutex::new(BTreeMap::new());
 
 pub fn note_landed(chain_id: u64, places: &[String], block: u64) {

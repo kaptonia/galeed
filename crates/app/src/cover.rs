@@ -165,7 +165,7 @@ pub const FAMILY: [Row; 90] = [
     ("Desk", Itself, false),
 ];
 
-pub const DESK: [Row; 203] = [
+pub const DESK: [Row; 207] = [
     ("Read.CasePost", Cli(n::A_MSG_LIST), false),
     ("Read.CasePostSend", Cli(n::A_MSG_SEND), false),
     ("RotateVerifier", Cli(n::A_PAPERS_SERVICE_MIGRATE), true),
@@ -201,6 +201,7 @@ pub const DESK: [Row; 203] = [
     ("Sign.Sweep", Cli(n::A_SUCCESSION_SWEEP), true),
     ("Sign.Bridge", Cli(n::A_CHAIN_BRIDGE), true),
     ("Sign.BridgeNext", Cli(n::A_CHAIN_BRIDGE_NEXT), true),
+    ("Sign.EthSend", Cli(n::A_WALLET_SEND), true),
     ("Sign.WriteSuccession", Cli(n::V_SUCCESSION), false),
     ("Sign.SetPayout", Cli(n::V_VENUE_PAYOUT), true),
     ("Sign.Withdraw", Cli(n::V_VENUE_WITHDRAW), true),
@@ -263,6 +264,7 @@ pub const DESK: [Row; 203] = [
     ("Read.GuildFigures", Cli(n::V_GUILD_DUES), false),
     ("Read.GuildDraw", Cli(n::A_PANEL_DRAW), true),
     ("Read.GuildCase", Cli(n::A_SUBMISSIONS), false),
+    ("Read.NewCases", Cli(n::A_CASES), false),
     ("Read.QuoteType", Cli(n::V_VENUE_CHECK), false),
     ("Read.PanelPool", Cli(n::P_ENGAGE_VERB), false),
     ("Read.PanelLanded", Cli(n::P_ENGAGE_LANDED_VERB), false),
@@ -325,6 +327,8 @@ pub const DESK: [Row; 203] = [
     ("Read.TokenList", Cli(n::A_TOKEN_LIST), false),
     ("Read.Bridge", Cli(n::A_CHAIN_BRIDGE_LIST), false),
     ("Read.BridgeTrial", Cli(n::A_CHAIN_BRIDGE), false),
+    ("Read.EthSendTrial", Cli(n::A_WALLET_SEND), false),
+    ("Read.RotateCost", Cli(n::V_JUDGE_SUCCEED), false),
     ("Record.LabelParty", Cli(n::A_PARTY_LABEL), false),
     ("Record.WriteBench", Cli(n::A_BENCH_WRITE), false),
     ("Record.SetRouter", Cli(n::A_ROUTER_SET), false),

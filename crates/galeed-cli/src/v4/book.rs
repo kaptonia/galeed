@@ -358,9 +358,17 @@ pub struct Views {
 }
 
 fn view(net: &Net, eps: &Endpoints, chain: u64, book: &str, signature: &str, a: &str) -> Result<[u8; 32], Value> {
+    view_at(net, eps, chain, book, signature, a, None)
+}
+
+fn view_at(net: &Net, eps: &Endpoints, chain: u64, book: &str, signature: &str, a: &str, at: Option<u64>) -> Result<[u8; 32], Value> {
     let unread = || cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, cmd::s(n::BOOK_LOG_UNREADABLE))]);
     let addr: [u8; 20] = hexform::decode(&lower(a)).and_then(|b| <[u8; 20]>::try_from(b.as_slice()).ok()).ok_or_else(unread)?;
-    let reading = galeed_chain::consensus::at_head(&net.wire, eps, chain, read::CALL_METHOD, vec![view_call(book, signature, &addr)]);
+    let call = view_call(book, signature, &addr);
+    let reading = match at {
+        Some(block) => galeed_chain::consensus::load_bearing(&net.wire, eps, chain, read::CALL_METHOD, &Value::Arr(vec![call, galeed_chain::consensus::block_tag(block)])),
+        None => galeed_chain::consensus::at_head(&net.wire, eps, chain, read::CALL_METHOD, vec![call]),
+    };
     let v = reading.agreed_value().or_else(|| reading.single_source_value()).cloned();
     v.and_then(|v| v.as_str().and_then(deployment::code_bytes)).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()).ok_or_else(|| cmd::refused(crate::codes::Reason::Read, vec![(n::K_ERROR, reading.face())]))
 }
@@ -395,6 +403,10 @@ fn address_word(w: [u8; 32]) -> Result<String, Value> {
 
 pub fn current_view(net: &Net, eps: &Endpoints, chain: u64, book: &str, a: &str) -> Result<String, Value> {
     address_word(view(net, eps, chain, book, rabi::BOOK_CURRENT, a)?)
+}
+
+pub fn current_at(net: &Net, eps: &Endpoints, chain: u64, book: &str, a: &str, block: u64) -> Result<String, Value> {
+    address_word(view_at(net, eps, chain, book, rabi::BOOK_CURRENT, a, Some(block))?)
 }
 
 pub fn book_views(net: &Net, eps: &Endpoints, chain: u64, book: &str, a: &str) -> Result<Views, Value> {
@@ -588,13 +600,32 @@ pub fn move_record(net: &Net, eps: &Endpoints, chain: u64, holder: &str, from: O
         Taker::Request(r) => {
             let (nonce, fees) = succession::request_unsigned(&r.raw).map(|x| x.nonce).zip(galeed_chain::send::Fees::of_raw(&r.raw)).unwrap_or((0, galeed_chain::send::fallback()));
             let call = tx::Call::Accede { book, holder: holder_bytes };
-            match net.hand_kept(eps, chain, &to_bytes, &call, fees, nonce, &hexform::encode(&r.raw), false, &mut |_| ()) {
+            match net.hand_kept(eps, chain, &to_bytes, &call, fees, nonce, &hexform::encode(&r.raw)) {
                 Ok(receipt) => crate::net::receipt_face(&tx::Signed { raw: r.raw.clone(), tx_hash: galeed::cryptox::keccak256(&r.raw), sender: to_bytes, kind: tx::KIND_ACCEDE }, &receipt),
                 Err(refusal) => refusal,
             }
         }
     };
     face(replaces, declare, accede, landed(net, eps, chain, &holder, &to))
+}
+
+type Accession<'a> = (&'a [u8; 20], &'a [u8; 20], &'a [u8; 20]);
+
+fn accede_estimate(net: &Net, eps: &Endpoints, chain: u64, (book, holder, me): Accession<'_>, weakest: &mut &'static str) -> Result<u64, Value> {
+    let (target, data) = tx::Call::Accede { book: *book, holder: *holder }.to_and_data(me);
+    let (book_hex, slot) = (hexform::encode(book), succession::pending_slot(holder));
+    let over = cmd::obj(vec![(book_hex.as_str(), cmd::obj(vec![(n::K_STATE_DIFF, cmd::obj(vec![(slot.as_str(), cmd::s(&format!("0x{:0>64}", hexform::encode(me).trim_start_matches("0x"))))]))]))]);
+    net.estimate_over(eps, chain, galeed_chain::settle::estimate_call(me, &target, &data), Some(&over), weakest)
+}
+
+pub fn accede_cost(net: &Net, eps: &Endpoints, chain: u64, of: Accession<'_>) -> Result<u128, Value> {
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    let estimate = accede_estimate(net, eps, chain, of, &mut weakest)?;
+    crate::net::gas_limit(estimate)?;
+    let (target, data) = tx::Call::Accede { book: *of.0, holder: *of.1 }.to_and_data(of.2);
+    let fees = galeed_chain::send::with_estimate(galeed_chain::settle::fee_reading(&net.wire, eps, chain).fees, estimate);
+    let posted = net.data_fee(eps, chain, &fees.draft(chain, target, 0, &data), &mut weakest)?;
+    Ok(fees.with_data(posted).cap_wei())
 }
 
 pub fn request_signed(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, holder: &str) -> Result<Vec<u8>, Value> {
@@ -610,11 +641,7 @@ pub fn request_signed(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, hol
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     let call = tx::Call::Accede { book, holder: holder_bytes };
     let gas = {
-        let (target, data) = call.to_and_data(&key.address());
-        let (book_hex, slot) = (hexform::encode(&book), succession::pending_slot(&holder_bytes));
-        let over = cmd::obj(vec![(book_hex.as_str(), cmd::obj(vec![(n::K_STATE_DIFF, cmd::obj(vec![(slot.as_str(), cmd::s(&format!("0x{:0>64}", me.trim_start_matches("0x"))))]))]))]);
-        let estimate = net
-            .estimate_over(eps, chain, galeed_chain::settle::estimate_call(&key.address(), &target, &data), Some(&over), &mut weakest)
+        let estimate = accede_estimate(net, eps, chain, (&book, &holder_bytes, &key.address()), &mut weakest)
             .map_err(|f| cmd::refused_by(crate::codes::Reason::SuccessionRefused, n::R_REQUEST_UNESTIMATED, vec![(n::K_DETAIL, f)]))?;
         crate::net::gas_limit(estimate)?
     };

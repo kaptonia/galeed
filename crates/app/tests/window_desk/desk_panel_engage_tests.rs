@@ -225,3 +225,20 @@ fn a_guild_engaged_on_the_earlier_contract_still_has_the_new_one_to_engage() {
         w.idle(2);
     }
 }
+
+#[test]
+fn the_service_contract_is_there_to_engage_on_a_test_network_and_not_on_mainnet() {
+    let (_turn, _d, mut w) = guild_walk(0x3b);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let p = crate::amanah::kinds::presets().iter().find(|p| p.kind == "MIKNAH").expect("shipped");
+    for (chain, listed) in [(11_155_111, true), (11_155_420, true), (84_532, true), (1, false), (10, false), (8_453, false)] {
+        w.p.shell().desk.home_chain = Some(chain);
+        w.idle(3);
+        assert_eq!(w.shows(p.name()), listed, "{chain}: victim: a guild on a test network that cannot engage on it, or one offered it where it is not listed: {:?}", w.painted());
+    }
+    w.p.shell().desk.home_chain = Some(11_155_111);
+    w.idle(3);
+    w.press_on_row(t(Key::PanelFormGo), p.name());
+    let f = w.p.shell().desk.panel.form.clone();
+    assert!(f.book && f.panel_book == p.panel && f.standard_code_hash == p.code_hash, "the book and the standard come from the table: {f:?}");
+}

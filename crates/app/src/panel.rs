@@ -1349,7 +1349,7 @@ mod arrival_tests {
 
     #[test]
     fn a_report_arriving_with_no_node_on_the_guilds_line_is_refused_by_name() {
-        let d = std::env::temp_dir().join(format!("gl-t169-arrival-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t170-arrival-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let got = arrival(&d, "0x1111111111111111111111111111111111111111", &crate::endpoints::Named::default(), b"{}");
@@ -1359,7 +1359,7 @@ mod arrival_tests {
 
     #[test]
     fn an_arrival_reading_kept_is_read_back_on_the_window_thread() {
-        let d = std::env::temp_dir().join(format!("gl-t185-reads-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("gl-t186-reads-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let g = "0x1111111111111111111111111111111111111111";
         let _held = crate::kept::holding();
@@ -1944,6 +1944,10 @@ pub fn rows_unsaid(rows: &[DrawRow]) -> Vec<(String, String)> {
     rows.iter().filter_map(|r| r.why.clone().filter(|w| !quiet(w)).map(|w| (if r.case.is_empty() { draw_key::CASES.to_string() } else { r.case.clone() }, w))).collect()
 }
 
+pub fn draw_waits(rows: &[DrawRow]) -> bool {
+    rows.iter().any(|r| r.sent.is_some() || r.why.as_deref() == Some(v4::DRAW_ARMING_BLOCK))
+}
+
 fn said_of(rows: &[DrawRow]) -> Option<String> {
     rows.iter().find_map(|r| r.why.clone().filter(|w| !quiet(w)))
 }
@@ -2019,29 +2023,101 @@ pub fn draw_scan_from(scanned: Option<u64>, engaged: &[Value], chain_start: u64)
     scanned.map_or_else(|| engaged.iter().filter_map(row_block).min().unwrap_or(chain_start), |b| b + 1)
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    at: String,
+    keys: Vec<String>,
+    checked: u64,
+    through: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Watch {
+    pub known: Option<Known>,
+    pub members: Vec<String>,
+    pub now: u64,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Beat {
+    pub draws: Draws,
+    pub rows: Vec<DrawRow>,
+    pub known: Option<Known>,
+    pub seated: Vec<galeed_venue::read::SeatedAt>,
+}
+
+pub const KEYS_EVERY: u64 = 60;
+
+pub const LOOK_BACK: u64 = 64;
+
+pub fn seated_since(wire: &crate::publish::Wire, chain: u64, judges: &[String], through: Option<u64>) -> Result<(u64, Vec<galeed_venue::read::SeatedAt>), String> {
+    let (net, eps) = Line::Wire(wire).open(chain)?;
+    let (tip, _) = galeed_chain::consensus::head_block(&net.wire, &eps, chain).map_err(|e| crate::publish::reading_failure(&e.reading()))?;
+    let start = through.map_or(tip.saturating_sub(LOOK_BACK), |b| b + 1);
+    if start > tip {
+        return Ok((start - 1, Vec::new()));
+    }
+    let got = galeed_venue::read::new_cases(&net.wire, &eps, chain, &[], judges, start, tip).map_err(|e| crate::publish::says_of(&e.face()))?;
+    Ok((tip, got.value.seated))
+}
+
+fn key_stands(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, known: &Known, tip: u64) -> bool {
+    let (Some(last), Some((book, _))) = (known.keys.last(), galeed_cli::chain::book_at(chain)) else { return false };
+    v4::current_at(net, eps, chain, &book, last, tip).is_ok_and(|now| now.eq_ignore_ascii_case(last))
+}
+
 pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, handed: Option<&galeed::cryptox::Privkey>, from: Option<&str>) -> Result<(Draws, Vec<DrawRow>), String> {
+    draw_beat(data, guild, line, chain, handed, from, &Watch::default()).map(|b| (b.draws, b.rows))
+}
+
+pub fn draw_beat(data: &Path, guild: &str, line: &Line, chain: u64, handed: Option<&galeed::cryptox::Privkey>, from: Option<&str>, watch: &Watch) -> Result<Beat, String> {
     let mut st = Draws::read_on(data, guild, chain)?;
+    let before = st.clone();
     let rows = engagements(data, guild)?;
     let apart = apart(data, guild, chain);
     let engaged: Vec<Value> = engage_rows(&rows).filter(|r| apart.is_none_or(|first| v4::row_chain(r, first) == chain)).cloned().collect();
     if engaged.is_empty() {
-        return Ok((st, Vec::new()));
+        return Ok(Beat { draws: st, ..Beat::default() });
     }
     let (net, eps) = line.open(chain)?;
     let say = |f: Value| crate::publish::says_of(&f);
     let read_said = |e: galeed_venue::read::ReadError| crate::publish::says_of(&e.face());
+    let (tip, _) = galeed_chain::consensus::head_block(&net.wire, &eps, chain).map_err(|e| crate::publish::reading_failure(&e.reading()))?;
     let at = roster::on_chain(data, guild, None)?;
-    let keys = v4::chain_record_keys(&net, &eps, chain, &at).map_err(say)?;
-    let root = keys.first().cloned().unwrap_or_else(|| canon(&at));
-    let (t, head) = galeed_chain::chaintime::head(&net.wire, &eps, chain);
-    let head = head.ok_or_else(|| crate::publish::reading_failure(&t.reading))?;
-    let interval = galeed_chain::chaintime::interval_after(&net.wire, &eps, chain, &head, galeed_cli::chain::slot_secs(chain));
-    let start = draw_scan_from(st.scanned, &engaged, eps.start(chain));
-    let (fresh, scanned_to) = if start <= head.number {
-        let (frozen, _) = galeed_venue::read::panels_frozen(&net.wire, &eps, chain, &keys, start).map_err(read_said)?.value;
-        (frozen.into_iter().map(|f| (f.case, f.block)).collect(), Some(head.number))
-    } else {
-        (Vec::new(), None)
+    let held = watch.known.as_ref().filter(|k| k.at == at);
+    let rested = held.filter(|k| watch.now.saturating_sub(k.checked) < KEYS_EVERY);
+    let mut known = match rested.or_else(|| held.filter(|k| key_stands(&net, &eps, chain, k, tip))) {
+        Some(k) => Known { checked: if rested.is_some() { k.checked } else { watch.now }, ..k.clone() },
+        None => Known { at: at.clone(), keys: v4::chain_record_keys(&net, &eps, chain, &at).map_err(say)?, checked: watch.now, through: draw_scan_from(st.scanned, &engaged, eps.start(chain)).saturating_sub(1) },
+    };
+    let root = known.keys.first().cloned().unwrap_or_else(|| canon(&at));
+    let start = known.through + 1;
+    let mut seated = Vec::new();
+    let mut fresh = Vec::new();
+    if start <= tip {
+        let got = galeed_venue::read::new_cases(&net.wire, &eps, chain, &known.keys, &watch.members, start, tip).map_err(read_said)?.value;
+        fresh = got.panels.into_iter().map(|f| (f.case, f.block)).collect();
+        seated = got.seated;
+        known.through = tip;
+    }
+    let scanned_to = rested.is_none().then_some(known.through);
+    let clock = std::cell::OnceCell::new();
+    let head_now = || {
+        clock
+            .get_or_init(|| {
+                let (t, head) = galeed_chain::chaintime::head(&net.wire, &eps, chain);
+                head.ok_or_else(|| crate::publish::reading_failure(&t.reading))
+            })
+            .clone()
+    };
+    let measured = std::cell::OnceCell::new();
+    let interval = |head: &galeed_chain::chaintime::Head| *measured.get_or_init(|| galeed_chain::chaintime::interval_after(&net.wire, &eps, chain, head, galeed_cli::chain::slot_secs(chain)).secs);
+    let held_now = |s: &galeed_venue::read::DrawStatus| -> Result<Option<&'static str>, String> {
+        if !s.pending || s.ended {
+            return Ok(v4::draw_held(s, &root, tip, 0, || 0));
+        }
+        let head = head_now()?;
+        Ok(v4::draw_held(s, &root, head.number, head.seconds, || interval(&head)))
     };
     let pending = st.take_pending(fresh, scanned_to);
     if !pending.is_empty() {
@@ -2055,7 +2131,9 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, handed: Optio
     let mut keep = Vec::new();
     let mut at_hand: Option<(Vec<v4::PanelArrays>, Option<String>)> = None;
     let mut candidates: Option<Result<Vec<galeed::cryptox::Privkey>, String>> = None;
-    galeed_venue::read::statuses_together(&net.wire, &eps, chain, &st.cases.iter().map(|(c, _)| c.clone()).collect::<Vec<String>>());
+    if st.cases.len() > 1 {
+        galeed_venue::read::statuses_together(&net.wire, &eps, chain, &st.cases.iter().map(|(c, _)| c.clone()).collect::<Vec<String>>());
+    }
     for (case, block) in st.cases.clone() {
         let held = |why: String| DrawRow { case: case.clone(), why: Some(why), sent: None };
         let s = match galeed_venue::read::draw_status(&net.wire, &eps, chain, &case, &crate::standards::draw_forms()) {
@@ -2070,9 +2148,16 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, handed: Optio
             continue;
         }
         keep.push((case.clone(), block));
-        if let Some(why) = v4::draw_held(&s, &root, head.number, head.seconds, interval.secs) {
-            out.push(held(why.to_string()));
-            continue;
+        match held_now(&s) {
+            Ok(None) => {}
+            Ok(Some(why)) => {
+                out.push(held(why.to_string()));
+                continue;
+            }
+            Err(why) => {
+                out.push(held(why));
+                continue;
+            }
         }
         let (panels, book_failed) = at_hand.get_or_insert_with(|| panels_at_hand(&net, &eps, chain, &engaged, &root));
         let Some((members, words)) = v4::frozen_arrays(panels, &s.panel_hash) else {
@@ -2080,12 +2165,17 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, handed: Optio
             continue;
         };
         match galeed_venue::read::draw_status(&net.wire, &eps, chain, &case, &crate::standards::draw_forms()) {
-            Ok(again) => {
-                if let Some(why) = v4::draw_held(&again.value, &root, head.number, head.seconds, interval.secs) {
+            Ok(again) => match held_now(&again.value) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
                     out.push(held(why.to_string()));
                     continue;
                 }
-            }
+                Err(why) => {
+                    out.push(held(why));
+                    continue;
+                }
+            },
             Err(e) => {
                 out.push(held(read_said(e)));
                 continue;
@@ -2120,8 +2210,10 @@ pub fn draw_now(data: &Path, guild: &str, line: &Line, chain: u64, handed: Optio
     }
     st.cases = keep;
     st.said = said_of(&out);
-    st.write_on(data, guild, chain)?;
-    Ok((st, out))
+    if st != before {
+        st.write_on(data, guild, chain)?;
+    }
+    Ok(Beat { draws: st, rows: out, known: Some(known), seated })
 }
 
 fn quiet(why: &str) -> bool {
@@ -2186,6 +2278,18 @@ fn drawers(data: &Path, net: &galeed_cli::net::Net, eps: &galeed_chain::endpoint
 #[cfg(test)]
 mod standards_tests {
     use super::*;
+
+    #[test]
+    fn a_draw_waits_on_the_next_block_after_it_is_armed_or_sent_and_on_nothing_else() {
+        let row = |why: Option<&str>| DrawRow { case: "0xaa".into(), why: why.map(str::to_string), sent: None };
+        assert!(draw_waits(&[row(Some(v4::DRAW_NOT_ARMED)), row(Some(v4::DRAW_ARMING_BLOCK))]));
+        let sent = galeed_cli::v4::DrawSent { from: "0xbb".into(), tx: "0xcc".into(), block: Some(9) };
+        assert!(draw_waits(&[DrawRow { case: "0xaa".into(), why: None, sent: Some(sent) }]), "victim: a case of several seats, each next one drawn a beat late");
+        for why in [v4::DRAW_NOT_ARMED, v4::DRAW_OTHER_ROOT, v4::DRAW_PAST_DEADLINE, v4::DRAW_PANEL_UNKNOWN, v4::DRAW_NO_FUNDS] {
+            assert!(!draw_waits(&[row(Some(why))]), "{why}: no block brings this one on");
+        }
+        assert!(!draw_waits(&[]));
+    }
 
     fn covenant(venues: Vec<ro::Venue>, quotes: Value) -> ro::Covenant {
         ro::Covenant { guild: "0x".to_string() + &"aa".repeat(20), chain_id: 7, issued: 1, version: 1, text_md: "约法".into(), sha256: String::new(), venues: Some(venues), quotes: Some(quotes), unknown_fields: Vec::new(), raw: Value::Obj(Vec::new()) }
@@ -2333,14 +2437,17 @@ mod by_chain_tests {
     }
 
     #[test]
-    fn a_draw_is_due_on_each_chain_by_that_chains_own_block_time() {
-        let every = |c: u64| crate::background::draw_every(c, None, 1);
+    fn a_draw_that_waits_is_due_on_each_chain_by_that_chains_own_block_time_and_none_waiting_by_the_steady_beat() {
+        let every = |c: u64| crate::background::draw_every(c, None, 1, true);
         assert_eq!(every(1), galeed_cli::chain::slot_secs(1));
         assert_eq!(every(10), 2, "OP Mainnet's row");
         assert_eq!(every(8_453), 2, "Base's blocks take a fifth of a second; victim: a guild there whose desk asks its nodes without a pause");
         let kept = Some(galeed_chain::chaintime::Interval { secs: 5, fallback: false });
-        assert_eq!(crate::background::draw_every(424242, kept, 1), 5, "a custom chain by the interval read on it");
-        assert_eq!(crate::background::draw_every(424242, Some(galeed_chain::chaintime::Interval { secs: 5, fallback: true }), 1), galeed_cli::chain::slot_secs(1), "a guessed interval falls to the first chain's row");
+        assert_eq!(crate::background::draw_every(424242, kept, 1, true), 5, "a custom chain by the interval read on it");
+        assert_eq!(crate::background::draw_every(424242, Some(galeed_chain::chaintime::Interval { secs: 5, fallback: true }), 1, true), galeed_cli::chain::slot_secs(1), "a guessed interval falls to the first chain's row");
+        assert_eq!([1, 10, 8_453].map(|c| crate::background::draw_every(c, None, 1, false)), [12; 3], "victim: every other window on the machine, throttled by the public nodes with a guild's that nobody waits on");
+        let slow = Some(galeed_chain::chaintime::Interval { secs: 30, fallback: false });
+        assert_eq!(crate::background::draw_every(424242, slow, 1, false), 30, "never faster than the chain's own blocks");
         let last = vec![(1, 100), (10, 100)];
         assert_eq!(crate::background::draws_due(&[1, 10], &last, 103, every), vec![10], "three seconds on: OP is due, mainnet not");
         assert_eq!(crate::background::draws_due(&[1, 10, 11], &last, 101, every), vec![11], "a chain never drawn is due");

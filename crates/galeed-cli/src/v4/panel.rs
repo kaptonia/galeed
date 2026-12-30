@@ -147,7 +147,7 @@ pub const DRAW_PAST_DEADLINE: &str = "draw-past-deadline";
 pub const DRAW_PANEL_UNKNOWN: &str = "draw-panel-unknown";
 pub const DRAW_NO_FUNDS: &str = "draw-no-funds";
 
-pub fn draw_held(s: &read::DrawStatus, root: &str, head_block: u64, head_secs: u64, interval: u64) -> Option<&'static str> {
+pub fn draw_held(s: &read::DrawStatus, root: &str, head_block: u64, head_secs: u64, interval: impl FnOnce() -> u64) -> Option<&'static str> {
     if s.ended {
         Some(DRAW_ENDED)
     } else if !s.root.eq_ignore_ascii_case(root) {
@@ -156,7 +156,7 @@ pub fn draw_held(s: &read::DrawStatus, root: &str, head_block: u64, head_secs: u
         Some(DRAW_NOT_ARMED)
     } else if head_block <= s.draw_block {
         Some(DRAW_ARMING_BLOCK)
-    } else if crate::v3::lands_late(s.deadline, head_secs, interval) {
+    } else if crate::v3::lands_late(s.deadline, head_secs, interval()) {
         Some(DRAW_PAST_DEADLINE)
     } else {
         None
@@ -175,10 +175,7 @@ pub fn draw_gas(estimate: u64, route_gas: Option<u64>) -> Result<u64, Value> {
     match route_gas {
         Some(g) => {
             let sum = u128::from(estimate) + u128::from(g);
-            if sum > u128::from(crate::net::GAS_LIMIT_MAX) {
-                return Err(crate::net::over_cap(sum));
-            }
-            Ok(estimate + g)
+            u64::try_from(sum).map_err(|_| crate::net::over_cap(sum))
         }
         None => crate::net::gas_limit(estimate),
     }
@@ -221,15 +218,15 @@ mod draw_tests {
 
     #[test]
     fn the_draw_is_sent_from_the_next_block_while_armed_and_inside_its_deadline() {
-        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 900, 12), None, "布签后下一块即发");
-        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 10, 900, 12), Some(DRAW_ARMING_BLOCK), "布签那一块不发");
-        assert_eq!(draw_held(&status(false, 10, 1000), "0xaa", 11, 900, 12), Some(DRAW_NOT_ARMED), "已被抽不发");
-        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 995, 12), Some(DRAW_PAST_DEADLINE), "最早落块已过期限");
-        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 988, 12), None, "落在期限那一秒仍算");
-        assert_eq!(draw_held(&status(true, 10, 1000), "0xbb", 11, 900, 12), Some(DRAW_OTHER_ROOT));
+        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 900, || 12), None, "布签后下一块即发");
+        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 10, 900, || 12), Some(DRAW_ARMING_BLOCK), "布签那一块不发");
+        assert_eq!(draw_held(&status(false, 10, 1000), "0xaa", 11, 900, || 12), Some(DRAW_NOT_ARMED), "已被抽不发");
+        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 995, || 12), Some(DRAW_PAST_DEADLINE), "最早落块已过期限");
+        assert_eq!(draw_held(&status(true, 10, 1000), "0xaa", 11, 988, || 12), None, "落在期限那一秒仍算");
+        assert_eq!(draw_held(&status(true, 10, 1000), "0xbb", 11, 900, || 12), Some(DRAW_OTHER_ROOT));
         let mut over = status(true, 10, 1000);
         over.ended = true;
-        assert_eq!(draw_held(&over, "0xaa", 11, 900, 12), Some(DRAW_ENDED));
+        assert_eq!(draw_held(&over, "0xaa", 11, 900, || 12), Some(DRAW_ENDED));
     }
 
     #[test]
@@ -246,8 +243,9 @@ mod draw_tests {
         assert_eq!(draw_gas(100_000, Some(1_000_000)), Ok(1_100_000));
         assert_eq!(draw_gas(100_000, None), Ok(galeed_chain::send::limit_for(100_000)));
         let over = |r: Result<u64, Value>| r.err().and_then(|f| f.get(n::K_REASON).and_then(Value::as_str).map(str::to_string));
-        assert_eq!(over(draw_gas(1_000_000, Some(galeed_chain::send::GAS_LIMIT))).as_deref(), Some(crate::codes::Reason::GasOverCap.as_str()));
-        assert_eq!(over(draw_gas(galeed_chain::send::GAS_LIMIT, None)).as_deref(), Some(crate::codes::Reason::GasOverCap.as_str()));
+        assert_eq!(draw_gas(1_000_000, Some(20_000_000)), Ok(21_000_000), "no ceiling of this program's own");
+        assert_eq!(over(draw_gas(1, Some(u64::MAX))).as_deref(), Some(crate::codes::Reason::GasOverCap.as_str()));
+        assert_eq!(over(draw_gas(galeed_chain::send::GAS_MAX + 1, None)).as_deref(), Some(crate::codes::Reason::GasOverCap.as_str()));
         assert!(draw_funded(10, 10));
         assert!(!draw_funded(9, 10));
     }

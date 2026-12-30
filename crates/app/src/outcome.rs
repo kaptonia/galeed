@@ -203,6 +203,7 @@ mod tests {
 
     #[test]
     fn a_rung_heading_says_only_where_the_money_goes() {
+        let _turn = crate::desk_port::bench::turn();
         use crate::lang::{fill1, Key};
         let roles = vec![ROLE_BUYER.to_string(), ROLE_SELLER.to_string()];
         let split = |b: &str, s: &str| Outcome { shares: vec![b.into(), s.into()], ..outcome() };

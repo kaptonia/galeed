@@ -224,6 +224,10 @@ impl Shell {
         if page == Page::Wallet {
             self.gas_read_async(None, false);
         }
+        if page == Page::Cases {
+            self.bg.last_draws.clear();
+            self.bg.last_watch = None;
+        }
     }
 
     pub(super) fn enter_reads(&mut self, page: Page) {

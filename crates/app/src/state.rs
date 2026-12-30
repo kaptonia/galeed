@@ -381,6 +381,8 @@ pub struct Shell {
     pub faults_said: Vec<String>,
     pub state_lines: Vec<String>,
     pub refusal_states: Vec<String>,
+    pub refusal_audit: u64,
+    pub synced: u64,
     pub read_keys: Vec<(crate::desk_task::Read, crate::work::KeyId)>,
     pub landed_keys: Vec<(crate::work::KeyId, bool, f64)>,
     pub read_landed: Vec<(crate::work::KeyId, bool)>,
@@ -405,6 +407,7 @@ pub struct Shell {
     pub rotate_cert_pick: bool,
     pub rotate_steps: Option<crate::work::Steps>,
     pub rotate_failed: Option<(u8, String)>,
+    pub rotate_cost: Option<((String, crate::keycost::Taker), Option<Result<Vec<crate::keycost::OnChain>, String>>)>,
     pub accede_holder: String,
     pub carry_ready: Option<galeed_seal::ground::Chain>,
     pub custom_chain: Option<crate::deploy::Custom>,
@@ -413,6 +416,7 @@ pub struct Shell {
     pub owed: std::cell::RefCell<Option<crate::owed::Held>>,
     pub bridge: Option<crate::bridge::Shown>,
     pub bridge_sheet: Option<crate::bridge::Sheet>,
+    pub eth_sheet: Option<crate::ethsend::Sheet>,
     pub book_q: String,
     pub book_form: Option<crate::addrbook::Form>,
     pub book_bad: Option<(String, String, String)>,
@@ -846,6 +850,8 @@ impl Shell {
             faults_said: Vec::new(),
             state_lines: Vec::new(),
             refusal_states: Vec::new(),
+            refusal_audit: 0,
+            synced: 0,
             read_keys: Vec::new(),
             landed_keys: Vec::new(),
             read_landed: Vec::new(),
@@ -874,6 +880,7 @@ impl Shell {
             rotate_cert_pick: false,
             rotate_steps: None,
             rotate_failed: None,
+            rotate_cost: None,
             accede_holder: String::new(),
             carry_ready: None,
             custom_chain: None,
@@ -883,6 +890,7 @@ impl Shell {
             owed: std::cell::RefCell::new(None),
             bridge: None,
             bridge_sheet: None,
+            eth_sheet: None,
             book_q: String::new(),
             book_form: None,
             book_bad: None,
@@ -1364,6 +1372,7 @@ impl Shell {
             self.unsaid.push(r.clone());
         }
         self.refusal = Some(r);
+        self.refusal_audit = self.audit.landed;
         self.refusal_seq += 1;
     }
 
@@ -1778,6 +1787,7 @@ impl Shell {
         }
         self.note_md.clear();
         self.bridge_sheet = None;
+        self.eth_sheet = None;
         self.book_q.clear();
         self.book_form = None;
         self.book_bad = None;
@@ -2189,6 +2199,7 @@ impl Shell {
 }
 
 fn after_judge_chain(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
+    s.cases_seen();
     s.wallet_read_async(ctx, pressed);
     crate::deskcore::verdicts::read_submissions(s, ctx, pressed);
     s.duty_landed();
@@ -2373,6 +2384,7 @@ mod tests {
 
     #[test]
     fn a_desk_setting_rows_typing_belongs_to_whose_values_it_edits() {
+        let _turn = crate::desk_port::bench::turn();
         let mut s = Shell::new(std::path::PathBuf::from("/nonexistent/edits-follow"));
         let home = Some(std::path::PathBuf::from("/nonexistent/home"));
         s.seat_key = Some("0x00000000000000000000000000000000000000aa".into());
@@ -2570,6 +2582,7 @@ mod tests {
 mod rekey_tests {
     #[test]
     fn changing_the_master_key_waits_for_this_desks_own_writes_with_the_familys_words() {
+        let _turn = crate::desk_port::bench::turn();
         let mut s = super::Shell::new(std::env::temp_dir().join(format!("rekey-held-{}", std::process::id())));
         assert!(s.rekey_held().is_none() && s.writing_now().is_empty(), "无在飞即放行");
         s.worker.hold_for_test(crate::desk_task::Kind::Signed);
@@ -2583,6 +2596,7 @@ mod rekey_tests {
 mod set_up_tests {
     #[test]
     fn every_seat_without_a_first_entry_is_not_set_up() {
+        let _turn = crate::desk_port::bench::turn();
         let d = std::env::temp_dir().join(format!("gl-set-up-{}", std::process::id()));
         for seat in super::SEATS {
             let mut s = super::Shell::new(d.clone());
@@ -2599,6 +2613,7 @@ mod set_up_tests {
 mod cross_said_tests {
     #[test]
     fn the_check_is_silent_while_a_version_is_being_published() {
+        let _turn = crate::desk_port::bench::turn();
         let mut s = super::Shell::new(std::env::temp_dir().join(format!("gl-cross-said-{}", std::process::id())));
         s.cross = crate::amanah::Cross { says: Some(crate::amanah::CROSS_ENTRY), ..crate::amanah::Cross::default() };
         assert_eq!(s.cross_said(), Some(crate::amanah::CROSS_ENTRY), "no publication: said");
@@ -2614,6 +2629,7 @@ mod cross_said_tests {
 mod other_seat_tests {
     #[test]
     fn a_seat_taken_up_after_another_shows_none_of_its_split_rows() {
+        let _turn = crate::desk_port::bench::turn();
         let mut s = super::Shell::new(std::path::PathBuf::from("/nonexistent/galeed-other-seat"));
         s.wallet_splits.push(crate::publish::settling::SplitRow::default());
         s.wallet_splits_unread.push((1, "x".into()));
@@ -2626,6 +2642,7 @@ mod other_seat_tests {
 mod case_chain_tests {
     #[test]
     fn a_case_is_found_on_the_chain_the_open_pick_names_and_times_are_kept_per_chain() {
+        let _turn = crate::desk_port::bench::turn();
         let mut s = super::Shell::new(std::path::PathBuf::from("/nonexistent/galeed-case-chain"));
         let seat = crate::watch::Seat { case_id: "0xc1".into(), at: "0xv1".into(), ..crate::watch::Seat::default() };
         for c in [1, 10] {

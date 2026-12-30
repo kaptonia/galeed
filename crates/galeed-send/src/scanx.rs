@@ -501,4 +501,25 @@ mod owed_tests {
             assert!(!q.has(&id(&u)), "链上见了而未证的不入队");
         }
     }
+
+    #[test]
+    fn a_scan_up_to_the_head_just_read_is_not_past_the_head_when_the_next_answer_is_one_block_lower() {
+        use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+        static ASKED: AtomicU64 = AtomicU64::new(0);
+        fn answer(m: &str) -> Option<&'static str> {
+            match m {
+                "eth_chainId" => Some("\"0x7a69\""),
+                "eth_blockNumber" => Some(if ASKED.fetch_add(1, SeqCst) == 0 { "\"0x40\"" } else { "\"0x3f\"" }),
+                "eth_getLogs" => Some("[]"),
+                _ => None,
+            }
+        }
+        let eps = vec![Endpoint { chain: 31_337, url: crate::batch::tests::rpc_node(answer) }];
+        let (head, _) = crate::node::head_block(&eps, 31_337).expect("the head");
+        assert_eq!(head, 0x40);
+        let registry = format!("0x{}", "11".repeat(20));
+        let up_to = |to: u64| scan(&eps, &basis_of(31_337, &registry, 0, to, &[format!("0x{}", "22".repeat(20))])).map(|_| ()).map_err(|t| t.code);
+        assert_eq!(up_to(head), Ok(()), "victim: a judge refused SCAN_REFUSED while anchoring because two nodes stood one block apart");
+        assert_eq!(up_to(head + 1), Err(Code::ScanRefused), "a range no node has reached is still refused");
+    }
 }

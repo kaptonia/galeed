@@ -294,11 +294,36 @@ pub(super) fn anchor_batch(
 ) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
     let chain = b.chain;
-    galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask).map(submitted).map_err(|f| crate::placing::named_on(Some(&root), chain, f))
+    let mut gone: Vec<String> = Vec::new();
+    let mut b = b;
+    loop {
+        let tried = b.clone();
+        let f = match galeed_send::batch::anchor(&desk, b, &secret, gas, fees, ask.clone()) {
+            Ok(s) => return Ok(submitted(s, gone)),
+            Err(f) => f,
+        };
+        let on = galeed_cli::sealedsend::leaving(&galeed_send::keep::read(&desk)?, f.held_by_all(), chain);
+        let rest = without(tried, &on);
+        if on.is_empty() || rest.ids.is_empty() {
+            return Err(crate::placing::named_on(Some(&root), chain, f).once_gone(gone));
+        }
+        galeed_send::keep::follow(&desk, &on, &[], &[], crate::deskcore::now())?;
+        gone.extend(on.into_iter().map(|(id, _)| id));
+        b = rest;
+    }
 }
 
-fn submitted(s: galeed_send::batch::Sent) -> Done {
-    Done::Submitted { tx: s.tx, chain: s.chain, url: s.url, ids: s.ids, gas: s.gas, queue: s.queue }
+fn without(b: Batch, on: &[(String, u64)]) -> Batch {
+    let keep: Vec<bool> = b.ids.iter().map(|id| !on.iter().any(|(x, _)| x == id)).collect();
+    let mut kept = keep.iter();
+    let ids = b.ids.iter().filter(|_| *kept.next().unwrap_or(&true)).cloned().collect();
+    let mut kept = keep.iter();
+    let hashes = b.hashes.iter().filter(|_| *kept.next().unwrap_or(&true)).copied().collect();
+    Batch { ids, hashes, ..b }
+}
+
+fn submitted(s: galeed_send::batch::Sent, held: Vec<String>) -> Done {
+    Done::Submitted { tx: s.tx, chain: s.chain, url: s.url, ids: s.ids, gas: s.gas, queue: s.queue, held }
 }
 
 pub(super) fn bump_batch(shell: &mut Shell, tx: &str, cap: u64) -> Result<Spawned, crate::fault::Fault> {
@@ -384,7 +409,7 @@ fn with_whole(mut d: Done, root: &std::path::Path) -> Done {
 
 fn resend_batch(b: Batch, stuck: crate::task::Stuck, fees: galeed_chain::send::Fees, secret: crate::key::Secret, root: std::path::PathBuf, ask: crate::exitgate::Ask) -> Result<Done, crate::fault::Fault> {
     let desk = crate::sendx::Desk::open(&root)?;
-    galeed_send::batch::resend(&desk, b, stuck, fees, &secret, ask).map(submitted)
+    galeed_send::batch::resend(&desk, b, stuck, fees, &secret, ask).map(|s| submitted(s, Vec::new()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -478,7 +503,7 @@ pub fn await_out(shell: &mut Shell) -> Result<Spawned, crate::fault::Fault> {
         match (galeed_send::batch::again_at(&l, switch), again) {
             (Some((stuck, fees)), Some((b, secret, ask))) if galeed_send::batch::out_on(&galeed_send::keep::read(&crate::sendx::Desk::open(&root)?)?, &ids, chain).map(|(t, _, _)| t).as_ref() == Some(&stuck.txs) => {
                 let desk = crate::sendx::Desk::open(&root)?;
-                galeed_send::batch::again(&desk, b, stuck, fees, &secret, ask).map(submitted)
+                galeed_send::batch::again(&desk, b, stuck, fees, &secret, ask).map(|s| submitted(s, Vec::new()))
             }
             _ => Ok(anchored(l)),
         }

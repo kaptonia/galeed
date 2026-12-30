@@ -234,7 +234,7 @@ fn pin_of(p: &[u8]) -> Result<&str, Value> {
     std::str::from_utf8(p).map_err(|_| galeed_cli::cmd::refused(Reason::Passcode, vec![(n::K_RULE, galeed_cli::cmd::s(n::R_PASSCODE_ALNUM))]))
 }
 
-fn role_of(seat: &str) -> Option<Role> {
+pub(crate) fn role_of(seat: &str) -> Option<Role> {
     Role::ALL.into_iter().find(|r| r.as_str() == seat)
 }
 
@@ -748,11 +748,30 @@ thread_local! {
     static IMPORTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-pub fn importing<T>(f: impl FnOnce() -> T) -> T {
-    let was = IMPORTING.with(|i| i.replace(true));
-    let out = f();
-    IMPORTING.with(|i| i.set(was));
-    out
+static LANDING: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+struct Landing(PathBuf, bool);
+
+impl Drop for Landing {
+    fn drop(&mut self) {
+        let mut all = LANDING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = all.iter().position(|d| *d == self.0) {
+            all.remove(i);
+        }
+        IMPORTING.with(|i| i.set(self.1));
+    }
+}
+
+pub fn importing<T>(data: &Path, f: impl FnOnce() -> T) -> T {
+    LANDING.lock().unwrap_or_else(|e| e.into_inner()).push(data.to_path_buf());
+    let _landing = Landing(data.to_path_buf(), IMPORTING.with(|i| i.replace(true)));
+    f()
+}
+
+pub fn landing_in(home: &Path) -> bool {
+    let all = LANDING.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let whole = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    all.iter().any(|data| home.starts_with(data) || whole(home).starts_with(whole(data)))
 }
 
 pub static MARKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -927,8 +946,8 @@ fn rows() -> Result<Vec<Row>, Value> {
     Ok(crate::register::read().map_err(refusal)?.map(|r| r.rows).unwrap_or_default())
 }
 
-fn handed_over(row: &Row) -> Result<bool, Fault> {
-    if row.backed() {
+pub(crate) fn handed_over(row: &Row) -> Result<bool, Fault> {
+    if row.backed() && crate::identity::outside_words(row).is_empty() {
         return Ok(false);
     }
     let mut items: Vec<Vec<u8>> = Vec::new();
@@ -939,7 +958,7 @@ fn handed_over(row: &Row) -> Result<bool, Fault> {
             items.extend(crate::local::Ledger::open(&dir)?.survey()?.items);
         }
     }
-    Ok(row.seats().into_iter().filter_map(|s| row.address(s)).any(|a| crate::succeedx::handed_over(&items, Some(a)).is_some()))
+    Ok(row.seats().into_iter().filter_map(|s| row.current(s)).any(|a| crate::succeedx::handed_over(&items, Some(a)).is_some()))
 }
 
 fn row_of(address: &str) -> Result<Option<(Row, Role)>, Value> {
@@ -1421,11 +1440,15 @@ mod tests {
     #[test]
     fn an_import_inside_an_import_leaves_the_outer_one_standing() {
         let flag = || IMPORTING.with(std::cell::Cell::get);
-        importing(|| {
-            importing(|| assert!(flag()));
-            assert!(flag(), "the outer import still stands");
+        let data = std::path::Path::new("/nowhere/gl-landing");
+        let home = data.join("0xab/judge");
+        importing(data, || {
+            importing(data, || assert!(flag() && landing_in(&home)));
+            assert!(flag() && landing_in(&home), "the outer import still stands");
         });
-        assert!(!flag());
+        assert!(!flag() && !landing_in(&home));
+        let _ = std::panic::catch_unwind(|| importing(data, || panic!("an import that breaks off")));
+        assert!(!flag() && !landing_in(&home), "an import that broke off is no longer landing");
     }
 
     #[cfg(feature = "tests-name-a-place")]

@@ -8,7 +8,7 @@ pub const PROGRAM: &str = n::BINARY;
 
 pub const WRITE: [&str; 3] = [n::O_LEDGER, n::O_ROOT, n::O_KEY];
 
-const NEEDS: [(&str, &[Need]); 249] = [
+const NEEDS: [(&str, &[Need]); 250] = [
     (n::A_BENCH_WRITE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AS)]),
     (n::A_ROSTER_JUDGE_ADD, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ADDRESS)]),
     (n::A_ROUTER_SET, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT), Need::Flag(n::O_ROUTER)]),
@@ -45,6 +45,7 @@ const NEEDS: [(&str, &[Need]); 249] = [
     (n::A_CHAIN_REMOVE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_CHAIN)]),
     (n::A_CHAIN_ALIGN, &[Need::Flag(n::O_DATA)]),
     (n::A_CHAIN_BRIDGE, &[Need::Flag(n::O_DATA), Need::Flag(n::O_AMOUNT)]),
+    (n::A_WALLET_SEND, &[Need::Flag(n::O_DATA), Need::Flag(n::O_TO), Need::OneOf(&[n::O_AMOUNT, n::O_ALL])]),
     (n::A_CHAIN_BRIDGE_LIST, &[Need::Flag(n::O_DATA)]),
     (n::A_CHAIN_BRIDGE_NEXT, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ID)]),
     (n::A_ADDRBOOK_LIST, &[Need::Flag(n::O_DATA), Need::Flag(n::O_ROOT)]),
@@ -415,14 +416,21 @@ pub static HOMED_NEEDS: std::sync::LazyLock<Vec<(&'static str, Vec<Need>)>> =
 
 pub const AT_DESK: [&str; 3] = [n::A_VAULT_RESEAL, n::A_KEY_WORDS, n::A_KEY_PRIMARY];
 
+pub const ASKED: &[(&str, &[Need])] = &[
+    (n::A_FACE_CONSENT, &[Need::Flag(n::O_IDENTITY), Need::Flag(n::O_ROLE)]),
+    (n::P_SERVICE_PUBLISH, &[Need::OneOf(&[n::O_ACCEPT, n::O_REMOVE, n::O_CLEAR, n::O_AGAIN])]),
+    (n::A_ENDPOINTS_SET, &[Need::OneOf(&[n::O_RPC, n::O_CLEAR])]),
+];
+
 pub fn at_desk(verb: &str) -> bool {
     AT_DESK.contains(&verb)
 }
 
-pub(crate) const ALL_FLAGS: [&str; 197] = [
+pub(crate) const ALL_FLAGS: [&str; 198] = [
     n::O_QUERY,
     n::O_AMOUNT,
     n::O_TO_CHAIN,
+    n::O_TO_AGAIN,
     n::O_SCAN,
     n::O_PRESET,
     n::O_ENDPOINT,

@@ -2,6 +2,7 @@ use super::*;
 
 #[test]
 fn a_members_figures_are_written_in_the_units_of_each_chains_token_never_the_smallest_unit() {
+    let _turn = crate::desk_port::bench::turn();
     let d = std::env::temp_dir().join(format!("quality-amounts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();

@@ -265,46 +265,55 @@ mod tests {
     }
 
     #[test]
-    fn a_home_still_on_the_nodes_it_was_shipped_with_gains_the_added_one_once_and_no_other_does() {
-        use galeed_chain::deploy::{ADDED, ROWS};
-        use galeed_seal::ground::{Chain, Standing};
-        for a in ADDED {
-            let d = KNOWN.iter().find(|d| d.chain_id == a.chain_id).expect("a row");
-            let row = ROWS.iter().find(|r| r.chain_id == a.chain_id).expect("the deploy row");
-            assert_eq!(row.nodes.last(), Some(&a.node), "{}: a new home has it, last", d.name);
-            assert_eq!([a.shipped[0].to_vec(), vec![a.node]].concat(), row.nodes, "{}: the newest table shipped before, and the one added", d.name);
-            let with = |nodes: &[&str]| Chain { nodes: nodes.iter().map(|x| x.to_string()).collect(), ..Chain::new(d.chain_id, Standing::Watch, d.registry_address().0, d.from_block) };
-            for shipped in a.shipped {
-                let mut c = with(shipped);
-                assert!(crate::own::seed_nodes(&mut c) && c.nodes == [shipped.to_vec(), vec![a.node]].concat(), "{}: {shipped:?}; victim: one whose home was made before, and whose old receipts only one node still answers for", d.name);
-                let once = c.clone();
-                assert!(!crate::own::seed_nodes(&mut c) && c == once, "once");
-                c.nodes.retain(|n| n != a.node);
-                assert!(!crate::own::seed_nodes(&mut c) && c.nodes == *shipped, "victim: one who removed it and finds it back at each opening");
-                let mut turned = shipped.to_vec();
-                turned.rotate_left(1);
-                let mut swapped = shipped.to_vec();
-                swapped[1] = "https://own.example/key";
-                let slashed: Vec<String> = shipped.iter().map(|x| format!("{x}/")).collect();
-                for own in [shipped[1..].to_vec(), turned, swapped, [shipped.to_vec(), vec!["https://own.example/key"]].concat(), vec!["https://own.example/key"], slashed.iter().map(String::as_str).collect(), Vec::new()] {
-                    let mut c = with(&own);
-                    assert!(!crate::own::seed_nodes(&mut c) && c == with(&own), "{own:?}; victim: one who chose their own nodes and whose questions go to one they never chose");
-                }
-                let mut elsewhere = Chain { registry: [0x77; 20], ..with(shipped) };
-                assert!(!crate::own::seed_nodes(&mut elsewhere) && elsewhere.nodes == *shipped, "a registry of the owner's own is let be");
-            }
-            let mut typed = with(&[row.nodes[0], a.node]);
-            assert!(crate::own::seed_nodes(&mut typed) && typed.nodes == [row.nodes[0], a.node], "one already there is not put twice");
-            let mut s = crate::settings::Settings::default();
-            s.put_chain(with(row.nodes));
-            let c = s.chain_mut(d.chain_id).expect("laid");
-            c.nodes.retain(|n| n != a.node);
-            let left = c.nodes.clone();
-            assert!(!crate::own::seed_nodes(c) && c.nodes == left, "{}: removed from a new home, not put back; victim: one whose removal leaves the very table shipped before", d.name);
+    fn every_row_comes_with_four_nodes_of_four_places_and_none_of_todays_tables_is_an_old_one() {
+        use galeed_chain::deploy::{shipped, ROWS, SHIPPED};
+        for r in ROWS {
+            let mut places: Vec<String> = r.nodes.iter().map(|u| galeed_net::place_key(u)).collect();
+            places.sort();
+            places.dedup();
+            assert_eq!((r.nodes.len(), places.len()), (4, 4), "{}; victim: one whose reads rest on two nodes, one of them limited", r.name);
+            let today: Vec<String> = r.nodes.iter().map(|x| x.to_string()).collect();
+            let registry = named(r.name).expect("a row").registry_address().0;
+            assert!(!shipped(r.chain_id, &registry, &today), "{}: today's table is not among the old ones", r.name);
+            assert!(SHIPPED.iter().any(|(c, _)| *c == r.chain_id), "{}: the table it had before is", r.name);
         }
-        for d in KNOWN.iter().filter(|d| ADDED.iter().all(|a| a.chain_id != d.chain_id)) {
-            let mut c = Chain { nodes: d.nodes.iter().map(|x| x.to_string()).collect(), ..Chain::new(d.chain_id, Standing::Watch, d.registry_address().0, d.from_block) };
-            assert!(!crate::own::seed_nodes(&mut c), "{}: none added", d.name);
+    }
+
+    #[test]
+    fn a_chain_still_on_a_table_it_was_shipped_with_takes_todays_whole_once_and_no_other_is_touched() {
+        use galeed_seal::ground::{Chain, Standing};
+        for (chain, table) in galeed_chain::deploy::SHIPPED {
+            let d = KNOWN.iter().find(|d| d.chain_id == chain).expect("a row");
+            let with = |nodes: &[&str]| Chain { nodes: nodes.iter().map(|x| x.to_string()).collect(), ..Chain::new(d.chain_id, Standing::Watch, d.registry_address().0, d.from_block) };
+            let mut c = with(table);
+            assert!(crate::own::renew_nodes(&mut c) && c.nodes == d.nodes, "{} {table:?}; victim: one whose home was made before and whose reads wait on a node that answers nothing", d.name);
+            let once = c.clone();
+            assert!(!crate::own::renew_nodes(&mut c) && c == once, "once");
+            for own in [d.nodes[1..].to_vec(), table.to_vec(), Vec::new()] {
+                c.nodes = own.iter().map(|x| x.to_string()).collect();
+                assert!(!crate::own::renew_nodes(&mut c) && c.nodes == own, "{own:?}: what the owner did after is let be; victim: one whose change is undone at each opening");
+            }
+            let mut turned = table.to_vec();
+            turned.rotate_left(1);
+            let slashed: Vec<String> = table.iter().map(|x| format!("{x}/")).collect();
+            for own in [table[1..].to_vec(), turned, [table.to_vec(), vec!["https://own.example/key"]].concat(), vec!["https://own.example/key"], slashed.iter().map(String::as_str).collect(), Vec::new()] {
+                let mut c = with(&own);
+                assert!(!crate::own::renew_nodes(&mut c) && c == with(&own), "{own:?}; victim: one who chose their own nodes and whose questions go to one they never chose");
+            }
+            let mut elsewhere = Chain { registry: [0x77; 20], ..with(table) };
+            assert!(!crate::own::renew_nodes(&mut elsewhere) && elsewhere.nodes == table, "a registry of the owner's own is let be");
+            let mut given = Chain { nodes_seeded: vec!["https://given.example".into()], ..with(table) };
+            assert!(!crate::own::renew_nodes(&mut given) && given.nodes == table, "one given a node later and rid of it stands on an older table by its owner's hand; victim: the same");
+            let mut held = Chain { nodes_seeded: vec![table[table.len() - 1].to_string()], ..with(table) };
+            assert!(crate::own::renew_nodes(&mut held) && held.nodes == d.nodes, "one given a node later and still holding it was never touched");
+            let mut s = crate::settings::Settings::default();
+            s.put_chain(with(table));
+            assert!(!crate::own::renew_nodes(s.chain_mut(d.chain_id).expect("laid")), "{}: nodes the owner lays today are the owner's, an old table's too", d.name);
+        }
+        for d in KNOWN {
+            let mut s = crate::settings::Settings::default();
+            s.put_chain(Chain { nodes: d.nodes.iter().map(|x| x.to_string()).collect(), ..Chain::new(d.chain_id, Standing::Watch, d.registry_address().0, d.from_block) });
+            assert!(!crate::own::renew_nodes(s.chain_mut(d.chain_id).expect("laid")), "{}: one laid today has today's", d.name);
         }
     }
 

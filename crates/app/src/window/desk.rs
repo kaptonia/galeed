@@ -339,8 +339,13 @@ fn stuck_card(ui: &mut egui::Ui, s: &mut Shell) {
     }
 }
 
+fn unread_stands(s: &Shell) -> bool {
+    let unread = matches!(&s.refusal, Some(Refusal::Fault(f)) if f.tail().split(crate::lang::DETAIL_JOIN).next() == Some(galeed_cli::exit::R_UNREADABLE));
+    unread && s.audit.landed == s.refusal_audit
+}
+
 fn exit_banner(ui: &mut egui::Ui, s: &mut Shell) {
-    use galeed_cli::exit::{Unread, R_UNREADABLE};
+    use galeed_cli::exit::Unread;
     if s.account().is_none() {
         return;
     }
@@ -350,7 +355,7 @@ fn exit_banner(ui: &mut egui::Ui, s: &mut Shell) {
     } else if let Some(why) = &st.recheck {
         let line = crate::lang::two_lines(t(Key::ExitRecheckFailed), t(crate::actions::refusal_key(why).unwrap_or(Key::RefusalOther)));
         crate::window::desk::common::banner(ui, false, &line, None);
-    } else if matches!(&s.refusal, Some(Refusal::Fault(f)) if f.tail().split(crate::lang::DETAIL_JOIN).next() == Some(R_UNREADABLE)) {
+    } else if unread_stands(s) {
         let line = format!("{}\n{}", unread_words(&st), t(Key::ExitRetryLater));
         let go = matches!(st.unread, Some((Unread::Unset, _))).then(|| t(Key::ExitGoNetwork));
         if crate::window::desk::common::banner(ui, false, &line, go) {
@@ -1105,3 +1110,18 @@ mod desk_flow_tests;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_search_cols_tests.rs"]
 mod search_cols_tests;
+
+#[cfg(test)]
+mod unread_banner_tests {
+    #[test]
+    fn a_send_stopped_by_unread_nodes_is_no_longer_said_once_a_check_has_read_the_chain() {
+        let (_turn, d) = crate::desk_port::bench::empty();
+        let mut s = crate::state::Shell::new(d);
+        s.fail(crate::actions::Refusal::named(galeed_cli::exit::R_UNREADABLE.to_string()));
+        assert!(super::unread_stands(&s), "said while no reading has come since");
+        s.audit.took(galeed::json::Value::Null);
+        assert!(!super::unread_stands(&s), "victim: a judge whose check has just passed, still told that no node can be reached");
+        s.fail(crate::actions::Refusal::named(galeed_cli::exit::R_UNREADABLE.to_string()));
+        assert!(super::unread_stands(&s), "a later stop is said again");
+    }
+}

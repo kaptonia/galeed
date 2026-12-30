@@ -1257,7 +1257,7 @@ pub fn translate(k: Known) -> (&'static str, &'static str) {
         Known::PhraseInvalid => ("助记词中有词不在英文词表中,或校验值不一致", "A recovery word is not in the English word list, or the checksum does not match"),
         Known::PhraseConfirm => ("确认时填写的词与助记词不一致", "The words entered to confirm do not match the recovery phrase"),
         Known::NoWords => ("此身份没有助记词", "This identity has no recovery phrase"),
-        Known::DeleteUnbacked => ("此身份既未备份,也未写过移交", "This identity was never backed up and has no handover written"),
+        Known::DeleteUnbacked => ("此身份当前的密钥既未备份,也未写过移交", "The key this identity uses now was never backed up and has no handover written"),
         Known::PasswordsDiffer => ("2 次输入的密码不一致", "The 2 passwords entered do not match"),
         Known::PasswordShort => ("密码太短", "The password is too short"),
         Known::PasswordLong => ("密码太长,超出口令格的长度", "The password is too long for the passcode field"),
@@ -1364,6 +1364,8 @@ pub struct Fault {
     status: Option<u16>,
     script: Option<galeed_net::PacTrouble>,
     on_chain: Option<(Vec<String>, String, u64)>,
+    held_by_all: Vec<String>,
+    gone: Vec<String>,
     out: Option<String>,
     tails: Option<Box<crate::lang::Words>>,
     each: Vec<crate::lang::Words>,
@@ -1429,7 +1431,7 @@ impl Fault {
             place: None,
             status: None,
             script: None,
-            on_chain: None,
+            on_chain: None, held_by_all: Vec::new(), gone: Vec::new(),
             out: None,
             machine: None,
             no_answer: false,
@@ -1487,6 +1489,18 @@ impl Fault {
         self.on_chain.as_ref()
     }
 
+    pub fn once_gone(self, gone: Vec<String>) -> Fault {
+        Fault { gone, ..self }
+    }
+
+    pub fn gone(&self) -> &[String] {
+        &self.gone
+    }
+
+    pub fn held_by_all(&self) -> &[String] {
+        &self.held_by_all
+    }
+
     pub fn out(&self) -> Option<&str> {
         self.out.as_deref()
     }
@@ -1522,7 +1536,7 @@ impl Fault {
 
     pub fn unknown(tail: impl Into<String>) -> Fault {
         let tail = tail.into();
-        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, on_chain: None, out: None, tails: None, each: Vec::new(), nodes: Vec::new(), ruled: None, owned: None, machine: None, no_answer: false, words: None }
+        Fault { class: Class::Unknown, said: tail.clone(), tail, say: None, then: None, landing: None, place: None, status: None, script: None, on_chain: None, held_by_all: Vec::new(), gone: Vec::new(), out: None, tails: None, each: Vec::new(), nodes: Vec::new(), ruled: None, owned: None, machine: None, no_answer: false, words: None }
     }
 
     pub fn class(&self) -> Class {
@@ -1870,8 +1884,8 @@ impl From<galeed_send::Trouble> for Fault {
     fn from(t: galeed_send::Trouble) -> Fault {
         let f = match (&t.code, &t.why) {
             (galeed_send::Code::ScanRefused, galeed_send::Why::Scan { refused, .. }) => Fault::scan_refused(crate::lang::both_of(|| crate::chainx::said_of(&t.why)), refused),
-            (galeed_send::Code::OnChain, galeed_send::Why::OnChain { names, tx, block, .. }) => {
-                Fault { on_chain: Some((names.clone(), tx.clone(), *block)), ..Fault::known(Known::OnChain, crate::lang::both_of(|| crate::chainx::said_of(&t.why))) }
+            (galeed_send::Code::OnChain, galeed_send::Why::OnChain { names, agreed, tx, block }) => {
+                Fault { on_chain: Some((names.clone(), tx.clone(), *block)), held_by_all: agreed.clone(), ..Fault::known(Known::OnChain, crate::lang::both_of(|| crate::chainx::said_of(&t.why))) }
             }
             (galeed_send::Code::NonceGap, galeed_send::Why::NonceGap { next, nonce }) => {
                 let said = crate::lang::both_of(|| crate::lang::fill2(crate::lang::Key::NonceGapSaid, &next.to_string(), &nonce.to_string()));

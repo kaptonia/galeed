@@ -172,7 +172,7 @@ impl Win {
             self.pick_role(to, now);
         }
         if status.sync_clicked {
-            self.refresh_chain(now);
+            self.refresh_chain(ctx, now);
         }
         if status.line_clicked {
             if let Some(a) = self.running_task() {
@@ -311,7 +311,7 @@ impl Win {
         shell_nav::entered(self, motion::Entry::Root, now);
     }
 
-    pub(super) fn refresh_chain(&mut self, now: f64) {
+    pub(super) fn refresh_chain(&mut self, ctx: &egui::Context, now: f64) {
         if self.shell.endpoints.is_empty() {
             self.toasts.say_full(t(Key::NavNoNodes), "", "", Tone::Bad, now);
             return;
@@ -320,6 +320,7 @@ impl Win {
         if self.shell.settings.role == crate::roles::Role::Judge && self.shell.rooted {
             wants.push(Action::Audit);
         }
+        self.shell.desk.sync_pages(Some(ctx), crate::window::desk::now());
         self.ux.syncing.clear();
         self.ux.synced_at = None;
         for a in wants {

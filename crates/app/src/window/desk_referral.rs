@@ -172,17 +172,36 @@ fn no_standard(s: &Shell, on: u64) -> Option<&'static str> {
 
 const READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
 
-fn read_again(s: &mut Shell) {
-    let now = s.read_at();
-    let p = &mut s.desk.referral;
-    let Some((at, since)) = p.at.as_ref() else {
-        p.at = Some((now, std::time::Instant::now()));
-        return;
-    };
-    if p.mine.is_none() || p.cases.is_none() || !at.stale(&now) || since.elapsed() < READ_AGAIN {
+fn awaits_the_chain(p: &Page) -> bool {
+    let waits = |l: &Listing| l.decls.iter().any(|d| [rr::STATUS_AWAITING, "sent"].contains(&d.status.as_str()));
+    let mine = matches!(&p.mine, Some(Ok(l)) if waits(l));
+    mine || !p.sent.is_empty() || matches!(&p.guilds, Some(Ok(g)) if g.iter().any(|(_, l)| waits(l)))
+}
+
+fn look_while_waiting(ctx: &egui::Context, s: &mut Shell) {
+    if !awaits_the_chain(&s.desk.referral) {
+        s.desk.referral.looked = None;
         return;
     }
-    p.at = Some((now, std::time::Instant::now()));
+    let at = *s.desk.referral.looked.get_or_insert_with(std::time::Instant::now);
+    if at.elapsed() >= READ_AGAIN {
+        s.desk.referral.looked = Some(std::time::Instant::now());
+        s.duty_chain_time(Some(ctx));
+    }
+    ctx.request_repaint_after(READ_AGAIN.saturating_sub(at.elapsed()).max(std::time::Duration::from_secs(1)));
+}
+
+fn read_again(s: &mut Shell) {
+    let (now, synced) = (s.read_at(), s.synced);
+    let p = &mut s.desk.referral;
+    let Some((at, since, seen)) = p.at.as_ref() else {
+        p.at = Some((now, std::time::Instant::now(), synced));
+        return;
+    };
+    if p.mine.is_none() || p.cases.is_none() || !at.stale(&now) || (*seen == synced && since.elapsed() < READ_AGAIN) {
+        return;
+    }
+    p.at = Some((now, std::time::Instant::now(), synced));
     read_mine(s, false);
     read_cases(s, false);
     if s.seat == crate::state::SEATS[0] {
@@ -960,6 +979,7 @@ fn any_decl(s: &Shell, id: &str) -> Option<(Decl, bool)> {
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     enter_reads(s);
+    look_while_waiting(ui.ctx(), s);
     let _ = standards(ui.ctx(), s, "declare");
     let judge = s.seat == crate::state::SEATS[0];
     if let Some(crate::desk_nav::Frame::Referral(id)) = s.nav.top(crate::state::Page::Tools).cloned() {
@@ -1393,57 +1413,67 @@ fn unread_on(ui: &mut egui::Ui, s: &Shell, on: &[(u64, String)]) {
 
 pub fn cases_table(ui: &mut egui::Ui, s: &Shell, id: &str, rows: &[CaseRow], with_judge: bool, dues: bool, empty: &str) {
     let several = |c: &CaseRow| rows.iter().filter(|o| o.chain == c.chain && o.contract.eq_ignore_ascii_case(&c.contract)).count() > 1;
-    let mut cols = Vec::new();
-    if dues {
-        cols.push(Col::new(t(Key::IdSeatAuthor)));
-    }
     let nets = several_chains(rows.iter().map(|c| c.chain));
-    if nets {
-        cols.push(Col::new(t(Key::SetChain)));
-    }
-    cols.push(Col::new(t(Key::ColCase)));
-    if with_judge && !dues {
-        cols.push(Col::new(t(Key::IdSeatAuthor)));
-    }
-    if !dues {
-        cols.push(Col::new(t(Key::RefColClients)));
-    }
-    cols.push(Col::new(t(Key::GcasesSeatedAt)));
-    if !dues {
-        cols.push(Col::new(t(Key::RefUsedSegment)));
-    }
-    cols.extend([Col::new(t(Key::RefColFees)), Col::new(t(if dues { Key::DuesColDue } else { Key::RefColBrokerDue })), Col::pill(t(Key::RefColVerdict))]);
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
-    let table: Vec<Vec<Cell>> = rows
-        .iter()
-        .map(|c| {
-            let (tone, word) = verdict_words(&c.verdict);
-            let on = if c.chain == 0 { s.case_chain(&c.case, &c.contract) } else { c.chain };
-            let case = if several(c) { Cell::Two(short(&c.contract), format!("{}{DOT}{}", crate::window::desk::rail::short(&c.case), c.seat)) } else { Cell::Text(short(&c.contract)) };
-            let mut row = Vec::new();
-            if dues {
-                row.push(named_cell(&labels, &c.judge));
-            }
-            if nets {
-                row.push(Cell::Text(chain_word(s, c.chain)));
-            }
-            row.push(case);
-            if with_judge && !dues {
-                row.push(named_cell(&labels, &c.judge));
-            }
-            if !dues {
-                row.push(named_cell(&labels, &c.client));
-            }
-            let verdict = if c.verdict.is_empty() || c.verdict == Verdict::Undetermined.word() || !c.why.is_empty() { Cell::Two(word.to_string(), why_words(&c.why)) } else { Cell::Pill(tone, word.to_string()) };
-            row.push(day_time_cell(s, c.at));
-            if !dues {
-                row.push(Cell::Text(segment_words(c.segment.zip(c.bps))));
-            }
-            row.extend([Cell::Text(money_or_unread(s, on, &c.token, c.credited)), Cell::Text(money_or_unread(s, on, &c.token, c.due)), verdict]);
-            row
-        })
-        .collect();
-    galeed_ui::own::table::stacked_wide(ui, id, &cols, &table, true, false, empty);
+    let columns = |c: Option<&CaseRow>| -> Vec<(Col<'static>, Cell, bool)> {
+        let on = c.map_or(0, |c| if c.chain == 0 { s.case_chain(&c.case, &c.contract) } else { c.chain });
+        let cell = |f: &dyn Fn(&CaseRow) -> Cell| c.map_or(Cell::Empty, f);
+        let judge = (Col::new(t(Key::IdSeatAuthor)), cell(&|c| named_cell(&labels, &c.judge)), false);
+        let mut out = vec![(Col::pill(t(Key::RefColVerdict)), cell(&verdict_cell), false)];
+        if dues {
+            out.push(judge.clone());
+        }
+        if nets {
+            out.push((Col::new(t(Key::SetChain)), cell(&|c| Cell::Text(chain_word(s, c.chain))), false));
+        }
+        let case = |c: &CaseRow| if several(c) { Cell::Two(short(&c.contract), format!("{}{DOT}{}", crate::window::desk::rail::short(&c.case), c.seat)) } else { Cell::Text(short(&c.contract)) };
+        out.push((Col::new(t(Key::ColCase)), cell(&case), false));
+        if with_judge && !dues {
+            out.push(judge);
+        }
+        if !dues {
+            out.push((Col::new(t(Key::RefColClients)), cell(&|c| named_cell(&labels, &c.client)), false));
+        }
+        out.push((Col::new(t(Key::GcasesSeatedAt)), cell(&|c| day_time_cell(s, c.at)), false));
+        if !dues {
+            out.push((Col::new(t(Key::RefUsedSegment)), cell(&|c| Cell::Text(segment_words(c.segment.zip(c.bps)))), true));
+        }
+        out.push((Col::new(t(Key::RefColFees)), cell(&|c| Cell::Text(money_or_unread(s, on, &c.token, c.credited))), true));
+        out.push((Col::new(t(if dues { Key::DuesColDue } else { Key::RefColBrokerDue })), cell(&|c| Cell::Text(money_or_unread(s, on, &c.token, c.due))), false));
+        out
+    };
+    let part = |inside: bool, c: Option<&CaseRow>| columns(c).into_iter().filter(move |(_, _, folds)| *folds == inside);
+    let cols: Vec<Col> = columns(None).into_iter().map(|(h, _, _)| h).collect();
+    let table: Vec<Vec<Cell>> = rows.iter().map(|c| columns(Some(c)).into_iter().map(|(_, x, _)| x).collect()).collect();
+    if !galeed_ui::own::table::overflows(ui, &cols, &table) {
+        galeed_ui::own::table::stacked_wide(ui, id, &cols, &table, true, false, empty);
+        return;
+    }
+    let cols: Vec<Col> = part(false, None).map(|(h, _, _)| h).collect();
+    let table: Vec<Vec<Cell>> = rows.iter().map(|c| part(false, Some(c)).map(|(_, x, _)| x).collect()).collect();
+    let slot = egui::Id::new(("cases-open", id));
+    let key = |c: &CaseRow| (c.chain, c.contract.to_ascii_lowercase(), c.case.clone(), c.seat);
+    let was = ui.data(|d| d.get_temp::<(u64, String, String, u64)>(slot));
+    let open = was.and_then(|k| rows.iter().position(|c| key(c) == k));
+    let hit = galeed_ui::own::table::unfolding(ui, id, &cols, &table, empty, open, |ui, i| {
+        let inner: Vec<(&str, galeed_ui::kv::Val)> = rows.get(i).map(|c| part(true, Some(c)).map(|(h, x, _)| (h.title, galeed_ui::kv::Val::text(match x {
+            Cell::Text(w) => w,
+            _ => String::new(),
+        }))).collect()).unwrap_or_default();
+        ui.spacing_mut().item_spacing.y = galeed_ui::tokens::KV_ROW_GAP;
+        crate::window::desk::kv(ui, &inner);
+    });
+    if let Some(i) = hit {
+        ui.data_mut(|d| match rows.get(i).filter(|_| open != Some(i)) {
+            Some(c) => drop(d.insert_temp(slot, key(c))),
+            None => d.remove::<(u64, String, String, u64)>(slot),
+        });
+    }
+}
+
+fn verdict_cell(c: &CaseRow) -> Cell {
+    let (tone, word) = verdict_words(&c.verdict);
+    if c.verdict.is_empty() || c.verdict == Verdict::Undetermined.word() || !c.why.is_empty() { Cell::Two(word.to_string(), why_words(&c.why)) } else { Cell::Pill(tone, word.to_string()) }
 }
 
 fn no_clients_because(s: &Shell, d: &Decl, mine: bool, now: u64) -> Option<String> {

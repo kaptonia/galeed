@@ -22,7 +22,7 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 | Linux 服务器（只有命令行，x86_64 / aarch64） | [`galeed-0.1.5-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-x86_64-musl.tar.gz) · [`galeed-0.1.5-linux-aarch64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-aarch64-musl.tar.gz) |
 | 源码 | [`galeed-0.1.5-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-src.tar.gz) |
 
-最新预览版 [`0.1.5.1`](https://github.com/kaptonia/galeed/releases/tag/v0.1.5.1)（未锚定）。
+最新预览版 [`0.1.5.2`](https://github.com/kaptonia/galeed/releases/tag/v0.1.5.2)（未锚定）。
 
 下载后先用 [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/SHA256SUMS.txt) 核对 SHA-256，再按下文「安装」一节安装。
 
@@ -44,14 +44,14 @@ Galeed 是一个本机桌面应用，是 Galeed 协议的判官工作台。一�
 
 | 网络 | 链号 | 登记合约起始区块 | 换钥簿起始区块 | 出厂节点 |
 |---|---|---|---|---|
-| 以太坊主网 | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
-| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` |
-| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com`<br>`https://optimism.drpc.org` |
-| Base | 8453 | 70877419 | 70877371 | `https://base.gateway.tenderly.co`<br>`https://base-rpc.publicnode.com`<br>`https://base.public.blockpi.network/v1/rpc/public` |
+| 以太坊主网 | 1 | 26496122 | 26387027 | `https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com`<br>`https://1rpc.io/eth`<br>`https://mainnet.gateway.tenderly.co` |
+| Sepolia 测试网 | 11155111 | 11936067 | 11998635 | `https://rpc.sepolia.ethpandaops.io`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://sepolia.drpc.org`<br>`https://sepolia.gateway.tenderly.co` |
+| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism-rpc.publicnode.com`<br>`https://1rpc.io/op`<br>`https://optimism.gateway.tenderly.co` |
+| Base | 8453 | 70877419 | 70877371 | `https://mainnet.base.org`<br>`https://base-rpc.publicnode.com`<br>`https://1rpc.io/base`<br>`https://base.gateway.tenderly.co` |
 
 每个家建立时定一条账本根链（首次启动向导的选席一步选「以太坊主网」或「自定义」，或打开「测试模式」钉在 Sepolia；「新建身份」「导入密钥」的单上同此；命令行不给 `--chain` 即以太坊主网），此后不换：链号、登记合约与起始区块随那条链，界面与命令行都改不了。之后可以在「设置 > 网络」「添加网络」添链（预置 OP Mainnet 与 Base，或检测过两份合约的自定义链），这个家已有的约法、判官文件、名单与名片照搬过去（新链上自动找不到的场所与币，判官席在添加时补填，或添链后在约法页「添加到 …」补），此后各条链同读同发；添过的网络不能移除，测试模式的家只能添加自定义链。一台机器上可以有建在不同链上的家，各属自己的身份。
 
-每个预置网络配三至四个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。以太坊主网、Sepolia、OP Mainnet 与 Base 另各预置一个日志索引节点：读日志先问它，它给的每一条都要在节点的回执里查得到才算数。「设置 > 网络」里可以逐台增删 RPC 节点与日志索引节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
+每个预置网络配四个来自不同提供方的公共节点，读链时互相核对，卡上写明「N 个节点一致」或「仅 1 个节点响应,无法交叉核对」。以太坊主网、Sepolia、OP Mainnet 与 Base 另各预置一个日志索引节点：读日志先问它，它给的直接使用；条目内容仍由哈希与签名自证，金额与席位仍直接读合约。「设置 > 网络」里可以逐台增删 RPC 节点与日志索引节点，打开「REST API 模式」添加 Etherscan（V2 API）、Blockscout 一类的服务，调「节点最大问数上限」（1 至 1000，默认 256），并设置代理（跟随系统代理（含自动配置脚本）、关闭代理或自定义代理：HTTP、HTTPS、SOCKS5、SOCKS4）。
 
 在以太坊主网上发布与上链都花真实的 ETH 付 gas；想先试用，建家时打开「测试模式」（Sepolia）。要发交易的席位各需要一点 gas。
 

@@ -119,6 +119,7 @@ fn resigning_one_seat_of_a_service_contract_lists_every_seat_that_goes_with_it()
 
 #[test]
 fn a_message_line_is_titled_by_the_party_it_is_with() {
+    let _turn = crate::desk_port::bench::turn();
     let p = five();
     let words = |code: &str, a: &str| crate::window::desk::chat::line_words(Some(&seat(1, 0xc1, 0, 3, 0, code)), a);
     crate::lang::set(crate::lang::Lang::Zh);

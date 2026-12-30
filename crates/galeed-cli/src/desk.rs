@@ -30,6 +30,7 @@ pub fn ask(a: &Args) -> Answer {
             return match e.kind() {
                 std::io::ErrorKind::NotFound if writes_alone(&machine) => absent(Door::Alone, Said::DoorAlone),
                 std::io::ErrorKind::NotFound => match crate::sealed::this_machines(&home, &machine) {
+                    Err(t) if t.code == galeed_seal::Code::HomeOtherMachine => crate::sealed::refused(&t).telling(Said::DesktopReadOnly.text().to_string()),
                     Err(t) => crate::sealed::refused(&t),
                     Ok(()) => absent(Door::NotOpen, Said::DesktopLocked),
                 },
@@ -157,6 +158,7 @@ fn reply_answer(r: Reply, verb: &str, home: &str) -> Answer {
         Reply::NotYet { tx, waited } => verbs::tx_not_yet(&tx, waited),
         Reply::Unheard { tx, detail } => verbs::tx_unheard(&tx, &detail),
         Reply::Voided { tx } => verbs::tx_void(&tx),
+        Reply::Beside { reply, held, owed } => crate::sealedsend::beside(answer_of(*reply, verb, home), &held, &owed),
         Reply::OnChain { names, tx, block } => verbs::on_chain(&names, &tx, block),
         Reply::Kit { .. } => absent(Door::Broken, Said::DoorBroken),
         Reply::Queued { count } => verbs::queued(count),

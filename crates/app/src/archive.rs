@@ -395,7 +395,7 @@ pub const R_HANDOFF_UNREAD: &str = "handoff-unread";
 pub fn take_over(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str, file: &Path) -> Result<Received, Refusal> {
     let (entries, _) = galeed_cli::handoff::read_file(file).map_err(|u| Refusal::named(crate::lang::with_detail(R_HANDOFF_UNREAD, u.token.clone())))?;
     let addr = landing(data, addr, &genesis_signer(&entries).unwrap_or_default(), &entries)?;
-    crate::desk_port::importing(|| take_over_now(data, &addr, lock, machine, file))
+    crate::desk_port::importing(data, || take_over_now(data, &addr, lock, machine, file))
 }
 
 fn take_over_now(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str, file: &Path) -> Result<Received, Refusal> {
@@ -452,7 +452,7 @@ pub const R_MOVED_WHILE_EXPORTING: &str = "ledger-moved-while-exporting";
 
 pub fn receive(data: &Path, addr: &str, lock: crate::lock::Mode, machine: &str, from: &Path) -> Result<Received, Refusal> {
     let addr = paper_of_bundle(data, addr, from)?;
-    crate::desk_port::importing(|| receive_now(data, &addr, lock, machine, from))
+    crate::desk_port::importing(data, || receive_now(data, &addr, lock, machine, from))
 }
 
 pub fn restore_own(addr: &str, from: &Path) -> Result<(), Refusal> {
@@ -663,7 +663,7 @@ pub const COMPLETE: &str = "COMPLETE";
 pub const PENDING_UNMARKED: &str = "restore.pending-unmarked";
 
 pub fn restore(data: &Path, addr: &str, from: &Path, scan_input: impl FnOnce(&Path, &str) -> Option<Value>) -> Restored {
-    crate::desk_port::importing(|| restore_now(data, addr, from, scan_input))
+    crate::desk_port::importing(data, || restore_now(data, addr, from, scan_input))
 }
 
 fn restore_now(data: &Path, addr: &str, from: &Path, scan_input: impl FnOnce(&Path, &str) -> Option<Value>) -> Restored {
@@ -833,7 +833,7 @@ impl Adopted {
 pub fn adopt(data: &Path, addr: &str, from: &Path) -> Result<Adopted, Refusal> {
     let into = ledger_of(data, addr)?;
     adopt_gates(data, addr, &into)?;
-    crate::desk_port::importing(|| adopt_now(data, addr, from))
+    crate::desk_port::importing(data, || adopt_now(data, addr, from))
 }
 
 fn adopt_gates(data: &Path, addr: &str, into: &Path) -> Result<(), Refusal> {
@@ -887,7 +887,7 @@ fn adopt_now(data: &Path, addr: &str, from: &Path) -> Result<Adopted, Refusal> {
 mod tests {
     use super::*;
 
-    fn tmp(n: &str) -> PathBuf {
+    fn tmp(_: &crate::desk_port::bench::Turn, n: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("galeed-archive-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
@@ -898,7 +898,8 @@ mod tests {
 
     #[test]
     fn a_bundle_with_key_material_is_never_written_out() {
-        let d = tmp("keymat");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "keymat");
         bed(&d, ADDR).unwrap();
         let idd = places::identity_dir(&d, ADDR).unwrap();
         std::fs::write(idd.join(format!("{}{ADDR}.json", crate::actions::KEYSTORE_PREFIX)), b"{}").unwrap();
@@ -910,7 +911,8 @@ mod tests {
 
     #[test]
     fn a_refused_archive_never_deletes_what_it_did_not_write() {
-        let d = tmp("keymat-dest");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "keymat-dest");
         bed(&d, ADDR).unwrap();
         let idd = places::identity_dir(&d, ADDR).unwrap();
         std::fs::write(idd.join(format!("{}{ADDR}.json", crate::actions::KEYSTORE_PREFIX)), b"{}").unwrap();
@@ -925,12 +927,13 @@ mod tests {
 
     #[test]
     fn the_paper_decides_whether_it_is_an_archive_or_a_handoff() {
-        let d = tmp("paper-kind");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "paper-kind");
         bed(&d, ADDR).unwrap();
         let out = d.join("bundle");
         export_checked(&d, ADDR, &out).unwrap();
         assert!(!is_handoff(&out), "an archive's folder");
-        let live = tmp("paper-kind-live");
+        let live = tmp(&turn, "paper-kind-live");
         bed(&live, ADDR).unwrap();
         let got = receive(&live, "", crate::lock::Mode::Writer, &crate::lock::this_machine().expect("this machine's mark"), &out);
         assert!(got.is_ok(), "received by the paper's own account: {got:?}");
@@ -943,13 +946,14 @@ mod tests {
 
     #[test]
     fn receiving_refuses_a_handoff_by_name() {
-        let d = tmp("receive-handoff");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "receive-handoff");
         bed(&d, ADDR).unwrap();
         let out = d.join("bundle");
         export_checked(&d, ADDR, &out).unwrap();
         let note = galeed_seal::handover::Note { id: galeed_seal::handover::HandId([7; 16]), after: None };
         std::fs::write(out.join(galeed_glue::names::HANDOFF_NOTE), note.bytes()).unwrap();
-        let live = tmp("receive-handoff-live");
+        let live = tmp(&turn, "receive-handoff-live");
         bed(&live, ADDR).unwrap();
         match receive(&live, ADDR, crate::lock::Mode::Writer, "m", &out) {
             Err(r) => assert_eq!(r.name(), R_RECEIVE_HANDOFF),
@@ -961,7 +965,8 @@ mod tests {
 
     #[test]
     fn a_bad_bundle_stops_the_restore_at_the_first_step() {
-        let d = tmp("bad");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "bad");
         bed(&d, ADDR).unwrap();
         let from = d.join("bundle");
         std::fs::create_dir_all(&from).unwrap();
@@ -975,7 +980,8 @@ mod tests {
 
     #[test]
     fn a_restore_without_a_scan_input_says_unread_and_is_never_complete() {
-        let d = tmp("unread");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "unread");
         bed(&d, ADDR).unwrap();
         let out = d.join("bundle");
         export_checked(&d, ADDR, &out).unwrap();
@@ -988,8 +994,9 @@ mod tests {
 
     #[test]
     fn a_poisoned_bundle_never_reaches_the_live_ledger() {
-        let src = tmp("poison-src");
-        let live = tmp("poison-live");
+        let turn = crate::desk_port::bench::turn();
+        let src = tmp(&turn, "poison-src");
+        let live = tmp(&turn, "poison-live");
         bed(&src, ADDR).unwrap();
         let led = places::ledger_dir(&src, ADDR).unwrap();
         std::fs::create_dir_all(&led).unwrap();
@@ -1015,8 +1022,9 @@ mod tests {
 
     #[test]
     fn receiving_while_another_window_holds_the_lock_lands_nothing() {
-        let src = tmp("recv-src");
-        let live = tmp("recv-live");
+        let turn = crate::desk_port::bench::turn();
+        let src = tmp(&turn, "recv-src");
+        let live = tmp(&turn, "recv-live");
         const ADDR: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
         const HERE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         bed(&src, ADDR).unwrap();
@@ -1056,9 +1064,10 @@ mod tests {
 
     #[test]
     fn the_ceremony_refuses_when_the_two_sides_diverged() {
+        let turn = crate::desk_port::bench::turn();
         const ADDR: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
-        let a = tmp("hand-a");
-        let b = tmp("hand-b");
+        let a = tmp(&turn, "hand-a");
+        let b = tmp(&turn, "hand-b");
         bed(&a, ADDR).unwrap();
         bed(&b, ADDR).unwrap();
         const MA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -1099,7 +1108,8 @@ mod tests {
 
     #[test]
     fn an_old_layout_is_adopted_entry_by_entry_and_the_bad_bytes_are_named() {
-        let d = tmp("adopt");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "adopt");
         const OWNER: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
         bed(&d, OWNER).unwrap();
         bed(&d, ADDR).unwrap();
@@ -1132,8 +1142,9 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn an_entry_the_ledger_does_not_take_stops_the_adoption_by_that_failure() {
+        let turn = crate::desk_port::bench::turn();
         use std::os::unix::fs::PermissionsExt;
-        let d = tmp("adopt-disk");
+        let d = tmp(&turn, "adopt-disk");
         const OWNER: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
         bed(&d, OWNER).unwrap();
         let old = d.join("old-layout");
@@ -1153,9 +1164,10 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_restore_that_cannot_mark_the_account_waiting_lands_nothing() {
+        let turn = crate::desk_port::bench::turn();
         use std::os::unix::fs::PermissionsExt;
-        let src = tmp("pending-src");
-        let live = tmp("pending-live");
+        let src = tmp(&turn, "pending-src");
+        let live = tmp(&turn, "pending-live");
         bed(&src, ADDR).unwrap();
         let out = src.join("bundle");
         export_checked(&src, ADDR, &out).unwrap();
@@ -1176,6 +1188,7 @@ mod tests {
 
     #[test]
     fn a_restored_ledger_this_machine_never_wrote_waits_to_be_received_whatever_its_mark() {
+        let turn = crate::desk_port::bench::turn();
         const ADDR: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
         const HERE: &str = "cccccccccccccccccccccccccccccccc";
         let genesis = include_bytes!("testdata/entry-genesis.json").to_vec();
@@ -1184,20 +1197,20 @@ mod tests {
             std::fs::create_dir_all(&led).unwrap();
             std::fs::write(led.join(places::entry_file(&galeed::hexform::encode(&galeed::cryptox::sha256(&genesis))).unwrap()), &genesis).unwrap();
         };
-        let src = tmp("never-src");
+        let src = tmp(&turn, "never-src");
         bed(&src, ADDR).unwrap();
         put(&src);
         let out = src.join("bundle");
         export_checked(&src, ADDR, &out).unwrap();
 
-        let fresh = tmp("never-fresh");
+        let fresh = tmp(&turn, "never-fresh");
         bed(&fresh, ADDR).unwrap();
         crate::pen::write_mark(&fresh, ADDR, HERE).unwrap();
         let r = restore(&fresh, ADDR, &out, |_, _| None);
         assert_eq!(r.entries, 1, "{:?}", r.version);
         assert!(crate::pen::is_pending(&fresh, ADDR), "本机标在而这一本本机一条没写过:待接收");
 
-        let wrote = tmp("never-wrote");
+        let wrote = tmp(&turn, "never-wrote");
         bed(&wrote, ADDR).unwrap();
         crate::pen::write_mark(&wrote, ADDR, HERE).unwrap();
         put(&wrote);
@@ -1211,7 +1224,8 @@ mod tests {
 
     #[test]
     fn the_ledger_head_is_computed_from_the_entries_themselves() {
-        let d = tmp("head");
+        let turn = crate::desk_port::bench::turn();
+        let d = tmp(&turn, "head");
         bed(&d, ADDR).unwrap();
         let h = head(&d, ADDR).unwrap();
         assert_eq!(h.entries, 0);

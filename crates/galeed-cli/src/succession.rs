@@ -237,11 +237,11 @@ fn quantity(v: &Value) -> Result<u128, Value> {
 }
 
 pub fn sweep_reading(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, from: &[u8; 20], to: &[u8; 20], weakest: &mut &'static str) -> Result<Sweep, Value> {
-    sweep_reading_of(net, eps, chain, from, to, &[], |n| n, weakest)
+    sweep_reading_of(net, eps, chain, from, to, &[], weakest)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn sweep_reading_of(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, from: &[u8; 20], to: &[u8; 20], data: &[u8], limit_of: fn(u64) -> u64, weakest: &mut &'static str) -> Result<Sweep, Value> {
+pub fn sweep_reading_of(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, from: &[u8; 20], to: &[u8; 20], data: &[u8], weakest: &mut &'static str) -> Result<Sweep, Value> {
     let held = quantity(&net.read_value(eps, chain, n::M_BALANCE, Value::Arr(vec![Value::Str(hexform::encode(from)), Value::Str("latest".into())]), weakest)?)?;
     let reading = galeed_chain::settle::fee_reading(&net.wire, eps, chain);
     if reading.head.is_none() || reading.base.is_none() {
@@ -251,12 +251,12 @@ pub fn sweep_reading_of(net: &crate::net::Net, eps: &galeed_chain::endpoints::En
     if held == 0 {
         return Ok(Sweep::Short { held, cost: 0 });
     }
-    let limit_at = |value: u128, weakest: &mut &'static str| net.estimate(eps, chain, transfer_call(from, to, value, data), weakest).map(limit_of);
+    let limit_at = |value: u128, weakest: &mut &'static str| net.estimate(eps, chain, transfer_call(from, to, value, data), weakest).map(galeed_chain::send::limit_for);
     let mut asked = (held / 2).max(1);
     let mut limit = limit_at(asked, weakest)?;
     let fees = fees.with_data(net.data_fee(eps, chain, &galeed_chain::send::Fees { gas_limit: limit, ..fees }.draft(chain, *to, asked, data), weakest)?);
     for i in 1..=SWEEP_ASKS {
-        let cost = fees.at_gas(limit);
+        let cost = fees.emptying().at_gas(limit);
         if cost >= held {
             return Ok(Sweep::Short { held, cost });
         }
@@ -277,21 +277,11 @@ pub fn sweep_reading_of(net: &crate::net::Net, eps: &galeed_chain::endpoints::En
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn sweep_send(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees, weakest: &mut &'static str) -> Result<String, Value> {
-    sweep_send_noted(net, eps, chain, key, to, value, fees, weakest, &mut |_| ())
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn sweep_send_noted(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees, weakest: &mut &'static str, handed: &mut dyn FnMut(&str)) -> Result<String, Value> {
-    let from = key.address();
-    let nonce = net.next_nonce(eps, chain, &from, weakest)?;
-    let (raw, hash) = galeed_chain::send::sign_plain(key.bytes(), chain, *to, value, &[], fees, nonce).map_err(|t| cmd::refused(crate::codes::Reason::Send, vec![(n::K_ERROR, Value::Str(format!("{t:?}")))]))?;
-    let tx = hexform::encode(&hash);
-    let call = galeed_anchor::tx::Call::WithValue { to: *to, value, data: Vec::new() };
-    let receipt = net.hand_kept(eps, chain, &from, &call, fees, nonce, &hexform::encode(&raw), true, handed)?;
+pub fn sweep_send(net: &crate::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees, weakest: &mut &'static str, handed: &mut dyn FnMut(&crate::net::Rested)) -> Result<crate::net::Rested, Value> {
+    let (sent, receipt) = net.send_rest(eps, chain, key, to, value, fees, weakest, handed)?;
     match crate::net::landed(Some(&receipt)) {
-        Ok(_) => Ok(tx),
-        Err((why, status)) => Err(cmd::refused_by(crate::codes::Reason::RefusedTx, why, vec![(n::K_STATUS, status), (n::K_TX_HASH, cmd::s(&tx))])),
+        Ok(_) => Ok(sent),
+        Err((why, status)) => Err(cmd::refused_by(crate::codes::Reason::RefusedTx, why, vec![(n::K_STATUS, status), (n::K_TX_HASH, cmd::s(&sent.tx))])),
     }
 }
 

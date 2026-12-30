@@ -1168,6 +1168,7 @@ pub mod chatcard;
 mod chrome;
 mod common;
 mod bridge;
+mod ethsend;
 mod drive;
 mod ethbridge;
 pub mod desk;

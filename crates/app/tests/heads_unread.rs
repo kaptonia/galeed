@@ -3,6 +3,10 @@ use app::fault::Known;
 use std::io::{Read, Write};
 
 fn node(result: &'static str) -> String {
+    node_on(result, result)
+}
+
+fn node_on(chain: &'static str, result: &'static str) -> String {
     let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let url = format!("http://{}", l.local_addr().expect("addr"));
     std::thread::spawn(move || {
@@ -25,6 +29,7 @@ fn node(result: &'static str) -> String {
                     }
                 };
                 let id = req.split("\"id\":").nth(1).and_then(|r| r.split([',', '}']).next()).unwrap_or("1").trim().to_string();
+                let result = if req.contains("eth_chainId") { chain } else { result };
                 let body = format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}");
                 let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
             });
@@ -57,4 +62,13 @@ fn latest_blocks_that_do_not_read_are_the_chains_shape() {
     assert_eq!(f.which(), Some(Known::ChainShape), "{f:?}");
     let f = head_time(&eps(&[node("null"), node("null")]), 31337).expect_err("no time reads");
     assert_eq!(f.which(), Some(Known::Unreachable), "{f:?}");
+}
+
+#[test]
+fn two_like_answers_name_neither_a_silent_node_nor_one_that_answers_otherwise() {
+    galeed_chain::patience::set_waits(Some(std::time::Duration::ZERO));
+    for (form, third) in [("silent", "http://127.0.0.1:9".to_string()), ("answers otherwise", node_on("\"0x7a69\"", "\"0x9\""))] {
+        let r = app::chainx::ask(&eps(&[node_on("\"0x7a69\"", "\"0x7\""), node_on("\"0x7a69\"", "\"0x7\""), third]), "eth_gasPrice", &galeed::json::Value::Arr(Vec::new())).expect("two alike");
+        assert!(!r.single_source && r.sources == 2 && r.unanswered.is_empty() && r.differed.is_empty(), "{form}: two alike are enough and name nobody, so an update is verified by two like answers; victim: one who reads that a third answer would stop it: {r:?}");
+    }
 }

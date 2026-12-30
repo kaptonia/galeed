@@ -49,6 +49,8 @@ mod member {
     pub const NEXT_ZH: &str = "nextZh";
     pub const NEXT_EN: &str = "nextEn";
     pub const TOKEN: &str = "token";
+    pub const HELD: &str = "held";
+    pub const OWED: &str = "owed";
 }
 
 pub const OUTCOME_LOST: &str = "OUTCOME_LOST";
@@ -113,6 +115,7 @@ pub enum Reply {
     Done { answer: String },
     Unchecked { answer: String, unread: u64 },
     Judged { answer: String, code: String, network: bool, zh: String, en: String },
+    Beside { reply: Box<Reply>, held: Vec<String>, owed: Vec<String> },
 }
 
 mod kind {
@@ -237,6 +240,16 @@ impl Reply {
                 put(member::ANSWER, s(answer));
                 put(member::COUNT, Value::Int(*unread));
             }
+            Reply::Beside { reply, held, owed } => {
+                if let Some(Value::Obj(inner)) = json::read_open(&reply.to_bytes()?) {
+                    inner.into_iter().filter(|(k, _)| k != member::FORM).for_each(|(k, v)| put(&k, v));
+                }
+                for (k, ids) in [(member::HELD, held), (member::OWED, owed)] {
+                    if !ids.is_empty() {
+                        put(k, Value::Arr(ids.iter().map(|x| s(x)).collect()));
+                    }
+                }
+            }
             Reply::Judged { answer, code, network, zh, en } => {
                 put(member::REPLY, s(kind::JUDGED));
                 put(member::ANSWER, s(answer));
@@ -252,6 +265,19 @@ impl Reply {
 
     pub fn of_bytes(b: &[u8]) -> Option<Reply> {
         let v = form_of(b)?;
+        let reply = Reply::of_form(&v)?;
+        let ids = |k: &str| match v.member(k) {
+            None => Some(Vec::new()),
+            Some(x) => x.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<Vec<_>>>(),
+        };
+        let (held, owed) = (ids(member::HELD)?, ids(member::OWED)?);
+        Some(match held.is_empty() && owed.is_empty() {
+            true => reply,
+            false => Reply::Beside { reply: Box::new(reply), held, owed },
+        })
+    }
+
+    fn of_form(v: &Value) -> Option<Reply> {
         let s = |k: &str| v.member(k).and_then(|x| x.as_str()).map(str::to_string);
         let n = |k: &str| match v.member(k) {
             Some(Value::Int(x)) => Some(*x),
@@ -386,6 +412,8 @@ mod tests {
             Reply::OnChain { names: vec!["h1".into(), "h2".into()], tx: "t".into(), block: 7 },
             Reply::Kit { kit_id: "k".into(), path: "/o".into(), entries: 2, files: 0, dropped: vec![".DS_Store".into()] },
             Reply::Queued { count: 4 },
+            Reply::Beside { reply: Box::new(Reply::Anchored { tx: "t".into(), block: 7 }), held: vec!["h1".into()], owed: Vec::new() },
+            Reply::Beside { reply: Box::new(Reply::OnChain { names: vec!["h1".into()], tx: "t".into(), block: 7 }), held: Vec::new(), owed: vec!["h1".into(), "h2".into()] },
             Reply::OnDesktop,
             Reply::Refused { code: "LOCKED".into(), tail: "t".into(), network: true, zh: "锁".into(), en: "locked".into(), own: None, landing: None, next: None },
             Reply::Refused { code: "LEDGER_NOT_FETCHED".into(), tail: String::new(), network: false, zh: "未取".into(), en: "unfetched".into(), own: Some(Own::ReadOnly), landing: None, next: None },

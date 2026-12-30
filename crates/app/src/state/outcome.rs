@@ -264,6 +264,18 @@ impl Shell {
                 self.gas_read_async(None, true);
                 return;
             }
+            SignedKind::EthSend => {
+                if step.ok {
+                    self.toast.say(crate::lang::t(Key::EthSent));
+                    self.eth_sheet = None;
+                } else if let Some(sh) = self.eth_sheet.as_mut() {
+                    sh.said = Some(step.says.clone());
+                } else {
+                    self.fail(crate::actions::Refusal::named(step.says.clone()));
+                }
+                self.gas_read_async(None, true);
+                return;
+            }
             SignedKind::Bridge | SignedKind::BridgeBack => {
                 if step.ok {
                     self.toast.say(crate::lang::t(if what == SignedKind::Bridge { Key::BridgeArriving } else { Key::BridgeSent }));
@@ -624,7 +636,7 @@ impl Shell {
                 return;
             }
             SignedKind::AcceptSeat => {}
-                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::SplitRelease | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge | SignedKind::BridgeBack => {}
+                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::SplitRelease | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge | SignedKind::BridgeBack | SignedKind::EthSend => {}
                 SignedKind::MintAmanah => {
                     self.pipeline.entry_id = step.entry_id.clone();
                     self.offline_line();
@@ -747,7 +759,7 @@ pub fn rereads(what: crate::work::SignedKind) -> &'static [Reread] {
         | K::Anchor(AnchorFor::Dispatch | AnchorFor::Studio)
         | K::ComplaintAnchor
         | K::Resend => &[Reread::Ledger],
-        K::SignNote | K::Request | K::OpenSealed | K::ClearDelegation | K::RouterDeploy | K::Sweep | K::Engage | K::ReportSend | K::CompanyExecute | K::Doc | K::Register | K::DocRepublish | K::Bridge | K::BridgeBack => &[],
+        K::SignNote | K::Request | K::OpenSealed | K::ClearDelegation | K::RouterDeploy | K::Sweep | K::EthSend | K::Engage | K::ReportSend | K::CompanyExecute | K::Doc | K::Register | K::DocRepublish | K::Bridge | K::BridgeBack => &[],
     }
 }
 
@@ -813,6 +825,7 @@ mod landed_save_tests {
 mod carry_landing_tests {
     #[test]
     fn a_carry_landing_stopped_or_done_asks_the_window_to_read_the_settings_again() {
+        let _turn = crate::desk_port::bench::turn();
         for ok in [true, false] {
             let mut s = crate::state::Shell::new(std::path::PathBuf::from("/nonexistent/galeed-carry-landing"));
             assert!(!s.settings_moved);

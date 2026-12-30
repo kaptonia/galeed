@@ -237,10 +237,11 @@ fn messages(ui: &mut egui::Ui, s: &mut Shell, c: &verdict::Committed) {
                     galeed_ui::states::okline(ui, mark, &words);
                 }
             }
-            for name in &r.unverified {
+            for u in &r.unverified {
                 gap(ui);
-                galeed_ui::paint::text(ui, name, galeed_ui::tokens::Type::Strong, c_ink());
-                galeed_ui::states::okline(ui, galeed_ui::mark::Mark::Bad, t(Key::EvPaperBad));
+                galeed_ui::paint::text(ui, &u.file, galeed_ui::tokens::Type::Strong, c_ink());
+                let (mark, words) = if u.why == galeed_casepost::refuse::TRANSCRIPT_UNBOUND { (galeed_ui::mark::Mark::Todo, Key::EvPaperUnbound) } else { (galeed_ui::mark::Mark::Bad, Key::EvPaperBad) };
+                galeed_ui::states::okline(ui, mark, t(words));
             }
         });
     });

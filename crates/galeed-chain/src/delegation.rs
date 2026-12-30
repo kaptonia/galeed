@@ -112,6 +112,7 @@ pub struct Clear {
     pub nonce: u64,
     pub max_priority_fee: u64,
     pub max_fee: u64,
+    pub gas: u64,
 }
 
 impl Clear {
@@ -126,11 +127,38 @@ impl Clear {
         Some(p)
     }
 
+    fn authorized(&self, key: &cryptox::Privkey) -> Option<([u8; 32], [u8; 32], u8)> {
+        let cryptox::Sig { r, s, v } = key.sign(&cryptox::keccak256(&self.authorization_payload()?));
+        Some((r, s, v.checked_sub(27)?))
+    }
+
+    pub fn estimate_call(&self, key: &cryptox::Privkey) -> Option<Value> {
+        let (r, s, y) = self.authorized(key)?;
+        let text = |x: String| Value::Str(x);
+        let word = |w: &[u8; 32]| {
+            let digits = w.iter().map(|b| format!("{b:02x}")).collect::<String>();
+            text(format!("0x{:0>1$}", digits.trim_start_matches('0'), 1))
+        };
+        let me = text(hexform::encode(&key.address()));
+        let authorization = Value::Obj(vec![
+            ("address".to_string(), text(hexform::encode(&[0u8; 20]))),
+            ("chainId".to_string(), text(format!("0x{:x}", self.chain_id))),
+            ("nonce".to_string(), text(format!("0x{:x}", self.auth_nonce()?))),
+            ("r".to_string(), word(&r)),
+            ("s".to_string(), word(&s)),
+            ("yParity".to_string(), text(format!("0x{y:x}"))),
+        ]);
+        Some(Value::Obj(vec![
+            ("authorizationList".to_string(), Value::Arr(vec![authorization])),
+            ("data".to_string(), text("0x".to_string())),
+            ("from".to_string(), me.clone()),
+            ("to".to_string(), me),
+        ]))
+    }
+
     fn fields(&self, key: &cryptox::Privkey) -> Option<Vec<Vec<u8>>> {
         let me = key.address();
-        let digest = cryptox::keccak256(&self.authorization_payload()?);
-        let cryptox::Sig { r, s, v } = key.sign(&digest);
-        let y = v.checked_sub(27)?;
+        let (r, s, y) = self.authorized(key)?;
         let authorization = rlp::list(&[
             rlp::quantity(self.chain_id),
             rlp::bytes(&[0u8; 20]),
@@ -144,7 +172,7 @@ impl Clear {
             rlp::quantity(self.nonce),
             rlp::quantity(self.max_priority_fee),
             rlp::quantity(self.max_fee),
-            rlp::quantity(CLEAR_GAS),
+            rlp::quantity(self.gas),
             rlp::bytes(&me),
             rlp::quantity(0),
             rlp::bytes(&[]),
@@ -200,7 +228,7 @@ mod tests {
         let mut kb = [0u8; 32];
         kb[31] = 7;
         let key = cryptox::Privkey::from_bytes(&kb).unwrap();
-        let c = Clear { chain_id: 31337, nonce: 4, max_priority_fee: 1, max_fee: 2_000_000_000 };
+        let c = Clear { chain_id: 31337, nonce: 4, max_priority_fee: 1, max_fee: 2_000_000_000, gas: 69_000 };
         let (raw, hash) = c.sign(&kb).unwrap();
         assert_eq!(raw[0], SET_CODE_TYPE);
         assert_eq!(cryptox::keccak256(&raw), hash);
@@ -209,7 +237,7 @@ mod tests {
         assert_eq!(f.len(), 13);
         assert_eq!(f[0].u64(), Some(31337));
         assert_eq!(f[1].u64(), Some(4));
-        assert_eq!(f[4].u64(), Some(CLEAR_GAS), "定额,不估");
+        assert_eq!(f[4].u64(), Some(69_000), "the limit it was priced at; victim: one on a chain that counts gas anew, whose clearing runs out at a fixed figure and is charged all the same");
         assert_eq!(f[5].bytes(), Some(&key.address()[..]), "打给自己");
         assert_eq!(f[6].bytes(), Some(&[][..]), "不带值");
         assert_eq!(f[7].bytes(), Some(&[][..]), "不带数据");

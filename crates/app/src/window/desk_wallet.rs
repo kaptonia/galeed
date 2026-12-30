@@ -45,23 +45,33 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
 
 const TABS: [Key; 2] = [Key::WalletWithdraw, Key::WalletPayoutCol];
 
-fn gas_card(ui: &mut egui::Ui, s: &Shell) {
+fn gas_card(ui: &mut egui::Ui, s: &mut Shell) {
     if s.wallet_gas.is_empty() {
         return;
     }
     let reading = s.reading_now(crate::desk_task::Read::WalletGas);
-    let rows: Vec<(String, String, bool)> = s.wallet_gas.iter().map(|(chain, name, g)| (name.clone(), match g {
+    let rows: Vec<(u64, String, String, bool, bool)> = s.wallet_gas.iter().map(|(chain, name, g)| (*chain, name.clone(), match g {
         Ok(w) => crate::own::gas_said(Some(*chain), &crate::window::common::eth_held(*w)),
         Err(e) if e.is_empty() || reading => t(Key::PeekReading).to_string(),
         Err(_) => t(Key::CarryFeeUnread).to_string(),
-    }, matches!(g, Ok(0)))).collect();
+    }, matches!(g, Ok(0)), matches!(g, Ok(w) if *w > 0))).collect();
+    let idle = !s.worker.busy();
+    let mut open = None;
     crate::window::desk::common::section(ui, t(Key::IdGas), "", |ui| {
         galeed_ui::card::form(ui, |ui, f| {
-            for (name, held, low) in &rows {
-                f.row_with(ui, low.then_some(Mark::Warn), name, "", galeed_ui::card::Value::Mono(held), |_| ());
+            for (chain, name, held, low, some) in &rows {
+                f.row_with(ui, low.then_some(Mark::Warn), name, "", galeed_ui::card::Value::None, |ui| {
+                    if crate::window::desk::keys::write_key(ui, t(Key::SweepSend), galeed_ui::button::Role::Secondary, *some && idle).clicked() {
+                        open = Some(*chain);
+                    }
+                    ui.label(egui::RichText::new(held).font(galeed_ui::tokens::Type::MonoSmall.font()).color(c(C::Ink)));
+                });
             }
         })
     });
+    if let Some(chain) = open {
+        s.eth_sheet = Some(crate::ethsend::Sheet::new(chain));
+    }
     ui.add_space(galeed_ui::tokens::CARD_GAP);
 }
 

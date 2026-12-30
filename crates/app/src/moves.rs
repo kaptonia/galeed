@@ -699,17 +699,26 @@ pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u
     let (net, eps) = line.open(chain)?;
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     let says = |f: Value| crate::publish::says_of(&f);
+    let read = |weakest: &mut &'static str| galeed_cli::succession::sweep_reading(&net, &eps, chain, &key.address(), &pay, weakest).map_err(says);
+    let mut included = false;
     if let Some(Kept { settled: Settled::Sent { tx, .. }, landed: false, .. }) = &before {
-        still_out(&net, &eps, chain, tx)?;
+        included = match out_of(&net, &eps, chain, tx)? {
+            Out::Landed => true,
+            Out::Nowhere => false,
+            Out::Waits => match read(&mut weakest)? {
+                Sweep::Send { fees, .. } if net.rest_stranded(&eps, chain, &key.address(), tx, fees.data) => false,
+                _ => return Err(crate::lang::with_detail(R_SWEEP_IN_FLIGHT, tx)),
+            },
+        };
     }
     let cleared = galeed_cli::v1::clear_delegation_on(&net, &eps, chain, key);
     if cleared.get(n::K_OK) != Some(&Value::Bool(true)) {
         return Err(crate::lang::with_detail(&says(cleared), from.clone()));
     }
     let row = |settled: &Settled, rest: u128, landed: bool| Kept { of: kept_key(chain, &from, to), settled: settled.clone(), rest, landed };
-    let reading = galeed_cli::succession::sweep_reading(&net, &eps, chain, &key.address(), &pay, &mut weakest).map_err(says)?;
+    let reading = read(&mut weakest)?;
     if let Some(k) = before.filter(|k| matches!(k.settled, Settled::Sent { .. })) {
-        if reading.held() <= k.rest || matches!(reading, Sweep::Short { .. }) {
+        if reading.held() <= k.rest || ((k.landed || included) && matches!(reading, Sweep::Short { .. })) {
             if !k.landed {
                 keep_settled(data, household, row(&k.settled, k.rest, true))?;
             }
@@ -719,12 +728,11 @@ pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u
     let (settled, rest) = match reading {
         Sweep::Short { held, cost } => (Settled::Short { held, cost }, 0),
         Sweep::Unsettled { .. } => return Err(R_SWEEP_UNSETTLED.to_string()),
-        Sweep::Send { held, value, fees } => {
-            let out = |tx: &str| Settled::Sent { value, to: galeed::hexform::encode(&pay), tx: tx.to_string() };
-            let rest = held - value;
-            let mut handed = |tx: &str| drop(keep_settled(data, household, row(&out(tx), rest, false)));
-            let tx = galeed_cli::succession::sweep_send_noted(&net, &eps, chain, key, &pay, value, fees, &mut weakest, &mut handed).map_err(says)?;
-            (out(&tx), rest)
+        Sweep::Send { value, fees, .. } => {
+            let out = |r: &galeed_cli::net::Rested| Settled::Sent { value: r.value, to: galeed::hexform::encode(&pay), tx: r.tx.clone() };
+            let mut handed = |r: &galeed_cli::net::Rested| drop(keep_settled(data, household, row(&out(r), r.kept_back, false)));
+            let sent = galeed_cli::succession::sweep_send(&net, &eps, chain, key, &pay, value, fees, &mut weakest, &mut handed).map_err(says)?;
+            (out(&sent), sent.kept_back)
         }
     };
     keep_settled(data, household, row(&settled, rest, true))?;
@@ -742,14 +750,20 @@ pub fn follow(l: &galeed_cli::net::Landing<'_>) {
     }
 }
 
-fn still_out(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx: &str) -> Result<(), String> {
+enum Out {
+    Landed,
+    Waits,
+    Nowhere,
+}
+
+fn out_of(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx: &str) -> Result<Out, String> {
     use galeed_chain::{send::Confirm, settle::{confirm, tx_seen, Seen}};
     if let (Confirm::Included { .. }, _) = confirm(&net.wire, eps, chain, &[tx.to_string()], std::time::Duration::ZERO, &[], None) {
-        return Ok(());
+        return Ok(Out::Landed);
     }
     match tx_seen(&net.wire, eps, chain, tx) {
-        Seen::NotHeld => Ok(()),
-        Seen::Held => Err(crate::lang::with_detail(R_SWEEP_IN_FLIGHT, tx)),
+        Seen::NotHeld => Ok(Out::Nowhere),
+        Seen::Held => Ok(Out::Waits),
         Seen::Unread => Err(crate::publish::CHAIN_UNREAD.to_string()),
     }
 }
@@ -868,17 +882,16 @@ pub fn formers(data: &Path) -> Vec<Former> {
     out
 }
 
-const TRANSFER_GAS: u64 = 21_000;
-
-fn transfer_cost(w: &crate::publish::Wire, to: &[u8; 20], held: u128) -> Result<u128, String> {
-    use galeed_chain::{send, settle};
-    let unread = || crate::publish::CHAIN_UNREAD.to_string();
-    let (net, eps) = crate::publish::net_with_wire(w).map_err(|_| unread())?;
-    let latest = Value::Arr(vec![Value::Str(settle::LATEST.into()), Value::Bool(false)]);
-    let block = settle::first_answer(&net.wire, &eps, w.chain_id, settle::BLOCK_METHOD, &latest).map_err(|_| unread())?;
-    let fees = send::Fees { gas_limit: TRANSFER_GAS, ..send::fees_of(Some(galeed_chain::settle::base_fee_of(&block).ok_or_else(unread)?), None) };
-    let data = settle::data_fee_of(&net.wire, &eps, w.chain_id, &fees.draft(w.chain_id, *to, held, &[])).ok_or_else(unread)?;
-    Ok(fees.with_data(data).cap_wei())
+fn worth_moving(w: &crate::publish::Wire, from: &[u8; 20], to: &[u8; 20]) -> Result<bool, String> {
+    let (net, eps) = crate::publish::net_with_wire(w).map_err(|_| crate::publish::CHAIN_UNREAD.to_string())?;
+    let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+    match galeed_cli::succession::sweep_reading(&net, &eps, w.chain_id, from, to, &mut weakest) {
+        Ok(reading) => Ok(!matches!(reading, galeed_cli::succession::Sweep::Short { .. })),
+        Err(face) => match crate::roster::estimate_refused(&face) {
+            crate::roster::ESTIMATE_REVERT => Ok(true),
+            why => Err(why.to_string()),
+        },
+    }
 }
 
 pub fn due_on(data: &Path, w: &crate::publish::Wire, of: &Former) -> Option<Due> {
@@ -890,9 +903,9 @@ pub fn due_on(data: &Path, w: &crate::publish::Wire, of: &Former) -> Option<Due>
     if held <= kept(data, &of.household, w.chain_id, &of.from, &of.to).map_or(0, |k| k.rest) {
         return None;
     }
-    match transfer_cost(w, &address20(&of.pay_to)?, held) {
-        Ok(cost) if cost >= held => None,
-        Ok(_) => row(Ok(held)),
+    match worth_moving(w, &address20(&of.from)?, &address20(&of.pay_to)?) {
+        Ok(true) => row(Ok(held)),
+        Ok(false) => None,
         Err(why) => row(Err(why)),
     }
 }
@@ -1148,6 +1161,10 @@ fn request_gap(face: &Value) -> Option<String> {
 }
 
 pub(crate) fn short_of(face: &Value) -> Option<String> {
+    short_said(face, false)
+}
+
+fn short_said(face: &Value, old_key_pays: bool) -> Option<String> {
     if let Some(said) = request_gap(face) {
         return Some(said);
     }
@@ -1155,16 +1172,36 @@ pub(crate) fn short_of(face: &Value) -> Option<String> {
         let said = face.get(part)?;
         let (need, have) = (said.get(n::K_NEED)?.as_str()?, said.get(n::K_HAVE)?.as_str()?);
         let chain = said.get(n::K_CHAIN).and_then(Value::as_int).map(|c| format!("{}={c}:", n::K_CHAIN)).unwrap_or_default();
-        let fund_to = said.get(n::K_FUND_TO).and_then(Value::as_str).map(|x| format!("{}={x}:", n::K_FUND_TO)).unwrap_or_default();
-        Some(crate::lang::with_detail(n::R_FUNDS, format!("{chain}{}={need}:{}={have}:{fund_to}{}", n::K_NEED, n::K_HAVE, face.get(who)?.as_str()?)))
+        let next = match said.get(n::K_CHAIN).and_then(Value::as_int).filter(|_| old_key_pays && part == n::K_ACCEDE) {
+            Some(c) => format!("{}={} --{} {c}:", n::K_NEXT, n::A_SUCCESSION_SWEEP, n::O_CHAIN),
+            None => said.get(n::K_FUND_TO).and_then(Value::as_str).map(|x| format!("{}={x}:", n::K_FUND_TO)).unwrap_or_default(),
+        };
+        Some(crate::lang::with_detail(n::R_FUNDS, format!("{chain}{}={need}:{}={have}:{next}{}", n::K_NEED, n::K_HAVE, face.get(who)?.as_str()?)))
     })
 }
 
+fn moved_there(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, holder: &str, from: Option<&galeed::cryptox::Privkey>, taker: &galeed_cli::v4::Taker<'_>) -> Carried {
+    let face = galeed_cli::v4::move_record(net, eps, chain, holder, from, taker);
+    let short = !landed(&face) && face.get(n::K_ACCEDE).is_some_and(|x| galeed::answer::name_of(x).is_some_and(|w| galeed_cli::codes::word_of_str(&w) == n::R_FUNDS));
+    let old_key_pays = short && match (address20(holder), address20(&taker.to())) {
+        (Some(old), Some(new)) => {
+            let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
+            matches!(galeed_cli::succession::sweep_reading(net, eps, chain, &old, &new, &mut weakest), Ok(galeed_cli::succession::Sweep::Send { .. }))
+        }
+        _ => false,
+    };
+    carried_said(&face, old_key_pays)
+}
+
 pub fn carried_of(face: &Value) -> Carried {
+    carried_said(face, false)
+}
+
+fn carried_said(face: &Value, old_key_pays: bool) -> Carried {
     if landed(face) {
         return Carried::Landed;
     }
-    let why = short_of(face).or_else(|| galeed::answer::name_of(face)).unwrap_or_else(|| crate::publish::says_of(face));
+    let why = short_said(face, old_key_pays).or_else(|| galeed::answer::name_of(face)).unwrap_or_else(|| crate::publish::says_of(face));
     if why == galeed_cli::names::R_BOOK_ABSENT {
         Carried::NoBook
     } else {
@@ -1181,7 +1218,7 @@ pub fn carry_on(data: &Path, account: &str, first: u64, holder: &str, key: &gale
         let (net, eps, w) = book_line(data, account, chain)?;
         match up_to(data, account, &net, &eps, &w, holder, &hands)? {
             Carried::Landed if published_there(&net, &eps, chain, &w.registry, &taker.to())? => Ok(Carried::Owed(published_said(chain))),
-            Carried::Landed => Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, holder, Some(key), taker))),
+            Carried::Landed => Ok(moved_there(&net, &eps, chain, holder, Some(key), taker)),
             stopped => Ok(stopped),
         }
     };
@@ -1253,7 +1290,7 @@ fn up_to(data: &Path, account: &str, net: &galeed_cli::net::Net, eps: &galeed_ch
     for hop in hops {
         let key = crate::publish::key_for(data, &in_hand(data, hands, &hop[0]), crate::publish::Effect::KeyOwn).map_err(|r| crate::lang::with_detail(&r.name(), &hop[0]))?;
         let taker = ready(data, &NewKey::Held(in_hand(data, hands, &hop[1])), w.chain_id).map_err(|why| crate::lang::with_detail(&why, &hop[1]))?;
-        match carried_of(&galeed_cli::v4::move_record(net, eps, w.chain_id, &hop[0], Some(&key), &taker.taker())) {
+        match moved_there(net, eps, w.chain_id, &hop[0], Some(&key), &taker.taker()) {
             Carried::Landed => {}
             stopped => return Ok(stopped),
         }
@@ -1415,7 +1452,7 @@ fn resumed(data: &Path, household: &str, chain: u64, from: &str, who: &Signer, n
         }
         let taker = ready(data, new, chain)?;
         let key = crate::publish::key_for(data, &in_hand(data, &[who], from), crate::publish::Effect::KeyOwn).map_err(|r| r.name())?;
-        Ok(carried_of(&galeed_cli::v4::move_record(&net, &eps, chain, from, Some(&key), &taker.taker())))
+        Ok(moved_there(&net, &eps, chain, from, Some(&key), &taker.taker()))
     };
     last().unwrap_or_else(Carried::Owed)
 }
@@ -1426,6 +1463,7 @@ mod carried_tests {
 
     #[test]
     fn a_key_short_of_gas_on_the_network_left_behind_is_said_with_its_address_and_the_amount() {
+        let _turn = crate::desk_port::bench::turn();
         let old = "0x00000000000000000000000000000000000000a1";
         let text = |x: &str| Value::Str(x.to_string());
         let short = galeed_cli::cmd::refused(galeed_cli::codes::Reason::Funds, vec![(n::K_HAVE, text("5")), (n::K_NEED, text("2000000000000000")), (n::K_FUND_TO, text("2400000000000000")), (n::K_CHAIN, Value::Int(10))]);

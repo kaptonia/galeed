@@ -188,6 +188,7 @@ fn the_guilds_venues_walked_by_presses() {
 
 #[test]
 fn a_custom_venue_not_on_the_chosen_chain_keeps_the_form_and_says_why_on_the_check_row() {
+    let _turn = crate::desk_port::bench::turn();
     let d = std::env::temp_dir().join(format!("galeed-t40-{}", std::process::id()));
     let mut s = Shell::new(d.clone());
     let at = format!("0x{}", "84".repeat(20));

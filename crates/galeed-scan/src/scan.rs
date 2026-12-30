@@ -374,6 +374,11 @@ pub fn undeployed_in(basis_value: &Value) -> Option<u64> {
     basis::read(basis_value).as_ref().and_then(undeployed_window)
 }
 
+fn head_known(eps: &Endpoints, chain_id: u64) -> Option<u64> {
+    let places: Vec<String> = eps.of(chain_id).iter().map(|u| galeed_chain::endpoints::place_of(u)).collect();
+    galeed_chain::phase::head_read(chain_id, &places)
+}
+
 fn scan_with(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value, weakest: &mut &'static str) -> Result<Value, ScanError> {
     let Some(b) = basis::read(basis_value) else { return Err(ScanError::NoLabel) };
     if let Some(chain_id) = undeployed_window(&b) {
@@ -387,7 +392,12 @@ fn scan_with(rpc: &Ask<'_>, eps: &Endpoints, basis_value: &Value, weakest: &mut 
     for c in &chains {
         rpc.on.set(Some(*c));
         chain_id_check(rpc, eps, *c, weakest)?;
-        heads.push((*c, head_of(rpc, eps, *c, weakest)?));
+        let wanted = b.windows.iter().filter(|w| w.chain_id == *c).map(|w| w.to_block).max().unwrap_or(0);
+        let head = match head_known(eps, *c).filter(|h| *h >= wanted) {
+            Some(h) => h,
+            None => head_of(rpc, eps, *c, weakest)?,
+        };
+        heads.push((*c, head));
     }
     for w in &b.windows {
         let head = heads.iter().find(|(c, _)| *c == w.chain_id).map_or(0, |(_, h)| *h);
@@ -1046,15 +1056,15 @@ mod tests {
                 Ok(galeed_chain::wire::parse(self.0.as_bytes()).expect("json"))
             }
             fn name(&self) -> String {
-                "t147".into()
+                "t148".into()
             }
             fn place(&self) -> String {
-                "t147".into()
+                "t148".into()
             }
         }
         let asked = Arc::new(AtomicUsize::new(0));
         let (o, a2) = (object.clone(), asked.clone());
-        let n = Nodes::new(move |name| (format!("t147-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
+        let n = Nodes::new(move |name| (format!("t148-{name}"), Ok(Box::new(One(o.clone(), a2.clone())) as Box<dyn Endpoint + Send>)));
         (n, asked, hexform::encode(&hash))
     }
 

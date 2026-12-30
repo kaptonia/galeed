@@ -111,6 +111,16 @@ pub fn settle(data: &Path, account: &str, thing: &str, of: &str, got: &[(u64, Op
     })
 }
 
+pub fn doc_sent(data: &Path, account: &str, sent: &crate::publish::Step, first: u64, rest: &[(u64, Carried)]) {
+    let mut got: Vec<(u64, Option<String>)> = vec![(first, (!sent.ok).then(|| sent.says.clone()))];
+    got.extend(rest.iter().map(|(c, x)| (*c, if let Carried::Owed(why) = x { Some(why.clone()) } else { None })));
+    if !sent.ok {
+        let set = crate::endpoints::home_chains(data, account).unwrap_or_default();
+        got.extend(set.into_iter().filter(|c| *c != first).map(|c| (c, Some(sent.says.clone()))));
+    }
+    let _ = settle(data, account, Thing::Doc.word(), "", &got);
+}
+
 pub fn followed(data: &Path, account: &str, thing: Thing, of: &str, got: &[(u64, Carried)]) {
     let got: Vec<(u64, Option<String>)> = got.iter().map(|(c, x)| (*c, if let Carried::Owed(why) = x { Some(why.clone()) } else { None })).collect();
     let _ = settle(data, account, thing.word(), of, &got);
@@ -200,6 +210,19 @@ mod tests {
         assert_eq!(list(&d, &me).iter().map(|r| r.thing.as_str()).collect::<Vec<_>>(), ["doc"], "everything of that kind is on that network now");
         settle(&d, &me, Thing::Doc.word(), "", &[(10, None)]).unwrap();
         assert!(list(&d, &me).is_empty() && !of_guild(&list(&d, &me), "0xe2").contains(&10));
+    }
+
+    #[test]
+    fn a_document_the_new_key_has_not_sent_marks_the_publish_step_until_it_is_there() {
+        let (_turn, d, me) = home(0x7a);
+        let sent = |ok: bool| crate::publish::Step { ok, says: if ok { "0xab".into() } else { "E_UNREACHABLE".into() }, entry_id: String::new() };
+        let marked = || crate::amanah::step_owed(3, "0xe1", &list(&d, &me));
+        doc_sent(&d, &me, &sent(false), 1, &[]);
+        assert_eq!(marked(), vec![1], "victim: a judge whose document did not go out with a key change, and whose publish page shows every step ticked");
+        doc_sent(&d, &me, &sent(true), 1, &[(10, Carried::Owed("nodes.none".into())), (8453, Carried::Landed)]);
+        assert_eq!(marked(), vec![10], "the first network has it, the second does not");
+        followed(&d, &me, Thing::Doc, "", &[(10, Carried::Landed)]);
+        assert!(marked().is_empty() && crate::amanah::step_owed(1, "0xe1", &list(&d, &me)).is_empty());
     }
 
     #[test]

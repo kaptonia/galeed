@@ -23,7 +23,7 @@ The 0.1.5 packages ([release page](https://github.com/kaptonia/galeed/releases/t
 | Linux servers (command line only, x86_64 / aarch64) | [`galeed-0.1.5-linux-x86_64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-x86_64-musl.tar.gz) · [`galeed-0.1.5-linux-aarch64-musl.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-linux-aarch64-musl.tar.gz) |
 | Source | [`galeed-0.1.5-src.tar.gz`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/galeed-0.1.5-src.tar.gz) |
 
-Latest preview release: [`0.1.5.1`](https://github.com/kaptonia/galeed/releases/tag/v0.1.5.1) (not anchored).
+Latest preview release: [`0.1.5.2`](https://github.com/kaptonia/galeed/releases/tag/v0.1.5.2) (not anchored).
 
 After downloading, check the SHA-256 against [`SHA256SUMS.txt`](https://github.com/kaptonia/galeed/releases/download/v0.1.5/SHA256SUMS.txt), then install as described under "Install" below.
 
@@ -45,14 +45,14 @@ Four chains come preset: Ethereum mainnet, the Sepolia testnet, OP Mainnet and B
 
 | Network | Chain ID | Registry start block | Succession book start block | Preset nodes |
 |---|---|---|---|---|
-| Ethereum mainnet | 1 | 26496122 | 26387027 | `https://mainnet.gateway.tenderly.co`<br>`https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com` |
-| Sepolia testnet | 11155111 | 11936067 | 11998635 | `https://sepolia.gateway.tenderly.co`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://rpc.sepolia.ethpandaops.io`<br>`https://sepolia.drpc.org` |
-| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism.gateway.tenderly.co`<br>`https://optimism-rpc.publicnode.com`<br>`https://optimism.drpc.org` |
-| Base | 8453 | 70877419 | 70877371 | `https://base.gateway.tenderly.co`<br>`https://base-rpc.publicnode.com`<br>`https://base.public.blockpi.network/v1/rpc/public` |
+| Ethereum mainnet | 1 | 26496122 | 26387027 | `https://rpc.mevblocker.io`<br>`https://ethereum-rpc.publicnode.com`<br>`https://1rpc.io/eth`<br>`https://mainnet.gateway.tenderly.co` |
+| Sepolia testnet | 11155111 | 11936067 | 11998635 | `https://rpc.sepolia.ethpandaops.io`<br>`https://ethereum-sepolia-rpc.publicnode.com`<br>`https://sepolia.drpc.org`<br>`https://sepolia.gateway.tenderly.co` |
+| OP Mainnet | 10 | 160086536 | 159372716 | `https://mainnet.optimism.io`<br>`https://optimism-rpc.publicnode.com`<br>`https://1rpc.io/op`<br>`https://optimism.gateway.tenderly.co` |
+| Base | 8453 | 70877419 | 70877371 | `https://mainnet.base.org`<br>`https://base-rpc.publicnode.com`<br>`https://1rpc.io/base`<br>`https://base.gateway.tenderly.co` |
 
 Each home is made on a ledger root chain chosen when it is made (in the first-run wizard's seat step, "Ethereum mainnet" or "Custom", or "Test mode" fixed on Sepolia; the same on the "New identity" and "Import key" sheets; the command line without `--chain` takes Ethereum mainnet) and stays on it: the chain ID, registry contract and start block go with that chain, and neither the window nor the command line changes them. Later, "Add network" in Settings > Network adds a chain (OP Mainnet or Base preset, or a custom chain whose two contracts pass the check), the home's covenant, judge document, rosters and cards are carried over (venues and tokens not found on the new chain are filled in by the judge seat while adding, or later with "Add to …" on the covenant page), and from then on every chain is read and published together; an added network cannot be removed, and a home in test mode can add custom chains only. One machine can hold homes on different chains, each of its own identity.
 
-Each preset network comes with three or four public nodes from different providers, whose answers are checked against each other when the chain is read; the reading says "N nodes agree" or "Only 1 node responded; no cross-check". Ethereum mainnet, Sepolia, OP Mainnet and Base each also come with a log index node: logs are asked of it first, and each log it gives counts only once a node's receipt holds it. Settings > Network adds and removes RPC nodes and log index nodes one by one, turns on "REST API mode" to add services such as Etherscan (V2 API) and Blockscout, sets "Most questions per node" (1 to 1000, 256 by default), and sets the proxy (follow the system proxy, auto-configuration scripts included; no proxy; or a custom proxy: HTTP, HTTPS, SOCKS5, SOCKS4).
+Each preset network comes with four public nodes from different providers, whose answers are checked against each other when the chain is read; the reading says "N nodes agree" or "Only 1 node responded; no cross-check". Ethereum mainnet, Sepolia, OP Mainnet and Base each also come with a log index node: logs are asked of it first, and what it gives is used as given; what an entry says is still proved by its hash and signatures, and amounts and seats are still read from the contracts. Settings > Network adds and removes RPC nodes and log index nodes one by one, turns on "REST API mode" to add services such as Etherscan (V2 API) and Blockscout, sets "Most questions per node" (1 to 1000, 256 by default), and sets the proxy (follow the system proxy, auto-configuration scripts included; no proxy; or a custom proxy: HTTP, HTTPS, SOCKS5, SOCKS4).
 
 On Ethereum mainnet, publishing and anchoring pay gas in real ETH; to try the desk first, make the home with "Test mode" on (Sepolia). Each seat that sends transactions needs a little gas.
 

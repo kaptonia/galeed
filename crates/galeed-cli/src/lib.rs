@@ -21,6 +21,7 @@ pub mod deskport;
 pub mod door_fast;
 pub mod rows_own;
 pub mod exit;
+pub mod flagsays;
 pub mod handoff;
 pub mod handoff_own;
 pub mod keysource;

@@ -106,6 +106,7 @@ const fn read(r: Read) -> Landing {
         | Read::Guild
         | Read::GuildFigures
         | Read::GuildDraw
+        | Read::NewCases
         | Read::GuildCase
         | Read::QuoteType
         | Read::VenueCode
@@ -149,6 +150,8 @@ const fn read(r: Read) -> Landing {
         | Read::TokenList
         | Read::Bridge
         | Read::BridgeTrial
+        | Read::EthSendTrial
+        | Read::RotateCost
         | Read::CasePost
         | Read::CasePostSend => own(k),
     }

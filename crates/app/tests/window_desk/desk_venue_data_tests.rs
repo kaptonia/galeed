@@ -266,6 +266,67 @@ fn a_resignation_before_a_dispute_names_the_split_only_where_the_covenant_declar
     assert_eq!(split(&mut s), t(Key::ResignSplitVenue), "an earlier version of the covenant: the general sentence, with no question put to the contract");
 }
 
+fn drawn(k: u8, code: &str, quote: amanah::Quote, body: fn(&str, u64, String, Vec<Value>, Option<Value>, u64, u64) -> Value) -> (std::sync::MutexGuard<'static, ()>, Shell) {
+    let (turn, mut s) = desk(k, code, Vec::new());
+    let guild = "galeed:guild:1:0x00000000000000000000000000000000000000aa";
+    let quotes = Value::Obj(amanah::quote_rows(&[quote]));
+    let copy = body(guild, 1, "行会约法。".into(), Vec::new(), Some(quotes.clone()), 1, 9);
+    s.ledger_derived.borrow_mut().versions = Some(vec![amanah::Version { entry_id: "0xe1".into(), seq: 1, version: 1, text_sha256: String::new(), track: guild.into(), body: copy }]);
+    s.resolved[0].covenant = Some(quotes);
+    if let Some(h) = s.resolved[0].hit.as_mut() {
+        h.track = guild.into();
+    }
+    (turn, s)
+}
+
+fn lapse_quote(code: &str) -> amanah::Quote {
+    let mut q = amanah::Quote::blank(&amanah::quote_key(1, code, Some(TOKEN)), "(address token,uint8 lapseDefault)");
+    q.cells = vec![TOKEN.into(), "1".into()];
+    q
+}
+
+#[test]
+fn a_judge_a_guild_drew_reads_the_venue_by_the_copy_of_the_covenant_he_joined_on() {
+    let split = |s: &mut Shell| crate::window::desk::seats::split_line(&egui::Context::default(), s);
+    let ask = |s: &mut Shell| {
+        s.resign = crate::seat_desk::Resignation { case_id: s.seats[0].case_id.clone(), chain_id: 1, contract: AT_CASE.into(), venue_form: VENUE_FORMS[2].into(), ..Default::default() };
+        s.resolved[0].quote_type = Some("(address token,uint8 lapseDefault)".into());
+    };
+    let (_turn, mut s) = drawn(0x5f, ERAVON, lapse_quote(ERAVON), crate::guild::copy_body);
+    ask(&mut s);
+    assert_eq!(split(&mut s), t(Key::ResignSplitReading));
+    let (at, all) = vd::declared(&s, 0).unwrap();
+    let mut open = vec![n(0); 16];
+    open[0] = n(1);
+    vd::keep(&mut s, at, vec![all[1].clone()], vec![Ok(open)]);
+    let refund = crate::window::desk::seats::split_words(&s.tokens_on(1), TOKEN, Split::Refund { buyer: 5_000_000 });
+    assert_eq!(split(&mut s), refund, "victim: a judge a guild drew, who leaves before a dispute without being told how the money goes");
+    drop((_turn, s));
+    let (_turn, mut s) = drawn(0x60, MIKNAH, lapse_quote(MIKNAH), crate::guild::copy_body);
+    land(&mut s, &miknah(5, 100_000_000, 0, 5_000_000));
+    assert_eq!(vd::rows(&mut s, None, 0).len(), 4);
+    assert!(texts(&mut s).iter().any(|x| x == "场所数据"), "victim: a standing judge a guild drew, with none of the venue's figures");
+    drop((_turn, s));
+    let (_turn, mut s) = drawn(0x61, ERAVON, lapse_quote(ERAVON), galeed_cli::v3::guild_track_body);
+    ask(&mut s);
+    assert_eq!(split(&mut s), t(Key::ResignSplitVenue), "a copy made before: the general sentence, as it was");
+    drop((_turn, s));
+    let (_turn, mut s) = drawn(0x62, MIKNAH, lapse_quote(MIKNAH), galeed_cli::v3::guild_track_body);
+    assert_eq!(vd::rows(&mut s, None, 0), Vec::new());
+}
+
+#[test]
+fn the_venues_of_a_guilds_copy_say_no_acceptance_that_is_the_judges_own() {
+    let _turn = crate::desk_port::bench::turn();
+    crate::lang::set(crate::lang::Lang::Zh);
+    let guild = "galeed:guild:1:0x00000000000000000000000000000000000000aa";
+    let copy = crate::guild::copy_body(guild, 1, "t".into(), Vec::new(), Some(Value::Obj(amanah::quote_rows(&[lapse_quote(ERAVON)]))), 1, 9);
+    let line = |body: &Value, track: &str| crate::window::desk::covpages::venue_lines(&[], body, track, None).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+    assert_eq!(line(&copy, guild), [t(Key::StudioItemStandard)], "victim: a member told his guild's seats are taken by hand while the guild's quote takes them at once");
+    let own = Draft { version: 1, text_md: "t".into(), items: vec![Item { chain_id: 1, code_hash: ERAVON.into(), standard: true, ..Item::default() }], ..Draft::default() }.body();
+    assert!(line(&own, "personal")[0].contains(t(Key::StudioAcceptanceMaxOpen)), "his own covenant says it as before: {:?}", line(&own, "personal"));
+}
+
 fn desk_priced(k: u8, views: Vec<ViewDecl>) -> (std::sync::MutexGuard<'static, ()>, Shell) {
     let (turn, mut s) = desk(k, ERAVON, views);
     let ty = "(address token,uint8 lapseDefault)";

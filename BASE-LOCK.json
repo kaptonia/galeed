@@ -29,33 +29,6 @@
   "corpusEvidenceCases": 242,
   "corpusEvidence2Cases": 374,
   "corpusPayoutCases": 1128,
-  "zikaronCrates": {
-    "sourceRepo": "zikaron-main",
-    "sourceCommit": "b0af7a64d2e82741af1c34d901e5b3fb2422c932",
-    "paths": [
-      "crates/zikaron",
-      "crates/zikaron-anchor",
-      "crates/zikaron-net",
-      "crates/zikaron-os",
-      "crates/zikaron-together",
-      ".cargo/config.toml",
-      "rust-toolchain.toml",
-      "Cargo.lock"
-    ],
-    "build": "cargo build --release -p zikaron -p zikaron-anchor -p zikaron-net -p zikaron-os -p zikaron-together",
-    "gate": {
-      "date": "2026-12-27",
-      "tests": {
-        "zikaron": 41,
-        "zikaron-anchor": 384,
-        "zikaron-net": 133,
-        "zikaron-os": 65,
-        "zikaron-together": 7
-      },
-      "red": 0,
-      "run": "五个 crate 的件测在本快照的拷贝里跑一趟:cargo test --release,环境带 ZIKARON_LOOPBACK_ONLY=1,只连本机"
-    }
-  },
   "fileCount": 8203,
   "files": {
     ".gitattributes": "51ded804e736a06b6b138c41fa364407865956fe0f69da49742a7b7cff2c61af",

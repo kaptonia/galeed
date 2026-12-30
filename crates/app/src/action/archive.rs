@@ -114,6 +114,7 @@ fn other_nodes(shell: &mut Shell, chain: u64, typed: &[crate::chainx::Endpoint])
     shell.commit_settings(|s| {
         if let Some(x) = s.chain_mut(chain) {
             x.nodes = nodes.clone();
+            crate::own::mark_nodes(x);
         }
     })?;
     shell.endpoints = crate::chainx::nodes_of(&shell.settings);

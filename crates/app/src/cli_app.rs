@@ -1084,7 +1084,7 @@ fn root_checked(o: &Opts, chain: u64) -> Result<Option<Value>, Misuse> {
     Ok(crate::own::root_checked(&root).err().map(|f| crate::cli_family::fault_answer(&f)))
 }
 
-pub const PRESSES: &[&str] = &[n::A_SUCCESSION_ACCEDE, n::A_SUCCESSION_REQUEST, n::A_SUCCESSION_SWEEP, n::A_AMANAH_STATUS, n::A_EXIT_NOTE, n::A_COMPLAINT_ANCHOR, n::A_SEAT_REPORT_SEND, n::A_PAPERS_ABANDON, n::A_PAPERS_REPORT_COMMIT, n::A_PAPERS_SERVICE_MIGRATE, n::V_VENUE_ACCEPT, n::V_VENUE_ADVANCE, n::V_VENUE_PAYOUT, n::V_VENUE_WITHDRAW, n::V_SPLIT_RELEASE, n::V_VENUE_RESIGN, n::V_VENUE_RULE, n::V_JUDGE_SUCCEED, n::V_RESEND, n::V_GUILD_JOIN, n::V_GUILD_LEAVE, n::R_PUBLISH_VERB, n::R_RETIRE_VERB, n::R_RESUME_VERB, n::R_SUCCEED_VERB, n::P_ENGAGE_VERB, n::R_PROPOSAL_EXECUTE_VERB, n::P_SERVICE_PUBLISH, n::A_OPEN_SEALED, n::V_COVENANT_PUBLISH, n::V_GUILD_CARD_PUBLISH, n::P_PASS_SIGN, n::A_PAPERS_REPORT_PACK, n::P_REFUSAL_SIGN, n::V_REFERRAL_DECLARE, n::V_REFERRAL_PUBLISH, n::V_REFERRAL_CLIENT_ADD, n::V_DUES_DECLARE, n::A_CHAIN_ADD, n::A_CHAIN_ALIGN, n::A_CHAIN_BRIDGE, n::A_CHAIN_BRIDGE_NEXT];
+pub const PRESSES: &[&str] = &[n::A_SUCCESSION_ACCEDE, n::A_SUCCESSION_REQUEST, n::A_SUCCESSION_SWEEP, n::A_AMANAH_STATUS, n::A_EXIT_NOTE, n::A_COMPLAINT_ANCHOR, n::A_SEAT_REPORT_SEND, n::A_PAPERS_ABANDON, n::A_PAPERS_REPORT_COMMIT, n::A_PAPERS_SERVICE_MIGRATE, n::V_VENUE_ACCEPT, n::V_VENUE_ADVANCE, n::V_VENUE_PAYOUT, n::V_VENUE_WITHDRAW, n::V_SPLIT_RELEASE, n::V_VENUE_RESIGN, n::V_VENUE_RULE, n::V_JUDGE_SUCCEED, n::V_RESEND, n::V_GUILD_JOIN, n::V_GUILD_LEAVE, n::R_PUBLISH_VERB, n::R_RETIRE_VERB, n::R_RESUME_VERB, n::R_SUCCEED_VERB, n::P_ENGAGE_VERB, n::R_PROPOSAL_EXECUTE_VERB, n::P_SERVICE_PUBLISH, n::A_OPEN_SEALED, n::V_COVENANT_PUBLISH, n::V_GUILD_CARD_PUBLISH, n::P_PASS_SIGN, n::A_PAPERS_REPORT_PACK, n::P_REFUSAL_SIGN, n::V_REFERRAL_DECLARE, n::V_REFERRAL_PUBLISH, n::V_REFERRAL_CLIENT_ADD, n::V_DUES_DECLARE, n::A_CHAIN_ADD, n::A_CHAIN_ALIGN, n::A_CHAIN_BRIDGE, n::A_CHAIN_BRIDGE_NEXT, n::A_WALLET_SEND];
 
 pub fn presses(verb: &str) -> bool {
     PRESSES.contains(&verb)
@@ -1131,6 +1131,15 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
     };
     let carrying = crate::moves::carry_of(&d, signer.account()).is_some_and(|c| c.from.eq_ignore_ascii_case(signer.key()));
     let carry_line = || if carrying { line_of(o, &d, signer.account()) } else { line() };
+    let rekey_priced = |role: crate::roles::Role, new: &crate::moves::NewKey, wire: crate::publish::Wire, statement: usize| -> Verb {
+        let Some(to) = new.address() else { return rule(n::R_REQUEST_FORM) };
+        let taker = crate::keycost::Taker::of(new, false);
+        let ask = crate::keycost::Ask { data: d.clone(), account: signer.account().to_string(), role, wire, from: signer.key().to_string(), to: to.clone(), taker, statement };
+        match crate::keycost::read(&ask) {
+            Ok(rows) => done(vec![(n::K_GATE, cmd::obj(vec![(n::K_CHAINS, Value::Arr(rows.iter().map(crate::keycost::OnChain::face).collect())), (n::O_FROM, s(signer.key())), (n::O_TO, s(&to))]))]),
+            Err(why) => rule(why),
+        }
+    };
     let m = |r: Result<String, Misuse>| r.map_err(Err);
     let on = |f: &'static str| o.on(f).map_err(Err);
     let at = || o.get(n::O_NOW).map(|a| cmd::int(a)).transpose().map(|t| t.unwrap_or_else(now)).map_err(Err);
@@ -1251,6 +1260,19 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             }
             Press::Sign(Signing::Bridge { wire, amount, to, now: at()? })
         }
+        n::A_WALLET_SEND => {
+            let amount = if on(n::O_ALL)? { crate::bridge::Amount::All } else { crate::bridge::wei_of(&m(text(o, n::O_AMOUNT))?).map(crate::bridge::Amount::Wei).map_err(rule)? };
+            let wire = line()?;
+            let to = crate::ethsend::address(&m(text(o, n::O_TO))?, signer.key()).map_err(rule)?;
+            if on(n::O_ESTIMATE)? {
+                let tried = crate::ethsend::trial(signer.key(), &wire, &to, amount).map_err(rule)?;
+                return Err(done(vec![(n::K_GATE, cmd::obj(tried.face()))]));
+            }
+            let again = o.get(n::O_TO_AGAIN).map(|a| cmd::text(a).map(str::to_string)).transpose().map_err(Err)?;
+            let known = again.is_none() && crate::ethsend::known(&d, signer.account(), &to);
+            crate::ethsend::twice(&to, again.as_deref(), known).map_err(rule)?;
+            Press::Sign(Signing::EthSend { wire, to, amount })
+        }
         n::A_CHAIN_BRIDGE_NEXT => {
             let id = m(text(o, n::O_ID))?;
             crate::publish::key_gate(&signer).map_err(|r| rule(r.name()))?;
@@ -1269,6 +1291,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             let wire = note_line(&note)?;
             Press::Desk(DeskJob::ReportCommit { note, wire })
         }
+        n::A_PAPERS_SERVICE_MIGRATE if on(n::O_ESTIMATE)? => return Err(rekey_priced(crate::roles::Role::Verifier, &new_key(o, &d).map_err(Err)?, carry_line()?, 0)),
         n::A_PAPERS_SERVICE_MIGRATE => Press::Desk(DeskJob::ServiceMigrate { wire: carry_line()?, to: new_key(o, &d).map_err(Err)?, at: at()?, out: out_of(o).map_err(Err)?, steps: None }),
         n::A_SUCCESSION_ACCEDE => {
             let holder = match (o.get(n::O_HOLDER), o.get(n::O_DECLARATION)) {
@@ -1341,6 +1364,10 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             };
             Press::Sign(Signing::RuleSeat { wire: line()?, contract: m(address(o, n::O_CONTRACT))?, case_id: m(o.req(n::O_CASE).and_then(|a| cmd::word(a)))?, seat: int(o, n::O_SEAT).map_err(Err)?, ruling })
         }
+        n::V_JUDGE_SUCCEED if on(n::O_ESTIMATE)? => {
+            let statement = m(o.req(n::O_STATEMENT).and_then(|a| cmd::read_text(a)))?;
+            return Err(rekey_priced(crate::roles::Role::Judge, &new_key(o, &d).map_err(Err)?, carry_line()?, statement.len()));
+        }
         n::V_JUDGE_SUCCEED => Press::Sign(Signing::RotateKey {
             wire: carry_line()?,
             to: new_key(o, &d).map_err(Err)?,
@@ -1405,6 +1432,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             Press::Sign(Signing::CardPublish { wire: line()?, card: Box::new(card), now: at()?, ask: ask_of(o).map_err(Err)? })
         }
         n::R_RETIRE_VERB | n::R_RESUME_VERB => Press::Sign(Signing::RosterStatus { wire: line()?, active: resumes(verb), now: at()?, ask: ask_of(o).map_err(Err)? }),
+        n::R_SUCCEED_VERB if on(n::O_ESTIMATE)? => return Err(rekey_priced(crate::roles::Role::Guild, &new_key(o, &d).map_err(Err)?, carry_line()?, 0)),
         n::R_SUCCEED_VERB => {
             let form = crate::tenure::SucceedForm { to: Some(new_key(o, &d).map_err(Err)?), understood: true, out: out_of(o).map_err(Err)? };
             Press::Sign(Signing::Succeed { wire: carry_line()?, form, now: at()?, ask: ask_of(o).map_err(Err)?, steps: None })
@@ -3126,7 +3154,7 @@ mod refusal_desk_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t187-refusal-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t188-refusal-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -3188,7 +3216,7 @@ mod pass_card_tests {
         let note = galeed_cli::papers::checked(galeed_papers::doc::Kind::Note, &judge, galeed::literals::SEAT_JUDGE, members, true).unwrap();
         let note_hash = galeed::hexform::encode(&galeed_papers::doc::doc_id(&note));
         crate::inbox::import(&d, &me, &note, None, 1_750_000_000).expect("the note is taken in");
-        let work = std::env::temp_dir().join(format!("gd-t177-pass-{}", std::process::id()));
+        let work = std::env::temp_dir().join(format!("gd-t178-pass-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
         let note_file = work.join("note.json");
@@ -3291,6 +3319,16 @@ pub(crate) fn post_said(got: Result<Value, galeed_casepost::host::Said>) -> Verb
     }
 }
 
+fn post_put(got: Result<crate::casepost::Put, galeed_casepost::host::Said>) -> Verb {
+    let put = match got {
+        Ok(p) => p,
+        Err(said) => return rule(crate::casepost::said_text(&said)),
+    };
+    let Some(said) = put.untaken() else { return post_said(put.told()) };
+    let refused = rule(crate::casepost::said_text(&said))?;
+    Ok(put.members().into_iter().fold(refused, |v, (k, x)| cmd::with(v, k, x)))
+}
+
 fn evidence(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
     use crate::casepost as cp;
     let signer = signer_of(o, d)?;
@@ -3380,10 +3418,10 @@ fn messages(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
             let pulled = cp::pull_once(d, now);
             post_said(ask(pulled).inbox().map(|(_, v)| v))
         }
-        n::A_MSG_SETTINGS => post_said(cp::switch(d, now, told(o, n::O_STATE)?)),
+        n::A_MSG_SETTINGS => post_put(cp::switch(d, now, told(o, n::O_STATE)?)),
         n::A_MSG_INBOX_ADD | n::A_MSG_INBOX_REMOVE | n::A_MSG_FILES_ADD | n::A_MSG_FILES_REMOVE => {
             let which = if matches!(verb, n::A_MSG_INBOX_ADD | n::A_MSG_INBOX_REMOVE) { cp::Station::Inbox } else { cp::Station::Files };
-            post_said(cp::station(d, now, which, &text(o, n::O_URL)?, matches!(verb, n::A_MSG_INBOX_ADD | n::A_MSG_FILES_ADD)))
+            post_put(cp::station(d, now, which, &text(o, n::O_URL)?, matches!(verb, n::A_MSG_INBOX_ADD | n::A_MSG_FILES_ADD)))
         }
         _ => {
             let c = match case()? {

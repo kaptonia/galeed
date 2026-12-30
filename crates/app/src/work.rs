@@ -125,6 +125,7 @@ impl Signing {
             "Resend" => Key::U3BumpKey,
             "Bridge" => Key::BridgeDepositKey,
             "BridgeNext" => Key::WdProveKey,
+            "EthSend" => Key::SweepSend,
             _ => return None,
         })
     }
@@ -176,7 +177,7 @@ impl Signing {
     pub fn effect(&self) -> crate::publish::Effect {
         use crate::publish::Effect;
         match self {
-            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::SplitRelease { .. } | Signing::Bridge { .. } | Signing::BridgeNext { .. } => Effect::KeyOwn,
+            Signing::ClearDelegation { .. } | Signing::Sweep { .. } | Signing::SplitRelease { .. } | Signing::Bridge { .. } | Signing::BridgeNext { .. } | Signing::EthSend { .. } => Effect::KeyOwn,
             Signing::RotateKey { .. } | Signing::WriteSuccession { .. } => Effect::HandOff,
             _ => Effect::Write,
         }
@@ -219,7 +220,7 @@ impl Signing {
             Signing::ReportSend { .. } => Act::ReportSend,
             Signing::CompanyExecute { .. } => Act::CompanyExecute,
             Signing::Resend { .. } => Act::Resend,
-            Signing::Bridge { .. } | Signing::BridgeNext { .. } => Act::Withdraw,
+            Signing::Bridge { .. } | Signing::BridgeNext { .. } | Signing::EthSend { .. } => Act::Withdraw,
         }
     }
 }
@@ -299,6 +300,7 @@ pub enum Signing {
     Resend { wire: crate::publish::Wire, tx: String, cap: u128 },
     Bridge { wire: crate::publish::Wire, amount: crate::bridge::Amount, to: Option<u64>, now: u64 },
     BridgeNext { id: String, now: u64 },
+    EthSend { wire: crate::publish::Wire, to: String, amount: crate::bridge::Amount },
 }
 }
 
@@ -389,6 +391,7 @@ pub enum SignedKind {
     Resend,
     Bridge,
     BridgeBack,
+    EthSend,
 }
 
 pub type Apply = Box<dyn FnOnce(&mut crate::state::Shell) + Send>;
@@ -1100,6 +1103,11 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             let hash = if step.ok { step.says.clone() } else { String::new() };
             Outcome::Signed { what: SignedKind::BridgeBack, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
         }
+        Signing::EthSend { wire, to, amount } => {
+            let step = crate::ethsend::send(data, signer, &wire, &to, amount);
+            let hash = if step.ok { step.says.clone() } else { String::new() };
+            Outcome::Signed { what: SignedKind::EthSend, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
+        }
         Signing::Resend { wire, tx, cap } => Outcome::Signed { what: SignedKind::Resend, step: crate::publish::resend(data, signer, &wire, &tx, cap), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() },
         Signing::ResignSeat { wire, contract, case_id, seat, leaving } => {
             let (minted, sent, state, warnings) = crate::publish::resign_on(data, signer, &crate::exit::of(&wire), &contract, &case_id, seat, &leaving);
@@ -1353,6 +1361,11 @@ fn begun(data: &std::path::Path, signer: &crate::account::Signer, what: Signing)
 fn keep_owed(data: &std::path::Path, address: &str, thing: Option<crate::align::Thing>, target: &str, out: &Outcome) {
     use crate::align::Thing;
     let Outcome::Signed { what, step, doc, hash, followed, .. } = out else { return };
+    if matches!(what, SignedKind::Register | SignedKind::DocRepublish) && step.ok {
+        if let Some(first) = crate::endpoints::home_chains(data, address).and_then(|s| s.first().copied()) {
+            let _ = crate::owed::settle(data, address, Thing::Doc.word(), "", &[(first, None)]);
+        }
+    }
     if let Some(thing) = thing.filter(|_| !followed.is_empty()) {
         let of = if thing == Thing::Amanah { step.entry_id.as_str() } else { "" };
         crate::owed::followed(data, address, thing, of, followed);
@@ -1443,6 +1456,7 @@ mod tests {
 
     #[test]
     fn a_key_change_stopped_for_a_fee_names_the_key_the_amount_and_the_network_at_every_seat() {
+        let _turn = crate::desk_port::bench::turn();
         use galeed::json::Value;
         use galeed_cli::names as n;
         let new = "0x00000000000000000000000000000000000000b2";

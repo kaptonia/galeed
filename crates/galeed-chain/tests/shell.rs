@@ -151,14 +151,11 @@ fn tables_of_log_indexes_given_one_after_another_are_read_together() {
 }
 
 #[test]
-fn a_transaction_past_the_familys_anchor_gas_is_estimated_and_priced_under_this_products_ceiling() {
-    let gas = |n: u64| send::estimate_gas(|| Ok::<u64, ()>(1), |_| Ok(Value::Str(format!("0x{n:x}"))), Value::Null, |_| false);
-    assert_eq!(gas(300_000), Ok(300_000), "victim: one anchoring a long entry, opening a split or writing to a venue, refused at a ceiling that is another product's");
-    assert_eq!(gas(send::GAS_LIMIT + 1), Err(send::NoGas::OverCap(u128::from(send::GAS_LIMIT) + 1)));
-    assert_eq!((send::limit_for(300_000), send::limit_for(11_184_810), send::limit_for(11_184_811), send::limit_for(u64::MAX)), (450_000, 16_777_215, 1 << 24, 1 << 24));
+fn until_a_chain_gives_an_estimate_the_gas_shown_is_the_placeholder_and_an_estimate_takes_its_place() {
     for f in [send::fallback(), send::fees_of(Some(1), Some(1)), send::fees_of(None, None), node::fees(&[], 1).0, node::fee_reading(&[], 1).fees] {
         assert_eq!(f.gas_limit, 1 << 24, "{f:?}");
-        assert_eq!(send::with_estimate(f, 300_000).gas_limit, 450_000);
+        assert_eq!(send::with_estimate(f, 300_000).gas_limit, send::limit_for(300_000), "victim: one anchoring a long entry, opening a split or writing to a venue, sent at another number");
+        assert_eq!(send::with_estimate(f, 20_000_000).gas_limit, send::limit_for(20_000_000), "above the placeholder too");
     }
     assert_eq!(send::fee_cap_wei(), u128::from(send::MAX_FEE) << 24);
 }

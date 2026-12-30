@@ -66,7 +66,7 @@ fn with_floor(fees: Fees) -> Fees {
 
 
 fn more(fees: Fees) -> Fees {
-    let doubled = |limit: u64| limit.saturating_mul(2).min(GAS_LIMIT);
+    let doubled = |limit: u64| limit.saturating_mul(2).min(GAS_LIMIT).max(limit);
     Fees { gas_limit: doubled(fees.gas_limit), ..fees }
 }
 
@@ -513,6 +513,7 @@ mod tests {
         assert!(again(true, &kept(5), low) && again(false, &kept(0), low) && !again(true, &kept(0), low));
         assert!(!again(true, &[Part { payee: [1; 20], got: None }], low), "victim: a judge who pays for a second transaction because the first one's receipt did not read");
         assert!(!again(true, &kept(5), Fees { gas_limit: GAS_LIMIT, ..low }) && more(Fees { gas_limit: 9_000_000, ..low }).gas_limit == GAS_LIMIT);
+        assert_eq!(more(Fees { gas_limit: 20_000_000, ..low }).gas_limit, 20_000_000, "one the chain asked more for is not cut");
     }
 
     #[test]

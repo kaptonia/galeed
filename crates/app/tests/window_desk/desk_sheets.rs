@@ -227,6 +227,7 @@ fn feet() -> Vec<Foot> {
         f("bk-peek", SHEET_W, &[&[BackupPeekGo, PickFile], &[]], &[ToastClose], None),
         f("cli-pass-drop", SHEET_NARROW, &[&[V2DeleteGo]], CANCEL, None),
         f("chain-bridge", SHEET_WIDE, &[&[WalletWithdraw], &[BridgeDepositKey]], CANCEL, None),
+        f("eth-send", SHEET_WIDE, &[&[SweepSend]], CANCEL, None),
         f("chain-add", SHEET_WIDE, &[&[WizardNext]], CANCEL, None),
         f("store-save", SHEET_W, &[&[ReadNetSave]], CANCEL, None),
         f("store-add", SHEET_W, &[&[StoreAddKey]], CANCEL, None),

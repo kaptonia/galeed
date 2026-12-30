@@ -1,5 +1,5 @@
 use super::*;
-use crate::exhibits::{Attached, Handed, Row, Seen, CLASS_PARTY, CLASS_SEAT, ROW_LANDED};
+use crate::exhibits::{Attached, Handed, Row, Seen, Unverified, CLASS_PARTY, CLASS_SEAT, ROW_LANDED};
 use galeed_casepost::letter::Type;
 
 const AT: u64 = 1_800_000_000;
@@ -61,7 +61,7 @@ fn an_item_with_a_message_record_says_of_each_message_what_was_checked_and_never
             message(7, None, Type::Note, "外人", Some(Seen::None), None),
             message(8, Some((CLASS_SEAT, "")), Type::Note, "判官的话", Some(Seen::Same(got)), None),
         ],
-        unverified: vec!["talk-edited.html".into()],
+        unverified: vec![Unverified { file: "talk-edited.html".into(), why: galeed_casepost::refuse::TRANSCRIPT_CHANGED }, Unverified { file: "talk-unbound.html".into(), why: galeed_casepost::refuse::TRANSCRIPT_UNBOUND }],
         ..Row::default()
     };
     for (at, lang) in [crate::lang::Lang::Zh, crate::lang::Lang::En].into_iter().enumerate() {
@@ -89,12 +89,16 @@ fn an_item_with_a_message_record_says_of_each_message_what_was_checked_and_never
             ("消息记录校验未通过".into(), "Message record failed verification".into()),
             ("收货地址:文一西路 12 号".into(), "收货地址:文一西路 12 号".into()),
             ("talk-edited.html".into(), "talk-edited.html".into()),
+            ("talk-unbound.html".into(), "talk-unbound.html".into()),
+            ("缺发信钥的绑定，无法核对".into(), "The binding of a sending key is missing; cannot be checked".into()),
         ] {
             let want = [zh, en][at].clone();
             assert!(words.iter().any(|x| x.replace('\n', " ") == want), "victim: a judge left to guess what stands behind a message: {want:?} in {words:?}");
         }
         let same = [format!("已在 {time} 收到过"), format!("Already received {time}")][at].clone();
         assert_eq!(words.iter().filter(|x| **x == same).count(), 1, "the judge's own message is not something it received");
+        let bad = ["消息记录校验未通过", "Message record failed verification"][at];
+        assert_eq!(words.iter().filter(|x| x.as_str() == bad).count(), 1, "victim: a party whose untouched record, short of a binding, is read as a changed one: {words:?}");
         assert!(!words.iter().any(|x| ["无效", "伪造", "nvalid", "orged"].iter().any(|bad| x.contains(bad))), "{words:?}");
         for (got, says) in [(None, Key::PeekReading), (Some(Err("chain-read".to_string())), Key::EvUnread)] {
             stand(&mut w, &marked, got);

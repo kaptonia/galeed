@@ -88,11 +88,15 @@ pub fn tx_seen(nodes: &Nodes, eps: &Endpoints, chain_id: u64, hash: &str) -> See
     }
     let serving: Vec<String> = nodes.channels(urls).into_iter().map(|(n, _)| n).filter(|n| nodes.left(n).is_none()).collect();
     let none = serving.iter().filter(|n| answers.iter().any(|(a, got)| a == *n && got.as_ref().is_ok_and(W::is_null))).count();
-    if !serving.is_empty() && none == serving.len() {
+    if !serving.is_empty() && none >= serving.len().min(2) {
         Seen::NotHeld
     } else {
         Seen::Unread
     }
+}
+
+pub fn said_unknown(nodes: &Nodes, eps: &Endpoints, chain_id: u64, hash: &str) -> bool {
+    tx_seen(nodes, eps, chain_id, hash) == Seen::NotHeld
 }
 
 pub fn chain_nonce(nodes: &Nodes, eps: &Endpoints, chain_id: u64, from: &str) -> Option<u64> {
@@ -207,9 +211,10 @@ pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: 
             None => Offer::PriceUnread,
         };
     }
+    let raise_never_taken = seen.last() == Some(&Seen::NotHeld);
     let now = fee_reading(nodes, eps, chain_id);
     match now.base {
-        Some(base_now) if base_now > sent.max_fee => match priced(send::replacing(sent, now.fees)) {
+        Some(base_now) if base_now > sent.max_fee || raise_never_taken => match priced(send::replacing(sent, now.fees)) {
             Some(fees) => Offer::Resend { fees, base_now },
             None => Offer::PriceUnread,
         },
@@ -361,6 +366,20 @@ mod tests {
         assert_eq!(offer(&chain(true, "0x5", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::NotAbove { base_now: 5 });
         assert_eq!(offer(&chain(false, "0x5", "0x4"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Void, "nonce 已过");
         assert!(matches!(offer(&chain(false, "0x5", "0x3"), &eps(), 5, sent, &hashes, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Again { base_now: 5, .. }), "nonce 未过:按现价重发");
+        let raised = vec![hashes[0].clone(), format!("0x{}", "cd".repeat(32))];
+        let holding = |held: usize| {
+            let held = raised[held].clone();
+            nodes(move |_, m, p| match m {
+                "eth_getTransactionByHash" => Ok(w(if galeed::json::canonical_text(p).contains(&held) { r#"{"nonce":"0x3"}"# } else { "null" })),
+                "eth_blockNumber" => Ok(w("\"0x40\"")),
+                "eth_getBlockByNumber" => Ok(w(r#"{"baseFeePerGas":"0x5"}"#)),
+                "eth_getCode" => Ok(w("\"0x\"")),
+                "eth_feeHistory" => Ok(w(r#"{"reward":[["0x1"]]}"#)),
+                _ => Ok(w("null")),
+            })
+        };
+        assert!(matches!(offer(&holding(0), &eps(), 5, sent, &raised, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Resend { fees, base_now: 5 } if fees.max_fee >= 11), "victim: one whose raise was written down and reached no node, told the price is within a cap no node was given");
+        assert_eq!(offer(&holding(1), &eps(), 5, sent, &raised, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::NotAbove { base_now: 5 }, "the raise is held, the one it replaced let go");
         let four = vec![hashes[0].clone(); RESENDS_MAX + 1];
         assert_eq!(offer(&chain(true, "0x20", "0x3"), &eps(), 5, sent, &four, 3, "0xab", [0x22; 20], 0, &[1, 2]), Offer::Spent, "第四次拒");
     }
@@ -417,6 +436,18 @@ mod tests {
         assert_eq!(tx_seen(&nodes(|_, _, _| Err(endpoint_late())), &eps(), 5, &h), Seen::Unread);
         assert_eq!(tx_seen(&nodes(|ep, _, _| if ep == "a" { Err(endpoint_late()) } else { Ok(w("null")) }), &eps(), 5, &h), Seen::Unread);
         assert_eq!(tx_seen(&nodes(|_, _, _| Ok(w("null"))), &eps(), 5, &h), Seen::NotHeld, "every node answered, none holds it");
+        let table = |names: &str| Endpoints::from_json(format!(r#"{{"formatVersion":1,"chains":[{{"chainId":5,"endpoints":[{names}]}}]}}"#).as_bytes()).unwrap();
+        let late = |silent: &'static [&'static str], holds: &'static str| nodes(move |ep, _, _| if silent.contains(&ep) { Err(endpoint_late()) } else { Ok(w(if ep == holds { r#"{"nonce":"0x3"}"# } else { "null" })) });
+        let three = table(r#""a","b","c""#);
+        assert_eq!(tx_seen(&late(&["a"], ""), &three, 5, &h), Seen::NotHeld, "victim: one whose transaction was dropped while one node of the table never answers: no way to send it again opens");
+        assert_eq!(tx_seen(&late(&["a", "b"], ""), &three, 5, &h), Seen::Unread, "one answer of three is not enough");
+        assert_eq!(tx_seen(&late(&["a"], "c"), &three, 5, &h), Seen::Held, "one that holds it settles it");
+        assert_eq!(tx_seen(&late(&[], "c"), &three, 5, &h), Seen::Held, "however many do not");
+        assert_eq!(tx_seen(&late(&[], ""), &table(r#""a""#), 5, &h), Seen::NotHeld, "the only node set is taken at its word");
+        assert_eq!(tx_seen(&late(&["a"], ""), &table(r#""a""#), 5, &h), Seen::Unread);
+        for (silent, holds) in [(&[] as &'static [&'static str], ""), (&["a"], ""), (&["a", "b"], ""), (&["a", "b", "c"], ""), (&["a"], "c")] {
+            assert_eq!(said_unknown(&late(silent, holds), &three, 5, &h), tx_seen(&late(silent, holds), &three, 5, &h) == Seen::NotHeld, "one judgement: {silent:?} {holds}");
+        }
         assert_eq!(tx_seen(&nodes(|ep, _, _| if ep == "a" { Err(endpoint_late()) } else { Ok(w(r#"{"nonce":"0x3"}"#)) }), &eps(), 5, &h), Seen::Held);
         let sent = Fees { max_fee: 10, priority: 1, gas_limit: 21_000, from_chain: true, data: 0 };
         let hashes = vec![h.clone()];

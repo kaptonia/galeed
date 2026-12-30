@@ -65,6 +65,7 @@ mod one_history_tests {
 
     #[test]
     fn a_detail_frame_and_the_windows_history_are_one_line() {
+        let _turn = crate::desk_port::bench::turn();
         let d = std::env::temp_dir().join(format!("gl-one-history-{}", std::process::id()));
         let mut desk = crate::state::Shell::new(d.clone());
         desk.page = Page::Cases;
@@ -88,6 +89,7 @@ mod one_history_tests {
 
     #[test]
     fn a_ledger_hit_opens_the_windows_own_entry_page() {
+        let _turn = crate::desk_port::bench::turn();
         let d = std::env::temp_dir().join(format!("gl-one-entry-{}", std::process::id()));
         let mut desk = crate::state::Shell::new(d.clone());
         desk.page = Page::Ledger;

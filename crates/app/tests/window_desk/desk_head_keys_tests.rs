@@ -47,3 +47,47 @@ fn the_widest_rung_heading_fits_the_least_width_in_both_languages() {
         assert!(w > 0.0 && w <= galeed_ui::tokens::MAIN_MIN_W - 120.0, "最长的行题「{title}」宽 {w},最窄宽度下的行里放得下");
     }
 }
+
+#[test]
+fn eth_is_sent_from_the_wallet_page_after_the_address_twice_and_a_price() {
+    let (_turn, _d, _me) = crate::desk_port::bench::vault(&[0x5bu8; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut w = Walk::new(crate::roles::Role::Judge);
+    w.go(crate::state::Page::Wallet);
+    let gas = vec![(1, "Ethereum".to_string(), Ok(1_000_000_000_000_000_000)), (10, "OP Mainnet".to_string(), Ok(0))];
+    w.p.shell().desk.wallet_gas = gas.clone();
+    w.idle(2);
+    w.p.shell().desk.wallet_gas = gas.clone();
+    w.idle(1);
+    let send = crate::lang::t(Key::SweepSend);
+    assert_eq!(w.all(send).len(), 2, "one on each network's row: {:?}", w.painted());
+    w.press(send, 1);
+    assert!(w.p.shell().desk.eth_sheet.is_none(), "nothing there: the key is grey");
+    w.p.shell().desk.wallet_gas = gas;
+    w.idle(1);
+    w.press(send, 0);
+    let sheet = w.p.shell().desk.eth_sheet.clone().expect("the sheet");
+    assert_eq!(sheet.chain, 1);
+    let to = "0x7a500000000000000000000000000000000085c3";
+    let me = w.p.shell().desk.key().expect("a key").to_string();
+    let typed = crate::ethsend::Sheet { to: to.into(), typed: "0.5".into(), ..sheet };
+    let (at, amount) = typed.asked(&me).expect("an address and an amount");
+    let good = crate::ethsend::Trial { chain: 1, to: at.clone(), amount: 500_000_000_000_000_000, fee_cap: 63_000_000_000_000, held: 1_000_000_000_000_000_000 };
+    let mut shown = |sh: crate::ethsend::Sheet| {
+        w.p.shell().desk.eth_sheet = Some(sh);
+        w.idle(3);
+        w.painted()
+    };
+    let priced = crate::ethsend::Sheet { trial: Some((at.clone(), amount, Ok(good))), ..typed.clone() };
+    let has = |words: &[String], want: &str| words.iter().any(|x| x.contains(want));
+    let once = shown(priced.clone());
+    assert!(has(&once, crate::lang::t(Key::EthSendTwice)) && !priced.ready(&me), "victim: one who mistyped the address and is not asked again: {once:?}");
+    let two_ways = shown(crate::ethsend::Sheet { again: "0x7a500000000000000000000000000000000085c4".into(), ..priced.clone() });
+    assert!(has(&two_ways, crate::lang::t(Key::RefusalEthSendAgain)), "{two_ways:?}");
+    let short = shown(crate::ethsend::Sheet { again: to.into(), trial: Some((at, amount, Err(crate::bridge::R_SHORT.into()))), ..typed });
+    assert!(has(&short, crate::lang::t(Key::RefusalBridgeShort)), "{short:?}");
+    let own = shown(crate::ethsend::Sheet { to: me, ..priced.clone() });
+    assert!(has(&own, crate::lang::t(Key::RefusalEthSendSelf)), "{own:?}");
+    let known = shown(crate::ethsend::Sheet { known: true, ..priced });
+    assert!(!has(&known, crate::lang::t(Key::EthSendTwice)), "an address in the book is typed once: {known:?}");
+}

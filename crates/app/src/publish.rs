@@ -1232,14 +1232,18 @@ pub struct SignFigures {
     pub fell_back: bool,
 }
 
-pub fn doc_figures(data: &Path, who: &crate::account::Signer, w: &Wire) -> Result<SignFigures, String> {
-    let (account, sender) = (who.account(), who.key().to_ascii_lowercase());
-    let chains = crate::endpoints::home_chains(data, account).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![w.chain_id]);
+pub fn doc_over(data: &Path, account: &str, sender: &str, chains: &[u64]) -> Result<Vec<u8>, String> {
     let entry = match republish_entry(data, account)? {
         Some(e) => e,
         None => doc_entry_of(data, account, galeed_cli::v3::DocPick::Kept(None))?,
     };
-    let doc = crate::align::doc_built(data, account, &sender, &chains, &entry, &amanah::Card::read(data, account))?;
+    crate::align::doc_built(data, account, sender, chains, &entry, &amanah::Card::read(data, account))
+}
+
+pub fn doc_figures(data: &Path, who: &crate::account::Signer, w: &Wire) -> Result<SignFigures, String> {
+    let (account, sender) = (who.account(), who.key().to_ascii_lowercase());
+    let chains = crate::endpoints::home_chains(data, account).filter(|s| !s.is_empty()).unwrap_or_else(|| vec![w.chain_id]);
+    let doc = doc_over(data, account, &sender, &chains)?;
     let lines = chains.iter().map(|c| (*c, if *c == w.chain_id { Some(w.clone()) } else { crate::endpoints::chain_line(data, account, *c) })).collect();
     let got = crate::endpoints::together(lines, move |_, w: Option<Wire>| crate::roster::estimate_bytes(&w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &sender, doc.clone()).map_err(str::to_string));
     let mut out = SignFigures { sends: chains.len(), chains, wei: 0, fell_back: false };
@@ -1252,7 +1256,7 @@ pub fn doc_figures(data: &Path, who: &crate::account::Signer, w: &Wire) -> Resul
     Ok(out)
 }
 
-const BINDING_BYTES: usize = 700;
+pub(crate) const BINDING_BYTES: usize = 700;
 
 pub fn bind_figures(data: &Path, who: &crate::account::Signer, w: &Wire) -> Result<SignFigures, String> {
     let sender = word20(who.key()).ok_or_else(|| SHAPE.to_string())?;
@@ -2035,7 +2039,7 @@ fn copy_behind(data: &Path, who: &crate::account::Signer, net: &Net, eps: &galee
         let now = read_guild(&guild_wire(data, account, &m.pointer, &w), &m.pointer);
         let behind = crate::guild::follow_state(Some(&now), Some(&m), who.key(), |_| true) == crate::guild::FollowState::Behind;
         let g = now.ok().filter(|_| behind)?;
-        let body = galeed_cli::v3::guild_track_body(&m.pointer, g.version, g.text_md, g.venues, g.quotes, chain, 0);
+        let body = crate::guild::copy_body(&m.pointer, g.version, g.text_md, g.venues, g.quotes, chain, 0);
         galeed_cli::v3::coverage(net, eps, chain, contract, &galeed_cli::v3::declared_by([(&body, m.pointer.as_str())])).ok().map(|_| m.pointer.clone())
     })
 }
@@ -2482,7 +2486,7 @@ fn join_guild_steps(data: &Path, who: &crate::account::Signer, w: &Wire, pointer
     else {
         return nowhere(CHAIN_UNREAD);
     };
-    let body = galeed_cli::v3::guild_track_body(pointer, guild.version, guild.text_md.clone(), guild.venues.clone(), guild.quotes.clone(), w.chain_id, head);
+    let body = crate::guild::copy_body(pointer, guild.version, guild.text_md.clone(), guild.venues.clone(), guild.quotes.clone(), w.chain_id, head);
     let mint = || step_of(&galeed_cli::v1::mint(galeed_cli::v1::Mint { key: minting, root, dir, entry_type: galeed::body::AMANAH, body }));
     mint_and_anchor(data, address, &anchoring, &w, &|_| false, mint)
 }
@@ -2819,6 +2823,10 @@ fn after_judge_move(data: &Path, account: &str, (from, to): (&str, &str), held: 
     let (bm, ba) = crate::keybind::bind(data, new, w, now);
     let bound = closing_said(&if bm.ok { ba } else { bm }, had_binding, crate::keybind::R_NO_IDENTITY);
     let republished = doc_seen(data, account, w, republished).0;
+    if republished.says != R_NO_VERSION {
+        let rest = if republished.ok { crate::align::follow(data, new, crate::roles::Role::Judge, crate::align::Thing::Doc, now, None).on } else { Vec::new() };
+        crate::owed::doc_sent(data, account, &republished, w.chain_id, &rest);
+    }
     Value::Obj(vec![("bound".into(), bound), (K_REPUBLISHED.into(), closing_said(&republished, false, R_NO_VERSION)), ("retired".into(), retired), (n::K_STATUS.into(), status)])
 }
 
@@ -2921,6 +2929,9 @@ fn why_of(face: &Value) -> String {
     }
     if let Some(said) = revert_said(face) {
         return said;
+    }
+    if face.get(n::K_TOKEN).and_then(Value::as_str) == Some(n::R_IN_THE_WAY) {
+        return n::R_IN_THE_WAY.to_string();
     }
     match galeed_cli::codes::said_by(face) {
         Some(r) => r,
@@ -3463,6 +3474,7 @@ mod tests {
 
     #[test]
     fn an_annotation_is_minted_through_the_one_door_that_already_exists() {
+        let _turn = crate::desk_port::bench::turn();
         let d = std::env::temp_dir().join(format!("galeed-pub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let key = Privkey::from_bytes(&[9u8; 32]).unwrap();

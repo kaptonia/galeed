@@ -94,6 +94,33 @@ fn no_desktop_for_that_home_is_no_answer() {
 }
 
 #[test]
+fn a_home_another_machine_writes_is_answered_by_that_cause_with_what_to_press() {
+    let b = Bench::new("other");
+    std::fs::write(b.machine.join(galeed_seal::writer::MACHINE_FILE), "a".repeat(32)).expect("this machine's mark");
+    let open = b.machine.join("identity").join("judge");
+    let mark = galeed_seal::writer::mark_path(&open);
+    std::fs::create_dir_all(mark.parent().expect("a folder")).expect("settings");
+    let (home, user) = (open.display().to_string(), b.root.display().to_string());
+    let said = |given: &str, lang: &str| {
+        let (code, out, err) = b.run(&["show", "--home", given], lang);
+        (code, text(&json(&out), "reason"), err)
+    };
+    for other in ["0".repeat(32), "b".repeat(32)] {
+        std::fs::write(&mark, format!("{other}\n")).expect("a mark");
+        let _window = galeed_seal::writer::open_window(&open).expect("the desktop's window on this home");
+        for (lang, press) in [(EN, "Write from this machine"), (ZH, "改由本机写")] {
+            for given in [&home, &user] {
+                let (code, reason, err) = said(given, lang);
+                assert_eq!((code, reason.as_str()), (1, "E_HOME_OTHER_MACHINE"), "{given}: {err}");
+                assert!(err.lines().next().is_some_and(|l| l.contains(press)), "victim: a judge whose data was restored from a whole-machine backup, told to unlock a desktop that is open and unlocked: {err}");
+            }
+        }
+    }
+    let (code, reason, err) = said(&user, EN);
+    assert_eq!((code, reason.as_str()), (4, "E_DESKTOP"), "no window on any home: not open: {err}");
+}
+
+#[test]
 fn each_reply_is_answered_by_the_verbs_own_answer() {
     let b = Bench::new("each");
     let note = b.root.join("note.md");
@@ -108,6 +135,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         ("anchor", vec![], Reply::Unheard { tx: "0xt".into(), detail: "d".into() }, 4, "E_UNREACHABLE"),
         ("anchor", vec![], Reply::Voided { tx: "0xt".into() }, 1, "E_TX_VOID"),
         ("anchor", vec![], Reply::Queued { count: 3 }, 3, "E_QUEUED"),
+        ("anchor", vec![], Reply::Beside { reply: Box::new(Reply::OnChain { names: vec!["0xh".into()], tx: "0xt".into(), block: 5 }), held: vec!["0xa".into()], owed: vec!["0xb".into()] }, 1, "E_ON_CHAIN"),
         ("key-export", vec![], Reply::OnDesktop, 1, "E_ON_DESKTOP"),
         ("annotation", vec!["--note-md", &note], Reply::Refused { code: "READ_ONLY".into(), tail: "t".into(), network: false, zh: "只读".into(), en: "read only".into(), own: None, landing: None, next: None }, 1, "E_DESK_RULE"),
         ("init", vec!["--statement", &note], Reply::Refused { code: "ALREADY_ROOTED".into(), tail: "1".into(), network: false, zh: "已有根".into(), en: "rooted".into(), own: None, landing: None, next: None }, 1, "E_ALREADY_ROOTED"),
@@ -148,6 +176,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
             Reply::Voided { .. } => assert_eq!(text(&v, "txHash"), "0xt"),
             Reply::Kit { .. } => {}
             Reply::Queued { .. } => assert_eq!(v.get("count"), Some(&Value::Int(3))),
+            Reply::Beside { .. } => assert_eq!((v.get("names"), v.get("held"), v.get("owed")), (Some(&Value::Arr(vec![Value::Str("0xh".into())])), Some(&Value::Arr(vec![Value::Str("0xa".into())])), Some(&Value::Arr(vec![Value::Str("0xb".into())]))), "victim: one whose command line goes through the desktop and who is not told which entries left"),
             Reply::OnChain { .. } => assert_eq!((text(&v, "txHash"), v.get("block"), v.get("names")), ("0xt".to_string(), Some(&Value::Int(5)), Some(&Value::Arr(vec![Value::Str("0xh".into())])))),
             Reply::Refused { .. } if reason == "E_DESKTOP" => assert_eq!(text(&v, "detail"), "CLOSED"),
             Reply::Refused { code, tail, .. } => assert_eq!((text(&v, "token"), text(&v, "detail")), (if code == reason { String::new() } else { code.clone() }, tail.clone())),
@@ -159,7 +188,7 @@ fn each_reply_is_answered_by_the_verbs_own_answer() {
         match &reply {
             Reply::Queued { .. } => assert_eq!(line, "Queued; waiting for the user to send it from the desktop"),
             Reply::OnDesktop => assert_eq!(line, "This action must be done on the desktop"),
-            Reply::OnChain { .. } => assert_eq!(line, "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
+            Reply::OnChain { .. } | Reply::Beside { .. } => assert_eq!(line, "The chain already holds this anchor (put on chain elsewhere); nothing was sent"),
             Reply::Closed | Reply::Refused { .. } if reason == "E_DESKTOP" => assert_eq!(line, "The desktop locked, closed this data folder or quit before it responded"),
             Reply::Refused { en, .. } | Reply::RuleRefused { en, .. } => assert_eq!(&line, en),
             _ => assert!(err.is_empty(), "{reply:?}: {err}"),

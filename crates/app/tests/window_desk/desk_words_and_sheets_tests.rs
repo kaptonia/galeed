@@ -20,6 +20,7 @@ fn a_code_hash_left_empty_is_asked_for_and_not_called_different() {
 
 #[test]
 fn the_exit_gates_refusal_says_which_network_and_whether_it_is_set_or_unreached() {
+    let _turn = crate::desk_port::bench::turn();
     crate::lang::set(crate::lang::Lang::Zh);
     let said = |why: &str| refusal_sentence(&Refusal::named(format!("{}:chain=10:{why}", galeed_cli::exit::R_UNREADABLE)));
     let (unset, down) = (said("unset"), said("unreachable"));
@@ -29,6 +30,7 @@ fn the_exit_gates_refusal_says_which_network_and_whether_it_is_set_or_unreached(
 
 #[test]
 fn the_restored_banner_names_the_key_beside_it() {
+    let _turn = crate::desk_port::bench::turn();
     for l in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
         crate::lang::set(l);
         let said = crate::state::Writer::Machine(crate::pen::RESTORED_ELSEWHERE.to_string()).sentence();
@@ -88,6 +90,7 @@ fn a_dispatch_dropped_on_its_own_page_is_taken_in_and_writing_a_report_opens_whe
 
 #[test]
 fn the_pass_card_lists_what_is_signed() {
+    let _turn = crate::desk_port::bench::turn();
     crate::lang::set(crate::lang::Lang::Zh);
     let what = crate::work::DeskJob::PassIssue { note: "0x1".into(), from: 1, to: 1_790_000_000, order: " A-17 ".into(), second: Some((1, 2, "B-9".into())), dir: Some("/tmp/passes".into()), zone: crate::clock::Zone::Utc, out: Vec::new() };
     let note = crate::inbox::Note { hash: "0x1".into(), bytes: Vec::new(), judge: "0x00000000000000000000000000000000000000a1".into(), verifier: String::new(), protocol: String::new(), case: galeed::json::Value::Null, issued: 0, deadline: 0, scope_md: String::new(), audit: None, abandoned: false, current: None };
@@ -110,6 +113,7 @@ fn a_join_sheet_opens_empty_and_an_archive_sheet_opens_with_no_folder() {
 
 #[test]
 fn a_guild_with_no_roster_out_or_a_retired_one_is_said_so_wherever_it_is_read() {
+    let _turn = crate::desk_port::bench::turn();
     crate::lang::set(crate::lang::Lang::Zh);
     let said = |x: &str| refusal_sentence(&Refusal::named(x.to_string()));
     assert_eq!(said(galeed_roster::Refusal::NoDocument.name()), t(Key::GuildNoRoster), "victim: a guild told to correct what is named, with nothing named");
@@ -133,7 +137,7 @@ fn the_silence_sheet_repeats_the_kept_number_only_once_another_is_typed() {
 }
 
 fn filed(id: &str) -> crate::complaints::Complaint {
-    let (d, g) = (std::env::temp_dir().join(format!("galeed-t208-complaint-{}", std::process::id())), "0x00000000000000000000000000000000000000a9");
+    let (d, g) = (std::env::temp_dir().join(format!("galeed-t209-complaint-{}", std::process::id())), "0x00000000000000000000000000000000000000a9");
     crate::complaints::receive(&d, g, g, id.as_bytes(), 1, false, None).expect("taken in");
     crate::complaints::book(&d, g).expect("a book").pop().expect("a row")
 }
@@ -173,6 +177,7 @@ fn a_pack_with_its_sealed_copy_alone_is_told_apart_from_one_with_its_open_copy()
 
 #[test]
 fn a_seat_report_writes_its_day_and_its_labels_in_words() {
+    let _turn = crate::desk_port::bench::turn();
     crate::lang::set(crate::lang::Lang::Zh);
     let label = crate::quality::key::UNAUDITED;
     let b = crate::quality::Board { labels: vec![(label.to_string(), 2)], ..Default::default() };

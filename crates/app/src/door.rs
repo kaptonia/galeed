@@ -85,7 +85,7 @@ impl Door {
 pub enum Doing {
     Estimate { answer: Sender<Reply>, count: usize, serial: u64 },
     Follow { answer: Sender<Reply>, req: Request, serial: Option<u64>, again: bool },
-    Send { answer: Sender<Reply>, serial: u64 },
+    Send { answer: Sender<Reply>, serial: u64, held: Vec<String> },
     Desk { answer: Sender<Reply>, id: u64 },
 }
 
@@ -256,12 +256,43 @@ impl Drop for Shell {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DoorWhy {
+    ReadOnly,
     TooLong,
     Refused(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shut {
+    Off,
+    Locked,
+    Alone,
+    OtherMachine,
+    NoPen,
+}
+
 impl Shell {
+    fn door_shut_by(&self, unlocked: bool) -> Option<Shut> {
+        use crate::lock::Mode;
+        if self.door_off {
+            return Some(Shut::Off);
+        }
+        if !unlocked {
+            return Some(Shut::Locked);
+        }
+        if self.machine.cli_path() != crate::machine::CliPath::Desktop {
+            return Some(Shut::Alone);
+        }
+        match self.lock.as_ref().map(crate::lock::Lock::mode) {
+            Some(Mode::Writer) => None,
+            Some(Mode::OtherMachine) => Some(Shut::OtherMachine),
+            Some(Mode::Reader) | None => Some(Shut::NoPen),
+        }
+    }
+
     pub fn door_why(&self) -> Option<DoorWhy> {
+        if self.door_shut_by(self.unlocked()) == Some(Shut::OtherMachine) {
+            return Some(DoorWhy::ReadOnly);
+        }
         let (home, f) = self.door_shut.as_ref()?;
         if self.door_wanted().as_ref() != Some(home) || self.door.is_some() {
             return None;
@@ -270,10 +301,8 @@ impl Shell {
     }
 
     fn door_wanted(&self) -> Option<PathBuf> {
-        let writer = self.lock.as_ref().map(|l| l.mode() == crate::lock::Mode::Writer).unwrap_or(false);
-        let through = self.machine.cli_path() == crate::machine::CliPath::Desktop;
         let unlocked = self.unlocked();
-        if self.door_off || !unlocked || !writer || !through {
+        if self.door_shut_by(unlocked).is_some() {
             return None;
         }
         self.home.as_ref().map(|h| h.root().to_path_buf())
@@ -407,11 +436,11 @@ impl Shell {
             }
             Turn::Await => {
                 if let (true, Some(serial)) = (self.tasks.in_flight(Kind::Anchor), self.tasks.serial_of(Kind::Anchor)) {
-                    self.door_doing = Some(Doing::Send { answer, serial });
+                    self.door_doing = Some(Doing::Send { answer, serial, held: Vec::new() });
                     return;
                 }
                 match (crate::action::await_out(self), self.tasks.serial_of(Kind::Anchor)) {
-                    (Ok(Spawned::Started), Some(serial)) => self.door_doing = Some(Doing::Send { answer, serial }),
+                    (Ok(Spawned::Started), Some(serial)) => self.door_doing = Some(Doing::Send { answer, serial, held: Vec::new() }),
                     (Ok(_), _) => self.door_send(&answer, refused(&Fault::known(Known::InFlight, Kind::Anchor.as_str().to_string()))),
                     (Err(f), _) => self.door_send(&answer, refused(&f)),
                 }
@@ -521,7 +550,7 @@ impl Shell {
                 }
                 match self.said.remove(&Kind::Gas) {
                     Some(Applied::Gas { .. }) => match (crate::action::apply(self, Action::SendBatch { count }), self.tasks.serial_of(Kind::Anchor)) {
-                        (Applied::Started(Kind::Anchor), Some(serial)) => return Some(Doing::Send { answer, serial }),
+                        (Applied::Started(Kind::Anchor), Some(serial)) => return Some(Doing::Send { answer, serial, held: Vec::new() }),
                         (other, _) => self.door_answer(answer, other),
                     },
                     Some(other) => self.door_answer(answer, other),
@@ -529,11 +558,16 @@ impl Shell {
                 }
                 None
             }
-            Doing::Send { answer, serial } => {
-                let Some(o) = mine(serial) else { return Some(Doing::Send { answer, serial }) };
+            Doing::Send { answer, serial, mut held } => {
+                let Some(o) = mine(serial) else { return Some(Doing::Send { answer, serial, held }) };
+                match &o.result {
+                    Ok(Done::Submitted { held: gone, .. }) => held.extend(gone.iter().cloned()),
+                    Err(f) => held.extend(f.gone().iter().cloned()),
+                    _ => {}
+                }
                 let reply = match &o.result {
                     Ok(Done::Submitted { tx, .. }) => match self.tasks.serial_of(Kind::Anchor) {
-                        Some(next) if next != serial => return Some(Doing::Send { answer, serial: next }),
+                        Some(next) if next != serial => return Some(Doing::Send { answer, serial: next, held }),
                         _ => Reply::NotYet { tx: tx.clone(), waited: 0 },
                     },
                     Ok(Done::Anchored { tx, state, voided, waited, .. }) => match crate::action::receipt_of(state) {
@@ -546,9 +580,20 @@ impl Shell {
                     Ok(_) => unexpected(Kind::Anchor),
                     Err(f) => refused(f),
                 };
+                let reply = self.with_left(reply, held, o.result.as_ref().err());
                 self.door_send(&answer, reply);
                 None
             }
+        }
+    }
+
+    fn with_left(&self, reply: Reply, held: Vec<String>, failed: Option<&Fault>) -> Reply {
+        use crate::queue::Kept as _;
+        let queue = self.home.as_ref().filter(|_| failed.is_some()).and_then(|h| crate::queue::Queue::read(h).ok()).unwrap_or_default();
+        let (held, owed) = galeed_cli::sealedsend::left_and_owed(held, failed.map(|f| (f.on_chain().map(|_| f.held_by_all()), &queue)));
+        match held.is_empty() && owed.is_empty() {
+            true => reply,
+            false => Reply::Beside { reply: Box::new(reply), held, owed },
         }
     }
 }

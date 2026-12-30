@@ -69,7 +69,7 @@ fn each_node_of_the_table_is_named_by_network_check_and_by_audit() {
     }
     let (root, _kf, me, d, _, mut raw) = begun("t43");
     let heard = Arc::new(Heard::default());
-    let (a, b, tls, limited, other) = (node("a", Kind::Whole, heard.clone()), node("b", Kind::Whole, heard.clone()), broken_tls(&heard), node("limited", Kind::Limited, heard.clone()), node("other", Kind::OtherChain, heard.clone()));
+    let (a, b, tls, limited, other) = (node("a", Kind::LogsLast, heard.clone()), node("b", Kind::LogsLast, heard.clone()), broken_tls(&heard), node("limited", Kind::Limited, heard.clone()), node("other", Kind::OtherChain, heard.clone()));
     let (c, _, out) = run(&root, &["endpoints-set", "--data", &d, "--root", &me, "--chain", "11155111", "--rpc", &a, "--rpc", &b, "--rpc", &tls, "--rpc", &limited, "--rpc", &other]);
     raw.push_str(&out);
     assert_eq!(c, 0, "{out}");
@@ -87,6 +87,7 @@ fn each_node_of_the_table_is_named_by_network_check_and_by_audit() {
     assert!(got.iter().any(|(e, _, _, said)| *e == host(&tls) && said.as_str().is_some_and(|w| w.contains("handshake"))), "the node that broke the handshake is waited for and named by its own words, the whole table asked before the answer: {out}");
     assert!(got.iter().any(|(e, ch, cmp, _)| *e == host(&other) && *ch == Value::Int(1) && !*cmp), "the node of another chain says which chain it answered: {out}");
     let b = basis(&root, &me);
+    heard.asked.lock().unwrap().clear();
     let (c, v, out) = run(&root, &["audit", "--data", &d, "--root", &me, "--basis", &b]);
     raw.push_str(&out);
     assert_eq!(c, 0, "audit reads the nodes the working folder keeps, no --rpc given; victim: a script that would restate them every time: {out}");

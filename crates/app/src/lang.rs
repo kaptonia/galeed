@@ -1832,6 +1832,10 @@ pub enum Key {
     OwedMoreNode,
     PanelNotEngagedOn,
     PanelAlreadyOn,
+    VerdictSubmissionsPart,
+    PanelEndsLater,
+    GuildFollowed,
+    GuildFollowedDocOwed,
     CarryTryIndex,
     WalletTotalsWithout,
     EngagedOldCovenant,
@@ -4896,7 +4900,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4780] = [
+    pub const ALL: [Key; 4784] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -6616,6 +6620,10 @@ impl Key {
         Key::OwedMoreNode,
         Key::PanelNotEngagedOn,
         Key::PanelAlreadyOn,
+        Key::VerdictSubmissionsPart,
+        Key::PanelEndsLater,
+        Key::GuildFollowed,
+        Key::GuildFollowedDocOwed,
         Key::CarryTryIndex,
         Key::WalletTotalsWithout,
         Key::EngagedOldCovenant,
@@ -9680,7 +9688,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4780] = [
+pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -11422,6 +11430,10 @@ pub const TABLE: [(Key, &str, &str); 4780] = [
     (Key::DutyItemEngaged, "承接要更新", "Engagement needs renewing"),
     (Key::CarryTryIndex, "公共节点可能不给这么早的记录,可添加日志索引节点后重试", "Public nodes may not serve records this old; add a log index node and try again"),
     (Key::WalletTotalsWithout, "不含 {0}", "without {0}"),
+    (Key::VerdictSubmissionsPart, "这次没读全,列着的有上一次读到的", "Not all of these read this time; some listed are from the last read"),
+    (Key::PanelEndsLater, "现行承接到 {0} 为止,新的到期日不能早于它", "The engagement in force runs to {0}; the new date cannot be earlier"),
+    (Key::GuildFollowed, "已跟随新版约法", "Now following the new version"),
+    (Key::GuildFollowedDocOwed, "已跟随新版约法 · 判官文件尚未在 {0} 上发布", "Now following the new version · The judge document is not yet published on {0}"),
     (Key::PanelNotEngagedOn, "已承接,但 {0} 上没有成;打开这一处承接,按「重新承接」补上", "Engaged, but not on {0}; open this engagement and press Engage again"),
     (Key::SendsOnEach, "在 {0} 各发一笔,共 {1} 笔", "One transaction on each of {0}, {1} in all"),
     (Key::CasesChainOff, "{0} 这一次没读成:{1}", "{0}: this read did not go through: {1}"),

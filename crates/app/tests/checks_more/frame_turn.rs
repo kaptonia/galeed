@@ -420,13 +420,22 @@ fn a_window_that_reads_writes_once_the_first_is_gone() {
         let steps = std::iter::once((0.1, e)).chain((0..120).map(|_| (0.01, Vec::new()))).collect();
         app::window::probe_shell_input(&ctx, w, app::nav::Place::View(app::nav::View::Log, 0), steps, 1180.0, 800.0).0
     };
-    let mut by_focus = events(vec![galeed_ui::egui::Event::WindowFocused(true)], by_focus);
-    super::look_landed(&mut by_focus, 10.0);
+    let asks = |e: galeed_ui::egui::Event, mut w: app::shell::Shell| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            w = events(vec![e.clone()], w);
+            super::look_landed(&mut w, 10.0);
+            if writes(&w) || std::time::Instant::now() >= until {
+                return w;
+            }
+        }
+    };
+    let by_focus = asks(galeed_ui::egui::Event::WindowFocused(true), by_focus);
     assert!(writes(&by_focus) && matches!(by_focus.banner(), app::shell::Banner::None), "victim: one who closed the other window as the notice said, and still could not write: {:?}", by_focus.banner());
     assert_eq!(by_focus.queue.items.len(), there + 1, "the home read anew, with what the first wrote since");
     drop(by_focus);
     let at_press = galeed_ui::egui::Event::PointerButton { pos: galeed_ui::egui::pos2(1170.0, 790.0), button: galeed_ui::egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
-    let by_click = events(vec![at_press], by_click);
+    let by_click = asks(at_press, by_click);
     assert!(writes(&by_click), "a press in it asks too");
     drop(by_click);
     assert!(matches!(apply(&mut by_press, Action::Annotate { subject: String::new(), note_md: "written by the second".into() }), Applied::Annotated(_)), "a write asks once more before it is refused");

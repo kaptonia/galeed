@@ -360,7 +360,7 @@ pub enum SignedKind {
     SetPayout,
     Withdraw,
     SplitRelease,
-    JoinGuild,
+    JoinGuild(bool),
     LeaveGuild,
     ReferralDeclare,
     ReferralClient,
@@ -1136,10 +1136,10 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             reread: None,
             followed: Vec::new(),
         },
-        Signing::JoinGuild { wire, pointer, .. } => {
+        Signing::JoinGuild { wire, pointer, again } => {
             let (minted, anchored, doc) = crate::publish::join_guild_on(data, signer, &wire, &pointer);
             let doc = doc.and_then(|d| galeed::json::canonical(&d).ok()).unwrap_or_default();
-            Outcome::Signed { what: SignedKind::JoinGuild, step: two_steps(minted, anchored), anchors: none, doc, hash: pointer, reread: None, followed: Vec::new() }
+            Outcome::Signed { what: SignedKind::JoinGuild(again), step: two_steps(minted, anchored), anchors: none, doc, hash: pointer, reread: None, followed: Vec::new() }
         }
         Signing::LeaveGuild { wire, pointer, note_md } => {
             let (minted, anchored) = crate::publish::leave_guild(data, signer, &wire, &pointer, &note_md);
@@ -1375,7 +1375,7 @@ fn keep_owed(data: &std::path::Path, address: &str, thing: Option<crate::align::
         let of = if thing == Thing::Amanah { step.entry_id.as_str() } else { "" };
         crate::owed::followed(data, address, thing, of, followed);
     }
-    if *what == SignedKind::JoinGuild && !doc.is_empty() {
+    if matches!(what, SignedKind::JoinGuild(_)) && !doc.is_empty() {
         let set = crate::endpoints::home_chains(data, address).unwrap_or_default();
         let (owed, why) = crate::publish::join_doc_owed(doc).unwrap_or_default();
         let got: Vec<(u64, Option<String>)> = set.iter().map(|c| (*c, owed.contains(c).then(|| why.clone()))).collect();

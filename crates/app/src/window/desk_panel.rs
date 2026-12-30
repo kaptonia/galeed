@@ -739,6 +739,9 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
                 crate::window::desk::common::moment_control(ui, |ui| crate::window::desk::common::moment(ui, zone, "panel.form.expires", &mut s.panel.form.expires));
             });
             let _ = fm.info(ui, t(Key::U3GasEstimate), galeed_ui::card::Show::Text(&fee));
+            if let Some(why) = s.panel.fee.as_ref().and_then(|r| r.as_ref().err()).filter(|w| crate::deskcore::ends_later(w).is_some()) {
+                fm.row_with(ui, Some(galeed_ui::mark::Mark::Warn), &super::refusal_sentence(&crate::actions::Refusal::named(why.clone())), "", galeed_ui::card::Value::None, |_| ());
+            }
             if fallback {
                 fm.note(ui, t(Key::RosterFeeFallback));
             }

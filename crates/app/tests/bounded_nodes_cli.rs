@@ -46,6 +46,7 @@ pub(super) enum Kind {
     Echo10k,
     Stalled,
     LogsLimited,
+    LogsLast,
     Pruned50k,
     OtherChain,
     CodeRefused,
@@ -71,6 +72,13 @@ impl Heard {
     }
     pub(super) fn log_spans(&self, node: &str) -> Vec<u64> {
         self.asked.lock().unwrap().iter().filter(|(n, m, _)| n == node && m == "eth_getLogs").map(|(_, _, p)| span(&json::read_open(p.as_bytes()).unwrap_or(Value::Null), self.head).unwrap_or(0)).collect()
+    }
+    fn wait_for(&self, nodes: &[&str]) {
+        let until = std::time::Instant::now() + std::time::Duration::from_millis(1_400);
+        while std::time::Instant::now() < until && !nodes.iter().all(|n| self.asked.lock().unwrap().iter().any(|(a, _, _)| a == n)) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
     }
     pub(super) fn text(&self) -> String {
         self.asked.lock().unwrap().iter().map(|(n, m, p)| format!("{n} {m} {p}\n")).collect()
@@ -113,6 +121,9 @@ fn answer(name: &str, kind: Kind, heard: &Heard, method: &str, params: &Value) -
     }
     if kind == Kind::LogsLimited && method == "eth_getLogs" {
         return Err("{\"code\":-32005,\"message\":\"rate limit exceeded\"}".into());
+    }
+    if kind == Kind::LogsLast && method == "eth_getLogs" {
+        heard.wait_for(&["limited", "other"]);
     }
     if kind == Kind::Echo10k && heard.log_spans(name).len() > 200 {
         return Err("{\"code\":429,\"message\":\"Too Many Requests\"}".into());

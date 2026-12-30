@@ -21,7 +21,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         Some(Frame::DispatchDraft(key)) => return dispatch_page(ui, s, &key),
         _ => {}
     }
-    let counts: Vec<Option<usize>> = Shelf::ALL.iter().map(|f| Some((0..s.seats.len()).filter(|i| s.stage_at(*i).shelf() == *f).count())).collect();
+    let counts: Vec<Option<usize>> = Shelf::ALL.iter().map(|f| (s.cases_read || !s.seats.is_empty()).then(|| (0..s.seats.len()).filter(|i| s.stage_at(*i).shelf() == *f).count())).collect();
     let labels: Vec<&str> = Shelf::ALL.iter().map(|f| f.label()).collect();
     let at = s.cases_filter.min(Shelf::ALL.len() - 1);
     if let Some(i) = super::toolbar_segment(s, &labels, &counts, at) {

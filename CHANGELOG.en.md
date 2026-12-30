@@ -2,6 +2,18 @@
 
 [中文](CHANGELOG.md) | English
 
+## Next version
+
+- "Submissions" on the Rulings page says "Can't be read right now" when a network did not read, no longer "No submissions"; when only part of them read, it says so and keeps listing the last ones read.
+- Before the cases have been read, the Cases page shows no figures beside "Offers", "In hand" and "Ended", no longer 0.
+- A new date earlier than the end of the engagement in force: the sheet says when that one ends and that the date cannot be earlier; on the command line `detail` also has `next`, the least `--expires` it takes. It used to say only "Not estimated".
+- After following a guild's new covenant it says "Now following the new version", no longer "Joined the guild".
+- Command line, `panel-engage`: a network that could not be reached answers `owed` with `error`; only a network without the venue answers `absent`.
+
+### Known only after 0.1.5.3 was out
+
+- Engaging has been run on three public testnets, Sepolia, OP Sepolia and Base Sepolia: a first time, again unchanged with nothing sent, and with one network cut off and made up afterwards.
+
 ## 0.1.5.3
 
 A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.5.2.

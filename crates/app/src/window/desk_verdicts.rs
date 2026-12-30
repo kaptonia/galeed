@@ -62,8 +62,17 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
             vec![Cell::Text(t(class_key(c)).to_string()), crate::window::desk::cases::party_cell(&labels, &c.by), Cell::Note(case), Cell::Mono(super::chain_at(zone, at[i])), crate::window::desk::common::pill(mark, word.to_string()), Cell::Empty]
         };
         ui.add_space(galeed_ui::tokens::S2);
+        if s.submissions_whole == Some(false) && !subs.is_empty() {
+            galeed_ui::states::hint(ui, t(Key::VerdictSubmissionsPart));
+        }
+        let none = match s.submissions_whole {
+            Some(true) => Key::VerdictSubmissionsNone,
+            Some(false) if subs.is_empty() => Key::MsgUnreadTitle,
+            Some(false) => Key::VerdictSubmissionsNone,
+            None => Key::SetNotRead,
+        };
         let generation = crate::window::desk::common::gen_of(s, (&needle, &from, &to));
-        crate::window::desk::common::past_table(ui, "verdict.submissions", &scols, generation, shown.len(), row_of, true, t(Key::VerdictSubmissionsNone), &[]).0.map(|k| shown[k])
+        crate::window::desk::common::past_table(ui, "verdict.submissions", &scols, generation, shown.len(), row_of, true, t(none), &[]).0.map(|k| shown[k])
     });
     ui.ctx().data_mut(|d| d.insert_temp(search_id, needle));
     if let Some(i) = open {

@@ -50,8 +50,16 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
             }
         }
         Box::new(move |s: &mut Shell| {
-            submissions.extend(s.submissions.iter().filter(|c| crate::deskcore::cases::case_kept(s, &c.at, &c.case_id)).cloned());
-            committed.extend(s.committed.iter().filter(|c| crate::deskcore::cases::case_kept(s, &c.at, &c.case_id)).cloned());
+            let read: Vec<(String, String)> = committed.iter().filter(|c| c.says.is_none()).map(case_of).collect();
+            let here: Vec<(String, String)> = s.seats.iter().zip(&s.seat_items).map(|(x, it)| (x.venue_at(it).to_ascii_lowercase(), x.case_id.to_ascii_lowercase())).collect();
+            let kept = |at: &str, case: &str| {
+                let k = (at.to_ascii_lowercase(), case.to_ascii_lowercase());
+                here.contains(&k) && !read.contains(&k)
+            };
+            submissions.extend(s.submissions.iter().filter(|c| kept(&c.at, &c.case_id)).cloned());
+            let told: Vec<(String, String)> = committed.iter().map(case_of).collect();
+            committed.extend(s.committed.iter().filter(|c| kept(&c.at, &c.case_id) && !told.contains(&case_of(c))).cloned());
+            s.submissions_whole = Some(said.is_none() && s.chains_unread.is_empty() && s.cases_unqueried == 0 && here.iter().filter(|(_, case)| !case.is_empty()).all(|k| read.contains(k)));
             let named = |all: &[verdict::Committed]| all.iter().map(|c| (c.case_id.clone(), c.manifest.clone(), c.by.clone())).collect::<Vec<_>>();
             if named(&s.submissions) != named(&submissions) {
                 s.post.local += 1;
@@ -196,6 +204,10 @@ pub(crate) fn submissions_on(data: &std::path::Path, addr: &str, rows: &[crate::
         let blocks: Vec<u64> = submissions.iter().map(|c| c.block).collect();
         let known = if down.is_some() { crate::blocktime::known(&data, &addr) } else { crate::blocktime::settle_wire(&data, &addr, &wire, &blocks) };
         (submissions, committed, said, known)
+}
+
+fn case_of(c: &verdict::CaseCommitted) -> (String, String) {
+    (c.at.to_ascii_lowercase(), c.case_id.to_ascii_lowercase())
 }
 
 pub const READ_SUBMISSIONS: crate::desk_task::Read = crate::desk_task::Read::Submissions;

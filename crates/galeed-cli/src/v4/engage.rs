@@ -152,7 +152,7 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
         }
     };
     if let Some(in_force) = early {
-        return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::R_EXPIRES, Value::Int(in_force)), (n::K_WHY, cmd::s(n::PANEL_EXPIRES_EARLY))]));
+        return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::R_EXPIRES, Value::Int(in_force)), (n::K_NEXT, cmd::s(&format!("--{} {in_force}", n::O_EXPIRES))), (n::K_WHY, cmd::s(n::PANEL_EXPIRES_EARLY))]));
     }
     if !quoted_target(g.current_covenant().and_then(|c| c.quotes.as_ref()), chain, &target_addr, target_code.as_deref()) && quote_wanted(&net, &eps, chain, &target_addr, target_key) {
         return Ok(cmd::refused(crate::codes::Reason::TargetNotQuoted, vec![(n::K_GUILD, cmd::s(&g.guild)), (target_key, cmd::s(&target_addr))]));

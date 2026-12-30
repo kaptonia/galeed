@@ -328,15 +328,19 @@ impl Shell {
                 crate::deskcore::referral::landed(self, &step.entry_id, step.ok);
                 return;
             }
-            SignedKind::JoinGuild | SignedKind::LeaveGuild => {
+            SignedKind::JoinGuild(_) | SignedKind::LeaveGuild => {
                 if step.ok {
                     match crate::publish::join_doc_owed(&doc) {
-                        Some((chains, why)) if what == SignedKind::JoinGuild => {
+                        Some((chains, why)) if matches!(what, SignedKind::JoinGuild(_)) => {
                             let multi = self.account().and_then(|a| crate::endpoints::home_chains(&self.data, &a)).is_some_and(|c| c.len() > 1);
                             let next = crate::lang::t(if multi { Key::GuildDocOwedAlign } else { Key::GuildDocOwedRepublish });
-                            self.toast.say_wait(crate::lang_own::fill_chain(Key::GuildJoinedDocOwed, &self.chain_words(&chains)), next, crate::deskcore::said(&why));
+                            self.toast.say_wait(crate::lang_own::fill_chain(if what == SignedKind::JoinGuild(true) { Key::GuildFollowedDocOwed } else { Key::GuildJoinedDocOwed }, &self.chain_words(&chains)), next, crate::deskcore::said(&why));
                         }
-                        _ => self.toast.say(crate::lang::t(if what == SignedKind::JoinGuild { Key::GuildJoined } else { Key::GuildLeft })),
+                        _ => self.toast.say(crate::lang::t(match what {
+                            SignedKind::JoinGuild(true) => Key::GuildFollowed,
+                            SignedKind::JoinGuild(false) => Key::GuildJoined,
+                            _ => Key::GuildLeft,
+                        })),
                     }
                     self.guild_leaving = None;
                     self.read_studio();
@@ -638,7 +642,7 @@ impl Shell {
                 return;
             }
             SignedKind::AcceptSeat => {}
-                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::SplitRelease | SignedKind::JoinGuild | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge | SignedKind::BridgeBack | SignedKind::EthSend => {}
+                SignedKind::RotateKey | SignedKind::Accede | SignedKind::Request | SignedKind::DocRepublish | SignedKind::SetPayout | SignedKind::Withdraw | SignedKind::SplitRelease | SignedKind::JoinGuild(_) | SignedKind::LeaveGuild | SignedKind::ReferralDeclare | SignedKind::ReferralClient | SignedKind::ReferralPublish | SignedKind::ReferralClientPublish | SignedKind::DuesPublish | SignedKind::SignNote | SignedKind::DispatchEntry | SignedKind::RosterPublish | SignedKind::CovenantPublish | SignedKind::CardPublish | SignedKind::BindKey | SignedKind::OpenSealed | SignedKind::ClearDelegation | SignedKind::RouterDeploy | SignedKind::Sweep | SignedKind::WriteSuccession | SignedKind::RosterStatus | SignedKind::Succeed | SignedKind::Engage | SignedKind::ComplaintAnchor | SignedKind::ReportSend | SignedKind::CompanyExecute | SignedKind::Resend | SignedKind::Bridge | SignedKind::BridgeBack | SignedKind::EthSend => {}
                 SignedKind::MintAmanah => {
                     self.pipeline.entry_id = step.entry_id.clone();
                     self.offline_line();
@@ -752,7 +756,7 @@ pub fn rereads(what: crate::work::SignedKind) -> &'static [Reread] {
         | K::ExitNote
         | K::BindKey
         | K::WriteSuccession
-        | K::JoinGuild
+        | K::JoinGuild(_)
         | K::LeaveGuild
         | K::ReferralDeclare
         | K::ReferralClient

@@ -862,7 +862,7 @@ fn face_of(got: &crate::work::Done) -> Value {
             m.extend(facts.iter().filter(|(k, _)| k != n::K_WORD).map(|(k, v)| (k.as_str(), v.clone())));
             done(m)
         }
-        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::JoinGuild, step, hash, doc, .. }) if step.ok && !doc.is_empty() => {
+        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::JoinGuild(_), step, hash, doc, .. }) if step.ok && !doc.is_empty() => {
             done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (K_JUDGE_DOC, galeed::json::read_open(doc).unwrap_or(Value::Null))])
         }
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::Withdraw, step, hash, doc, .. }) if step.ok && !doc.is_empty() => {

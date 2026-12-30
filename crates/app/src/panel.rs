@@ -783,11 +783,11 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
     for (i, c) in others.into_iter().enumerate() {
         engaging(Some(Engaging { chain: c, at: i + 2, of, sending: false }));
         if let Some((_, why)) = lacking.iter().find(|(x, _)| *x == c) {
-            rows.push(chain_row(c, "absent", Some(why)));
+            rows.push(if why == R_NO_TARGET { chain_row(c, "absent", Some(why)) } else { unread_row(c, why) });
             continue;
         }
         let Some(line) = crate::endpoints::chain_line(data, guild, c) else {
-            rows.push(chain_row(c, "owed", Some(crate::align::R_NO_NODE)));
+            rows.push(unread_row(c, crate::align::R_NO_NODE));
             continue;
         };
         match engage_now(data, guild, key, &line, form, now, ask) {
@@ -819,6 +819,15 @@ fn owed_row(chain: u64, face: &Value) -> Value {
                 m.push((k.to_string(), v.clone()));
             }
         }
+        m.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+    row
+}
+
+fn unread_row(chain: u64, why: &str) -> Value {
+    let mut row = chain_row(chain, "owed", Some(why));
+    if let Value::Obj(m) = &mut row {
+        m.push((n::K_ERROR.to_string(), s(why)));
         m.sort_by(|a, b| a.0.cmp(&b.0));
     }
     row

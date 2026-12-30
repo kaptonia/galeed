@@ -105,9 +105,10 @@ fn a_home_another_machine_writes_is_answered_by_that_cause_with_what_to_press() 
         let (code, out, err) = b.run(&["show", "--home", given], lang);
         (code, text(&json(&out), "reason"), err)
     };
+    let window = galeed_seal::writer::open_window(&open).expect("the desktop's window on this home");
+    assert!(matches!(window, galeed_seal::writer::Window::Present(_)), "the window itself, not one told another has it");
     for other in ["0".repeat(32), "b".repeat(32)] {
         std::fs::write(&mark, format!("{other}\n")).expect("a mark");
-        let _window = galeed_seal::writer::open_window(&open).expect("the desktop's window on this home");
         for (lang, press) in [(EN, "Write from this machine"), (ZH, "改由本机写")] {
             for given in [&home, &user] {
                 let (code, reason, err) = said(given, lang);
@@ -116,7 +117,14 @@ fn a_home_another_machine_writes_is_answered_by_that_cause_with_what_to_press() 
             }
         }
     }
-    let (code, reason, err) = said(&user, EN);
+    drop(window);
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let (code, reason, err) = loop {
+        let got = said(&user, EN);
+        if got.0 == 4 || std::time::Instant::now() >= until {
+            break got;
+        }
+    };
     assert_eq!((code, reason.as_str()), (4, "E_DESKTOP"), "no window on any home: not open: {err}");
 }
 

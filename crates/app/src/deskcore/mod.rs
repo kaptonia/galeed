@@ -81,6 +81,12 @@ pub fn refusal_sentence(r: &Refusal) -> String {
     }
 }
 
+pub fn ends_later(said: &str) -> Option<u64> {
+    let of = |k: &str| said.split(crate::lang::DETAIL_JOIN).filter_map(|d| d.trim().split_once('=')).find(|(x, _)| *x == k).map(|(_, v)| v);
+    of(galeed_cli::names::K_WHY).filter(|w| *w == galeed_cli::names::PANEL_EXPIRES_EARLY)?;
+    of(galeed_cli::names::R_EXPIRES)?.parse().ok()
+}
+
 pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
     if let Refusal::Fault(f) = r {
         if f.is_family() {
@@ -89,6 +95,9 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
         }
     }
     if let Refusal::Fault(f) = r {
+        if let Some(until) = ends_later(f.tail()) {
+            return (crate::lang::fill1(Key::PanelEndsLater, &crate::clock::time_text(until, crate::when::zone())), None);
+        }
         if let Some(said) = payout_unread(f.tail()) {
             return said;
         }

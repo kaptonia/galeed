@@ -104,6 +104,8 @@ fn an_item_with_a_message_record_says_of_each_message_what_was_checked_and_never
             stand(&mut w, &marked, got);
             assert!(w.shows(t(says)) && !w.shows(t(Key::EvPaperBad)), "{:?}", w.painted());
         }
+        stand(&mut w, &marked, Some(Ok(Vec::new())));
+        assert!(w.shows(t(Key::EvNotInStore)), "victim: a judge who waits for a check that only comes once the item is added: {:?}", w.painted());
         stand(&mut w, &plain, Some(Ok(vec![Row { manifest: plain.clone(), ..row.clone() }])));
         assert!(!w.shows(t(Key::EvPaperBad)) && !w.shows(t(Key::MsgTab)), "an item with no message record has no such part: {:?}", w.painted());
     }

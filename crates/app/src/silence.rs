@@ -100,10 +100,9 @@ pub fn warnings(p: &Profile, o: Options) -> Vec<Warning> {
         return Vec::new();
     }
     let judge = p.final_addr();
-    p.seats
-        .iter()
-        .filter(|(_, x)| quality::ruling_window(x) && counting(x.window_end, now))
-        .map(|(_, x)| Warning { judge: judge.clone(), case: x.case_id.to_ascii_lowercase(), window_end: x.window_end, silent_days: days })
+    quality::ruling_now(p)
+        .filter(|x| counting(x.window_end, now))
+        .map(|x| Warning { judge: judge.clone(), case: x.case_id.to_ascii_lowercase(), window_end: x.window_end, silent_days: days })
         .collect()
 }
 

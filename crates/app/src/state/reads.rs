@@ -432,6 +432,7 @@ pub struct ChainReading {
     watch_rows: Vec<crate::watch::Row>,
     cases_read: bool,
     cases_unqueried: usize,
+    seats_unread: Vec<(crate::watch::Item, String, String)>,
     chain_now: crate::chaintime::ChainNow,
     chain_times: Vec<(u64, crate::chaintime::ChainNow, Option<galeed_chain::chaintime::Interval>)>,
     chains_unread: Vec<(u64, String, String)>,
@@ -452,6 +453,7 @@ impl Shell {
             watch_rows: self.watch_rows.clone(),
             cases_read: self.cases_read,
             cases_unqueried: self.cases_unqueried,
+            seats_unread: self.seats_unread.clone(),
             chain_now: self.chain_now,
             chain_times: self.chain_times.clone(),
             chains_unread: self.chains_unread.clone(),
@@ -464,7 +466,7 @@ impl Shell {
     fn restore_chain_reading(&mut self, k: ChainReading) {
         (self.seats, self.resolved, self.seat_items, self.amount_cap, self.case_rows, self.watch_rows) = (k.seats, k.resolved, k.seat_items, k.amount_cap, k.case_rows, k.watch_rows);
         (self.cases_read, self.cases_unqueried, self.chain_now, self.chain_says) = (k.cases_read, k.cases_unqueried, k.chain_now, k.chain_says);
-        (self.chain_times, self.chains_unread, self.seats_kept) = (k.chain_times, k.chains_unread, k.seats_kept);
+        (self.chain_times, self.chains_unread, self.seats_unread, self.seats_kept) = (k.chain_times, k.chains_unread, k.seats_unread, k.seats_kept);
         (self.wallet_rows, self.wallet_gas, self.gas_at) = (k.wallet_rows, k.wallet_gas, crate::state::ReadAt::default());
     }
 }

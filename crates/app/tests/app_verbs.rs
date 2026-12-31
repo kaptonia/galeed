@@ -104,15 +104,23 @@ fn the_windows_records_and_settings_are_done_from_the_command_line() {
     assert_eq!(app::wallet::read(data, &me).remind_secs, 9 * 86_400, "the wallet reads the reminder (given in days)");
     let library = app::amanah::templates_read(data, &me).expect("the template library reads");
     assert!(library.iter().any(|c| c.category == "costs" && c.title == "own costs" && c.text == "Each side bears its own costs."), "the template is in the library");
-    assert_eq!(app::verdict::read_draft(data, &me, &case).as_deref(), Ok("The claim fails."), "the case's editor reads its draft");
-    assert_eq!(app::verdict::read_draft(data, &me, &other).as_deref(), Ok(""), "another case's editor does not");
-    let at = app::verdict::draft_path(data, &me, &case).expect("a case's draft has a place");
+    assert_eq!(app::verdict::read_draft(data, &me, &case, Some(1)).as_deref(), Ok("The claim fails."), "the case's editor reads its draft");
+    assert_eq!(app::verdict::read_draft(data, &me, &other, Some(1)).as_deref(), Ok(""), "another case's editor does not");
+    let at = app::verdict::draft_path(data, &me, &case, None).expect("a case's draft has a place");
     std::fs::write(&at, b"\xff\xfe not a sealed draft").unwrap();
-    assert!(app::verdict::read_draft(data, &me, &case).is_err_and(|e| e.starts_with(app::verdict::R_DRAFT_UNREADABLE)));
+    assert!(app::verdict::read_draft(data, &me, &case, Some(1)).is_err_and(|e| e.starts_with(app::verdict::R_DRAFT_UNREADABLE)));
     let got = b.on("verdict-draft", &["--root", &me, "--case", &case, "--file", &draft]);
     assert!(ok(&got) && !got.2.contains(".unread-1.md"), "{got:?}");
     assert_eq!(std::fs::read(at.with_file_name(format!("{case}.unread-1.md"))).unwrap(), b"\xff\xfe not a sealed draft");
-    assert_eq!(app::verdict::read_draft(data, &me, &case).as_deref(), Ok("The claim fails."));
+    assert_eq!(app::verdict::read_draft(data, &me, &case, Some(1)).as_deref(), Ok("The claim fails."));
+    let (one, two) = (b.file("one.md", "Claim one."), b.file("two.md", "Claim two."));
+    for (n, at) in [("1", &one), ("2", &two)] {
+        assert!(ok(&b.on("verdict-draft", &["--root", &me, "--case", &other, "--seat", n, "--file", at])), "seat {n}");
+    }
+    let read = |n: u64| app::verdict::read_draft(data, &me, &other, Some(n));
+    assert_eq!((read(1).as_deref(), read(2).as_deref(), read(3).as_deref()), (Ok("Claim one."), Ok("Claim two."), Ok("")), "victim: a judge of two claims of one contract whose second draft takes the place of the first");
+    let got = b.on("verdict-draft", &["--root", &me, "--case", &other, "--file", &one]);
+    assert!(!ok(&got) && got.2.contains("--seat"), "two seats have a draft: which one is asked: {got:?}");
     let got = b.on("verdict-draft", &["--root", &me, "--case", "seven", "--file", &draft]);
     assert!(!ok(&got) && s(&got.1, "token").starts_with(app::verdict::R_DRAFT_CASE), "{got:?}");
     assert!(ok(&b.on("notices", &["--root", &me])), "notices");

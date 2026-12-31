@@ -1985,7 +1985,14 @@ fn run(verb: &'static str, o: &Opts) -> Verb {
         }
         n::A_VERDICT_DRAFT => {
             let md = cmd::read_text(o.req(n::O_FILE)?)?;
-            let saved = crate::verdict::save_draft(&d, &root(o, &d)?, &text(o, n::O_CASE)?, &md);
+            let (me, case) = (root(o, &d)?, text(o, n::O_CASE)?);
+            let seat = match (o.get(n::O_SEAT).map(|a| cmd::int(a)).transpose()?, crate::verdict::drafted_seats(&d, &me, &case).as_slice()) {
+                (Some(n), _) => Some(n),
+                (None, [one]) => Some(*one),
+                (None, []) => None,
+                (None, _) => return Err(cmd::Misuse::flag(n::O_SEAT, galeed_cli::out::Said::Missing)),
+            };
+            let saved = crate::verdict::save_draft(&d, &me, &case, seat, &md);
             if let Ok(Some(aside)) = &saved {
                 galeed_cli::out::tell(&format!("{}: {}", galeed_cli::names::BINARY, crate::lang::fill1(crate::lang::Key::DoneDraftSavedAside, &aside.display().to_string())));
             }

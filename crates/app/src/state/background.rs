@@ -425,7 +425,7 @@ impl Shell {
         } else if self.seat == SEATS[2] {
             self.duty_chain_time(ctx);
             let signed = crate::reports::signed(&data, &acct).unwrap_or_default();
-            let who = me.clone();
+            let who = crate::moves::record_of(&data, &crate::account::root_of(&data, &acct));
             crate::desk_action::read(self, ctx, false, crate::duty::READ_UNCOMMITTED, move || {
                 let notes = crate::inbox::all_notes(&data, &acct).unwrap_or_default();
                 let mut committed: Vec<String> = Vec::new();
@@ -440,7 +440,7 @@ impl Shell {
                     };
                     let text = |k: &str| n.case.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
                     let ask = crate::publish::CommittedAsk { contract: text(galeed_cli::names::B_CONTRACT), case_id: text(galeed_cli::names::B_ID), from_block: 0, page_blocks: None };
-                    let set = crate::verdict::Submitters { verifiers: vec![who.clone()], ..crate::verdict::Submitters::default() };
+                    let set = crate::verdict::Submitters { verifiers: who.clone(), ..crate::verdict::Submitters::default() };
                     match by_chain.iter_mut().find(|(c, _)| *c == chain) {
                         Some((_, asks)) => asks.push((ask, set)),
                         None => by_chain.push((chain, vec![(ask, set)])),
@@ -458,7 +458,7 @@ impl Shell {
                     let text = |k: &str| n.case.get(k).and_then(galeed::json::Value::as_str).unwrap_or_default().to_string();
                     let wire = crate::endpoints::read_line(&data, &acct, int(galeed_cli::names::B_CHAIN_ID));
                     let ask = crate::publish::CommittedAsk { contract: text(galeed_cli::names::B_CONTRACT), case_id: text(galeed_cli::names::B_ID), from_block: 0, page_blocks: None };
-                    let set = crate::verdict::Submitters { verifiers: vec![who.clone()], ..crate::verdict::Submitters::default() };
+                    let set = crate::verdict::Submitters { verifiers: who.clone(), ..crate::verdict::Submitters::default() };
                     match crate::publish::submissions(&wire, &ask, &set) {
                         Ok(r) => {
                             if let Some(c) = r.rows.iter().find(|c| c.manifest.eq_ignore_ascii_case(pack)) {
@@ -519,6 +519,7 @@ impl Shell {
 
     pub fn sync_pages(&mut self, ctx: Option<&dyn crate::work::Window>, now: u64) {
         self.synced = self.synced.wrapping_add(1);
+        self.follow_papers();
         self.duty_refresh(now, ctx.map(|c| c.handle()), true);
         if self.seat == SEATS[1] && matches!(self.page, crate::state::Page::Stats | crate::state::Page::Cases) && !self.reading_now(crate::desk_task::Read::GuildFigures) {
             crate::gstats::read_guild(self, ctx, true);

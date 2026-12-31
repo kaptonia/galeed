@@ -1110,17 +1110,29 @@ pub fn cite_of(c: &Committed, short_addr: &str) -> Cite {
     }
 }
 
-pub fn draft_path(data: &std::path::Path, addr: &str, case_id: &str) -> Option<std::path::PathBuf> {
+pub fn draft_path(data: &std::path::Path, addr: &str, case_id: &str, seat: Option<u64>) -> Option<std::path::PathBuf> {
     let id = case_id.to_ascii_lowercase();
     let word = id.len() == 66 && id.starts_with("0x") && id[2..].bytes().all(|b| b.is_ascii_hexdigit());
-    word.then(|| galeed_store::places::papers_dir(data, addr).map(|p| p.join(DRAFTS_DIR).join(format!("{id}.{DRAFT_EXT}"))))?
+    word.then(|| galeed_store::places::papers_dir(data, addr).map(|p| p.join(DRAFTS_DIR).join(match seat {
+        Some(n) => format!("{id}-{n}.{DRAFT_EXT}"),
+        None => format!("{id}.{DRAFT_EXT}"),
+    })))?
+}
+
+pub fn drafted_seats(data: &std::path::Path, addr: &str, case_id: &str) -> Vec<u64> {
+    let Some(whole) = draft_path(data, addr, case_id, None) else { return Vec::new() };
+    let id = format!("{}-", case_id.to_ascii_lowercase());
+    let of = |e: std::io::Result<std::fs::DirEntry>| e.ok()?.file_name().to_str()?.strip_prefix(&id)?.strip_suffix(&format!(".{DRAFT_EXT}"))?.parse::<u64>().ok();
+    let mut seats: Vec<u64> = whole.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().filter_map(of).collect();
+    seats.sort_unstable();
+    seats
 }
 
 pub const DRAFTS_DIR: &str = galeed_store::places::fixed::VERDICT_DRAFTS;
 const DRAFT_EXT: &str = "md";
 
-pub fn save_draft(data: &std::path::Path, addr: &str, case_id: &str, md: &str) -> Result<Option<std::path::PathBuf>, String> {
-    let path = draft_path(data, addr, case_id).ok_or_else(|| crate::lang::with_detail(R_DRAFT_CASE, case_id))?;
+pub fn save_draft(data: &std::path::Path, addr: &str, case_id: &str, seat: Option<u64>, md: &str) -> Result<Option<std::path::PathBuf>, String> {
+    let path = draft_path(data, addr, case_id, seat).ok_or_else(|| crate::lang::with_detail(R_DRAFT_CASE, case_id))?;
     let beside = || {
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         (1u32..).map(|n| path.with_file_name(format!("{stem}.unread-{n}.{DRAFT_EXT}"))).find(|at| !at.exists()).unwrap_or_default()
@@ -1147,10 +1159,11 @@ pub fn save_draft(data: &std::path::Path, addr: &str, case_id: &str, md: &str) -
     Ok(aside)
 }
 
-pub fn read_draft(data: &std::path::Path, addr: &str, case_id: &str) -> Result<String, String> {
-    let Some(path) = draft_path(data, addr, case_id) else { return Err(crate::lang::with_detail(R_DRAFT_CASE, case_id)) };
+pub fn read_draft(data: &std::path::Path, addr: &str, case_id: &str, seat: Option<u64>) -> Result<String, String> {
+    let Some(path) = draft_path(data, addr, case_id, seat) else { return Err(crate::lang::with_detail(R_DRAFT_CASE, case_id)) };
     match galeed_store::local::read(&path) {
         Ok(b) => String::from_utf8(b).map_err(|_| crate::lang::with_detail(R_DRAFT_UNREADABLE, "utf-8")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && seat.is_some() => read_draft(data, addr, case_id, None),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(crate::lang::with_detail(R_DRAFT_UNREADABLE, e)),
     }

@@ -104,6 +104,23 @@ impl Shell {
         self.draft_disk_moved = follow_disk(&mut self.draft, &mut self.draft_kept, disk, crate::amanah::Draft::same_stored);
     }
 
+    pub fn follow_papers(&mut self) {
+        crate::kept::forget();
+        self.owed.take();
+        let Some(addr) = self.account() else { return };
+        if self.seat == SEATS[0] {
+            self.read_studio();
+        } else if self.seat == SEATS[1] {
+            if crate::roster::Draft::read(&self.data, &addr).is_some() {
+                self.follow_roster_disk();
+            }
+            let logs = self.panel.pool.iter().find_map(|(_, _, r)| r.as_ref().ok().cloned());
+            if let Some(logs) = logs {
+                crate::engaged::ask(self, &logs, false);
+            }
+        }
+    }
+
     pub fn reread_judge_draft(&mut self) {
         let Some(addr) = self.account() else { return };
         let disk = crate::amanah::Draft::look(&self.data, &addr).ok();
@@ -260,17 +277,16 @@ impl Shell {
                 Reading::Verifier if self.seat == SEATS[2] => self.read_verifier_behind(crate::verifier_books::ALL),
                 Reading::Roster if self.seat == SEATS[1] => self.read_roster(),
                 Reading::Studio => self.read_studio(),
+                Reading::Papers => self.follow_papers(),
                 _ => {}
             }
         }
     }
 
     fn read_case_draft(&mut self, key: &str) {
-        if crate::verdict::Pick::of_key(key).is_none() {
-            return;
-        }
+        let Some(pick) = crate::verdict::Pick::of_key(key) else { return };
         let Some(addr) = self.account() else { return };
-        match crate::verdict::read_draft(&self.data, &addr, crate::verdict::Pick::case_in(key)) {
+        match crate::verdict::read_draft(&self.data, &addr, &pick.case_id, Some(pick.seat)) {
             Ok(md) => self.verdict_md = md,
             Err(why) => self.fail(crate::actions::Refusal::named(why)),
         }

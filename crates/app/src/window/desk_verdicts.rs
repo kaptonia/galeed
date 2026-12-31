@@ -217,6 +217,7 @@ fn messages(ui: &mut egui::Ui, s: &mut Shell, c: &verdict::Committed) {
     let held = crate::window::desk::store::held(s, &here.key);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     crate::window::desk::common::section(ui, t(Key::MsgTab), "", |ui| {
+        let unread = matches!(held, Held::Unread(_));
         let rows = match held {
             Held::Rows(rows) => rows,
             Held::Reading => return galeed_ui::card::form(ui, |ui, fm| fm.note(ui, t(Key::PeekReading))),
@@ -226,7 +227,7 @@ fn messages(ui: &mut egui::Ui, s: &mut Shell, c: &verdict::Committed) {
             }
         };
         let Some(r) = rows.into_iter().find(|r| r.manifest.eq_ignore_ascii_case(&c.manifest)) else {
-            return galeed_ui::card::form(ui, |ui, fm| fm.note(ui, t(Key::EvUnread)));
+            return galeed_ui::card::form(ui, |ui, fm| fm.note(ui, t(if unread { Key::EvUnread } else { Key::EvNotInStore })));
         };
         galeed_ui::card::card(ui, |ui| {
             let mut first = true;
@@ -495,6 +496,10 @@ fn verdict_page(ui: &mut egui::Ui, s: &mut Shell) {
         return crate::window::desk::gone(ui);
     }
     load_if_cited(s);
+    if let Some(me) = crate::window::desk::chat::owner(s) {
+        let here = store_here(s);
+        crate::window::desk::store::load(s, &here, &me);
+    }
     let got = checkout_now(s);
     let mut hit = None;
     if let Some(i) = picked(s) {
@@ -517,8 +522,8 @@ fn verdict_page(ui: &mut egui::Ui, s: &mut Shell) {
         _ => checkout_tab(ui, s),
     }
     if hit == Some(0) {
-        let (addr, case, md) = (s.account().unwrap_or_default(), crate::verdict::Pick::case_in(&s.verdict_for).to_string(), s.verdict_md.clone());
-        match crate::desk_action::save_verdict_draft(s, addr, case, md) {
+        let (addr, case, seat, md) = (s.account().unwrap_or_default(), crate::verdict::Pick::case_in(&s.verdict_for).to_string(), crate::verdict::Pick::of_key(&s.verdict_for).map(|p| p.seat), s.verdict_md.clone());
+        match crate::desk_action::save_verdict_draft(s, addr, case, seat, md) {
             Ok(None) => s.toast.say(t(Key::DoneDraftSaved)),
             Ok(Some(_)) => s.toast.say(t(Key::DoneDraftSavedAside)),
             Err(e) => s.fail(crate::actions::Refusal::named(e)),
@@ -553,16 +558,8 @@ fn evidence_tab(ui: &mut egui::Ui, s: &mut Shell) {
         galeed_ui::paint::text(ui, &t(Key::VerdictCommittedEmpty), galeed_ui::tokens::Type::Small, c(C::Warn));
     }
     let groups = verdict::grouped(&cc.set, &mine);
-    let here = store_here(s);
-    if let Some(me) = crate::window::desk::chat::owner(s) {
-        crate::window::desk::store::load(s, &here, &me);
-    }
-    let (held, unheld) = match crate::window::desk::store::held(s, &here.key) {
-        Held::Rows(rows) => (Some(rows), String::new()),
-        Held::Reading => (None, t(Key::PeekReading).to_string()),
-        Held::Unread(why) => (None, super::refusal_sentence(&crate::actions::Refusal::named(why))),
-    };
-    if held.is_none() {
+    let held = crate::window::desk::store::shown(s, &store_here(s).key);
+    if let Some(unheld) = store_unheld(s) {
         galeed_ui::card::form(ui, |ui, fm| fm.note(ui, &unheld));
         ui.add_space(galeed_ui::tokens::CARD_GAP);
     }
@@ -734,12 +731,17 @@ fn cite_menu(ctx: &egui::Context, anchor: egui::Rect, rows: &[crate::exhibits::R
 
 pub const BULLET: &str = "·";
 
+fn store_unheld(s: &Shell) -> Option<String> {
+    match crate::window::desk::store::held(s, &store_here(s).key) {
+        Held::Rows(_) => None,
+        Held::Reading => Some(t(Key::PeekReading).to_string()),
+        Held::Unread(why) => Some(super::refusal_sentence(&crate::actions::Refusal::named(why))),
+    }
+}
+
 fn body_tab(ui: &mut egui::Ui, s: &mut Shell) {
     let mut import = false;
     let here = store_here(s);
-    if let Some(me) = crate::window::desk::chat::owner(s) {
-        crate::window::desk::store::load(s, &here, &me);
-    }
     let landed: Vec<crate::exhibits::Row> = crate::window::desk::store::shown(s, &here.key).unwrap_or_default().into_iter().filter(|r| r.state == crate::exhibits::ROW_LANDED).collect();
     let mut cite: Option<usize> = None;
     let mut cite_anchor: Option<egui::Rect> = None;
@@ -766,7 +768,11 @@ fn body_tab(ui: &mut egui::Ui, s: &mut Shell) {
         galeed_ui::paint::text(ui, &(fill1(Key::VerdictCitesCount, &(cites.len()).to_string())), galeed_ui::tokens::Type::Small, c(C::Ink3));
         let stored: Vec<String> = landed.iter().map(|r| r.manifest.clone()).collect();
         let unresolved = verdict::unresolved(&cites, &stored);
-        if !unresolved.is_empty() {
+        let unheld = store_unheld(s).filter(|_| !cites.is_empty());
+        if let Some(unheld) = &unheld {
+            galeed_ui::paint::text(ui, unheld, galeed_ui::tokens::Type::Small, c(C::Ink3));
+        }
+        if unheld.is_none() && !unresolved.is_empty() {
             crate::window::desk::common::fault_line(ui, t(Key::VerdictUnresolved));
             galeed_ui::fold::fold(ui, "verdict.unresolved.raw", t(Key::ToastDetail), |ui| {
                 for m in &unresolved {
@@ -824,7 +830,7 @@ fn rung_lines(ui: &egui::Ui, s: &mut Shell, r: verdict::Rungs) -> Vec<Option<Str
     let read = crate::outcome::want(s, Some(ui.ctx()), seat.venue_at(&item), &seat.case_id, seat.seat, crate::outcome::Ask::Rungs { min: r.min, max: r.max }, false);
     match read {
         Some(Ok(got)) => (0..r.rungs).map(|n| match got.at(Some(n)) {
-            Some(Ok(o)) => crate::outcome::heading(&got.roles, o),
+            Some(Ok(o)) => crate::outcome::heading(&got.roles, o, seat.amount.value()),
             _ => None,
         }).collect(),
         _ => Vec::new(),
@@ -891,7 +897,11 @@ fn checkout_tab(ui: &mut egui::Ui, s: &mut Shell) {
         .map(|&i| {
             let key = verdict::CHECKS[i];
             let mark = if got.passed[i] { galeed_ui::mark::Mark::Ok } else if got.warnings.contains(&key) { galeed_ui::mark::Mark::Warn } else { galeed_ui::mark::Mark::Todo };
-            let tail = (i == 0 && cited > 0).then(|| fill1(Key::VerdictCitesN, &cited.to_string()));
+            let tail = match i {
+                0 if cited > 0 => Some(fill1(Key::VerdictCitesN, &cited.to_string())),
+                1 if cited > 0 => store_unheld(s),
+                _ => None,
+            };
             (mark, super::said(key), tail)
         })
         .collect();

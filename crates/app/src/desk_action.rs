@@ -840,8 +840,8 @@ records! {
     TakePack fn take_pack(addr: String, case_id: String, onchain: String, at: PathBuf) -> Result<crate::verdict::Pack, Refusal>
         = |s, now| Ok(crate::verdict::take_pack(&s.data, &addr, &case_id, &onchain, &at, now));
         held |r| Err(r); ledger false; act None;
-    SaveVerdictDraft fn save_verdict_draft(addr: String, case_id: String, md: String) -> Result<Option<PathBuf>, String>
-        = |s, now| { let _ = now; crate::verdict::save_draft(&s.data, &addr, &case_id, &md) };
+    SaveVerdictDraft fn save_verdict_draft(addr: String, case_id: String, seat: Option<u64>, md: String) -> Result<Option<PathBuf>, String>
+        = |s, now| { let _ = now; crate::verdict::save_draft(&s.data, &addr, &case_id, seat, &md) };
         held |r| Err(r.name()); ledger false; act None;
     SaveWalletPrefs fn save_wallet_prefs(addr: String, set: crate::wallet::Set) -> Result<crate::wallet::Prefs, String>
         = |s, now| { let _ = now; let (prefs, wrote) = crate::wallet::change(&s.data, &addr, |p| set.apply(p)); wrote.map(|()| prefs) };

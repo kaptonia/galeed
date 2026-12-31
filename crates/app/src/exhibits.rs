@@ -74,6 +74,7 @@ pub fn receipt_of<'a>(b: &'a Book, id: &str) -> Option<&'a Stored> {
 
 pub fn evidence_face(data: &Path, owner: &str, b: &Book, e: &Stored, l: &Letter) -> Value {
     let id = e.letter.id_hex();
+    let words = cp::RoleWords::of(data, owner, &l.case);
     let v = verdict_in(b, &id);
     let manifest = l.manifest.clone().unwrap_or_default();
     let root = crate::account::root_of(data, owner);
@@ -83,7 +84,7 @@ pub fn evidence_face(data: &Path, owner: &str, b: &Book, e: &Stored, l: &Letter)
     let v = if kept.is_some() && !settled { Verdict::of(CHECKED, None) } else { v };
     let receipt = receipt_of(b, &id).map_or(Value::Null, |r| {
         let rid = r.letter.id_hex();
-        obj(vec![("id", s(&rid)), ("delivery", delivery_face(&b.deliveries(&rid)))])
+        obj(vec![("id", s(&rid)), ("delivery", delivery_face(&words, &b.deliveries(&rid)))])
     });
     obj(vec![
         ("manifest", s(&manifest)),
@@ -97,8 +98,8 @@ pub fn evidence_face(data: &Path, owner: &str, b: &Book, e: &Stored, l: &Letter)
     ])
 }
 
-pub fn delivery_face(ds: &[Delivery]) -> Value {
-    let to = ds.iter().map(|d| obj(vec![("address", s(&d.address)), ("role", s(&d.seat)), ("state", s(&d.state)), ("why", d.why.clone().map_or(Value::Null, Value::Str))])).collect();
+pub fn delivery_face(words: &cp::RoleWords, ds: &[Delivery]) -> Value {
+    let to = ds.iter().map(|d| obj(vec![("address", s(&d.address)), ("role", s(&words.row(&d.seat))), ("state", s(&d.state)), ("why", d.why.clone().map_or(Value::Null, Value::Str))])).collect();
     obj(vec![("sending", Value::Bool(ds.iter().any(|d| d.state == "sending"))), ("to", Value::Arr(to))])
 }
 
@@ -1176,8 +1177,8 @@ fn announce(h: &Home, owner: &str, c: &CaseRef, class: &str, manifest: &str) -> 
 }
 
 
-fn added_face(o: &Out) -> Value {
-    obj(vec![("id", s(&o.id)), ("seq", Value::Int(o.seq)), ("delivery", delivery_face(&o.to))])
+fn added_face(words: &cp::RoleWords, o: &Out) -> Value {
+    obj(vec![("id", s(&o.id)), ("seq", Value::Int(o.seq)), ("delivery", delivery_face(words, &o.to))])
 }
 
 pub fn listed_name(name: &str, bytes: &[u8]) -> String {
@@ -1197,7 +1198,7 @@ fn announce_once(data: &Path, owner: &str, c: &CaseRef, class: &str, manifest: &
     if post::book_of(&h, owner, c).is_ok_and(|b| announced(&b, class, manifest)) {
         return Ok(Value::Null);
     }
-    announce(&h, owner, c, class, manifest).map(|o| added_face(&o))
+    announce(&h, owner, c, class, manifest).map(|o| added_face(&cp::RoleWords::of(data, owner, &c.case), &o))
 }
 
 fn self_commit(data: &Path, owner: &str, key: &galeed::cryptox::Privkey, c: &CaseRef, w: &Wire, manifest: &str) -> Result<Value, Value> {
@@ -1312,16 +1313,22 @@ pub fn drop_self(data: &Path, owner: &str, c: &CaseRef, manifest: &str) -> Resul
 pub fn add_verifier(data: &Path, owner: &str, c: &CaseRef, verifier: &str, pack: &Path, now: u64) -> Result<Value, Said> {
     let w = net_on(data, owner, c.case.chain)?;
     let chain = committed_on(&w, c).map_err(|why| no(E_CHAIN, why))?;
-    let theirs: Vec<Committed> = chain.into_iter().filter(|r| r.by.eq_ignore_ascii_case(verifier)).collect();
-    let row = crate::verdict::pack_submission(pack, &theirs).ok_or_else(|| no(E_NOT_COMMITTED, verifier))?.clone();
+    let under = |keys: &[String]| {
+        let theirs: Vec<Committed> = chain.iter().filter(|r| has(keys, &r.by)).cloned().collect();
+        crate::verdict::pack_submission(pack, &theirs).cloned()
+    };
+    let row = match under(&[verifier.to_string()]) {
+        Some(row) => row,
+        None => under(&stands_for(&w.0, &w.1, c.case.chain, verifier)?).ok_or_else(|| no(E_NOT_COMMITTED, verifier))?,
+    };
     let root = crate::account::root_of(data, owner);
     let p = crate::verdict::take_pack(data, &root, &c.case.case_id, &row.manifest, pack, now);
     if !p.unpacked {
         return Err(no(E_PACK, p.says));
     }
-    crate::dossier::landed(data, &root, &c.case.case_id, &row.manifest, Some(verifier), now).map_err(|e| no(E_UNSAVED, e))?;
+    crate::dossier::landed(data, &root, &c.case.case_id, &row.manifest, Some(&row.by), now).map_err(|e| no(E_UNSAVED, e))?;
     let added = announce_once(data, owner, c, CLASS_VERIFIER, &row.manifest, now)?;
-    let mut out = vec![("ok", Value::Bool(true)), ("class", s(CLASS_VERIFIER)), ("manifest", s(&row.manifest)), ("by", s(&verifier.to_ascii_lowercase())), ("block", Value::Int(row.block)), ("added", added)];
+    let mut out = vec![("ok", Value::Bool(true)), ("class", s(CLASS_VERIFIER)), ("manifest", s(&row.manifest)), ("by", s(&row.by.to_ascii_lowercase())), ("block", Value::Int(row.block)), ("added", added)];
     out.extend(case_members(c));
     Ok(obj(out))
 }
@@ -1384,6 +1391,14 @@ mod tests {
     const S: &str = "0x00000000000000000000000000000000000000c1";
     const V: &str = "0x00000000000000000000000000000000000000e1";
     const J: &str = "0x00000000000000000000000000000000000000d1";
+
+    #[test]
+    fn a_receipts_delivery_names_each_party_in_the_contracts_own_words() {
+        let to = |a: &str, seat: &str| Delivery { address: a.into(), seat: seat.into(), state: "delivered".into(), why: None, stands_for: String::new() };
+        let roles = |words: &cp::RoleWords| delivery_face(words, &[to(B, "buyer"), to(S, "seller"), to(J, "judge")]).get("to").and_then(Value::as_arr).map(|a| a.iter().filter_map(|r| r.get("role")?.as_str().map(str::to_string)).collect::<Vec<_>>());
+        assert_eq!(roles(&cp::RoleWords::said(&["serving", "paying"])).unwrap(), ["serving", "paying", "judge"], "victim: one matching people by role, told a service contract has a buyer and a seller");
+        assert_eq!(roles(&cp::RoleWords::said(&[])).unwrap(), ["buyer", "seller", "judge"]);
+    }
 
     fn row(by: &str, block: u64, log_index: u64, seed: u8) -> Committed {
         Committed { chain: 0, case_id: String::new(), at: String::new(), manifest: format!("0x{}", format!("{seed:02x}").repeat(32)), by: by.into(), block, log_index, verifier: None, note_hash: None, produced: false }

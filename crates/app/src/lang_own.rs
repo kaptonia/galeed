@@ -389,7 +389,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 592] = [
+const REFUSAL: [(&str, Key); 594] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -871,6 +871,8 @@ const REFUSAL: [(&str, Key); 592] = [
     (galeed_cli::names::R_ON_CHAIN, Key::RefusalOnChain),
     (crate::amanah::R_VENUE_EXISTS, Key::RefusalVenueExists),
     (crate::panel::R_NO_TARGET, Key::RefusalPanelTargetAbsent),
+    (crate::panel::R_LATE_ROSTER, Key::RefusalEngageLateRoster),
+    (crate::panel::R_LATE_CHECK, Key::RefusalEngageLateCheck),
     (crate::moves::R_HOUSE_UNCOPIED, Key::RefusalHouseUncopied),
     (crate::moves::R_SWEEP_UNKEPT, Key::RefusalSweepUnkept),
     (crate::moves::R_SWEEP_UNSETTLED, Key::RefusalSweepUnsettled),

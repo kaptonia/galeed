@@ -263,9 +263,9 @@ pub fn venue_lines(labels: &[(String, String)], body: &Value, track: &str, only:
         if track != galeed_cli::names::TRACK_PERSONAL {
             return (who.clone(), it.chain_id, crate::venues::name_of(labels, it.chain_id, who), kind.to_string());
         }
-        let mode = crate::resolve::mode_of(body, &it.contract, &it.code_hash, it.standard);
+        let mode = crate::resolve::mode_of(body, it.chain_id, &it.contract, &it.code_hash, it.standard);
         let mode_word = crate::window::desk::said_in(Key::of_studio_mode(&mode), &mode);
-        let cap = crate::resolve::cap_of(body, &it.contract, &it.code_hash, it.standard).map_or_else(|| t(Key::StudioAcceptanceUnlimited).to_string(), |n| n.to_string());
+        let cap = crate::resolve::cap_of(body, it.chain_id, &it.contract, &it.code_hash, it.standard).map_or_else(|| t(Key::StudioAcceptanceUnlimited).to_string(), |n| n.to_string());
         (who.clone(), it.chain_id, crate::venues::name_of(labels, it.chain_id, who), format!("{kind} · {mode_word} · {} {cap}", t(Key::StudioAcceptanceMaxOpen)))
     };
     venues_joined(items.iter().map(line).collect(), chains)
@@ -399,7 +399,7 @@ fn case_quote_of(s: &Shell, i: usize) -> (Option<Quote>, Option<Vec<u8>>) {
     let Some((body, quotes)) = crate::window::desk::cases::material_of(s, i) else { return (None, None) };
     let (Some(seat), Some(item)) = (s.seats.get(i), s.seat_items.get(i)) else { return (None, None) };
     let contract = seat.venue_at(item).to_string();
-    let keys = crate::resolve::quote_keys_of(&body, &item.code_hash, item.standard);
+    let keys = crate::resolve::quote_keys_of(&body, item.chain_id, &item.code_hash, item.standard);
     let pool = s.resolved.get(i).and_then(|r| r.hit.as_ref()).is_some_and(|h| h.track != galeed_cli::names::TRACK_PERSONAL);
     let raw = if pool { s.resolved.get(i).and_then(|r| r.covenant.clone()).unwrap_or(Value::Null) } else { body.get(amanah::member::QUOTES).cloned().unwrap_or(Value::Null) };
     let want = amanah::want_keys(item.chain_id, &contract, &item.code_hash, &seat.token, &keys).unwrap_or_default();
@@ -422,8 +422,8 @@ pub fn case_locked(ui: &mut egui::Ui, s: &mut Shell, case_key: &str) {
     let state = match agrees {
         Some(crate::resolve::Quote::Agrees) => t(Key::CovQuoteAgrees).to_string(),
         Some(crate::resolve::Quote::Differs { .. }) => t(Key::CovQuoteDiffers).to_string(),
+        Some(crate::resolve::Quote::Unproven) | None => t(Key::SetNotRead).to_string(),
         Some(q) => crate::window::desk::said(q.name()),
-        None => t(Key::SetNotRead).to_string(),
     };
     let size = bytes.as_ref().map_or_else(|| "—".to_string(), |b| fill1(Key::SizeBytes, &b.len().to_string()));
     let mut open = false;

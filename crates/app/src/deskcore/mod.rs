@@ -98,6 +98,10 @@ pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
         if let Some(until) = ends_later(f.tail()) {
             return (crate::lang::fill1(Key::PanelEndsLater, &crate::clock::time_text(until, crate::when::zone())), None);
         }
+        if let Some((why, chain)) = crate::panel::late_said(f.tail()) {
+            let k = crate::actions::refusal_key(why).unwrap_or(Key::RefusalEngageLateCheck);
+            return (crate::lang::fill1(k, &crate::own::chain_name(None, chain).unwrap_or_else(|| crate::own::chains_said(&[chain]))), None);
+        }
         if let Some(said) = payout_unread(f.tail()) {
             return said;
         }

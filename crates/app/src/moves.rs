@@ -694,7 +694,7 @@ pub fn sweep_on_move(data: &Path, household: &str, line: &crate::publish::Line, 
 pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, key: &galeed::cryptox::Privkey, to: &str, pay_to: &str) -> Result<Settled, String> {
     use galeed_cli::succession::Sweep;
     let from = galeed::hexform::encode(&key.address());
-    let before = kept(data, household, chain, &from, to);
+    let mut before = kept(data, household, chain, &from, to);
     let pay = address20(pay_to).ok_or_else(|| n::R_REQUEST_FORM.to_string())?;
     let (net, eps) = line.open(chain)?;
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
@@ -702,14 +702,19 @@ pub fn sweep(data: &Path, household: &str, line: &crate::publish::Line, chain: u
     let read = |weakest: &mut &'static str| galeed_cli::succession::sweep_reading(&net, &eps, chain, &key.address(), &pay, weakest).map_err(says);
     let mut included = false;
     if let Some(Kept { settled: Settled::Sent { tx, .. }, landed: false, .. }) = &before {
-        included = match out_of(&net, &eps, chain, tx)? {
+        let sent = galeed_cli::net::sent_together(data, chain, &from, tx);
+        if let [_, .., last] = sent.as_slice() {
+            net.check_stuck(&eps, chain, &from, last);
+        }
+        included = match out_of(&net, &eps, chain, &sent)? {
             Out::Landed => true,
             Out::Nowhere => false,
-            Out::Waits => match read(&mut weakest)? {
-                Sweep::Send { fees, .. } if net.rest_stranded(&eps, chain, &key.address(), tx, fees.data) => false,
+            Out::Waits(tx) => match read(&mut weakest)? {
+                Sweep::Send { fees, .. } if net.rest_stranded(&eps, chain, &key.address(), &tx, fees.data) => false,
                 _ => return Err(crate::lang::with_detail(R_SWEEP_IN_FLIGHT, tx)),
             },
         };
+        before = kept(data, household, chain, &from, to);
     }
     let cleared = galeed_cli::v1::clear_delegation_on(&net, &eps, chain, key);
     if cleared.get(n::K_OK) != Some(&Value::Bool(true)) {
@@ -752,20 +757,20 @@ pub fn follow(l: &galeed_cli::net::Landing<'_>) {
 
 enum Out {
     Landed,
-    Waits,
+    Waits(String),
     Nowhere,
 }
 
-fn out_of(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, tx: &str) -> Result<Out, String> {
+fn out_of(net: &galeed_cli::net::Net, eps: &galeed_chain::endpoints::Endpoints, chain: u64, sent: &[String]) -> Result<Out, String> {
     use galeed_chain::{send::Confirm, settle::{confirm, tx_seen, Seen}};
-    if let (Confirm::Included { .. }, _) = confirm(&net.wire, eps, chain, &[tx.to_string()], std::time::Duration::ZERO, &[], None) {
+    if let (Confirm::Included { .. }, _) = confirm(&net.wire, eps, chain, sent, std::time::Duration::ZERO, &[], None) {
         return Ok(Out::Landed);
     }
-    match tx_seen(&net.wire, eps, chain, tx) {
-        Seen::NotHeld => Ok(Out::Nowhere),
-        Seen::Held => Ok(Out::Waits),
-        Seen::Unread => Err(crate::publish::CHAIN_UNREAD.to_string()),
+    let seen: Vec<(&String, Seen)> = sent.iter().rev().map(|tx| (tx, tx_seen(&net.wire, eps, chain, tx))).collect();
+    if let Some((tx, _)) = seen.iter().find(|(_, s)| *s == Seen::Held) {
+        return Ok(Out::Waits((*tx).clone()));
     }
+    if seen.iter().any(|(_, s)| *s == Seen::Unread) { Err(crate::publish::CHAIN_UNREAD.to_string()) } else { Ok(Out::Nowhere) }
 }
 
 pub fn sweep_leave(data: &Path, household: &str, line: &crate::publish::Line, chain: u64, from: &str, to: &str) -> Result<Settled, String> {

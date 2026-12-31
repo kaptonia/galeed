@@ -270,7 +270,9 @@ impl Win {
             _ => None,
         };
         if let Some((name, kind, n)) = said {
-            let words = if n > 1 { fill2(Key::NavDoingMore, &name, &n.to_string()) } else { fill1(Key::NavDoing, &name) };
+            let words = if let Some(own) = head.is_none().then(|| self.own_doing()).flatten() {
+                own
+            } else if n > 1 { fill2(Key::NavDoingMore, &name, &n.to_string()) } else { fill1(Key::NavDoing, &name) };
             return (words, rail::Voice::Task, Some(kind.and_then(crate::task::stage).and_then(|s| s.frac())), sync);
         }
         if !self.ux.syncing.is_empty() {

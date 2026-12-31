@@ -211,6 +211,7 @@ pub enum Quote {
     Agrees,
     NoShare,
     Differs { want: String, got: String },
+    Unproven,
 }
 
 impl Quote {
@@ -220,6 +221,7 @@ impl Quote {
             Quote::Agrees => "agrees",
             Quote::NoShare => "no-share",
             Quote::Differs { .. } => "differs",
+            Quote::Unproven => "unproven",
         }
     }
 
@@ -228,6 +230,7 @@ impl Quote {
             Quote::Agrees => galeed_cli::v3::Locked::Own,
             Quote::NotFrozen => galeed_cli::v3::Locked::NoQuote,
             Quote::NoShare | Quote::Differs { .. } => galeed_cli::v3::Locked::Apart,
+            Quote::Unproven => galeed_cli::v3::Locked::Unproven,
         }
     }
 
@@ -290,6 +293,14 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    pub fn apart(&self) -> bool {
+        self.hit.is_some() && self.quote.disagrees()
+    }
+
+    pub fn locked(&self) -> galeed_cli::v3::Locked {
+        if self.quote.disagrees() && !self.apart() { galeed_cli::v3::Locked::Unproven } else { self.quote.locked() }
+    }
+
     pub fn ready_to_rule(&self) -> bool {
         self.not_ready().is_none()
     }
@@ -301,6 +312,7 @@ impl Resolved {
         match (&self.quote, self.accept) {
             (Quote::NoShare, _) => Some(SAYS_NO_SHARE),
             (Quote::Differs { .. }, _) => Some(SAYS_QUOTE),
+            (Quote::Unproven, _) => Some(crate::offers::SAYS_UNREAD),
             (_, Accept::Differs) => Some(SAYS_ACCEPT),
             _ => None,
         }
@@ -328,6 +340,7 @@ impl Resolved {
         match (&self.quote, self.accept) {
             (Quote::NoShare, _) => Some(SAYS_NO_SHARE),
             (Quote::Differs { .. }, _) => Some(SAYS_QUOTE),
+            (Quote::Unproven, _) => Some(crate::offers::SAYS_UNREAD),
             (_, Accept::Differs) => Some(SAYS_ACCEPT),
             _ => None,
         }
@@ -397,7 +410,7 @@ pub fn resolve(index: &[Indexed], body: &Value, quotes: &[amanah::Quote], covena
         }
         _ => {
             let policy = own.and_then(|i| i.body.as_ref()).unwrap_or(body);
-            (mode_of(policy, contract, code_hash, standard), boundary_chain(on_case(own), declared_anchor_chain(policy), standard, chain_id), quote_keys_of(policy, code_hash, standard))
+            (mode_of(policy, chain_id, contract, code_hash, standard), boundary_chain(on_case(own), declared_anchor_chain(policy), standard, chain_id), quote_keys_of(policy, chain_id, code_hash, standard))
         }
     };
     Resolved {
@@ -436,41 +449,30 @@ fn pick_share<'a>(shares: &'a [Share], chain_id: u64, contract: &str, code_hash:
     want.iter().find_map(|k| shares.iter().find(|(key, _)| key == k)).and_then(|(_, b)| b.as_deref())
 }
 
-pub fn quote_keys_of(body: &Value, code_hash: &str, standard: bool) -> String {
-    if !standard {
-        return String::new();
-    }
-    let Some(Value::Arr(items)) = body.get(amanah::member::STANDARDS) else { return String::new() };
-    for it in items {
-        let here = it.get(amanah::member::CODE_HASH).and_then(Value::as_str).unwrap_or_default();
-        if here.eq_ignore_ascii_case(code_hash) {
-            return it.get(amanah::member::QUOTE_KEYS).and_then(Value::as_str).unwrap_or_default().to_string();
-        }
-    }
-    String::new()
+fn item_on<'a>(body: &'a Value, chain: u64, contract: &str, code_hash: &str, standard: bool) -> Option<&'a Value> {
+    let (list, key, want) = if standard { (amanah::member::STANDARDS, amanah::member::CODE_HASH, code_hash) } else { (amanah::member::VENUES, amanah::member::CONTRACT, contract) };
+    let here = |it: &&Value| it.get(amanah::member::CHAIN_ID) == Some(&Value::Int(chain)) && it.get(key).and_then(Value::as_str).unwrap_or_default().eq_ignore_ascii_case(want);
+    body.get(list)?.as_arr()?.iter().find(here)
 }
 
-pub fn mode_of(body: &Value, contract: &str, code_hash: &str, standard: bool) -> String {
-    let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
-    let Some(Value::Arr(items)) = body.get(key) else { return galeed_cli::names::MODE_MANUAL.to_string() };
-    let want = if standard { code_hash } else { contract };
-    for it in items {
-        let here = it.get(if standard { amanah::member::CODE_HASH } else { amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default();
-        if here.eq_ignore_ascii_case(want) {
-            return it.get(amanah::member::ACCEPTANCE).and_then(|a| a.get(amanah::member::MODE)).and_then(Value::as_str).unwrap_or(galeed_cli::names::MODE_MANUAL).to_string();
-        }
-    }
-    galeed_cli::names::MODE_MANUAL.to_string()
+pub fn quote_keys_of(body: &Value, chain: u64, code_hash: &str, standard: bool) -> String {
+    let item = standard.then(|| item_on(body, chain, "", code_hash, true)).flatten();
+    item.and_then(|it| it.get(amanah::member::QUOTE_KEYS)).and_then(Value::as_str).unwrap_or_default().to_string()
 }
 
-pub fn view_of(body: &Value, contract: &str, code_hash: &str, standard: bool, role: &str) -> Option<(galeed_venue::read::ViewDecl, usize)> {
+pub fn mode_of(body: &Value, chain: u64, contract: &str, code_hash: &str, standard: bool) -> String {
+    let item = item_on(body, chain, contract, code_hash, standard);
+    item.and_then(|it| it.get(amanah::member::ACCEPTANCE)).and_then(|a| a.get(amanah::member::MODE)).and_then(Value::as_str).unwrap_or(galeed_cli::names::MODE_MANUAL).to_string()
+}
+
+fn case_views(it: &Value) -> impl Iterator<Item = &Value> {
     use galeed_cli::names as n;
-    let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
-    let Some(Value::Arr(items)) = body.get(key) else { return None };
-    let want = if standard { code_hash } else { contract };
-    let it = items.iter().find(|it| it.get(if standard { amanah::member::CODE_HASH } else { amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default().eq_ignore_ascii_case(want))?;
-    let Some(Value::Arr(views)) = it.get(n::S_VIEWS) else { return None };
-    let v = views.iter().find(|v| v.get(n::S_ROLE).and_then(Value::as_str) == Some(role) && v.get(n::S_TARGET).and_then(Value::as_str).unwrap_or(n::S_TARGET_VENUE) == n::S_TARGET_VENUE)?;
+    it.get(n::S_VIEWS).and_then(Value::as_arr).into_iter().flatten().filter(|v| v.get(n::S_TARGET).and_then(Value::as_str).unwrap_or(n::S_TARGET_VENUE) == n::S_TARGET_VENUE)
+}
+
+pub fn view_of(body: &Value, chain: u64, contract: &str, code_hash: &str, standard: bool, role: &str) -> Option<(galeed_venue::read::ViewDecl, usize)> {
+    use galeed_cli::names as n;
+    let v = case_views(item_on(body, chain, contract, code_hash, standard)?).find(|v| v.get(n::S_ROLE).and_then(Value::as_str) == Some(role))?;
     let at = match v.get(n::S_AT) {
         Some(Value::Int(x)) => *x as usize,
         _ => 0,
@@ -479,27 +481,12 @@ pub fn view_of(body: &Value, contract: &str, code_hash: &str, standard: bool, ro
 }
 
 pub fn views_of(body: &Value, chain: u64, contract: &str, code_hash: &str, standard: bool) -> Vec<crate::venue_data::Declared> {
-    use galeed_cli::names as n;
-    let (list, key, want) = if standard { (amanah::member::STANDARDS, amanah::member::CODE_HASH, code_hash) } else { (amanah::member::VENUES, amanah::member::CONTRACT, contract) };
-    let Some(Value::Arr(items)) = body.get(list) else { return Vec::new() };
-    let here = |it: &&Value| it.get(amanah::member::CHAIN_ID) == Some(&Value::Int(chain)) && it.get(key).and_then(Value::as_str).unwrap_or_default().eq_ignore_ascii_case(want);
-    let Some(Value::Arr(views)) = items.iter().find(here).and_then(|it| it.get(n::S_VIEWS)) else { return Vec::new() };
-    let on_case = |v: &&Value| v.get(n::S_TARGET).and_then(Value::as_str).unwrap_or(n::S_TARGET_VENUE) == n::S_TARGET_VENUE;
     let named = |v: &Value| v.get(galeed_venue::read::view_key::FUNCTION).and_then(Value::as_str).unwrap_or_default().to_string();
-    views.iter().filter(on_case).map(|v| crate::venue_data::Declared { function: named(v), decl: galeed_venue::read::view_decl(v) }).collect()
+    item_on(body, chain, contract, code_hash, standard).into_iter().flat_map(case_views).map(|v| crate::venue_data::Declared { function: named(v), decl: galeed_venue::read::view_decl(v) }).collect()
 }
 
-pub fn cap_of(body: &Value, contract: &str, code_hash: &str, standard: bool) -> Option<u64> {
-    let key = if standard { amanah::member::STANDARDS } else { amanah::member::VENUES };
-    let Some(Value::Arr(items)) = body.get(key) else { return None };
-    let want = if standard { code_hash } else { contract };
-    for it in items {
-        let here = it.get(if standard { amanah::member::CODE_HASH } else { amanah::member::CONTRACT }).and_then(Value::as_str).unwrap_or_default();
-        if here.eq_ignore_ascii_case(want) {
-            return galeed_cli::v3::max_open(it.get(amanah::member::ACCEPTANCE).unwrap_or(&Value::Null));
-        }
-    }
-    None
+pub fn cap_of(body: &Value, chain: u64, contract: &str, code_hash: &str, standard: bool) -> Option<u64> {
+    galeed_cli::v3::max_open(item_on(body, chain, contract, code_hash, standard)?.get(amanah::member::ACCEPTANCE).unwrap_or(&Value::Null))
 }
 
 #[cfg(test)]
@@ -671,6 +658,16 @@ mod tests {
     }
 
     #[test]
+    fn a_seat_whose_version_is_not_in_hand_is_not_said_to_lock_another_quote() {
+        let (_, was) = priced(100);
+        let r = drawn(&[], &was, &Value::Null);
+        assert_eq!((r.hit.is_none(), &r.quote, r.apart(), r.locked()), (true, &Quote::NoShare, false, galeed_cli::v3::Locked::Unproven), "victim: a judge just drawn, whose guild published anew and whose copy is not taken yet, told the price is not his and shown no offer to take");
+        assert_eq!(r.not_ready(), Some(SAYS_NO_HIT));
+        let read_none = Resolved { quote: Quote::Unproven, hit: Some(Hit { key: Key::Text, entry_id: "0xg1".into(), version: 1, track: GUILD.into() }), ..r };
+        assert_eq!((read_none.not_ready(), read_none.says(), read_none.ready_to_rule()), (Some(crate::offers::SAYS_UNREAD), Some(SAYS_NO_CHAIN), false), "the guild's covenant not read: said so, and nothing is signed on it");
+    }
+
+    #[test]
     fn a_case_frozen_at_a_published_version_is_reconciled_against_that_version_not_the_draft() {
         let key = amanah::quote_key(1, "0xaa", Some("0xtok"));
         let v1 = amanah::Quote::blank(&key, "(bool autoAccept)");
@@ -802,18 +799,21 @@ mod tests {
 
     #[test]
     fn the_mode_and_the_cap_come_from_the_item_that_was_declared() {
-        let item = |code: &str, mode: &str, cap: Option<u64>| {
+        let item = |chain: u64, code: &str, mode: &str, cap: Option<u64>| {
             let mut acc = vec![(amanah::member::MODE.to_string(), Value::Str(mode.into()))];
             if let Some(n) = cap {
                 acc.push((amanah::member::MAX_OPEN.to_string(), Value::Int(n)));
             }
-            Value::Obj(vec![(amanah::member::ACCEPTANCE.to_string(), Value::Obj(acc)), (amanah::member::CODE_HASH.to_string(), Value::Str(code.into()))])
+            Value::Obj(vec![(amanah::member::ACCEPTANCE.to_string(), Value::Obj(acc)), (amanah::member::CHAIN_ID.to_string(), Value::Int(chain)), (amanah::member::CODE_HASH.to_string(), Value::Str(code.into()))])
         };
-        let body = Value::Obj(vec![(amanah::member::STANDARDS.to_string(), Value::Arr(vec![item("0xcc", galeed_cli::names::MODE_DESK, Some(3))]))]);
-        assert_eq!(mode_of(&body, "", "0xcc", true), galeed_cli::names::MODE_DESK);
-        assert_eq!(cap_of(&body, "", "0xcc", true), Some(3));
-        assert_eq!(mode_of(&body, "", "0xOTHER", true), galeed_cli::names::MODE_MANUAL);
-        assert_eq!(cap_of(&body, "", "0xOTHER", true), None);
+        let (desk, by_hand) = (galeed_cli::names::MODE_DESK, galeed_cli::names::MODE_MANUAL);
+        for (first, then) in [((desk, Some(3)), (by_hand, None)), ((by_hand, None), (desk, Some(3)))] {
+            let body = Value::Obj(vec![(amanah::member::STANDARDS.to_string(), Value::Arr(vec![item(1, "0xcc", first.0, first.1), item(10, "0xcc", then.0, then.1)]))]);
+            let on = |chain: u64| (mode_of(&body, chain, "", "0xcc", true), cap_of(&body, chain, "", "0xcc", true));
+            assert_eq!((on(1), on(10)), ((first.0.to_string(), first.1), (then.0.to_string(), then.1)), "victim: a judge who takes cases by hand on one network, whose desk takes one there by itself because the network listed first is automatic");
+            assert_eq!(on(8453), (by_hand.to_string(), None), "a network the covenant does not name");
+            assert_eq!((mode_of(&body, 1, "", "0xOTHER", true).as_str(), cap_of(&body, 1, "", "0xOTHER", true)), (by_hand, None));
+        }
     }
 
     #[test]
@@ -831,15 +831,15 @@ mod tests {
                 (n::S_AT.to_string(), Value::Int(0)),
             ])
         };
-        let item = |contract: &str, views: Vec<Value>| Value::Obj(vec![(amanah::member::CONTRACT.to_string(), Value::Str(contract.into())), (n::S_VIEWS.to_string(), Value::Arr(views))]);
+        let item = |contract: &str, views: Vec<Value>| Value::Obj(vec![(amanah::member::CHAIN_ID.to_string(), Value::Int(1)), (amanah::member::CONTRACT.to_string(), Value::Str(contract.into())), (n::S_VIEWS.to_string(), Value::Arr(views))]);
         let body = Value::Obj(vec![(
             amanah::member::VENUES.to_string(),
             Value::Arr(vec![item("0xAA", vec![view(n::ROLE_PRICE, n::S_TARGET_VENUE), view(n::ROLE_AMOUNT_CAP, n::S_TARGET_VENUE)]), item("0xBB", vec![view(n::ROLE_AMOUNT_CAP, n::S_TARGET_BOOK)])]),
         )]);
-        let (decl, at) = view_of(&body, "0xaa", "", false, n::ROLE_AMOUNT_CAP).expect("0xAA 声明了");
+        let (decl, at) = view_of(&body, 1, "0xaa", "", false, n::ROLE_AMOUNT_CAP).expect("0xAA 声明了");
         assert_eq!((decl.function.as_str(), at), ("capOf", 0));
-        assert!(view_of(&body, "0xbb", "", false, n::ROLE_AMOUNT_CAP).is_none(), "目标是名单簿的那一条不算");
-        assert!(view_of(&body, "0xcc", "", false, n::ROLE_AMOUNT_CAP).is_none(), "没有那一项");
-        assert!(view_of(&body, "", "0xaa", true, n::ROLE_AMOUNT_CAP).is_none(), "标准项按码找,不拿地址项顶");
+        assert!(view_of(&body, 1, "0xbb", "", false, n::ROLE_AMOUNT_CAP).is_none(), "目标是名单簿的那一条不算");
+        assert!(view_of(&body, 1, "0xcc", "", false, n::ROLE_AMOUNT_CAP).is_none(), "没有那一项");
+        assert!(view_of(&body, 1, "", "0xaa", true, n::ROLE_AMOUNT_CAP).is_none(), "标准项按码找,不拿地址项顶");
     }
 }

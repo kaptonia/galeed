@@ -211,14 +211,27 @@ fn a_seat_on_a_quote_not_the_judges_own_asks_for_nothing_until_it_is_taken_and_t
     s.resolved = resolved(&s, crate::resolve::Quote::Differs { want: "0x1".into(), got: "0x2".into() });
     let window = rows(&s, crate::duty::Item::Window);
     assert!(rows(&s, crate::duty::Item::Offer).is_empty() && window.len() == 1 && window[0].quote_apart, "victim: a judge named by anyone who writes his roster into a contract of their own, called to take it: {window:?}");
+    assert_eq!(window[0].detail, "resign", "victim: a judge hurried to a ruling no road lets him sign");
     let notes = crate::duty::notes(&window, Some(1_800_700_000), &[], &|_| Default::default());
-    assert!(notes[0].body.starts_with("锁定的报价与本席发布的不符 · "), "{notes:?}");
+    assert!(notes[0].body.starts_with("锁定的报价与约法不符，无法裁决，只能退出本案 · "), "{notes:?}");
     s.duty = window;
     let alerts = drawn(&mut s, |ui, s| crate::window::desk::alerts::show(ui, s));
-    assert!(alerts.iter().any(|x| x.starts_with("锁定的报价与本席发布的不符 · ") && x.ends_with("索赔 2")), "{alerts:?}");
+    assert!(alerts.iter().any(|x| x.starts_with("锁定的报价与约法不符，无法裁决，只能退出本案 · ") && x.ends_with("索赔 2")), "{alerts:?}");
     let k = crate::verdict::Pick::of(&s.seats[1], s.seat_items.get(1)).key();
     let w = drawn(&mut s, |ui, s| case_detail(ui, s, &k));
-    assert!(w.iter().any(|x| x == "锁定的报价与本席发布的不符"), "{w:?}");
+    assert_eq!((w.iter().any(|x| x == "锁定的报价与约法不符，无法裁决，只能退出本案"), w.iter().filter(|x| x.as_str() == t(Key::OffersResign)).count()), (true, 2), "said, with the way out beside it: {w:?}");
+    let end = s.seats[1].window_end;
+    s.chain_now = crate::chaintime::ChainNow::at(end + 1);
+    let w = drawn(&mut s, |ui, s| case_detail(ui, s, &k));
+    assert!(!w.iter().any(|x| x == "锁定的报价与约法不符，无法裁决，只能退出本案"), "victim: a judge sent to leave a seat whose time is past, which a venue no longer lets him leave: {w:?}");
+    s.chain_now = crate::chaintime::ChainNow::at(1_800_000_000);
+    for quote in [crate::resolve::Quote::Agrees, crate::resolve::Quote::Unproven] {
+        s.resolved = resolved(&s, quote.clone());
+        let (asked, window) = (rows(&s, crate::duty::Item::Offer), rows(&s, crate::duty::Item::Window));
+        assert_eq!((asked.len(), window[0].quote_apart, window[0].detail.as_str()), (1, false, "ruling"), "{quote:?}: not found to differ, called to as before");
+        let w = drawn(&mut s, |ui, s| case_detail(ui, s, &k));
+        assert!(!w.iter().any(|x| x == "锁定的报价与约法不符，无法裁决，只能退出本案"), "{quote:?}: {w:?}");
+    }
 }
 
 #[test]
@@ -268,6 +281,61 @@ fn the_evidence_tab_of_a_ruling_says_whether_the_store_was_read_and_why_not() {
     assert!(!has(&w, empty) && !has(&w, t(Key::PeekReading)) && has(&w, &why), "victim: a judge told there is no evidence when it could not be read: {why} {w:?}");
     let w = page(&mut s, Some(Ok(Vec::new())));
     assert!(has(&w, empty), "read, and there is none: {w:?}");
+    s.verdict_md = format!("[〔证据 买家-1〕](evidence:sha256:0x{})", "5a".repeat(32));
+    assert_eq!(crate::verdict::cites_in(&s.verdict_md).len(), 1, "one item is cited");
+    let bad = t(Key::VerdictUnresolved);
+    for tab in [2, 4] {
+        s.verdict_tab = tab;
+        let w = page(&mut s, None);
+        assert!(has(&w, t(Key::PeekReading)) && !has(&w, bad), "tab {tab}, still reading: {w:?}");
+        let w = page(&mut s, Some(Err("chain-read".into())));
+        assert!(w.iter().any(|x| x.contains(&why)) && !has(&w, bad), "tab {tab} · victim: a judge told his citations are broken because the chain did not answer: {w:?}");
+    }
+    s.verdict_tab = 2;
+    let w = page(&mut s, Some(Ok(Vec::new())));
+    assert!(has(&w, bad), "read, and the item is not there: {w:?}");
+}
+
+#[test]
+fn one_case_number_on_two_chains_calls_for_both() {
+    let mut all = contract();
+    all[4].window_end = 1_800_600_000;
+    all[4].state = 1;
+    all[4].state_name = galeed_venue::seat::STATES[1].into();
+    all[5] = watch::Seat { case_id: all[4].case_id.clone(), seat: all[4].seat, ..all[4].clone() };
+    let (_turn, mut s) = judge(0x3d, all);
+    s.seat_items[5].chain_id = 10;
+    s.chain_now = crate::chaintime::ChainNow::at(1_800_000_000);
+    s.resolved = resolved(&s, crate::resolve::Quote::Agrees);
+    let rows: Vec<Option<u64>> = crate::duty::rows(&s, None, 0).into_iter().filter(|r| r.item == crate::duty::Item::Window).map(|r| r.chain).collect();
+    assert_eq!(rows, [Some(1), Some(10)], "victim: a judge never told of the second one's deadline");
+    assert_eq!([4, 5].map(|i| seat_line(&s, &[], i).split(crate::verdict::LABEL_SEP).next().unwrap_or_default().to_string()), [1, 10].map(|c| crate::window::desk::cases::chain_named(&s, c)), "victim: one who cannot tell the two apart where the column is narrow and the network is the end of a long line");
+    let mut p = crate::quality::Profile { seats: s.seat_items.iter().cloned().zip(s.seats.iter().cloned()).collect(), ..Default::default() };
+    let cases = |p: &crate::quality::Profile| crate::quality::numbers(p).get(crate::quality::key::CASES).cloned();
+    assert_eq!(cases(&p), Some(Value::Int(3)), "victim: a guild told of six cases of a member who has three");
+    p.seats.clear();
+    assert_eq!(cases(&p), Some(Value::Int(0)));
+}
+
+#[test]
+fn each_seat_of_a_contract_keeps_its_own_draft() {
+    let (_turn, mut s) = judge(0x3e, contract());
+    s.go(crate::state::Page::Verdicts);
+    let me = s.account().expect("an account");
+    let at = |s: &Shell, i: usize| crate::verdict::Pick::of(&s.seats[i], s.seat_items.get(i)).key();
+    let (two, three) = (at(&s, 1), at(&s, 2));
+    let case = s.seats[1].case_id.clone();
+    crate::verdict::save_draft(&s.data, &me, &case, Some(2), "claim two").expect("kept");
+    s.push(crate::desk_nav::Frame::Verdict(three.clone()));
+    assert_eq!(s.verdict_md, "", "victim: a judge of two claims who opens the second and finds the first one's ruling in it, ready to sign");
+    crate::verdict::save_draft(&s.data, &me, &case, Some(3), "claim three").expect("kept");
+    s.verdict_drafts.clear();
+    s.verdict_for.clear();
+    s.push(crate::desk_nav::Frame::Verdict(two));
+    assert_eq!(s.verdict_md, "claim two");
+    let other = s.seats[4].case_id.clone();
+    crate::verdict::save_draft(&s.data, &me, &other, None, "from before").expect("kept");
+    assert_eq!(crate::verdict::read_draft(&s.data, &me, &other, Some(1)).as_deref(), Ok("from before"), "a draft kept per case by an earlier version is still found");
 }
 
 #[test]

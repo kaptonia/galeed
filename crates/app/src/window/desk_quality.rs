@@ -272,7 +272,11 @@ pub fn members_tab(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
                 cells.push(galeed_ui::own::table::Cell::Text(crate::guildaudit::cell(&crate::guildaudit::state(&wire, &prof.final_addr()))));
                 continue;
             }
-            let v = if read { cell(sig, c) } else { "—".to_string() };
+            let v = match (read, c == n::SIGNAL_SEATS) {
+                (false, _) => "—".to_string(),
+                (true, true) => count(quality::numbers(prof).get(key::CASES)),
+                (true, false) => cell(sig, c),
+            };
             cells.push(if quality::kind_of(c) == n::KIND_NUMBER { galeed_ui::own::table::Cell::Mono(v) } else { galeed_ui::own::table::Cell::Text(v) });
         }
         cells

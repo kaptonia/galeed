@@ -87,7 +87,7 @@ pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire,
         let (value, fees, _, _) = crate::bridge::priced(&on, plain(&to), &me, amount)?;
         let (tx, receipt) = match amount {
             Amount::All => on.emptied(&key, &bytes20(&to)?, value, fees),
-            Amount::Wei(_) => on.sent(&key, &galeed_anchor::tx::Call::WithValue { to: bytes20(&to)?, value, data: Vec::new() }, fees, &|_| Ok(())),
+            Amount::Wei(_) => on.sent(&key, &galeed_anchor::tx::Call::WithValue { to: bytes20(&to)?, value, data: Vec::new() }, galeed_cli::net::Priced { fees, rest: false }, &|_| Ok(())),
         }
         .map_err(|f| crate::publish::says_of(&f))?;
         match galeed_cli::net::landed(Some(&receipt)) {

@@ -149,16 +149,14 @@ impl Win {
     }
 
     pub(super) fn own_working(&self) -> Vec<(String, Option<crate::task::Kind>)> {
-        let engaging = crate::panel::engaging_now();
+        crate::window::desk_window::working_now(&self.shell.desk).into_iter().map(|k| (t(k).to_string(), None)).collect()
+    }
+
+    pub(super) fn own_doing(&self) -> Option<String> {
+        let e = crate::panel::engaging_now().filter(|_| crate::window::desk_window::working_now(&self.shell.desk).first() == Some(&Key::PanelFormGo))?;
         let acct = self.shell.desk.account().unwrap_or_default();
-        let word = |k: Key| match engaging.filter(|_| k == Key::PanelFormGo) {
-            Some(e) => {
-                let at = if e.of > 1 { format!(" {}/{}", e.at, e.of) } else { String::new() };
-                format!("{} \u{b7} {}{at} \u{b7} {}", t(k), crate::own::chain_word(&self.shell.desk.data, &acct, e.chain), t(if e.sending { Key::StageBroadcast } else { Key::StageReadChain }))
-            }
-            None => t(k).to_string(),
-        };
-        crate::window::desk_window::working_now(&self.shell.desk).into_iter().map(|k| (word(k), None)).collect()
+        let at = if e.of > 1 { format!(" {}/{}", e.at, e.of) } else { String::new() };
+        Some(format!("{} \u{b7} {}{at}", t(if e.step == crate::panel::Step::Send { Key::EngageSending } else { Key::EngageReading }), crate::own::chain_word(&self.shell.desk.data, &acct, e.chain)))
     }
 
     pub(super) fn own_rang(&mut self) -> Vec<String> {

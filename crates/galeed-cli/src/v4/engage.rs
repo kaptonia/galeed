@@ -16,6 +16,7 @@ pub struct EngageIn {
     pub chains: Vec<u64>,
     pub registry: String,
     pub book_file: OsString,
+    pub before_send: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], registry: &str, g: &ro::Guild, sha: &str) -> Result<Result<Seats, Value>, Misuse> {
@@ -163,6 +164,9 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
         Ok(w) => w,
         Err(refusal) => return Ok(refusal),
     };
+    if a.before_send.as_ref().is_some_and(|f| !f()) {
+        return Ok(cmd::refused(crate::codes::Reason::Read, vec![]));
+    }
     let data = write::Account::Engage { terms, members: members.clone(), amanahs: words, roster, expires, router: a.router }.data();
     let (sent, receipt) = match send_engage(signer, &net, &eps, chain, &g.guild, tx::Call::Venue { venue: target_bytes, data })? {
         Routed::Sent { face, receipt } => (face, receipt),

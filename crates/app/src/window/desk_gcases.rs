@@ -177,7 +177,7 @@ fn case_page(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         });
     });
     ui.add_space(galeed_ui::tokens::CARD_GAP);
-    let disputed = r.seat.state_name != galeed_venue::seat::STATES[0];
+    let disputed = r.seat.state_name != galeed_venue::seat::STATES[0] && r.start != Some(0);
     if disputed {
         if s.gcases.committed.as_ref().is_none_or(|c| c.key != key) && !s.reading_now(crate::desk_task::Read::GuildCase) {
             read_committed(s, ui.ctx(), key, &venue, &r.seat.case_id, r.item.chain_id);

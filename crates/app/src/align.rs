@@ -2995,7 +2995,11 @@ pub fn carry_job(seat: &Seat, signer: &crate::account::Signer, record: &Chain, n
         }
         GivenUse::Run { given, check } => (given, check),
     };
-    let given = match (current_body(seat).ok().flatten(), crate::endpoints::record_line(&record)) {
+    let covenant = match current_body(seat) {
+        Ok(body) => body,
+        Err(why) => return (false, why, face(&[], None)),
+    };
+    let given = match (covenant, crate::endpoints::record_line(&record)) {
         (Some(body), Some(w)) => {
             let (g, m) = found_given(&OnWire(&w), &standard_codes(&body, record.chain_id), record.chain_id, &given);
             let refused = given_unconfirmed(&given, &m);
@@ -3994,7 +3998,11 @@ mod carry_resume_tests {
     }
 
     fn half_added(entropy: u8) -> (std::sync::MutexGuard<'static, ()>, PathBuf, String, Chain) {
-        let (turn, d, me) = crate::desk_port::bench::vault(&[entropy; 16], "judge");
+        half_added_as("judge", entropy)
+    }
+
+    fn half_added_as(seat: &'static str, entropy: u8) -> (std::sync::MutexGuard<'static, ()>, PathBuf, String, Chain) {
+        let (turn, d, me) = crate::desk_port::bench::vault(&[entropy; 16], seat);
         let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
         let home = crate::endpoints::family_home(&d, &crate::account::root_of(&d, &me)).expect("the seat's home");
         let held = Chain { nodes: vec!["http://127.0.0.1:8/".to_string(), "http://127.0.0.1:7/".to_string()], ..Chain::new(ADDED, Standing::Watch, registry.0, 0) };
@@ -4080,6 +4088,17 @@ mod carry_resume_tests {
         let (_, _, face) = carry_job(&seat, &signer, &held, 0, Some(&again), false, &|_| {});
         assert_eq!(face.get(GIVEN), Some(&again.face()), "{face:?}");
         assert_eq!(given_kept(&seat, ADDED), again, "given again: the new set is kept in its place");
+    }
+
+    #[test]
+    fn a_guild_whose_covenant_does_not_read_puts_no_given_start_into_it_unchecked() {
+        let (_turn, d, me, held) = half_added_as("guild", 0x72);
+        let seat = Seat::here(&d, &me);
+        let signer = crate::account::Signer::of(&d, &me);
+        keep_given(&seat, ADDED, &Given { from_blocks: vec![("0xc0de".into(), FromBlock::of(5).unwrap())], ..Given::default() }).expect("kept");
+        let heard = std::cell::Cell::new(0);
+        let (ok, why, face) = carry_job(&seat, &signer, &held, 0, None, false, &|_| heard.set(heard.get() + 1));
+        assert!(!ok && !why.is_empty() && heard.get() == 0, "victim: a guild whose covenant names a venue on a network where nobody looked whether it is there: {why} {} {face:?}", heard.get());
     }
 
     #[test]

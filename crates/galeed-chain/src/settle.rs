@@ -198,9 +198,7 @@ pub enum Offer {
 #[allow(clippy::too_many_arguments)]
 pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: &[String], nonce: u64, from: &str, to: [u8; 20], value: u128, input: &[u8]) -> Offer {
     let priced = |fees: Fees| data_fee_of(nodes, eps, chain_id, &send::Unsigned { nonce, ..fees.draft(chain_id, to, value, input) }).map(|d| fees.with_data(d));
-    if hashes.len() > RESENDS_MAX {
-        return Offer::Spent;
-    }
+    let spent = hashes.len() > RESENDS_MAX;
     let seen: Vec<Seen> = hashes.iter().map(|h| tx_seen(nodes, eps, chain_id, h)).collect();
     let held = seen.contains(&Seen::Held);
     if !held {
@@ -216,6 +214,7 @@ pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: 
         match crate::send::unheld(Some(on_chain), nonce, none_included) {
             crate::send::Unheld::Void => return Offer::Void,
             crate::send::Unheld::Wait => return Offer::PriceUnread,
+            crate::send::Unheld::Unused if spent => return Offer::Spent,
             crate::send::Unheld::Unused => {}
         }
         let now = fee_reading(nodes, eps, chain_id);
@@ -223,6 +222,9 @@ pub fn offer(nodes: &Nodes, eps: &Endpoints, chain_id: u64, sent: Fees, hashes: 
             Some((fees, base_now)) => Offer::Again { fees, base_now },
             None => Offer::PriceUnread,
         };
+    }
+    if spent {
+        return Offer::Spent;
     }
     let raise_never_taken = seen.last() == Some(&Seen::NotHeld);
     let now = fee_reading(nodes, eps, chain_id);

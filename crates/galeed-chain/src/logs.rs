@@ -546,9 +546,6 @@ mod tests {
                     if method == consensus::CHAIN_ID_METHOD {
                         return Ok(w("\"0x1\""));
                     }
-                    if method == crate::chaintime::RECEIPT_METHOD {
-                        return receipt_of(params);
-                    }
                     let (f, t) = range_of(params);
                     let mut a = self.2.lock().unwrap();
                     let n = a.iter().filter(|(e, _, _)| *e == self.0).count();
@@ -590,11 +587,6 @@ mod tests {
     fn logs_in(f: u64, t: u64) -> Result<W, Trouble> {
         let all: Vec<String> = (f..=t).filter(|b| b % 3 == 0).map(log_at).collect();
         Ok(w(&format!("[{}]", all.join(","))))
-    }
-
-    fn receipt_of(params: &Value) -> Result<W, Trouble> {
-        let b = params.as_arr().and_then(|p| p.first()).and_then(Value::as_str).and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
-        Ok(w(&format!(r#"{{"blockHash":"0x{b:064x}","blockNumber":"{}","logs":[{}],"status":"0x1","transactionHash":"0x{b:064x}"}}"#, quantity(b), sealed_log_at(b))))
     }
 
     fn node_says(code: i64, message: &str) -> Trouble {
@@ -1090,7 +1082,6 @@ mod tests {
                     match method {
                         consensus::CHAIN_ID_METHOD => Ok(w("\"0x238d\"")),
                         consensus::HEAD_METHOD => Ok(w("\"0x2000\"")),
-                        crate::chaintime::RECEIPT_METHOD => receipt_of(params),
                         _ => {
                             let (f, t) = range_of(params);
                             sealed_logs_in(f, t)
@@ -1165,7 +1156,6 @@ mod tests {
                             let (f, t) = range_of(params);
                             logs_in(f, t)
                         }
-                        crate::chaintime::RECEIPT_METHOD => receipt_of(params),
                         _ => Ok(w("\"0x40\"")),
                     }
                 }

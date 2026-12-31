@@ -191,6 +191,11 @@ fn ruled(method: &str) -> &str {
 }
 
 
+fn by_name<'a>(method: &'a str, _: &Value) -> &'a str {
+    method
+}
+
+
 #[derive(Clone, Debug)]
 pub struct Judged {
     pub value: Value,
@@ -207,11 +212,11 @@ impl From<judge::Judged> for Judged {
 }
 
 pub fn judge(method: &str, params: &Value, answers: Vec<(String, Result<W, Trouble>)>) -> Result<Judged, NoReading> {
-    judge::judge(ruled(method), &core(params), answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)))).collect()).map(Judged::from)
+    judge::judge(ruled(by_name(method, params)), &core(params), answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)))).collect()).map(Judged::from)
 }
 
 pub fn judge_settled(method: &str, params: &Value, answers: Vec<(String, Result<W, Trouble>)>) -> Result<Judged, NoReading> {
-    judge::judge_settled(ruled(method), &core(params), answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)).map_err(judge::Missing::from))).collect()).map(Judged::from)
+    judge::judge_settled(ruled(by_name(method, params)), &core(params), answers.into_iter().map(|(n, a)| (n, a.map(|w| cut(method, params, w)).map_err(judge::Missing::from))).collect()).map(Judged::from)
 }
 
 pub fn read_as_decided(method: &str, params: &Value, w: &W) -> Option<Value> {
@@ -224,7 +229,7 @@ pub fn read_as_compared(method: &str, params: &Value, w: &W) -> Option<Value> {
 
 pub fn enough(method: &str, params: &Value, arrived: &[(String, Result<W, judge::Missing>)], floor: Option<u64>) -> bool {
     let arrived: Vec<(String, Result<W, judge::Missing>)> = arrived.iter().map(|(n, a)| (n.clone(), a.clone().map(|w| compared(method, params, &w)))).collect();
-    judge::enough(ruled(method), &core(params), &arrived, floor)
+    judge::enough(ruled(by_name(method, params)), &core(params), &arrived, floor)
 }
 
 pub fn not_yet_pauses() -> Vec<std::time::Duration> {

@@ -24,7 +24,7 @@ impl Decision {
     }
     pub const fn action(&self) -> &'static str {
         match self {
-            Decision::ByHand | Decision::VenueSide | Decision::QuoteApart | Decision::QuoteUnproven | Decision::CapReached { .. } => ACTION_BY_HAND,
+            Decision::ByHand | Decision::VenueSide | Decision::QuoteUnproven | Decision::CapReached { .. } => ACTION_BY_HAND,
             Decision::SendNow => ACTION_SEND_NOW,
             _ => ACTION_NONE,
         }
@@ -86,12 +86,14 @@ pub fn decide(seat: &Seat, clock: Clock, mode: &str, open: u64, cap: Option<u64>
     if !quoted(quotes, chain_id, contract, code_hash, &seat.token, quote_keys) {
         return Decision::NoQuote { token: seat.token.clone() };
     }
+    if not_own == Some(SAYS_QUOTE_APART) {
+        return Decision::QuoteApart;
+    }
     if mode == galeed_cli::names::MODE_VENUE {
         return Decision::VenueSide;
     }
     if mode == galeed_cli::names::MODE_DESK {
         return match (not_own, cap) {
-            (Some(SAYS_QUOTE_APART), _) => Decision::QuoteApart,
             (Some(_), _) => Decision::QuoteUnproven,
             (None, Some(c)) if galeed_cli::v3::cap_reached(open, cap) => Decision::CapReached { open, cap: c },
             (None, _) => Decision::SendNow,
@@ -125,7 +127,7 @@ pub fn keys_of(quotes: &galeed::json::Value) -> Vec<amanah::Quote> {
 
 pub fn frozen_quotes_token(body: &galeed::json::Value, quotes: &galeed::json::Value, chain_id: u64, contract: &str, code_hash: &str, standard: bool, token: &str) -> bool {
     let keys = keys_of(quotes);
-    quoted(&keys, chain_id, contract, code_hash, token, &crate::resolve::quote_keys_of(body, code_hash, standard))
+    quoted(&keys, chain_id, contract, code_hash, token, &crate::resolve::quote_keys_of(body, chain_id, code_hash, standard))
 }
 
 fn quoted(quotes: &[amanah::Quote], chain_id: u64, contract: &str, code_hash: &str, token: &str, quote_keys: &str) -> bool {
@@ -166,9 +168,10 @@ fn is_open(s: &Seat) -> bool {
     Stage::of(s, crate::chaintime::ChainNow::default()).shelf() == crate::stage::Shelf::InHand
 }
 
-pub fn open_on_item(seats: &[Seat], items: &[crate::watch::Item], item: &crate::watch::Item, this: &Seat) -> u64 {
+pub fn open_on_item(seats: &[Seat], items: &[crate::watch::Item], unread: &[(crate::watch::Item, String, String)], item: &crate::watch::Item, this: &Seat) -> u64 {
     let same = |x: &crate::watch::Item| x.chain_id == item.chain_id && x.standard == item.standard && if item.standard { x.code_hash.eq_ignore_ascii_case(&item.code_hash) } else { x.contract.eq_ignore_ascii_case(&item.contract) };
     let held = seats.iter().zip(items).filter(|(s, x)| same(x) && is_open(s)).map(|(s, x)| (s.venue_at(x).to_string(), s.case_id.clone()));
+    let held = held.chain(unread.iter().filter(|(x, ..)| same(x)).map(|(_, at, case)| (at.clone(), case.clone())));
     galeed_cli::v3::open_beside(held, (this.venue_at(item), &this.case_id))
 }
 
@@ -243,14 +246,44 @@ mod tests {
         let form = Some("(bool autoAccept)");
         assert_eq!([Locked::Own, Locked::Apart, Locked::NoQuote, Locked::Unproven].map(|l| not_own(l, form)), [None, Some(SAYS_QUOTE_APART), Some(SAYS_QUOTE_UNPROVEN), Some(SAYS_QUOTE_UNPROVEN)]);
         assert_eq!((not_own(Locked::NoQuote, Some("")), not_own(Locked::NoQuote, None)), (None, Some(SAYS_QUOTE_UNPROVEN)), "a venue read to have no quote form, and one not read");
-        for (why, want) in [(SAYS_QUOTE_APART, Decision::QuoteApart), (SAYS_QUOTE_UNPROVEN, Decision::QuoteUnproven)] {
-            for open in [0, 2] {
-                let got = at(desk, Some(why), open);
-                assert_eq!((got.clone(), got.says()), (want.clone(), why), "victim: a judge bound to terms he never offered");
-                assert!(got.button_on() && got.action() == ACTION_BY_HAND, "and can still take it by hand");
+        let (manual, venue) = (galeed_cli::names::MODE_MANUAL, galeed_cli::names::MODE_VENUE);
+        for open in [0, 2] {
+            for mode in [desk, manual, venue] {
+                let got = at(mode, Some(SAYS_QUOTE_APART), open);
+                assert_eq!((got.clone(), got.says()), (Decision::QuoteApart, SAYS_QUOTE_APART), "{mode}: victim: a judge bound to terms he never offered");
+                assert!(!got.button_on() && got.action() == ACTION_NONE, "{mode}: victim: a judge who takes a seat no road lets him rule on, and is counted as failing it");
             }
-            assert_eq!(at(galeed_cli::names::MODE_MANUAL, Some(why), 0), Decision::ByHand, "by hand as before");
-            assert_eq!(at(galeed_cli::names::MODE_VENUE, Some(why), 0), Decision::VenueSide);
+            let got = at(desk, Some(SAYS_QUOTE_UNPROVEN), open);
+            assert_eq!((got.clone(), got.says()), (Decision::QuoteUnproven, SAYS_QUOTE_UNPROVEN));
+            assert!(got.button_on() && got.action() == ACTION_BY_HAND, "not compared is not found to differ: taken by hand as before");
+        }
+        assert_eq!((at(manual, Some(SAYS_QUOTE_UNPROVEN), 0), at(venue, Some(SAYS_QUOTE_UNPROVEN), 0)), (Decision::ByHand, Decision::VenueSide));
+    }
+
+    #[test]
+    fn a_quote_found_to_differ_closes_the_taking_and_the_ruling_alike_and_one_not_compared_closes_no_more_than_before() {
+        use crate::resolve::{Accept, Hit, Key as Found, Quote, Resolved, SAYS_NO_SHARE, SAYS_QUOTE};
+        let qs = vec![quote("150")];
+        let s = offer("0xtok");
+        for track in [galeed_cli::names::TRACK_PERSONAL, "galeed:guild:1:0x00000000000000000000000000000000000000b2"] {
+            let hit = Some(Hit { key: Found::Text, entry_id: "0xe1".into(), version: 1, track: track.into() });
+            for (form, hit, quote, stops) in [
+                ("the quote he published", hit.clone(), Quote::Agrees, None),
+                ("another quote", hit.clone(), Quote::Differs { want: "0x1".into(), got: "0x2".into() }, Some(SAYS_QUOTE)),
+                ("no quote for the token", hit.clone(), Quote::NoShare, Some(SAYS_NO_SHARE)),
+                ("no quote frozen", hit.clone(), Quote::NotFrozen, None),
+                ("a version not in hand", None, Quote::NoShare, None),
+                ("a covenant not read", hit, Quote::Unproven, None),
+            ] {
+                let r = Resolved { case_id: "0xc".into(), seat: 0, hit, guild_copy: false, not_offered: false, covenant: None, quote_type: None, extra_type: None, chain: Some(1), quote, accept: Accept::Agrees };
+                assert_eq!((r.apart(), r.not_ready().filter(|w| [SAYS_QUOTE, SAYS_NO_SHARE].contains(w))), (stops.is_some(), stops), "{track} · {form}");
+                for mode in [galeed_cli::names::MODE_MANUAL, galeed_cli::names::MODE_VENUE, galeed_cli::names::MODE_DESK] {
+                    let ask = |quotes: &[amanah::Quote]| decide(&s, Clock::default(), mode, 0, None, quotes, 1, "0xaa", "0xcc", "", not_own(r.locked(), None));
+                    let got = ask(&qs);
+                    assert_eq!((got.action() == ACTION_NONE, got == Decision::QuoteApart), (r.apart(), r.apart()), "{track} · {form} · {mode}: {got:?}; victim: a judge who takes a seat he can then only leave, or who loses one that was only not compared");
+                    assert_eq!(ask(&[]), Decision::NoQuote { token: "0xtok".into() }, "{track} · {form} · {mode}");
+                }
+            }
         }
     }
 
@@ -298,9 +331,11 @@ mod tests {
         let seats = vec![seat("0xa", "0x1", 1, 0), seat("0xa", "0x1", 1, 1), seat("0xa", "0x2", 1, 1), seat("0xa", "0x3", 0, 0), seat("0xa", "0x4", 1, 2), seat("0xb", "0x1", 1, 0)];
         let items: Vec<_> = seats.iter().map(|s| item(&s.at)).collect();
         let new = |at: &str, case: &str| seat(at, case, 0, 0);
-        assert_eq!(open_on_item(&seats, &items, &item("0xA"), &new("0xa", "0x9")), 2, "taken and going on, two cases of three seats; victim: a judge with room left whose desk stops taking cases");
-        assert_eq!(open_on_item(&seats, &items, &item("0xa"), &new("0xa", "0x1")), 1, "a further claim of a case in hand asks for no place of its own");
-        assert_eq!(open_on_item(&seats, &items, &item("0xb"), &new("0xb", "0x9")), 1, "只数本项的");
+        assert_eq!(open_on_item(&seats, &items, &[], &item("0xA"), &new("0xa", "0x9")), 2, "taken and going on, two cases of three seats; victim: a judge with room left whose desk stops taking cases");
+        assert_eq!(open_on_item(&seats, &items, &[], &item("0xa"), &new("0xa", "0x1")), 1, "a further claim of a case in hand asks for no place of its own");
+        assert_eq!(open_on_item(&seats, &items, &[], &item("0xb"), &new("0xb", "0x9")), 1, "只数本项的");
+        let unread = [(item("0xa"), "0xa".to_string(), "0x7".to_string()), (item("0xa"), "0xa".to_string(), "0x1".to_string()), (item("0xb"), "0xb".to_string(), "0x8".to_string())];
+        assert_eq!(open_on_item(&seats, &items, &unread, &item("0xA"), &new("0xa", "0x9")), 3, "victim: a judge with all places taken, one of whose seats no node answered for, and whose desk takes a further case by itself");
         let qs = vec![quote("150")];
         let s = offer("0xtok");
         assert_eq!(decide(&s, Clock::default(), galeed_cli::names::MODE_DESK, 2, Some(2), &qs, 1, "0xaa", "0xcc", "", None), Decision::CapReached { open: 2, cap: 2 });

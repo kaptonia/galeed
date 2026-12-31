@@ -668,6 +668,10 @@ pub fn preset_rows(draft: &Draft, set: &[u64], in_use: &[(u64, String)]) -> Vec<
     out
 }
 
+pub fn engage_rows(chain: u64, in_use: &[(u64, String)]) -> Vec<(&'static amanah::kinds::Preset, &'static str, &'static str)> {
+    amanah::kinds::presets().iter().filter(|p| p.offered(chain, in_use)).filter_map(|p| Some((p, p.on(chain)?.0, p.panel_on(chain)?))).collect()
+}
+
 fn custom_read(s: &mut Shell, it: amanah::Item, qt: Option<String>, at: String, read: Vec<(u64, Result<Option<String>, String>)>) {
     let code = it.code_hash.trim().to_string();
     let on: Vec<u64> = read.iter().filter(|(_, r)| matches!(r, Ok(Some(h)) if h.eq_ignore_ascii_case(&code))).map(|(c, _)| *c).collect();

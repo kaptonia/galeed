@@ -1338,7 +1338,7 @@ pub fn clear_delegation_on(net: &Net, eps: &galeed_chain::endpoints::Endpoints, 
         Ok(()) => cmd::obj(vec![(n::K_CLEARED, Value::Bool(false)), (n::K_OK, Value::Bool(true))]),
         Err(Refusal::Delegated { to }) => {
             let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-            match net.clearing_fees(eps, chain, key, &mut weakest).and_then(|fees| net.send_call_noted(eps, chain, key, &tx::Call::ClearDelegation, Some(fees), &|_| Ok(()), &mut weakest)) {
+            match net.clearing_fees(eps, chain, key, &mut weakest).and_then(|fees| net.send_call_noted(eps, chain, key, &tx::Call::ClearDelegation, Some(crate::net::Priced { fees, rest: false }), &|_| Ok(()), &mut weakest)) {
                 Ok((signed, receipt)) => cmd::with(cmd::with(crate::net::receipt_face(&signed, &receipt), n::K_CLEARED, Value::Bool(true)), n::K_DELEGATED_TO, cmd::s(&hexform::encode(&to))),
                 Err(refusal) => refusal,
             }

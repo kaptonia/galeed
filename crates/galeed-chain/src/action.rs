@@ -12,6 +12,11 @@ pub fn open(keeper: Option<Arc<dyn Keep>>) -> Opened {
     zikaron_anchor::action::open(keeper.map(named))
 }
 
+pub fn open_again() -> Opened {
+    crate::here();
+    zikaron_anchor::action::open(zikaron_anchor::action::keeper())
+}
+
 pub fn open_behind(keeper: Option<Arc<dyn Keep>>) -> Opened {
     crate::here();
     let table = zikaron_anchor::action::heard_from(INDEXES);

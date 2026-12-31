@@ -46,7 +46,7 @@ fn a_chain_not_read_this_time_keeps_its_cases_as_last_read_and_never_calls_them_
         let item = watch::Item { chain_id: chain, contract: venue.clone(), ..watch::Item::default() };
         (item, watch::Seat { case_id: format!("0x{:064x}", chain), at: venue.clone(), parties: vec![party.clone()], state_name: galeed_venue::seat::STATES[0].into(), ..watch::Seat::default() }, crate::resolve::Resolved { case_id: String::new(), seat: 0, hit: None, guild_copy: false, not_offered: false, covenant: None, quote_type: None, extra_type: None, chain: Some(chain), quote: crate::resolve::Quote::NotFrozen, accept: crate::resolve::Accept::Agrees })
     };
-    let read = |chain: u64| (chain, Ok((crate::publish::Found { now: crate::chaintime::ChainNow::at(100), seats: vec![of(chain)], caps: vec![None], rows: Vec::new(), unqueried: 0, not_ours: 0 }, chain, crate::blocktime::Known::default())));
+    let read = |chain: u64| (chain, Ok((crate::publish::Found { now: crate::chaintime::ChainNow::at(100), seats: vec![of(chain)], caps: vec![None], rows: Vec::new(), unqueried: 0, unread: Vec::new(), not_ours: 0 }, chain, crate::blocktime::Known::default())));
     let down = |chain: u64| (chain, Err((crate::publish::CHAIN_UNREAD.to_string(), 1usize)));
     let key = |chain: u64| { let (item, seat, _) = of(chain); crate::verdict::Pick::of(&seat, Some(&item)).key() };
     let words = |s: &mut Shell, key: &str| {

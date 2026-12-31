@@ -11,7 +11,7 @@ pub type Flow = eb::Flow<Value>;
 
 pub fn wire_up() {
     galeed_cli::net::landed_by(|l| {
-        follow(l.chain, l.sender, l.hashes, l.landed);
+        follow(l);
         crate::moves::follow(l);
     });
 }
@@ -310,9 +310,9 @@ impl On {
         self.net.read_value(&self.eps, self.chain, method, Value::Arr(params), &mut weakest).map_err(|f| (R_UNREAD.to_string(), crate::publish::says_of(&f)))
     }
 
-    pub(crate) fn sent(&self, key: &galeed::cryptox::Privkey, call: &galeed_anchor::tx::Call, fees: galeed_chain::send::Fees, note: &dyn Fn(&str) -> Result<(), Value>) -> Result<(String, Value), Value> {
+    pub(crate) fn sent(&self, key: &galeed::cryptox::Privkey, call: &galeed_anchor::tx::Call, priced: galeed_cli::net::Priced, note: &dyn Fn(&str) -> Result<(), Value>) -> Result<(String, Value), Value> {
         let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-        self.net.send_call_noted(&self.eps, self.chain, key, call, Some(fees), note, &mut weakest).map(|(signed, receipt)| (galeed::hexform::encode(&signed.tx_hash), receipt))
+        self.net.send_call_noted(&self.eps, self.chain, key, call, Some(priced), note, &mut weakest).map(|(signed, receipt)| (galeed::hexform::encode(&signed.tx_hash), receipt))
     }
 
     pub(crate) fn emptied(&self, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees) -> Result<(String, Value), Value> {
@@ -541,6 +541,7 @@ struct Funnel<'a> {
     on: &'a On,
     key: &'a galeed::cryptox::Privkey,
     fees: galeed_chain::send::Fees,
+    all: bool,
 }
 
 impl Sender for Funnel<'_> {
@@ -551,7 +552,7 @@ impl Sender for Funnel<'_> {
         let to = crate::key::Address::parse(&call.to).ok_or_else(|| bad(&call.to))?.0;
         let value = value.parse::<u128>().map_err(|_| bad(value))?;
         let c = galeed_anchor::tx::Call::WithValue { to, value, data: call.data.clone() };
-        self.on.sent(self.key, &c, self.fees, &|tx: &str| note(tx).map_err(|why| bad(&why)))
+        self.on.sent(self.key, &c, galeed_cli::net::Priced { fees: self.fees, rest: self.all }, &|tx: &str| note(tx).map_err(|why| bad(&why)))
     }
     fn tx_of(&self, sent: &Self::Sent) -> String {
         sent.0.clone()
@@ -810,7 +811,7 @@ pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire,
     let f: Flow = eb::deposit(&id, lane.from, lane.to, &me_hex, &value, now);
     let _signing = Signing::now(&id);
     let book = Kept { data, account: &account, mine: Some(f.clone()) };
-    match deposit::send(&book, &Funnel { on: &on, key: &key, fees }, f, &call, &value) {
+    match deposit::send(&book, &Funnel { on: &on, key: &key, fees, all: amount == Amount::All }, f, &call, &value) {
         Ok((tx, receipt)) => match galeed_cli::net::landed(Some(&receipt)) {
             Ok(_) => crate::publish::Step { ok: true, says: tx, entry_id: id },
             Err(_) => {
@@ -847,7 +848,7 @@ fn send_back(data: &Path, account: &str, key: &galeed::cryptox::Privkey, w: &cra
     let f: Flow = eb::withdraw(&id, eb::KIND_ETH_WITHDRAW, lane.from, lane.to, &me_hex, eb::COIN_NATIVE, &value, now);
     let _signing = Signing::now(&id);
     let book = Kept { data, account, mine: Some(f.clone()) };
-    match deposit::send_step(&book, &Funnel { on: &l2, key, fees }, f, eb::STEP_INITIATE, &call, &value) {
+    match deposit::send_step(&book, &Funnel { on: &l2, key, fees, all: amount == Amount::All }, f, eb::STEP_INITIATE, &call, &value) {
         Ok((tx, receipt)) => match galeed_cli::net::landed(Some(&receipt)) {
             Ok(_) => crate::publish::Step { ok: true, says: tx, entry_id: id },
             Err(_) => {
@@ -942,7 +943,7 @@ pub fn next(data: &Path, who: &crate::account::Signer, id: &str, now: u64) -> cr
     ws::opened(&book, &r.id, r.step);
     let step = r.step;
     let noted = |tx: &str| book.change(&r.id, &mut |x| eb::step_sent(x, step, tx));
-    match (Funnel { on: &r.l1, key: &key, fees: r.fees }).send(&r.call, "0", &noted) {
+    match (Funnel { on: &r.l1, key: &key, fees: r.fees, all: false }).send(&r.call, "0", &noted) {
         Ok((tx, receipt)) => {
             let _ = book.change(&r.id, &mut |x| eb::step_sent(x, step, &tx));
             match galeed_cli::net::landed(Some(&receipt)) {
@@ -977,8 +978,7 @@ impl Row {
     }
 
     pub fn tx(&self) -> String {
-        let first = if goes_back(&self.flow) { eb::STEP_INITIATE } else { eb::STEP_DEPOSIT };
-        eb::step(&self.flow, first).map(|x| x.tx.clone()).unwrap_or_default()
+        eb::step(&self.flow, first_step(&self.flow)).map(|x| x.tx.clone()).unwrap_or_default()
     }
 
     pub fn last_tx(&self) -> String {
@@ -1039,21 +1039,29 @@ pub fn word(s: Stage) -> &'static str {
     }
 }
 
-pub fn follow(chain: u64, sender: &str, hashes: &[String], landed: &str) {
+pub fn follow(l: &galeed_cli::net::Landing<'_>) {
     let Some((data, account)) = galeed_cli::net::acting_now() else { return };
+    let one = |tx: &str| l.hashes.iter().any(|h| h.eq_ignore_ascii_case(tx));
     let moved = |rows: &mut Vec<Flow>| {
-        for f in rows.iter_mut().filter(|f| f.from == chain && f.key.eq_ignore_ascii_case(sender)) {
-            let s = eb::step_mut(f, eb::STEP_DEPOSIT);
-            if !s.tx.eq_ignore_ascii_case(landed) && hashes.iter().any(|h| h.eq_ignore_ascii_case(&s.tx)) {
-                s.tx = landed.to_ascii_lowercase();
+        for f in rows.iter_mut().filter(|f| f.key.eq_ignore_ascii_case(l.sender)) {
+            let first = first_step(f);
+            for s in f.steps.iter_mut().filter(|s| s.chain == l.chain && one(&s.tx)) {
+                s.tx = l.landed.to_ascii_lowercase();
+                if let Some(rest) = l.rest.filter(|_| s.step == first) {
+                    f.amount = rest.value.to_string();
+                }
             }
         }
     };
     let _ = rewrite(&data, &account, moved);
 }
 
+fn first_step(f: &Flow) -> &'static str {
+    if goes_back(f) { eb::STEP_INITIATE } else { eb::STEP_DEPOSIT }
+}
+
 fn unresolved(data: &Path, account: &str, f: &Flow) {
-    let tx = eb::step(f, eb::STEP_DEPOSIT).map(|x| x.tx.clone()).unwrap_or_default();
+    let tx = eb::step(f, first_step(f)).map(|x| x.tx.clone()).unwrap_or_default();
     let held: Vec<(u64, String)> = galeed_cli::net::in_flight_at(data, &f.key).into_iter().filter(|(c, h)| *c == f.from && !h.eq_ignore_ascii_case(&tx)).collect();
     if tx.is_empty() || held.is_empty() {
         return;
@@ -1082,7 +1090,8 @@ impl ws::Unsigned for Here<'_> {
             return false;
         }
         let Ok(on) = self.chains.on(chain) else { return true };
-        held.iter().any(|h| !matches!(on.receipt(h), Ok(Some(_))))
+        let nowhere = |h: &str| galeed_chain::settle::tx_seen(&on.net.wire, &on.eps, on.chain, h) == galeed_chain::settle::Seen::NotHeld;
+        held.iter().any(|h| !nowhere(h) && !matches!(on.receipt(h), Ok(Some(_))))
     }
 }
 
@@ -1622,6 +1631,33 @@ mod tests {
             }
         });
         assert_eq!(flows(&d.0, ME).unwrap().len(), 32, "two writers at once lose no row");
+    }
+
+    #[test]
+    fn a_raised_send_is_followed_on_whichever_step_it_was() {
+        let d = floor("follow");
+        let _acting = galeed_cli::net::acting_as(Some((&d.0, ME)));
+        let book = Kept { data: &d.0, account: ME, mine: None };
+        let mut back: Flow = eb::withdraw("w1", eb::KIND_ETH_WITHDRAW, 10, 1, ME, eb::COIN_NATIVE, "900", 7);
+        eb::step_sent(&mut back, eb::STEP_INITIATE, "0xa1");
+        book.begin(back).unwrap();
+        let mut there: Flow = eb::deposit("d1", 1, 10, ME, "500", 7);
+        eb::sent(&mut there, "0xb1");
+        book.begin(there).unwrap();
+        let tell = |chain: u64, was: &str, now: &str, rest: Option<u128>| follow(&galeed_cli::net::Landing { chain, sender: ME, hashes: &[was.to_string(), now.to_string()], landed: now, rest: rest.map(|value| galeed_cli::net::Rest { value, kept_back: 1 }) });
+        let read = |id: &str, step: &str| {
+            let f = flows(&d.0, ME).unwrap().into_iter().find(|f| f.id == id).unwrap();
+            (eb::step(&f, step).map(|s| s.tx.clone()).unwrap_or_default(), f.amount.clone(), f.steps.len())
+        };
+        tell(10, "0xa1", "0xa2", Some(880));
+        assert_eq!(read("w1", eb::STEP_INITIATE), ("0xa2".into(), "880".into(), 3), "victim: one whose withdrawal went through at a higher price and who can never prove or claim it, its record still waiting for the first");
+        book.change("w1", &mut |x| eb::step_sent(x, eb::STEP_PROVE, "0xc1")).unwrap();
+        tell(1, "0xc1", "0xc2", None);
+        assert_eq!(read("w1", eb::STEP_PROVE), ("0xc2".into(), "880".into(), 3));
+        tell(1, "0xb1", "0xb2", None);
+        assert_eq!(read("d1", eb::STEP_DEPOSIT), ("0xb2".into(), "500".into(), 2));
+        tell(10, "0xb2", "0xb3", None);
+        assert_eq!(read("d1", eb::STEP_DEPOSIT).0, "0xb2", "another chain's is not this one");
     }
 
     struct Quiet(bool);

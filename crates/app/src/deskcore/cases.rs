@@ -10,6 +10,7 @@ pub(crate) fn clear_chain(s: &mut Shell) {
     s.desk.referral.cases_unread.clear();
     s.cases_read = false;
     s.cases_unqueried = 0;
+    s.seats_unread.clear();
     s.cases_unqueried_off = 0;
     s.wallet_landed = false;
     s.watch_rows.clear();
@@ -228,6 +229,7 @@ pub(crate) fn land_each(s: &mut Shell, got: Result<Each, String>) {
         found.caps.extend(f.caps);
         found.rows.extend(f.rows);
         found.unqueried += f.unqueried;
+        found.unread.extend(f.unread);
         found.not_ours += f.not_ours;
     }
     land(s, Ok((found, chain, known)), failed, &partly);
@@ -284,6 +286,7 @@ pub(crate) fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate
             s.moments.merge(known);
             s.cases_read = true;
             s.cases_unqueried = found.unqueried;
+            s.seats_unread = found.unread;
 
             s.chain_now = found.now;
             s.chain_id = chain;

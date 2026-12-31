@@ -40,6 +40,14 @@ fn ready(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &Privkey, 
     Ok(Ready { to, before, current, held })
 }
 
+pub fn seat_waited(net: &Net, eps: &Endpoints, chain: u64, contract: &str, sender: &str, call: &write::Write) -> Result<(), Value> {
+    let Some(to) = deployment::code_bytes(contract).and_then(|b| <[u8; 20]>::try_from(b).ok()) else { return Ok(()) };
+    let data = call.data();
+    net.see_venue_call(eps, chain, sender, &to, &data[..data.len().min(SEAT_HEAD)])
+}
+
+const SEAT_HEAD: usize = 4 + 32 + 32;
+
 pub fn seat_trial(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &Privkey, call: &write::Write, seat_key: &SeatKey) -> Result<(), Value> {
     let r = ready(net, eps, chain, contract, key, call, seat_key)?;
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
@@ -57,9 +65,9 @@ fn seat_write_as(net: &Net, eps: &Endpoints, chain: u64, contract: &str, key: &P
     let as_call = galeed_anchor::tx::Call::Venue { venue: to, data: call.data() };
     let send_raw = |raw: &str| -> Option<String> {
         match net.settle(eps, chain, key, &plan, fees, &as_call, raw) {
-            Ok((landed, r)) => {
+            Ok((hash, r)) => {
                 *receipt.borrow_mut() = Some(r);
-                Some(keccak_hex(&deployment::code_bytes(&landed)?))
+                Some(hash)
             }
             Err(face) => {
                 let tx = face.get(n::K_TX_HASH).and_then(Value::as_str).map(str::to_string);

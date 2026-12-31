@@ -324,7 +324,7 @@ pub fn release(data: &Path, who: &crate::account::Signer, w: &Wire, instance: &s
         for _ in 0..TRIES {
             let sent = net.funds(&eps, chain, &hexform::encode(&key.address()), fees.cap_wei()).and_then(|()| {
                 let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-                net.send_call_noted(&eps, chain, &key, &call, Some(fees), &|_| Ok(()), &mut weakest)
+                net.send_call_noted(&eps, chain, &key, &call, Some(galeed_cli::net::Priced { fees, rest: false }), &|_| Ok(()), &mut weakest)
             });
             let (signed, receipt) = match sent {
                 Ok(x) => x,

@@ -125,7 +125,7 @@ app_verbs! {
     account_receive = n::A_ACCOUNT_RECEIVE { single: [n::O_DATA, n::O_ROOT, n::O_DIR], multi: [] };
     account_take_over = n::A_ACCOUNT_TAKE_OVER { single: [n::O_DATA, n::O_ROOT, n::O_HANDOFF], multi: [] };
     account_hand_over = n::A_ACCOUNT_HAND_OVER { single: [n::O_DATA, n::O_ROOT, n::O_OUT], multi: [] };
-    verdict_draft = n::A_VERDICT_DRAFT { single: [n::O_DATA, n::O_ROOT, n::O_CASE, n::O_FILE], multi: [] };
+    verdict_draft = n::A_VERDICT_DRAFT { single: [n::O_DATA, n::O_ROOT, n::O_CASE, n::O_SEAT, n::O_FILE], multi: [] };
     adopt = n::A_ADOPT { single: [n::O_DATA, n::O_ROOT, n::O_DIR], multi: [] };
     case_pack = n::A_CASE_PACK { single: [n::O_DATA, n::O_ROOT, n::O_CASE, n::O_MANIFEST, n::O_FILE, n::O_NOW, n::O_START_BLOCK, n::O_REPLAY, n::O_RECORD], multi: [n::O_RPC] };
     precedent_index = n::A_PRECEDENT_INDEX { single: [n::O_DATA, n::O_ROOT], multi: [] };

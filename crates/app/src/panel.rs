@@ -675,11 +675,37 @@ pub fn covenant_word(logs: &ro::Logs, chain: u64, guild: &str) -> Option<String>
     roster::covenant_in(logs, chain, guild).map(|c| c.sha256)
 }
 
-pub fn engage_now(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &crate::publish::Wire, form: &EngageForm, now: u64, ask: crate::company::Ask) -> Result<Sent, Value> {
+fn engage_now(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &crate::publish::Wire, form: &EngageForm, now: u64, ask: crate::company::Ask) -> Result<Sent, Value> {
+    in_time(&ENGAGE_READS, |turn| engage_within(data, guild, key, w, form, now, ask, turn)).unwrap_or_else(|| {
+        let why = if at_step() == Step::Roster { R_LATE_ROSTER } else { R_LATE_CHECK };
+        Err(crate::roster::refused(&crate::lang::with_detail(why, format!("{}={}", n::K_CHAIN, w.chain_id))))
+    })
+}
+
+fn in_time<T, E>(reads: &[std::time::Duration], run: impl Fn(&Turn) -> Result<T, E>) -> Option<Result<T, E>> {
+    reads.iter().find_map(|within| {
+        let _own = galeed_chain::action::open_again();
+        let turn = Turn::begin(*within);
+        let got = run(&turn);
+        (got.is_ok() || !turn.late()).then_some(got)
+    })
+}
+
+pub fn late_said(said: &str) -> Option<(&'static str, u64)> {
+    let mut parts = said.split(crate::lang::DETAIL_JOIN).map(str::trim);
+    let head = parts.next()?;
+    let why = [R_LATE_ROSTER, R_LATE_CHECK].into_iter().find(|w| *w == head)?;
+    parts.find_map(|d| d.split_once('=').filter(|(k, _)| *k == n::K_CHAIN)?.1.parse().ok()).map(|c| (why, c))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn engage_within(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: &crate::publish::Wire, form: &EngageForm, now: u64, ask: crate::company::Ask, turn: &Turn) -> Result<Sent, Value> {
+    step(Step::Roster);
     let Some(draft) = crate::roster::Draft::read(data, guild) else { return Err(crate::roster::refused(crate::cli_app::R_NO_DRAFT)) };
     let line = Line::Wire(w);
     let logs = pool_logs(data, guild, Some(key), &line, w.chain_id, &w.registry, &draft.judges).map_err(|e| crate::roster::refused(&e))?;
-    engage(data, guild, key, &line, w.chain_id, &logs, &draft.judges, form, now, ask)
+    step(Step::Check);
+    engage_told(data, guild, key, &line, w.chain_id, &logs, &draft.judges, form, now, ask, Some(turn.before_send()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -748,7 +774,55 @@ pub struct Engaging {
     pub chain: u64,
     pub at: usize,
     pub of: usize,
-    pub sending: bool,
+    pub step: Step,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Roster,
+    Check,
+    Send,
+}
+
+pub const ENGAGE_READS: [std::time::Duration; 2] = [std::time::Duration::from_secs(30), std::time::Duration::from_secs(60)];
+pub const R_LATE_ROSTER: &str = "engage-late-roster";
+pub const R_LATE_CHECK: &str = "engage-late-check";
+
+type BeforeSend = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+const READING: u8 = 0;
+const SENDING: u8 = 1;
+const LATE: u8 = 2;
+
+struct Turn(std::sync::Arc<std::sync::atomic::AtomicU8>);
+
+impl Turn {
+    fn begin(within: std::time::Duration) -> Turn {
+        let at = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(READING));
+        let (until, held) = (std::time::Instant::now() + within, at.clone());
+        galeed_chain::action::unwanted_when(std::sync::Arc::new(move || {
+            if std::time::Instant::now() >= until {
+                let _ = held.compare_exchange(READING, LATE, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst);
+            }
+            held.load(std::sync::atomic::Ordering::SeqCst) == LATE
+        }));
+        Turn(at)
+    }
+
+    fn late(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == LATE
+    }
+
+    fn before_send(&self) -> BeforeSend {
+        let at = self.0.clone();
+        std::sync::Arc::new(move || {
+            let goes = at.compare_exchange(READING, SENDING, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst).is_ok();
+            if goes {
+                step(Step::Send);
+            }
+            goes
+        })
+    }
 }
 
 static ENGAGING: std::sync::Mutex<Option<Engaging>> = std::sync::Mutex::new(None);
@@ -759,6 +833,14 @@ pub fn engaging_now() -> Option<Engaging> {
 
 fn engaging(now: Option<Engaging>) {
     *ENGAGING.lock().unwrap_or_else(|e| e.into_inner()) = now;
+}
+
+fn step(to: Step) {
+    engaging(engaging_now().map(|e| Engaging { step: to, ..e }));
+}
+
+fn at_step() -> Step {
+    engaging_now().map_or(Step::Roster, |e| e.step)
 }
 
 struct Engaged;
@@ -773,7 +855,7 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
     let others: Vec<u64> = form.chains.iter().copied().filter(|c| *c != w.chain_id).collect();
     let _done = Engaged;
     let of = others.len() + 1;
-    engaging(Some(Engaging { chain: w.chain_id, at: 1, of, sending: false }));
+    engaging(Some(Engaging { chain: w.chain_id, at: 1, of, step: Step::Roster }));
     let mut head = engage_now(data, guild, key, w, form, now, ask)?;
     if others.is_empty() {
         return Ok(head);
@@ -781,7 +863,7 @@ pub fn engage_each(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, w: 
     let lacking = lacking_on(data, guild, form, &others);
     let mut rows = vec![landed_on(w.chain_id, &head.face)];
     for (i, c) in others.into_iter().enumerate() {
-        engaging(Some(Engaging { chain: c, at: i + 2, of, sending: false }));
+        engaging(Some(Engaging { chain: c, at: i + 2, of, step: Step::Roster }));
         if let Some((_, why)) = lacking.iter().find(|(x, _)| *x == c) {
             rows.push(if why == R_NO_TARGET { chain_row(c, "absent", Some(why)) } else { unread_row(c, why) });
             continue;
@@ -864,7 +946,7 @@ pub(crate) fn record_rows(data: &Path, logs: &ro::Logs, at: &str) -> Vec<Value> 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn prepared(data: &Path, guild: &str, key: Option<&galeed::cryptox::Privkey>, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, book_file: PathBuf) -> Result<(Option<crate::company::Setting>, galeed_cli::net::Net, galeed_chain::endpoints::Endpoints, v4::EngageIn), Value> {
+fn prepared(data: &Path, guild: &str, key: Option<&galeed::cryptox::Privkey>, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, book_file: PathBuf, before_send: Option<BeforeSend>) -> Result<(Option<crate::company::Setting>, galeed_cli::net::Net, galeed_chain::endpoints::Endpoints, v4::EngageIn), Value> {
     let cm = crate::company::mode_read(data, &guild).map_err(|e| roster::refused(&e))?;
     if !pool_open(judges.len()) {
         return Err(roster::refused(R_POOL_EMPTY));
@@ -911,6 +993,7 @@ fn prepared(data: &Path, guild: &str, key: Option<&galeed::cryptox::Privkey>, li
         registry,
         book_file: book_file.into_os_string(),
         record_rows,
+        before_send,
     };
     Ok((cm, net, eps, a))
 }
@@ -920,6 +1003,10 @@ pub fn engage_estimate(data: &Path, guild: &str, w: &crate::publish::Wire, form:
 }
 
 fn engage_estimate_on(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<Option<(u64, u128, bool)>, String> {
+    in_time(&ENGAGE_READS, |_| engage_estimate_read(data, guild, w, form, now)).unwrap_or_else(|| Err(crate::publish::CHAIN_UNREAD.to_string()))
+}
+
+fn engage_estimate_read(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<Option<(u64, u128, bool)>, String> {
     let unread = || crate::publish::CHAIN_UNREAD.to_string();
     let guild = canon(guild);
     let Some(draft) = crate::roster::Draft::read(data, &guild) else { return Err(crate::cli_app::R_NO_DRAFT.to_string()) };
@@ -968,7 +1055,7 @@ static FEE_RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 
 #[allow(clippy::too_many_arguments)]
 fn gathered_call(data: &Path, guild: &str, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, book_file: PathBuf) -> Result<Option<(String, [u8; 20], Vec<u8>)>, String> {
-    let (_, net, eps, a) = prepared(data, guild, None, line, chain, logs, judges, form, now, book_file).map_err(|f| crate::roster::reason_of(&f))?;
+    let (_, net, eps, a) = prepared(data, guild, None, line, chain, logs, judges, form, now, book_file, None).map_err(|f| crate::roster::reason_of(&f))?;
     let c = v4::Collect::new(None);
     let face = v4::engage_run(&v4::Signer::Company(&c), &mut v4::Conn::Held(&net, &eps), &a, &mut |_| Ok(())).map_err(|m| m.text())?;
     if face.get(n::K_OK) == Some(&Value::Bool(false)) || face.get(n::K_SENT).and_then(|x| x.get(n::K_OK)) == Some(&Value::Bool(false)) {
@@ -983,12 +1070,17 @@ fn gathered_call(data: &Path, guild: &str, line: &Line, chain: u64, logs: &ro::L
 
 #[allow(clippy::too_many_arguments)]
 pub fn engage(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, ask: crate::company::Ask) -> Result<Sent, Value> {
+    engage_told(data, guild, key, line, chain, logs, judges, form, now, ask, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn engage_told(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &Line, chain: u64, logs: &ro::Logs, judges: &[Judge], form: &EngageForm, now: u64, ask: crate::company::Ask, before_send: Option<BeforeSend>) -> Result<Sent, Value> {
     let guild = canon(guild);
     let book_file = papers(data, &guild).map(|p| p.join(ENGAGEMENTS_FILE)).ok_or_else(|| roster::refused(&guild))?;
     if let Some(parent) = book_file.parent() {
         galeed_store::local::create_dir_all(parent).map_err(|e| roster::refused(&e.to_string()))?;
     }
-    let (cm, net, eps, a) = prepared(data, &guild, Some(key), line, chain, logs, judges, form, now, book_file)?;
+    let (cm, net, eps, a) = prepared(data, &guild, Some(key), line, chain, logs, judges, form, now, book_file, before_send)?;
     if let Some(cm) = cm {
         let c = v4::Collect::new(Some(key));
         let face = v4::engage_run(&v4::Signer::Company(&c), &mut v4::Conn::Held(&net, &eps), &a, &mut |_| Ok(())).map_err(|m| roster::refused(&m.text()))?;
@@ -1006,7 +1098,6 @@ pub fn engage(data: &Path, guild: &str, key: &galeed::cryptox::Privkey, line: &L
     let mut calls: Vec<Value> = Vec::new();
     let face = v4::engage_run(&v4::Signer::Key(Some(key)), &mut v4::Conn::Held(&net, &eps), &a, &mut |c: &[Value]| {
         calls.extend_from_slice(c);
-        engaging(engaging_now().map(|e| Engaging { sending: true, ..e }));
         Ok(())
     })
     .map_err(|m| roster::refused(&m.text()))?;
@@ -1476,6 +1567,40 @@ mod draws_tests {
         let gone = |r: R| judge_pending(&[(case.clone(), 7)], move |_| r.clone(), |_, _| false, stood);
         assert_eq!(gone(R::NoCode { sourcing: "agreed" }), (Vec::new(), Vec::new()));
         assert_eq!(gone(R::Yes { code_hash: "0xcc".into(), sourcing: "agreed" }), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn a_reading_over_its_time_is_begun_anew_once_and_then_said_with_its_network_and_step() {
+        let ms = std::time::Duration::from_millis;
+        let until_cut = |turn: &Turn| {
+            while !galeed_chain::action::unwanted() {
+                std::thread::sleep(ms(2));
+            }
+            assert!(!turn.before_send()(), "victim: a guild charged for a sending begun after it was told nothing was sent");
+            Err::<u64, &str>("cut")
+        };
+        let tries = std::cell::Cell::new(0);
+        let second = in_time(&[ms(20), ms(5_000)], |turn| {
+            tries.set(tries.get() + 1);
+            if tries.get() == 1 { until_cut(turn) } else { Ok(7) }
+        });
+        assert_eq!((second, tries.get()), (Some(Ok(7)), 2), "begun anew: what had stopped answering is asked again");
+        assert_eq!(in_time(&[ms(10), ms(10)], until_cut), None, "victim: a guild looking at a running line that never ends");
+        assert_eq!(in_time(&[ms(5_000), ms(5_000)], |_| Err::<u64, _>("no covenant")), Some(Err("no covenant")), "a refusal in time is said at once, not tried again");
+        let sent = in_time(&[ms(20), ms(20)], |turn| {
+            assert!(turn.before_send()());
+            std::thread::sleep(ms(40));
+            assert!(!galeed_chain::action::unwanted(), "victim: a guild told nothing was sent while its transaction is on its way");
+            Err::<u64, _>("receipt not seen")
+        });
+        assert_eq!(sent, Some(Err("receipt not seen")), "once sending has begun it is never cut and never sent twice");
+        for (why, zh) in [(R_LATE_ROSTER, "读行会名单超过时限,没有发出"), (R_LATE_CHECK, "核对成员与已有承接超过时限,没有发出")] {
+            let said = crate::lang::with_detail(why, format!("{}=10", n::K_CHAIN));
+            assert_eq!(late_said(&crate::roster::reason_of(&crate::roster::refused(&said))), Some((why, 10)));
+            crate::lang::set(crate::lang::Lang::Zh);
+            let (sentence, _) = crate::deskcore::refusal_parts(&crate::actions::Refusal::named(said));
+            assert!(sentence.ends_with(zh) && sentence.contains("OP Mainnet"), "{sentence}");
+        }
     }
 
     #[test]

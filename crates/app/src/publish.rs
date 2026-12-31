@@ -1458,6 +1458,10 @@ pub fn ruling_in(data: &Path, address: &str, (net, eps, chain): (&Net, &galeed_c
     Ok(RulingIn { committed: ex::entered(&rows, &here(every), &committed), stored: ex::stored_in(&rows), names: ex::names_in(&rows), loaded_all })
 }
 
+fn seat_waited(data: &Path, address: &str, (net, eps, chain): (&Net, &galeed_chain::endpoints::Endpoints, u64), contract: &str, call: &galeed_venue::write::Write) -> Result<(), Value> {
+    crate::moves::record_of(data, &crate::account::root_of(data, address)).iter().try_for_each(|k| galeed_cli::v3::seat_waited(net, eps, chain, contract, k, call))
+}
+
 pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<'_>, contract: &str, case_id: &str, seat: u64, ruling: &Ruling) -> (Step, Step, String, Vec<String>) {
     let address = who.account();
     let stored = crate::endpoints::registry_read(data, address).ok().flatten().map(|(_, r)| r).unwrap_or_default();
@@ -1483,6 +1487,9 @@ pub fn rule_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wire<
         Ok(n) => n,
         Err(e) => return nowhere(&e),
     };
+    if let Err(face) = seat_waited(data, address, (&net, &eps, x.chain), &contract, &galeed_venue::write::Write::Rule { case_id: case, seat, entry_id: [0; 32], rung: 0, entry: Vec::new(), extra: Vec::new() }) {
+        return nowhere(&says_of(&face));
+    }
     galeed_venue::read::seat_and_types_together(&net.wire, &eps, x.chain, &contract, &case, seat);
     let now = match galeed_venue::read::seat_of(&net.wire, &eps, x.chain, &contract, &case, seat) {
         Ok(r) => crate::watch::Seat::of(&r.value, case_id),
@@ -1882,6 +1889,9 @@ pub fn resign_on(data: &Path, who: &crate::account::Signer, x: &crate::exit::Wir
         Ok(n) => n,
         Err(e) => return nowhere(&e),
     };
+    if let Err(face) = seat_waited(data, address, (&net, &eps, x.chain), &contract, &galeed_venue::write::Write::Resign { case_id: case, seat, entry_id: [0; 32], entry: Vec::new() }) {
+        return nowhere(&says_of(&face));
+    }
     let now = match galeed_venue::read::seat_of(&net.wire, &eps, x.chain, &contract, &case, seat) {
         Ok(r) => crate::watch::Seat::of(&r.value, case_id),
         Err(e) => return nowhere(&says_of(&e.face())),
@@ -2267,7 +2277,14 @@ pub fn seat_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: 
             Line::Wire(w) => w.registry.clone(),
             Line::Flags(_) => crate::endpoints::registry_read(data, who.account()).ok().flatten().map(|(_, r)| r).unwrap_or_default(),
         };
-        let covenant = |pointer: &str| galeed_cli::v7::Pool::read(&net, &eps, chain, &registry, pointer).map(|p| p.quotes).map_err(|f| says_of(&f));
+        let index = crate::resolve::index(&versions, &Default::default(), &|_| None);
+        let at = AtSeat { chain, at: &contract, code_hash: &covered.code_hash, standard, case_id, seat, face: &read };
+        let mut pools = Vec::new();
+        let resolved = weighed_at(&net, &eps, &at, &Binding { index: &index, body: &Value::Null, quotes: &[], registry: Some(&registry) }, None, &mut pools).0;
+        let covenant = |pointer: &str| match pools.iter().find(|(p, _)| p == pointer) {
+            Some((_, quotes)) => quotes.clone(),
+            None => galeed_cli::v7::Pool::read(&net, &eps, chain, &registry, pointer).map(|p| p.quotes).map_err(|f| says_of(&f)),
+        };
         let quote_hash = read.quote_hash.clone();
         let terms = crate::resolve::Terms { quote_hash: &quote_hash, token: &token, chain, contract: &contract, code_hash: &covered.code_hash };
         let quoted = match crate::offers::frozen_material(&versions, word, &terms, &covenant) {
@@ -2278,9 +2295,11 @@ pub fn seat_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: 
         if !quoted {
             return bad(crate::offers::SAYS_NO_QUOTE.to_string());
         }
+        if resolved.apart() {
+            return bad(crate::offers::SAYS_QUOTE_APART.to_string());
+        }
         if how == SeatCall::Auto {
-            let published: Vec<galeed_cli::v3::Version> = versions.iter().filter_map(|v| galeed_cli::v3::version_of_entry(&v.body, &v.entry_id)).collect();
-            let locked = galeed_cli::v3::locked(word, &published, &|_: &str| None, &terms);
+            let locked = resolved.locked();
             let form = match locked {
                 galeed_cli::v3::Locked::NoQuote => match galeed_venue::read::type_strings(&net.wire, &eps, chain, &contract) {
                     Ok(t) => Some(t.value.0),
@@ -2990,6 +3009,11 @@ type PoolQuotes = Vec<(String, Result<Option<Value>, String>)>;
 pub fn resolved_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, f: &AtSeat<'_>, b: &Binding, pools: &mut PoolQuotes) -> (crate::resolve::Resolved, Option<String>) {
     let rested = crate::resolve::rested(b.index, &f.face.amanah_hash, &crate::resolve::terms_of(f.face, f.chain, f.at, f.code_hash));
     let types = rested.hit().and_then(|_| galeed_venue::read::type_strings(&net.wire, eps, f.chain, f.at).ok()).map(|t| t.value);
+    weighed_at(net, eps, f, b, types, pools)
+}
+
+fn weighed_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, f: &AtSeat<'_>, b: &Binding, types: Option<(String, String)>, pools: &mut PoolQuotes) -> (crate::resolve::Resolved, Option<String>) {
+    let rested = crate::resolve::rested(b.index, &f.face.amanah_hash, &crate::resolve::terms_of(f.face, f.chain, f.at, f.code_hash));
     let read = match (rested.pool().filter(|_| rested.own.is_none()), b.registry) {
         (Some(p), Some(reg)) => match pools.iter().find(|(q, _)| q == p) {
             Some((_, q)) => q.clone(),
@@ -3008,7 +3032,8 @@ pub fn resolved_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, f: &AtSe
     };
     let quote_type = types.as_ref().map(|t| t.0.as_str());
     let r = crate::resolve::resolve(b.index, b.body, b.quotes, covenant.as_ref(), quote_type, f.case_id, f.seat, &f.face.face(), f.chain, f.at, f.code_hash, f.standard);
-    (crate::resolve::Resolved { extra_type: types.map(|t| t.1), ..r }, unread)
+    let quote = if unread.is_some() && r.quote.disagrees() { crate::resolve::Quote::Unproven } else { r.quote.clone() };
+    (crate::resolve::Resolved { extra_type: types.map(|t| t.1), quote, ..r }, unread)
 }
 
 pub struct Found {
@@ -3017,6 +3042,7 @@ pub struct Found {
     pub caps: Vec<Option<String>>,
     pub rows: Vec<crate::watch::Row>,
     pub unqueried: usize,
+    pub unread: Vec<(crate::watch::Item, String, String)>,
     pub not_ours: usize,
 }
 
@@ -3048,7 +3074,7 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
     let w = crate::endpoints::unset(chain_id);
     let (net, eps) = (net, eps.clone());
     let now = now?;
-    let mut out = Found { now, seats: Vec::new(), caps: Vec::new(), rows: Vec::new(), unqueried: 0, not_ours: 0 };
+    let mut out = Found { now, seats: Vec::new(), caps: Vec::new(), rows: Vec::new(), unqueried: 0, unread: Vec::new(), not_ours: 0 };
     let mut covenants: PoolQuotes = Vec::new();
     discovery_ahead(net, &eps, w.chain_id, &[(judges, subs)]);
     let addresses: Vec<String> = subs.iter().filter(|i| i.chain_id == w.chain_id && !i.standard).map(|i| i.contract.clone()).collect();
@@ -3082,6 +3108,7 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
                 continue;
             };
             out.unqueried += list.value.unread.len() + if item.standard { 0 } else { list.value.malformed };
+            out.unread.extend(list.value.unread.iter().map(|u| (item.clone(), u.address.clone(), u.case_id.clone())));
             not_ours += list.value.not_ours;
             instances.extend(list.value.instances);
         }
@@ -3139,7 +3166,7 @@ pub fn discover_at(net: &Net, eps: &galeed_chain::endpoints::Endpoints, chain_id
 }
 
 fn cap_view(body: &Value, item: &crate::watch::Item) -> Option<(galeed_venue::read::ViewDecl, usize)> {
-    crate::resolve::view_of(body, &item.contract, &item.code_hash, item.standard, n::ROLE_AMOUNT_CAP)
+    crate::resolve::view_of(body, item.chain_id, &item.contract, &item.code_hash, item.standard, n::ROLE_AMOUNT_CAP)
 }
 
 

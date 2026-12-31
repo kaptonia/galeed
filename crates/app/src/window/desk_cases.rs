@@ -246,10 +246,9 @@ impl CaseNames {
     }
 
     pub fn cell(&self, i: usize) -> Cell {
-        match self.0.get(i).map(|n| n.line.as_str()).unwrap_or_default() {
-            "" => Cell::Text(self.at(i)),
-            line => Cell::Two(self.at(i), line.to_string()),
-        }
+        let Some(n) = self.0.get(i) else { return Cell::Text(String::new()) };
+        let under = n.chain.iter().chain(Some(&n.line).filter(|l| !l.is_empty())).cloned().collect::<Vec<_>>().join(crate::verdict::LABEL_SEP);
+        if under.is_empty() { Cell::Text(n.name.clone()) } else { Cell::Two(n.name.clone(), under) }
     }
 }
 
@@ -415,17 +414,22 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
     if let Some(e) = &labels_bad {
         super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(e.clone())));
     }
-    if !offer && !fin && s.resolved.get(i).is_some_and(|r| r.quote.disagrees()) {
-        crate::window::desk::common::banner(ui, false, t(Key::QuoteNotOwn), None);
+    let can_exit = crate::window::desk::seats::venue_form_of(&x, s.seat_items.get(i).map_or("", |it| it.track.as_str())).is_some();
+    let busy = s.worker.busy() || s.accepting.is_some();
+    let mut act = None;
+    if matches!(stage, Stage::InHand | Stage::Disputed) && s.resolved.get(i).is_some_and(|r| r.apart()) && crate::window::desk::common::banner(ui, false, t(Key::QuoteNotOwn), can_exit.then(|| t(Key::OffersResign))) && !busy {
+        act = Some(CaseAct::Exit);
     }
     let reading = if offer { offer_reading(s, i) } else { None };
+    if reading.as_ref().is_some_and(|r| r.decision == offers::Decision::QuoteApart) {
+        crate::window::desk::common::banner(ui, false, &super::said(offers::SAYS_QUOTE_APART), None);
+    }
     let accept = reading.as_ref().map(|r| (r.decision.button_on(), r.contract.clone()));
-    let stamp = crate::window::desk::seats::stampable(s).into_iter().find(|y| y.case_id == x.case_id && y.seat == x.seat);
+    let this = |s: &Shell| crate::window::desk::seats::stampable(s).into_iter().find(|y| y.case_id == x.case_id && y.seat == x.seat && s.seat_items.get(i).is_none_or(|it| it.chain_id == y.chain && x.venue_at(it).eq_ignore_ascii_case(&y.contract)));
+    let stamp = this(s);
     let close = stamp.clone().filter(|st| !st.self_harm);
     let lapse = stamp.filter(|st| disputed && st.self_harm);
-    let can_exit = crate::window::desk::seats::venue_form_of(&x, s.seat_items.get(i).map_or("", |it| it.track.as_str())).is_some();
     let ruling = crate::window::desk::verdicts::to_rule(s, i, &x);
-    let busy = s.worker.busy() || s.accepting.is_some();
     let sent = s.accept_sent.iter().any(|(c, n, _)| *c == x.case_id && *n == x.seat);
     let (glyph, tint, title) = if offer && sent {
         (galeed_ui::icons::Glyph::Inbox, galeed_ui::card::Tint::Blue, t(Key::CasesAcceptSent).to_string())
@@ -570,7 +574,6 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
         crate::window::desk::reader::governing_section(ui, s, &venue, &x.case_id);
     }
-    let mut act = None;
     if !fin && !offer {
         crate::window::desk::common::section(ui, t(Key::StampDoes), "", |ui| galeed_ui::card::form(ui, |ui, fm| {
             if !disputed && fm.go(ui, t(Key::CasesDetailOpenVerdict), "", ruling, &grey).clicked() {
@@ -628,7 +631,7 @@ fn case_detail(ui: &mut egui::Ui, s: &mut Shell, key: &str) {
         }
         Some(CaseAct::Close) => s.case_confirm = Some(CONFIRM_CLOSE),
         Some(CaseAct::Lapse) => {
-            if let Some(st) = crate::window::desk::seats::stampable(s).into_iter().find(|y| y.case_id == x.case_id && y.seat == x.seat) {
+            if let Some(st) = this(s) {
                 let _ = crate::outcome::want(s, Some(ui.ctx()), &st.contract, &st.case_id, st.seat, crate::outcome::Ask::Advance, true);
             }
             s.stamp_asked = Some((x.case_id.clone(), x.seat));
@@ -892,7 +895,7 @@ fn offer_rows(ui: &mut egui::Ui, s: &mut Shell, i: usize, r: &OfferReading) {
     let litigation = r.fees.litigation.as_ref().map_or_else(|| t(Key::SetNotRead).to_string(), money);
     let litigation_note = if r.fees.litigation_says != offers::LITIGATION_READ { super::said(r.fees.litigation_says) } else { String::new() };
     let cap = r.fees.cap_in_token.as_ref().map(|c| (money(c), c.word().zip(seat.amount.word()).is_some_and(|(c, a)| c != [0u8; 32] && a > c)));
-    let said = (!matches!(r.decision, offers::Decision::ByHand | offers::Decision::SendNow)).then(|| super::said(r.decision.says()));
+    let said = (!matches!(r.decision, offers::Decision::ByHand | offers::Decision::SendNow | offers::Decision::QuoteApart)).then(|| super::said(r.decision.says()));
     let sent = s.accept_sent.iter().find(|(c, n, _)| *c == seat.case_id && *n == seat.seat).map(|(_, _, tx)| tx.clone());
     let unsent = crate::deskcore::accept::why_unsent(s, &seat).map(super::refusal_sentence);
     crate::window::desk::common::section(ui, t(Key::WatchGroupOffers), "", |ui| galeed_ui::card::form(ui, |ui, fm| {

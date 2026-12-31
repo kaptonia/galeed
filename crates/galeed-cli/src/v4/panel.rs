@@ -139,6 +139,7 @@ pub fn row_call(r: &Value) -> Option<([u8; 20], Vec<u8>)> {
 }
 
 
+
 pub const DRAW_ENDED: &str = "draw-case-ended";
 pub const DRAW_OTHER_ROOT: &str = "draw-other-root";
 pub const DRAW_NOT_ARMED: &str = "draw-not-armed";

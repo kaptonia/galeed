@@ -506,8 +506,8 @@ pub fn carries_copy(entry: &[u8], keys: &[String], of_guild: &dyn Fn(&str) -> bo
 pub fn copy_on_chain(net: &Net, keys: &[String], parts: &[Value], first: u64, of_guild: &dyn Fn(&str) -> bool, guild: &str, sha: &str) -> Result<Copied, Misuse> {
     let known = (guild.to_ascii_lowercase(), sha.to_ascii_lowercase(), keys.join(","));
     let live = !net.taped_or_replayed();
-    let mut held = COPIED.lock().unwrap_or_else(|e| e.into_inner());
-    if live && held.contains(&known) {
+    let copied = || COPIED.lock().unwrap_or_else(|e| e.into_inner());
+    if live && copied().contains(&known) {
         return Ok(Copied::Yes);
     }
     let mut places = places_of(parts);
@@ -531,7 +531,7 @@ pub fn copy_on_chain(net: &Net, keys: &[String], parts: &[Value], first: u64, of
             Ok(logs) => {
                 if logs.value.ours.iter().filter_map(read::anchored_row).filter_map(|(_, entry)| entry).any(|entry| carries_copy(&entry, keys, of_guild, sha)) {
                     if live {
-                        held.insert(known);
+                        copied().insert(known);
                     }
                     return Ok(Copied::Yes);
                 }

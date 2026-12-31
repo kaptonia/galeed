@@ -501,7 +501,7 @@ impl Reader {
         let ticket = crate::desk_task::Kind::Read(key).follows_source().then(|| crate::desk_task::ticket(&self.home));
         let spawned = crate::desk_task::start_named(&crate::desk_task::Kind::Read(key).as_str(), move || {
             crate::desk_task::hold_ticket(ticket.clone());
-            let _lane = Lane::take();
+            let _lane = key.asks_nodes().then(Lane::take);
             let _round = galeed_chain::phase::open();
             crate::desk_task::cut_when_moved(ticket);
             galeed_chain::action::keep_in(crate::sendx::record::settled_keeper());

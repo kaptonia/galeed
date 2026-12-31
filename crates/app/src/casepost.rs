@@ -664,6 +664,11 @@ fn keep_roles(data: &Path, owner: &str, c: &Case, roles: &[String]) {
 pub struct RoleWords(Vec<String>);
 
 impl RoleWords {
+    #[cfg(test)]
+    pub(crate) fn said(roles: &[&str]) -> RoleWords {
+        RoleWords(roles.iter().map(|r| r.to_string()).collect())
+    }
+
     pub fn of(data: &Path, owner: &str, c: &Case) -> RoleWords {
         use galeed_scan::kept::Record;
         let at = (data.to_path_buf(), crate::account::root_of(data, owner), roles_key(c));
@@ -945,8 +950,13 @@ pub fn line_word(l: &Line) -> String {
     }
 }
 
+fn party_now<'a>(m: &'a Members, a: &str) -> Option<&'a str> {
+    m.parties.iter().find(|p| p.stands_for.eq_ignore_ascii_case(a)).map(|p| p.address.as_str())
+}
+
 pub fn role_of(w: &RoleWords, m: Option<&Members>, a: &str) -> String {
-    m.map(|m| w.member(m, a)).unwrap_or_default()
+    let holder = |m: &Members| if m.roles_of(a).is_empty() { party_now(m, a).unwrap_or(a).to_string() } else { a.to_string() };
+    m.map(|m| w.member(m, &holder(m))).unwrap_or_default()
 }
 
 pub fn line_role(w: &RoleWords, m: Option<&Members>, l: &Line) -> String {
@@ -1002,7 +1012,7 @@ pub struct Shown<'a> {
 
 impl Shown<'_> {
     fn who(&self, a: &str) -> Value {
-        let former = !a.eq_ignore_ascii_case(self.me) && self.members.is_some_and(|m| m.roles_of(a).is_empty());
+        let former = !a.eq_ignore_ascii_case(self.me) && self.members.is_some_and(|m| m.roles_of(a).is_empty() && party_now(m, a).is_none());
         obj(vec![("address", s(a)), ("former", Value::Bool(former)), ("me", Value::Bool(a.eq_ignore_ascii_case(self.me))), ("role", s(&role_of(&self.words, self.members, a)))])
     }
 
@@ -1893,6 +1903,11 @@ mod tests {
         let said = |a: &str| { let v = shown.who(a); (v.get("me").cloned(), v.get("former").cloned()) };
         assert_eq!(said(new), (Some(Value::Bool(true)), Some(Value::Bool(false))), "the key in office is me");
         assert_eq!(said(old), (Some(Value::Bool(false)), Some(Value::Bool(true))), "the old key's letters are the seat's former key, not another member");
+        let moved = galeed_casepost::member::Reading { current: vec![(old.into(), new.into()), (buyer.into(), "0x00000000000000000000000000000000000000b9".into())], ..r.clone() }.members().expect("members");
+        let shown = Shown { data: &d, me: new, book: &b, members: Some(&moved), words: RoleWords::said(&["serving", "paying"]) };
+        let of = |a: &str| { let v = shown.who(a); (v.get("former").cloned(), v.get("role").and_then(Value::as_str).map(str::to_string)) };
+        assert_eq!((of(buyer), of("0x00000000000000000000000000000000000000b9")), ((Some(Value::Bool(false)), Some("serving".into())), (Some(Value::Bool(false)), Some("serving".into()))), "victim: a judge shown a party's own words, written before he changed his key, as a former judge's");
+        assert_eq!(of(old), (Some(Value::Bool(true)), Some(String::new())), "a judge who left the seat is still named so");
         assert!(lines_of(Some(&m), new).contains(&Line::Group) && lines_of(Some(&m), old).is_empty(), "the lines are the new key's; the old key holds none");
         let role = |w: &RoleWords, a: &str| (role_of(w, Some(&m), a), w.row(&post::role_word(&m, a)));
         let seller = "0x00000000000000000000000000000000000000b2";

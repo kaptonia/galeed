@@ -195,6 +195,10 @@ impl Read {
         pressed || !guild || !self.reads_members_whole() || auto()
     }
 
+    pub fn asks_nodes(self) -> bool {
+        self != Read::Watch
+    }
+
     pub fn reads_members_whole(self) -> bool {
         match self {
             Read::DutyUncommitted => false,

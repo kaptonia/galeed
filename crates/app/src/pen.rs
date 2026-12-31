@@ -514,6 +514,7 @@ mod tests {
     #[test]
     fn a_working_folder_taken_over_waits_for_the_same_check() {
         const ADDR: &str = "0x7e5f4552091a69125d5dfcb7b8c2659029395bdf";
+        let (_turn, _machine) = crate::desk_port::bench::empty();
         let d = tmp("workdir");
         let genesis = include_bytes!("testdata/entry-genesis.json").to_vec();
         let led = places::ledger_dir(&d, ADDR).unwrap();

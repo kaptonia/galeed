@@ -213,8 +213,7 @@ fn engage_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::Dr
     let mut flip = false;
     crate::window::desk::common::section(ui, t(Key::PanelForm), "", |ui| {
         galeed_ui::card::form(ui, |ui, fm| {
-            for p in crate::amanah::kinds::presets().iter().filter(|p| p.offered(s.seat_chain().unwrap_or(0), &in_use)) {
-                let (Some((hash, _)), Some(book)) = (p.on(s.seat_chain().unwrap_or(0)), p.panel_on(s.seat_chain().unwrap_or(0))) else { continue };
+            for (p, hash, book) in super::studio::engage_rows(s.seat_chain().unwrap_or(0), &in_use) {
                 let said = match (&now, &failed) {
                     (panel::CovenantNow::Unread, Some(why)) => super::refusal_sentence(&crate::actions::Refusal::named(why.clone())),
                     (panel::CovenantNow::Unread, None) => t(Key::PeekReading).to_string(),

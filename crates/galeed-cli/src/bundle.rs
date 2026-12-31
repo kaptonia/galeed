@@ -208,6 +208,11 @@ fn carried_files(root: &Path, addr: &str, idd: &Path) -> Result<Vec<(String, Pat
     Ok(out)
 }
 
+fn received(rel: &str) -> bool {
+    let mut at = rel.split('/');
+    (at.next(), at.next()) == (Some(places::PAPERS), Some(places::DOSSIER))
+}
+
 pub fn export(root: &Path, addr: &str, out: &Path) -> Result<Exported, BundleError> {
     let Some(idd) = places::identity_dir(root, addr) else {
         return Err(BundleError::BadAddr(addr.to_string()));
@@ -239,6 +244,7 @@ pub fn export(root: &Path, addr: &str, out: &Path) -> Result<Exported, BundleErr
         fs::create_dir_all(parent).map_err(io)?;
     }
     let staged = landing::staging_beside(out).map_err(land)?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let laid = (|| -> Result<(), landing::Trouble> {
         landing::mkdir(&staged)?;
         for (rel, bytes) in &carried {
@@ -247,6 +253,9 @@ pub fn export(root: &Path, addr: &str, out: &Path) -> Result<Exported, BundleErr
                 landing::mkdir(parent)?;
             }
             landing::put(&dst, bytes)?;
+            if received(rel) {
+                galeed_os::from_outside(&dst, now).map_err(|e| landing::Trouble::Io(dst.display().to_string(), e.to_string()))?;
+            }
         }
         landing::put(&staged.join(places::BUNDLE_MANIFEST), &man)?;
         landing::land_tree(out, &staged)
@@ -494,6 +503,26 @@ mod tests {
         local::append(&led, &places::entry_name(&id(1)).unwrap(), b"one").unwrap();
         local::append(&led, &places::entry_name(&id(2)).unwrap(), b"two").unwrap();
         fs::write(places::papers_dir(root, A).unwrap().join("pass.txt"), b"paper").unwrap();
+    }
+
+    #[test]
+    fn files_the_other_side_sent_leave_in_an_archive_marked_as_coming_from_outside() {
+        let (root, out) = (tmpdir("mark-src"), outdir("mark-out"));
+        make(&root);
+        let of = places::papers_dir(&root, A).unwrap().join(places::DOSSIER).join(id(7));
+        fs::create_dir_all(&of).unwrap();
+        fs::write(of.join("contract.command"), b"#!/bin/sh").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(of.join("contract.command"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        export(&root, A, &out).unwrap();
+        let sent = out.join(places::PAPERS).join(places::DOSSIER).join(id(7)).join("contract.command");
+        assert!(galeed_os::is_from_outside(&sent).unwrap(), "victim: a judge who opens a program the other side sent, straight from the archive");
+        #[cfg(target_os = "macos")]
+        assert!(!galeed_os::is_from_outside(&out.join(places::PAPERS).join("pass.txt")).unwrap(), "his own papers are his own");
+        assert_eq!(fs::read(&sent).unwrap(), b"#!/bin/sh");
     }
 
     #[test]

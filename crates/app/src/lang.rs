@@ -1336,6 +1336,10 @@ pub enum Key {
     RefusalOnChain,
     RefusalVenueExists,
     RefusalPanelTargetAbsent,
+    RefusalEngageLateRoster,
+    RefusalEngageLateCheck,
+    EngageReading,
+    EngageSending,
     StudioVenueAdd,
     StudioPresetAdded,
     StudioCustomAdd,
@@ -4825,6 +4829,7 @@ pub enum Key {
     EvUnmatchedChain,
     EvGroupLine,
     EvUnread,
+    EvNotInStore,
     EvMsgsFiles,
     EvMsgs,
     EvSigned,
@@ -4900,7 +4905,7 @@ pub enum Key {
 }
 
 impl Key {
-    pub const ALL: [Key; 4784] = [
+    pub const ALL: [Key; 4789] = [
         Key::BadgeUnknown,
         Key::WizardNext,
         Key::TaskSelfCheck,
@@ -6124,6 +6129,10 @@ impl Key {
         Key::RefusalOnChain,
         Key::RefusalVenueExists,
         Key::RefusalPanelTargetAbsent,
+        Key::RefusalEngageLateRoster,
+        Key::RefusalEngageLateCheck,
+        Key::EngageReading,
+        Key::EngageSending,
         Key::StudioVenueAdd,
         Key::StudioPresetAdded,
         Key::StudioCustomAdd,
@@ -9613,6 +9622,7 @@ impl Key {
         Key::EvUnmatchedChain,
         Key::EvGroupLine,
         Key::EvUnread,
+        Key::EvNotInStore,
         Key::EvMsgsFiles,
         Key::EvMsgs,
         Key::EvSigned,
@@ -9688,7 +9698,7 @@ impl Key {
     ];
 }
 
-pub const TABLE: [(Key, &str, &str); 4784] = [
+pub const TABLE: [(Key, &str, &str); 4789] = [
     (Key::BadgeUnknown, "未知", "Unknown"),
     (Key::WizardNext, "下一步", "Next"),
     (Key::TaskSelfCheck, "自检", "Self-check"),
@@ -10793,7 +10803,7 @@ pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::NavBack, "后退", "Go back"),
     (Key::NavFwd, "前进", "Go forward"),
     (Key::NavDoingMore, "进行中:{0} 等 {1} 项", "In progress: {0} and others ({1})"),
-    (Key::SaidAppearance, "显示:{0}", "Display: {0}"),
+    (Key::SaidAppearance, "外观:{0}", "Appearance: {0}"),
     (Key::SetProxy, "代理", "Proxy"),
     (Key::ProxySystem, "跟随系统代理", "System"),
     (Key::ProxyOff, "关闭代理", "Off"),
@@ -10924,6 +10934,10 @@ pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::RefusalOnChain, "链上已有这一条,没有再发;证据件可在账本页再取", "The chain already holds this entry; nothing was sent. Fetch its proof again on the ledger page"),
     (Key::RefusalVenueExists, "这个场所已在约法里", "This venue is already in the covenant"),
     (Key::RefusalPanelTargetAbsent, "所选的链上这一地址没有这份合约", "The chosen chain has no such contract at this address"),
+    (Key::RefusalEngageLateRoster, "{0}:读行会名单超过时限,没有发出", "{0}: reading the guild's roster took too long; nothing was sent"),
+    (Key::RefusalEngageLateCheck, "{0}:核对成员与已有承接超过时限,没有发出", "{0}: checking the members and the earlier engagement took too long; nothing was sent"),
+    (Key::EngageReading, "承接读链", "Reading"),
+    (Key::EngageSending, "承接广播", "Broadcasting"),
     (Key::StudioVenueAdd, "添加场所", "Add venue"),
     (Key::StudioPresetAdded, "已添加", "Already added"),
     (Key::StudioCustomAdd, "添加自定义场所", "Add a custom venue"),
@@ -12282,7 +12296,7 @@ pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::OffersByHand, "手动:点击后发送接单交易", "Manual: press to send an accept"),
     (Key::OffersSendNow, "自动:本轮发送接单交易", "Automatic: an accept goes out this round"),
     (Key::OffersCap, "已达上限,请手动接单", "Cap reached; accept manually"),
-    (Key::OffersQuoteApart, "锁定的报价与本席发布的不符,不自动接单", "The fixed quote is not the one you published; not accepted automatically"),
+    (Key::OffersQuoteApart, "锁定的报价与本席发布的不符，接单后无法裁决，不能接单", "The fixed quote is not the one you published. You could not rule on this case, so it cannot be accepted"),
     (Key::OffersQuoteUnproven, "没能核对锁定的报价,不自动接单", "The fixed quote could not be checked against yours; not accepted automatically"),
     (Key::OffersVenueSide, "场所不会自动接这一单", "The venue will not accept this offer by itself"),
     (Key::OffersNoQuote, "未在该场所发布此结算币的报价", "No quote published for this token at this venue"),
@@ -13704,7 +13718,7 @@ pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::NetNodesCell, "节点地址,多个用空格隔开", "Node addresses, separated by spaces"),
     (Key::U3Optional, "可选", "Optional"),
     (Key::SettingsArchiveOnlyRecords, "只含本席账本记录,不含密钥", "This seat's ledger records only, no keys"),
-    (Key::SetTheme, "主题", "Theme"),
+    (Key::SetTheme, "外观", "Appearance"),
     (Key::StatusPause, "暂停", "Pause"),
     (Key::DropRelease, "松开以打开", "Release to open"),
     (Key::DropKindInvitation, "订阅邀请", "Subscription invitation"),
@@ -14413,6 +14427,7 @@ pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::EvUnmatchedChain, "链上未见", "Not found on chain"),
     (Key::EvGroupLine, "群里发送,不核对", "Sent to the group, not checked"),
     (Key::EvUnread, "暂时无法核对", "Cannot be checked yet"),
+    (Key::EvNotInStore, "尚未添加为本案证据，添加后可核对", "Not added to this case's evidence yet; add it to check these messages"),
     (Key::EvMsgsFiles, "{0} 条消息 · {1} 个文件", "{0} messages · {1} files"),
     (Key::EvMsgs, "{0} 条消息", "{0} messages"),
     (Key::EvSigned, "签名有效 · {0}", "Valid signature · {0}"),
@@ -14473,7 +14488,7 @@ pub const TABLE: [(Key, &str, &str); 4784] = [
     (Key::AmountClaimed, "所诉", "Claimed"),
     (Key::ClaimsToRule, "{0} 件索赔待裁决", "{0} claims to rule"),
     (Key::ClaimsToRuleNone, "暂无待裁决的索赔", "No claims to rule"),
-    (Key::QuoteNotOwn, "锁定的报价与本席发布的不符", "The locked quote differs from the one you published"),
+    (Key::QuoteNotOwn, "锁定的报价与约法不符，无法裁决，只能退出本案", "The locked quote does not match your covenant. You cannot rule on this case; you can only leave it"),
     (Key::RefusalReceivedUnmarked, "未能把该文件标记为来自外部,未保存", "The file could not be marked as coming from outside, so it was not saved"),
     (Key::VenueData, "场所数据", "Venue data"),
     (Key::VenueDataFrom, "由您的约法声明，读自合约", "Declared in your covenant and read from the contract"),

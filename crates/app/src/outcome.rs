@@ -90,15 +90,16 @@ pub fn lines(roles: &[String], o: &Outcome, show: &dyn Fn(&crate::money::Raw) ->
     out
 }
 
-pub fn heading(roles: &[String], o: &Outcome) -> Option<String> {
+pub fn heading(roles: &[String], o: &Outcome, stake: Option<u128>) -> Option<String> {
     use crate::lang::{fill1, t, Key};
     let shares: Vec<u128> = roles.iter().enumerate().map(|(i, _)| o.shares.get(i).and_then(|h| crate::money::Raw::of(h).value())).collect::<Option<_>>()?;
-    let total = shares.iter().try_fold(0u128, |a, b| a.checked_add(*b))?;
-    if total == 0 {
+    let given = shares.iter().try_fold(0u128, |a, b| a.checked_add(*b))?;
+    if given == 0 {
         return None;
     }
+    let total = stake.map_or(given, |s| s.max(given));
     let getting: Vec<usize> = (0..shares.len()).filter(|i| shares[*i] != 0).collect();
-    if let [only] = getting.as_slice() {
+    if let ([only], true) = (getting.as_slice(), given == total) {
         let word = roles[*only].as_str();
         return Some(match crate::standards::role(word).and_then(|r| r.takes_all) {
             Some(k) => t(k).to_string(),
@@ -208,19 +209,22 @@ mod tests {
         let roles = vec![ROLE_BUYER.to_string(), ROLE_SELLER.to_string()];
         let split = |b: &str, s: &str| Outcome { shares: vec![b.into(), s.into()], ..outcome() };
         crate::lang::set(crate::lang::Lang::Zh);
-        assert_eq!(heading(&roles, &split("0x3e8", "0x0")).as_deref(), Some(crate::lang::t(Key::OutcomeAllRefundBuyer)), "全额归买家");
-        assert_eq!(heading(&roles, &split("0", "1000")).as_deref(), Some(crate::lang::t(Key::OutcomeAllPaySeller)), "全额归卖家");
-        let half = heading(&roles, &split("500", "500")).unwrap();
+        assert_eq!(heading(&roles, &split("0x3e8", "0x0"), None).as_deref(), Some(crate::lang::t(Key::OutcomeAllRefundBuyer)), "全额归买家");
+        assert_eq!(heading(&roles, &split("0", "1000"), None).as_deref(), Some(crate::lang::t(Key::OutcomeAllPaySeller)), "全额归卖家");
+        let half = heading(&roles, &split("500", "500"), None).unwrap();
         assert!(half.matches("50%").count() == 2 && !half.contains("0x"), "两方各得一半,不带金额与地址:{half}");
-        let third = heading(&roles, &split("1", "2")).unwrap();
+        let third = heading(&roles, &split("1", "2"), None).unwrap();
         assert!(third.contains("33.3%") && third.contains("66.6%"), "{third}");
         let other = vec![ROLE_BUYER.to_string(), "escrowagent".to_string(), ROLE_SELLER.to_string()];
-        let to_other = heading(&other, &Outcome { shares: vec!["0".into(), "9".into(), "0".into()], ..outcome() }).unwrap();
+        let to_other = heading(&other, &Outcome { shares: vec!["0".into(), "9".into(), "0".into()], ..outcome() }, None).unwrap();
         assert_eq!(to_other, fill1(Key::OutcomeAllTo, "escrowagent"));
         let service = vec!["serving".to_string(), "paying".to_string()];
-        assert_eq!(heading(&service, &split("9", "0")).as_deref(), Some("全额给服务方"), "victim: a judge who rules a service contract and reads its roles in the contract's own words");
-        assert_eq!(heading(&service, &split("0", "9")).as_deref(), Some("全额给付款方"));
-        assert_eq!(heading(&roles, &split("0", "0")), None, "没有钱可分:行题只写阶");
-        assert_eq!(heading(&roles, &Outcome { shares: vec!["7".into()], ..outcome() }), None, "份额读不全:行题只写阶");
+        assert_eq!(heading(&service, &split("9", "0"), None).as_deref(), Some("全额给服务方"), "victim: a judge who rules a service contract and reads its roles in the contract's own words");
+        assert_eq!(heading(&service, &split("0", "9"), None).as_deref(), Some("全额给付款方"));
+        let part = heading(&service, &split("4", "0"), Some(9)).unwrap();
+        assert!(part.contains("44.4%") && !part.contains("全额"), "victim: a judge between two rungs, one giving half of what is claimed and one all of it, told of both that the provider gets it in full: {part}");
+        assert_eq!(heading(&service, &split("9", "0"), Some(9)).as_deref(), Some("全额给服务方"));
+        assert_eq!(heading(&roles, &split("0", "0"), None), None, "没有钱可分:行题只写阶");
+        assert_eq!(heading(&roles, &Outcome { shares: vec!["7".into()], ..outcome() }, None), None, "份额读不全:行题只写阶");
     }
 }

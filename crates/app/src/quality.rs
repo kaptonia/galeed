@@ -133,12 +133,14 @@ use galeed_cli::v3::Locked;
 pub fn weigh(p: &mut Profile) {
     let judged = |x: &Seat| x.state_name == STATES[4] || ruling_window(x);
     let versions = p.case.ledger.as_ref().filter(|_| p.seats.iter().any(|(_, x)| judged(x))).map(|(entries, _)| galeed_cli::v7::versions_of(entries));
-    let covenant = |pointer: &str| p.pool_quotes.as_ref().filter(|(q, _)| q.eq_ignore_ascii_case(pointer)).map(|(_, v)| v.clone());
-    let own = |(item, x): &(Item, Seat)| match versions.as_ref().filter(|_| judged(x)) {
-        Some(versions) => galeed_cli::v3::locked(&x.amanah_hash, versions, &covenant, &galeed_cli::v3::Terms { chain: item.chain_id, contract: x.venue_at(item), code_hash: &item.code_hash, token: &x.token, quote_hash: &x.read.quote_hash }),
-        None => Locked::Unproven,
-    };
+    let own = |seat: &(Item, Seat)| versions.as_ref().filter(|_| judged(&seat.1)).map_or(Locked::Unproven, |v| weighed_on(v, p.pool_quotes.as_ref(), seat));
     p.quotes = p.seats.iter().map(own).collect();
+}
+
+fn weighed_on(versions: &[galeed_cli::v3::Version], covenant: Option<&(String, Value)>, (item, x): &(Item, Seat)) -> Locked {
+    let guild = |pointer: &str| galeed_roster::pointer(pointer).map(|(_, at)| at.to_ascii_lowercase());
+    let covenant = |pointer: &str| covenant.filter(|(q, _)| q.eq_ignore_ascii_case(pointer) || guild(q).is_some_and(|g| guild(pointer) == Some(g))).map(|(_, v)| v.clone());
+    galeed_cli::v3::locked(&x.amanah_hash, versions, &covenant, &galeed_cli::v3::Terms { chain: item.chain_id, contract: x.venue_at(item), code_hash: &item.code_hash, token: &x.token, quote_hash: &x.read.quote_hash })
 }
 
 fn failed(p: &Profile) -> impl Iterator<Item = (&Seat, Locked)> {
@@ -151,6 +153,11 @@ fn lapsed(p: &Profile) -> impl Iterator<Item = &Seat> {
 
 fn overdue_now(p: &Profile) -> impl Iterator<Item = &Seat> {
     failed(p).filter(|(x, own)| x.state_name != STATES[4] && *own != Locked::Apart).map(|(x, _)| x)
+}
+
+pub fn ruling_now(p: &Profile) -> impl Iterator<Item = &Seat> {
+    let apart = |i: usize| p.quotes.get(i) == Some(&Locked::Apart);
+    p.seats.iter().enumerate().filter(move |(i, (_, x))| ruling_window(x) && !apart(*i)).map(|(_, (_, x))| x)
 }
 
 pub fn quotes_apart(p: &Profile) -> impl Iterator<Item = &Seat> {
@@ -756,7 +763,7 @@ pub fn watch_region(p: &Profile, near: u64) -> Value {
     let case_row = |seat: &Seat| obj(vec![(key::CASE, s(&seat.case_id)), (key::WINDOW_END, Value::Int(seat.window_end))]);
     let (near_rows, over_rows) = match p.now {
         Some(now) => (
-            Value::Arr(p.seats.iter().filter(|(_, x)| near_window(x, now, near)).map(|(_, x)| case_row(x)).collect()),
+            Value::Arr(ruling_now(p).filter(|x| near_window(x, now, near)).map(case_row).collect()),
             Value::Arr(overdue_now(p).map(case_row).collect()),
         ),
         None => (Value::Null, Value::Null),
@@ -882,7 +889,7 @@ pub fn numbers(p: &Profile) -> Value {
     let row = |(t, k, a): (String, Key, u128)| obj([vec![(key::AMOUNT, s(&a.to_string()))], amount_of(k).map(|w| (key::AMOUNT_OF, s(w))).into_iter().collect(), vec![(key::TOKEN, s(&t))]].concat());
     obj(vec![
         (key::AMOUNTS, Value::Arr(sums.into_iter().map(row).collect())),
-        (key::CASES, Value::Int(p.seats.len() as u64)),
+        (key::CASES, Value::Int(crate::case_seats::count(p.seats.iter().map(|(i, x)| crate::case_seats::case(i.chain_id, x.venue_at(i), &x.case_id))) as u64)),
         (key::AMOUNTS_UNREAD, Value::Int(unread)),
     ])
 }
@@ -1152,7 +1159,7 @@ pub fn board(data: &std::path::Path, guild: &str, draft: &roster::Draft, profile
         labels: label_counts(profiles),
         lapses: profiles.iter().map(|p| lapsed(p).count()).sum(),
         apart: profiles.iter().map(|p| quotes_apart(p).filter(|x| x.state_name == STATES[4]).count()).sum(),
-        near: now.map(|now| profiles.iter().map(|p| p.seats.iter().filter(|(_, x)| near_window(x, now, near)).count()).sum()),
+        near: now.map(|now| profiles.iter().map(|p| ruling_now(p).filter(|x| near_window(x, now, near)).count()).sum()),
         successions: watch.map(|rows| rows.iter().filter(|r| str_at(r, crate::tenure::key::STATE) == Some(crate::tenure::STATE_OPEN)).count()),
         complaints: (open, complaints.len() - open),
         verifiers: {
@@ -1225,10 +1232,31 @@ mod tests {
         assert_eq!(w.get(key::QUOTES_UNREAD), Some(&Value::Int(1)), "one not compared is counted and said so");
         let count = |name: &str| signals(&p).into_iter().find(|x| x.name == name).map(|x| x.value);
         assert_eq!((count(n::SIGNAL_LAPSES), count(key::S_OVERDUE)), (Some(Value::Int(2)), Some(Value::Int(1))));
+        let soon = |n: u8| (Item::default(), Seat { case_id: format!("0x{n}"), state_name: STATES[1].into(), window_end: 1_050, ..Seat::default() });
+        let near = Profile { now: Some(1_000), seats: vec![soon(6), soon(7), soon(8)], quotes: vec![Locked::Apart, Locked::Own, Locked::Unproven], starts: vec![None; 3], ..Profile::default() };
+        assert_eq!(ids(&watch_region(&near, 100), key::NEAR), ["0x7", "0x8"], "victim: a guild told a member is about to miss a ruling on terms he never offered");
+        assert_eq!(crate::silence::warnings(&near, crate::silence::Options::default()).iter().map(|w| w.case.clone()).collect::<Vec<_>>(), ["0x7", "0x8"], "nor is it warned of his silence there");
         let unread = Profile { quotes: Vec::new(), ..p.clone() };
         assert_eq!((ids(&watch_region(&unread, 0), key::LAPSED).len(), quotes_unread(&unread), quotes_apart(&unread).count()), (3, 5, 0), "his ledger not read: all counted, all said");
         weigh(&mut p);
         assert!(p.quotes.iter().all(|x| *x == Locked::Unproven), "no ledger in hand compares nothing");
+    }
+
+    #[test]
+    fn a_copy_taken_from_the_guild_on_another_network_is_weighed_by_the_guilds_covenant() {
+        let guild = "0x00000000000000000000000000000000000000b2";
+        let quote = |fee: &str| {
+            let mut q = crate::amanah::Quote::blank(&crate::amanah::quote_key(1, "0xaa", Some("0xtok")), "(uint256 fee)");
+            q.cells = vec![fee.into()];
+            let b = q.encode().unwrap();
+            (galeed::hexform::encode(&b), galeed::hexform::encode(&galeed::cryptox::keccak256(&b)))
+        };
+        let quotes = |hex: &str| obj(vec![(crate::amanah::quote_key(1, "0xaa", Some("0xtok")).as_str(), s(hex))]);
+        let ((now, now_hash), (_, other_hash), (old, _)) = (quote("7"), quote("9"), quote("5"));
+        let covenant = Some((format!("galeed:guild:1:{guild}"), quotes(&now)));
+        let copy = galeed_cli::v3::Version { entry_id: "0xe1".into(), text_sha256: format!("0x{}", "11".repeat(32)), version: Value::Int(1), track: format!("galeed:guild:10:{guild}"), quotes: quotes(&old), standards: Vec::new() };
+        let on = |hash: &str| weighed_on(std::slice::from_ref(&copy), covenant.as_ref(), &(Item { chain_id: 1, contract: "0xaa".into(), ..Item::default() }, Seat { amanah_hash: copy.text_sha256.clone(), token: "0xtok".into(), state_name: STATES[4].into(), read: galeed_venue::seat::Seat { quote_hash: hash.into(), ..Default::default() }, ..Seat::default() }));
+        assert_eq!((on(&other_hash), on(&now_hash)), (Locked::Apart, Locked::Own), "victim: a member marked for a contract he never offered, his copy taken where the guild publishes on two networks");
     }
 
     #[test]

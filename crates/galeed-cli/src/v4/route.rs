@@ -311,10 +311,10 @@ pub fn draw_send(net: &Net, eps: &Endpoints, chain: u64, keys: &[Privkey], case:
         let plan = crate::net::plan_of(chain, net.next_nonce(eps, chain, &sender, &mut weakest)?, &fees);
         let call = tx::Call::Venue { venue: *case, data: data.to_vec() };
         let signed = tx::sign_and_encode(key, &plan, &call).ok_or_else(|| cmd::refused(crate::codes::Reason::SendRefused, vec![]))?;
-        let (_, receipt) = net.settle(eps, chain, key, &plan, fees, &call, &signed.raw_hex())?;
+        let (hash, receipt) = net.settle(eps, chain, key, &plan, fees, &call, &signed.raw_hex())?;
         crate::net::landed(Some(&receipt)).map_err(|(why, face)| cmd::refused_by(crate::codes::Reason::SendRefused, why, vec![(n::K_RECEIPT, face)]))?;
         let block = receipt.get(n::L_BLOCK_NUMBER).and_then(Value::as_str).and_then(hex_quantity);
-        return Ok(DrawSent { tx: hexform::encode(&signed.tx_hash), block, from: hexform::encode(&sender) });
+        return Ok(DrawSent { tx: hash, block, from: hexform::encode(&sender) });
     }
     Err(unread.or(coded.filter(|_| !poor)).unwrap_or_else(|| cmd::refused_by(crate::codes::Reason::Funds, DRAW_NO_FUNDS, vec![])))
 }

@@ -242,3 +242,72 @@ fn the_service_contract_is_there_to_engage_on_a_test_network_and_not_on_mainnet(
     let f = w.p.shell().desk.panel.form.clone();
     assert!(f.book && f.panel_book == p.panel && f.standard_code_hash == p.code_hash, "the book and the standard come from the table: {f:?}");
 }
+
+#[test]
+fn what_another_program_wrote_shows_by_itself_and_on_sync() {
+    let (_turn, d, mut w) = guild_walk(0x3b);
+    crate::lang::set(crate::lang::Lang::Zh);
+    let me = w.p.shell().desk.account().expect("本席");
+    let preset = &crate::amanah::kinds::presets()[0];
+    let (hash, _) = preset.on(galeed_cli::chain::first().id).expect("a standard");
+    let book = preset.panel_on(galeed_cli::chain::first().id).expect("a book");
+    let papers = crate::panel::papers(&d, &me).expect("papers");
+    let row = format!(r#"{{"engagements":[{{"book":"{book}","expires":1900000000,"kind":"engage","members":["0x{}"],"route":"eoa","termsHash":"{hash}"}}]}}"#, "7e".repeat(20));
+    galeed_store::local::write(&papers.join(crate::panel::ENGAGEMENTS_FILE), row.as_bytes()).expect("kept");
+    let of = crate::panel::Target::on_book(book, hash).key();
+    let owed = papers.join(crate::owed::FILE);
+    let aside = d.join("aside");
+    let saved = |judge: &str| {
+        let mut hand = crate::roster::Draft::default();
+        hand.judges.push(crate::roster::Judge { addr: judge.into(), ..Default::default() });
+        hand
+    };
+    let (was, new) = ("0x00000000000000000000000000000000000000a1", "0x00000000000000000000000000000000000000c3");
+    crate::owed::settle(&d, &me, crate::owed::ENGAGE, &of, &[(10, None)]).expect("nothing owed");
+    crate::owed::settle(&d, &me, crate::owed::ENGAGE, &of, &[(10, Some("x".into())), (8453, None)]).expect("owed");
+    crate::owed::settle(&d, &me, crate::owed::ENGAGE, &of, &[(10, None)]).expect("made up");
+    saved(new).write(&d, &me).expect("the draft another program saves");
+    let draft = papers.join(crate::roster::DRAFT_FILE);
+    let elsewhere: Vec<(std::path::PathBuf, std::path::PathBuf)> = [&owed, &draft].into_iter().enumerate().map(|(i, p)| (p.clone(), aside.with_extension(i.to_string()))).collect();
+    for (p, a) in &elsewhere {
+        std::fs::copy(p, a).expect("set aside");
+    }
+    let named = crate::window::desk::cases::chain_named(&w.p.shell().desk, 10);
+    for sync in [false, true] {
+        crate::owed::settle(&d, &me, crate::owed::ENGAGE, &of, &[(10, Some("x".into()))]).expect("owed");
+        saved(was).write(&d, &me).expect("this window's own draft");
+        w.p.shell().desk.reread_roster_draft();
+        w.p.shell().desk.follow_papers();
+        w.idle(4);
+        let shown = |w: &mut Walk| w.painted().iter().any(|x| x.contains(&named) && x.contains("还没发到"));
+        assert!(shown(&mut w), "owed is said: {:?}", w.painted());
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while w.p.shell().desk.reader.busy() && std::time::Instant::now() < until {
+            w.idle(1);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if sync {
+            let far = std::time::Instant::now() + std::time::Duration::from_secs(3_600);
+            let root = w.p.shell().home.as_ref().map(|h| h.root().to_path_buf());
+            w.p.shell().desk.lock_probed = Some((far, root));
+            w.p.shell().desk.register_looked = Some(far);
+        }
+        for (p, a) in &elsewhere {
+            std::fs::copy(a, p).expect("another program writes");
+        }
+        if sync {
+            w.p.shell().desk.sync_pages(None, crate::window::desk::now());
+        }
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            w.idle(1);
+            if !shown(&mut w) || (sync || std::time::Instant::now() > until) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(!shown(&mut w), "sync {sync}: victim: a guild told a network is owed after another program made it up, who pays for it again: {:?}", w.painted());
+        let hand = w.p.shell().desk.roster.draft.as_ref().map(|d| d.judges.iter().map(|j| j.addr.clone()).collect::<Vec<_>>());
+        assert_eq!(hand, Some(vec![new.to_string()]), "sync {sync}: victim: a guild whose window keeps the draft from before the one just saved for it");
+    }
+}

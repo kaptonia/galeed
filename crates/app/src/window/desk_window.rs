@@ -169,8 +169,8 @@ pub fn chores(ctx: &egui::Context, shell: &mut crate::shell::Shell) {
         shell.desk.probe_now.set(true);
     }
     follow_frame(ctx, shell);
-    if shell.home.is_some() && shell.desk.pen_mode != crate::lock::Mode::Writer {
-        ctx.request_repaint_after(PROBE_READER);
+    if shell.home.is_some() {
+        ctx.request_repaint_after(if shell.desk.pen_mode == crate::lock::Mode::Writer { PROBE_WRITER } else { PROBE_READER });
     }
     crate::window::desk::common::set_path_gen(ctx, shell.desk.path_gen);
     crate::window::desk::reader::terms_landed(ctx, &mut shell.desk);

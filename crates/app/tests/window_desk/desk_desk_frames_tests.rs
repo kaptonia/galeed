@@ -71,7 +71,7 @@ fn hold_the_timed_chores(s: &mut crate::state::Shell) {
 }
 
 fn moving(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: &mut f64) -> (usize, Vec<f64>) {
-    hold_the_timed_chores(&mut p.shell().desk);
+    settled(p, ctx, t);
     let from = loads();
     let mut ms = Vec::new();
     for i in 0..30 {
@@ -81,6 +81,22 @@ fn moving(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: &
         ms.push(frame(p, ctx, *t, events).as_secs_f64() * 1000.0);
     }
     (loads() - from, ms)
+}
+
+fn settled(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, t: &mut f64) {
+    hold_the_timed_chores(&mut p.shell().desk);
+    p.shell().desk.register_looked = Some(std::time::Instant::now() + std::time::Duration::from_secs(3_600));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        *t += 0.02;
+        let _ = frame(p, ctx, *t, Vec::new());
+        if !p.shell().desk.reader.busy() || std::time::Instant::now() > until {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    *t += 0.02;
+    let _ = frame(p, ctx, *t, Vec::new());
 }
 
 fn mean(ms: &[f64]) -> f64 {
@@ -486,7 +502,7 @@ fn touched_on(p: &mut crate::window::desk_frames::Painter, ctx: &egui::Context, 
         *t += 0.02;
         let _ = frame(p, ctx, *t, Vec::new());
     }
-    hold_the_timed_chores(&mut p.shell().desk);
+    settled(p, ctx, t);
     let from = touches();
     crate::kept::DISK_WHERE.with(|w| *w.borrow_mut() = Some(None));
     let _ = moving(p, ctx, t);

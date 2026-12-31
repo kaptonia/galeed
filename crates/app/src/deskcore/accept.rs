@@ -40,7 +40,7 @@ pub fn frozen_lapse(s: &Shell, i: usize) -> Option<String> {
     let seat = s.seats.get(i)?;
     let it = s.seat_items.get(i)?;
     let (chain, contract, code) = (it.chain_id, seat.venue_at(it).to_string(), it.code_hash.clone());
-    let keys = crate::resolve::quote_keys_of(&body, &code, it.standard);
+    let keys = crate::resolve::quote_keys_of(&body, chain, &code, it.standard);
     crate::amanah::pick(&quotes, chain, &contract, &code, &seat.token, &keys).and_then(|q| q.lapse()).map(str::to_string)
 }
 
@@ -54,7 +54,7 @@ pub(crate) fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
     let it = s.seat_items.get(i).cloned();
     let (chain, contract, code) = it.as_ref().map_or((0, String::new(), String::new()), |x: &watch::Item| (x.chain_id, seat.venue_at(x).to_string(), x.code_hash.clone()));
     let standard = it.as_ref().is_some_and(|x| x.standard);
-    let keys = crate::resolve::quote_keys_of(&body, &code, standard);
+    let keys = crate::resolve::quote_keys_of(&body, chain, &code, standard);
     let pool = s.resolved.get(i).and_then(|r| r.hit.as_ref()).is_some_and(|h| h.track != galeed_cli::names::TRACK_PERSONAL);
     let picked = crate::amanah::pick(&quotes, chain, &contract, &code, &seat.token, &keys);
     let unoffered = s.resolved.get(i).is_some_and(|r| r.not_offered);
@@ -63,15 +63,15 @@ pub(crate) fn offer_reading(s: &Shell, i: usize) -> Option<OfferReading> {
     } else if pool {
         if picked.and_then(|q| q.cell(&[crate::amanah::field::AUTO_ACCEPT])).is_some_and(|v| v.trim() == "true") { galeed_cli::names::MODE_VENUE.to_string() } else { galeed_cli::names::MODE_MANUAL.to_string() }
     } else {
-        crate::resolve::mode_of(&body, &contract, &code, standard)
+        crate::resolve::mode_of(&body, chain, &contract, &code, standard)
     };
-    let cap = crate::resolve::cap_of(&body, &contract, &code, standard);
-    let open = it.as_ref().map_or(0, |x| offers::open_on_item(&s.seats, &s.seat_items, x, seat));
+    let cap = crate::resolve::cap_of(&body, chain, &contract, &code, standard);
+    let open = it.as_ref().map_or(0, |x| offers::open_on_item(&s.seats, &s.seat_items, &s.seats_unread, x, seat));
     let guild_copy = s.resolved.get(i).is_some_and(|r| r.guild_copy);
     let now = s.now_on(chain);
     let clock = offers::Clock { now, block_secs: s.interval_on(chain).map(|i| i.secs) };
     let stage = crate::stage::Stage::of(seat, now);
-    let not_own = s.resolved.get(i).map_or(Some(offers::SAYS_QUOTE_UNPROVEN), |r| offers::not_own(r.quote.locked(), r.quote_type.as_deref()));
+    let not_own = s.resolved.get(i).map_or(Some(offers::SAYS_QUOTE_UNPROVEN), |r| offers::not_own(r.locked(), r.quote_type.as_deref()));
     let decision = match material_raw(s, i).map(|(_, q)| q) {
         _ if guild_copy && stage == crate::stage::Stage::Offer => offers::Decision::GuildCopy,
         Some(None) if pool && stage == crate::stage::Stage::Offer => offers::Decision::Unread,
@@ -130,13 +130,14 @@ pub(crate) fn accept_waiting(s: &mut Shell, wake: Option<&dyn crate::work::Windo
             return None;
         }
         let r = offer_reading(s, i)?;
-        auto_accept_due(&r.decision, false, false, &s.accept_tried, &seat.case_id, seat.seat).then(|| (seat.clone(), r.contract))
+        let key = crate::verdict::Pick::of(seat, s.seat_items.get(i)).key();
+        auto_accept_due(&r.decision, false, false, &s.accept_tried, &key, seat.seat).then(|| (seat.clone(), r.contract, key))
     });
-    let Some((seat, contract)) = waiting else {
+    let Some((seat, contract, key)) = waiting else {
         s.bg.offers_seen = Some(rows_read(s));
         return false;
     };
-    s.accept_tried.push((seat.case_id.clone(), seat.seat));
+    s.accept_tried.push((key, seat.seat));
     send_accept(wake.unwrap_or(&crate::work::NoWindow), s, &seat, &contract, true);
     true
 }

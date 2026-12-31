@@ -1,7 +1,7 @@
 {
  "schema": 2,
  "product": "GALEED",
- "release": "0.1.5",
+ "release": "0.1.6",
  "components": [
   {
    "id": "transport",
@@ -8925,10 +8925,10 @@
   {
    "id": "md-editor",
    "nameZh": "Markdown 编辑器、导入与读块",
-   "familyVersion": 7,
+   "familyVersion": 8,
    "origin": {
     "by": "GALEED",
-    "previous": 6
+    "previous": 7
    },
    "home": [
     {
@@ -10938,10 +10938,10 @@
   {
    "id": "case-chat",
    "nameZh": "案内消息的对话卡",
-   "familyVersion": 2,
+   "familyVersion": 3,
    "origin": {
     "by": "ERAVON",
-    "previous": null
+    "previous": 2
    },
    "home": [
     {

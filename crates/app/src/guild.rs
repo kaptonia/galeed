@@ -167,7 +167,7 @@ mod tests {
         });
         assert_eq!(window(&new), window(&old), "the same contracts are read for the seat");
         for code in [eravon, miknah, other.as_str()] {
-            let read = |b: &Value| (crate::resolve::mode_of(b, "", code, true), crate::resolve::cap_of(b, "", code, true), crate::resolve::quote_keys_of(b, code, true), amanah::declared_submitters(b, 1, "", code, true));
+            let read = |b: &Value| (crate::resolve::mode_of(b, 1, "", code, true), crate::resolve::cap_of(b, 1, "", code, true), crate::resolve::quote_keys_of(b, 1, code, true), amanah::declared_submitters(b, 1, "", code, true));
             assert_eq!(read(&new), read(&old), "how a seat is taken and which quote it rests on are the guild's quote's to say");
         }
         for quotes in [None, Some(Value::Obj(Vec::new()))] {

@@ -199,7 +199,13 @@ impl Row {
 }
 
 pub fn to_submit(signed: &[String], committed: Option<&[String]>) -> Vec<String> {
-    signed.iter().filter(|n| !committed.is_some_and(|c| c.iter().any(|x| x.eq_ignore_ascii_case(n)))).cloned().collect()
+    let mut out: Vec<String> = Vec::new();
+    for n in signed {
+        if !out.iter().chain(committed.unwrap_or_default()).any(|x| x.eq_ignore_ascii_case(n)) {
+            out.push(n.clone());
+        }
+    }
+    out
 }
 
 
@@ -252,6 +258,10 @@ fn note_case(doc: &Value) -> Option<(String, Option<u64>)> {
     }
 }
 
+fn chain_at(s: &Shell, i: usize) -> u64 {
+    s.seat_items.get(i).map_or(0, |it| it.chain_id)
+}
+
 fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
     let mut out = Vec::new();
     let rows: Vec<crate::ledger::Row> = s.ledger.as_ref().and_then(|r| r.rows().ok().map(<[_]>::to_vec)).unwrap_or_default();
@@ -279,15 +289,16 @@ fn judge(s: &Shell, me: &str, wall: u64) -> Vec<Row> {
         }
     }
     for (i, x) in s.seats.iter().enumerate().filter(|(i, _)| !crate::deskcore::cases::kept_at(s, *i)) {
-        let who = join(&[&x.case_id, &x.seat.to_string()]);
+        let twin = s.seats[..i].iter().any(|y| y.seat == x.seat && y.case_id.eq_ignore_ascii_case(&x.case_id));
+        let who = if twin { join(&[&x.case_id, &x.seat.to_string(), &chain_at(s, i).to_string(), &x.at]) } else { join(&[&x.case_id, &x.seat.to_string()]) };
         let window = (x.window_end != 0).then_some(x.window_end);
-        let chain = s.seat_items.get(i).map_or(0, |it| it.chain_id);
+        let chain = chain_at(s, i);
         let stage = s.stage_at(i);
-        let apart = s.resolved.get(i).is_some_and(|r| r.quote.disagrees());
+        let apart = s.resolved.get(i).is_some_and(|r| r.apart());
         if stage == Stage::Offer && !apart {
             out.push(Row::new(Item::Offer, &who, window, 0, source::SEAT_OF, x.state_name.clone()).on_case(&x.case_id, Some(x.seat)).on_chain(chain));
         } else if matches!(stage, Stage::InHand | Stage::Disputed) {
-            let kind = if stage == Stage::Disputed { "ruling" } else { "moves-clock" };
+            let kind = if apart { "resign" } else if stage == Stage::Disputed { "ruling" } else { "moves-clock" };
             if let Some(w) = window {
                 out.push(Row::new(Item::Window, &who, Some(w), 0, source::SEAT_OF, kind).on_case(&x.case_id, Some(x.seat)).on_chain(chain).on_a_quote_apart(apart));
             }
@@ -526,6 +537,8 @@ mod tests {
         let signed: Vec<String> = ["0xa", "0xb", "0xc"].iter().map(|s| s.to_string()).collect();
         assert_eq!(super::to_submit(&signed, None), signed, "before the read: all");
         assert_eq!(super::to_submit(&signed, Some(&["0xA".to_string()])), vec!["0xb".to_string(), "0xc".to_string()], "only the one read as committed leaves");
+        let again: Vec<String> = signed.iter().cloned().chain(["0xa".to_string()]).collect();
+        assert_eq!(super::to_submit(&again, None), signed, "one signed anew after a key change is one report to submit; victim: a verifier told twice as many wait");
         assert_eq!(super::to_submit(&signed, Some(&[])), signed, "a read that found none, or failed for each: all still to submit");
     }
 

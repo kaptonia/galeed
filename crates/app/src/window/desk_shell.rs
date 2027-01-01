@@ -133,7 +133,11 @@ struct Settle<'a> {
 impl Settle<'_> {
     fn settle(&mut self, ctx: &egui::Context) {
         let Some(done) = self.s.worker.take() else { return };
-        let went = matches!(done, Done::Ok(_));
+        let went = match &done {
+            Done::Ok(Outcome::Desk(d)) => d.ok,
+            Done::Ok(_) => true,
+            _ => false,
+        };
         let bounced = matches!(done, Done::Refused(crate::actions::Refusal::Busy));
         if !bounced {
             if let Some(id) = self.s.door_job.take() {
@@ -205,7 +209,8 @@ impl Settle<'_> {
             Outcome::Desk(d) => {
                 if d.ok && d.what == crate::work::DeskWhat::Migrate {
                 } else if d.ok {
-                    self.s.toast.say_landed(t(d.what.done()), &d.files);
+                    let left = d.what == crate::work::DeskWhat::Align && d.gate.as_ref().and_then(crate::align::Shown::of_face).is_some_and(|x| x.left(None) > 0);
+                    self.s.toast.say_landed(t(if left { Key::AlignSentHere } else { d.what.done() }), &d.files);
                     if d.what == crate::work::DeskWhat::Commit {
                         self.s.duty_refresh(crate::window::desk::now(), Some(crate::work::Window::handle(ctx)), true);
                     }

@@ -474,7 +474,7 @@ fn member_detail(ui: &mut egui::Ui, s: &mut Shell, guild: &str, draft: &roster::
     let figures = s.figures.of(&acct).map(|f| crate::gstats::tally(f.iter().filter(|x| x.member.eq_ignore_ascii_case(&addr))));
     let cases: Vec<crate::gcases::Row> = crate::gcases::rows(&s.quality.profiles).into_iter().filter(|r| r.member == addr).collect();
     let read_any = s.quality.profiles.iter().any(|p| p.listed.eq_ignore_ascii_case(&addr));
-    let figures_line = figures.as_ref().map_or_else(|| t(Key::SetNotRead).to_string(), |tl| fill1(Key::MemberRuledN, &tl.cases.ruled.to_string()));
+    let figures_line = figures.as_ref().map_or_else(|| t(Key::SetNotRead).to_string(), |tl| if s.figures.short_of(&addr) { t(Key::ReadShort).to_string() } else { fill1(Key::MemberRuledN, &tl.cases.ruled.to_string()) });
     let cases_line = if read_any { fill2(Key::MemberCasesN, &cases.len().to_string(), &cases.iter().filter(|r| crate::gcases::tab_of(&r.seat.state_name) == crate::gcases::Tab::Disputed).count().to_string()) } else { t(Key::SetNotRead).to_string() };
     let seen = s.tenure.seen.iter().find(|x| x.listed.eq_ignore_ascii_case(&addr)).cloned();
     let (mut to_label, mut to_figures, mut to_cases, mut update) = (false, false, false, false);

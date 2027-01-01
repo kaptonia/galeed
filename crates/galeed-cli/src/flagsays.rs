@@ -152,6 +152,7 @@ pub const ROWS: &[Row] = &[
     ("", "note-md", Path, "写着说明的文件,Markdown", "The file with the note, in Markdown"),
     ("", "memo", Text, "备注", "A memo"),
     ("", "reason", Text, "缘由", "The reason"),
+    ("judge-succeed", "reason", Words(&crate::names::SUCCESSION_REASONS), "keyrotation 换钥,handover 交接", "keyrotation or handover"),
     ("", "label", Text, "名字", "The name"),
     ("", "name", Text, "名字", "The name"),
     ("network-choose", "name", Text, "网络名,如 mainnet,或 custom", "The network's name, such as mainnet, or custom"),

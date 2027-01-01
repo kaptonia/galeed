@@ -947,18 +947,25 @@ fn rows() -> Result<Vec<Row>, Value> {
 }
 
 pub(crate) fn handed_over(row: &Row) -> Result<bool, Fault> {
-    if row.backed() && crate::identity::outside_words(row).is_empty() {
+    let outside = crate::identity::outside_words(row);
+    if row.backed() && outside.is_empty() {
         return Ok(false);
     }
-    let mut items: Vec<Vec<u8>> = Vec::new();
+    let mut handed = Vec::new();
     for s in row.seats() {
         let Some(home) = row.home(s) else { continue };
         let dir = home.join(Slot::Ledger.as_str());
-        if dir.is_dir() {
-            items.extend(crate::local::Ledger::open(&dir)?.survey()?.items);
+        if dir.is_dir() && crate::succeedx::handed_over(&crate::local::Ledger::open(&dir)?.survey()?.items, row.current(s)).is_some() {
+            handed.push(s);
         }
     }
-    Ok(row.seats().into_iter().filter_map(|s| row.current(s)).any(|a| crate::succeedx::handed_over(&items, Some(a)).is_some()))
+    let filed = std::fs::read(&row.backup_at).ok().and_then(|b| crate::keystore::shape(&b).ok()).and_then(|k| k.address);
+    let outside: Vec<Role> = outside.into_iter().filter(|s| filed.is_none() || row.current(*s) != filed).collect();
+    Ok(lets_go(&outside, &handed))
+}
+
+fn lets_go(outside: &[Role], handed: &[Role]) -> bool {
+    !handed.is_empty() && outside.iter().all(|s| handed.contains(s))
 }
 
 fn row_of(address: &str) -> Result<Option<(Row, Role)>, Value> {
@@ -1424,6 +1431,15 @@ pub fn unplaced() -> crate::places::Places {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ledger_handed_over_on_one_seat_does_not_let_go_of_another_seats_key() {
+        use Role::{Guild, Judge};
+        assert!(!lets_go(&[Guild], &[Judge]), "victim: one whose judge ledger was handed over and whose guild key, backed up nowhere, went with the identity");
+        assert!(!lets_go(&[Judge, Guild], &[Judge]));
+        assert!(lets_go(&[Judge], &[Judge]) && lets_go(&[Judge, Guild], &[Guild, Judge]), "every key the words do not give is one handed over");
+        assert!(lets_go(&[], &[Judge]) && !lets_go(&[], &[]), "a key brought in, with no words to look among");
+    }
 
     #[test]
     fn no_backup_fault_is_answered_as_a_vault_refusal() {

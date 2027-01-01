@@ -3618,6 +3618,8 @@ mod identity_secrets;
 mod vault_gates;
 #[path = "checks_more/send_gates.rs"]
 mod send_gates;
+#[path = "checks_more/silent_node.rs"]
+mod silent_node;
 #[path = "checks_more/shell_skeleton.rs"]
 mod shell_skeleton;
 #[path = "checks_more/rest_rows.rs"]

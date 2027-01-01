@@ -59,7 +59,7 @@ pub fn read_submissions(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, pr
             submissions.extend(s.submissions.iter().filter(|c| kept(&c.at, &c.case_id)).cloned());
             let told: Vec<(String, String)> = committed.iter().map(case_of).collect();
             committed.extend(s.committed.iter().filter(|c| kept(&c.at, &c.case_id) && !told.contains(&case_of(c))).cloned());
-            s.submissions_whole = Some(said.is_none() && s.chains_unread.is_empty() && s.cases_unqueried == 0 && here.iter().filter(|(_, case)| !case.is_empty()).all(|k| read.contains(k)));
+            s.submissions_whole = Some(said.is_none() && s.cases_read && s.chains_unread.is_empty() && s.cases_unqueried == 0 && here.iter().filter(|(_, case)| !case.is_empty()).all(|k| read.contains(k)));
             let named = |all: &[verdict::Committed]| all.iter().map(|c| (c.case_id.clone(), c.manifest.clone(), c.by.clone())).collect::<Vec<_>>();
             if named(&s.submissions) != named(&submissions) {
                 s.post.local += 1;

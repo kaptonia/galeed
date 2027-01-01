@@ -207,6 +207,17 @@ impl Shown {
         ])
     }
 
+    pub fn left(&self, entry: Option<&str>) -> usize {
+        let went = self.sent.iter().any(|(_, _, s)| s.ok);
+        let short = |h: &Have| match (h, entry) {
+            (Have::In, _) => false,
+            (Have::Lack(ids), Some(id)) => ids.iter().any(|x| x.eq_ignore_ascii_case(id)),
+            (Have::Unread(_), Some(_)) => !went,
+            _ => true,
+        };
+        self.rows.iter().filter(|r| short(&r.have)).count()
+    }
+
     pub fn of_face(v: &Value) -> Option<Shown> {
         let Value::Arr(rows) = v.get("rows")? else { return None };
         let text = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).map(str::to_string);
@@ -3524,6 +3535,17 @@ mod tests {
         assert_eq!(back.lacking().len(), 2, "a member listed under an earlier address is named, not sent; a file the chain holds none of is sent");
         assert_eq!(back.named().len(), 1);
         assert_eq!(back.unread().len(), 1);
+    }
+
+    #[test]
+    fn a_version_sent_where_it_was_missing_is_done_whatever_else_is_missing_there() {
+        let row = |chain, have| Row { chain, thing: Thing::Amanah, have };
+        let ok = |ok| vec![(10, Thing::Amanah, Step { ok, says: String::new(), entry_id: String::new() })];
+        let shown = |rows, sent| Shown { rows, sent, ..Shown::default() };
+        let older = shown(vec![row(1, Have::In), row(10, Have::Lack(vec!["0xe1".into()])), row(8453, Have::Unread("net".into()))], ok(true));
+        assert_eq!((older.left(Some("0xE2")), older.left(None)), (0, 2), "victim: a judge told the version he sent is still missing, because an older one is");
+        assert_eq!(shown(vec![row(10, Have::Lack(vec!["0xe2".into()]))], ok(false)).left(Some("0xe2")), 1, "not there: said");
+        assert_eq!(shown(vec![row(10, Have::Unread("net".into()))], Vec::new()).left(Some("0xe2")), 1, "nothing went and the network did not read: not said to be done");
     }
 
     #[test]

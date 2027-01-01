@@ -212,7 +212,14 @@ fn delivery_said(d: &Value) -> Option<cc::Said> {
     let (words, bad, opens) = match txt(d, "state").as_str() {
         "failed" if txt(d, "why") == galeed_casepost::outbox::WHY_FILES_TOO_LARGE => (fill1(Key::MsgDFilesTooLarge, &who), true, true),
         "failed" if txt(d, "why") == galeed_casepost::outbox::WHY_NOT_MEMBER => (fill1(Key::MsgDNotMember, &who), true, false),
-        "failed" => (fill1(Key::MsgFailed, &fill1(Key::MsgDRelay, &who)), true, true),
+        "failed" => {
+            let station = match txt(d, "why").as_str() {
+                cp::WHY_DIRECTORY_DOWN => Key::MsgDDirectory,
+                galeed_casepost::outbox::WHY_FILES_DOWN => Key::MsgDFiles,
+                _ => Key::MsgDRelay,
+            };
+            (fill1(Key::MsgFailed, &fill1(station, &who)), true, true)
+        }
         galeed_casepost::post::NOT_CURRENT => (fill1(Key::MsgDNotCurrent, &who), true, false),
         "none" => (fill1(Key::MsgDNone, &who), false, false),
         "off" => (fill1(Key::MsgDOff, &who), false, false),
@@ -435,7 +442,7 @@ pub fn messages(ui: &mut egui::Ui, s: &mut Shell, h: &Here) {
     } else {
         Some(cc::Foot::Compose { draft: &mut draft, hint, attach_tip, send_tip, attached, locate: None, hide: None })
     };
-    let height = cc::room(ui, 0.0);
+    let height = cc::room(ui, galeed_ui::tokens::PAGE_PAD + s.page_scrolled);
     let hits = cc::card(
         ui,
         cc::View {
@@ -802,6 +809,54 @@ mod tests {
         assert_eq!((id.as_str(), said.len(), said[0].opens), ("0c", 1, true), "victim: a judge who closed receiving and is never told that the buyer does not know");
         let Some(cc::Item::System { said, .. }) = notice("delivered") else { panic!("a notice") };
         assert!(said.is_empty());
+    }
+
+    #[test]
+    fn a_letter_not_delivered_names_the_kind_of_station_that_was_down() {
+        let (_turn, _) = crate::desk_port::bench::empty();
+        let read = |why: &str| galeed::json::read_open(format!(r#"{{"address":"0xb1","role":"buyer","state":"failed","why":"{why}"}}"#).as_bytes()).expect("json");
+        for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+            crate::lang::set(lang);
+            for (why, key) in [(cp::WHY_DIRECTORY_DOWN, Key::MsgDDirectory), (galeed_casepost::outbox::WHY_FILES_DOWN, Key::MsgDFiles), (galeed_casepost::outbox::WHY_RELAY_DOWN, Key::MsgDRelay)] {
+                let said = delivery_said(&read(why)).expect("said");
+                assert_eq!((said.words.as_str(), said.opens), (fill1(Key::MsgFailed, &fill1(key, &role_word("buyer"))).as_str(), true), "victim: one sent to look at the buyer's relay while the directory is down");
+            }
+        }
+        crate::lang::set(crate::lang::Lang::Zh);
+    }
+
+    #[test]
+    fn a_letter_just_sent_is_scrolled_into_sight_with_the_line_under_it() {
+        let ctx = egui::Context::default();
+        let _ = galeed_ui::skin::dress(&ctx);
+        let mut at = 0.0;
+        let mut seen = |n: usize, entered: Option<u64>, events: Vec<egui::Event>, frames: usize| {
+            let mut out = Vec::new();
+            for k in 0..frames {
+                at += 0.05;
+                let mut draft = String::new();
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 480.0))), time: Some(at), predicted_dt: 0.05, events: if k == 0 { events.clone() } else { Vec::new() }, ..Default::default() };
+                let msg = |i: usize| cc::Item::Msg(cc::Msg { id: format!("m{i}"), seq: i as u64, unread: false, mine: true, seat: cc::Seat::Judge, role: String::new(), who: String::new(), named: false, flag: None, at: format!("09:{i:02}"), body: cc::Body::Text(format!("line {i}")), ticks: 1, sending: false, said: Vec::new(), pickable: false, picked: false, unseen: None });
+                let shown = ctx.run_ui(input, |ui| {
+                    let foot = Some(cc::Foot::Compose { draft: &mut draft, hint: "", attach_tip: "", send_tip: "", attached: None, locate: None, hide: None });
+                    let view = cc::View { id: egui::Id::new("chat-sent"), lines: Vec::new(), line: 0, members: Vec::new(), muted: None, more_tip: None, items: (0..n).map(msg).collect(), picking: false, block: None, foot, empty: String::new(), below: "{0}".into(), height: 480.0, moves: cc::Moves { entered: entered.map(|s| (format!("m{}", n - 1), s)), ..Default::default() } };
+                    let _ = cc::card(ui, view);
+                });
+                out = shown.shapes.iter().filter_map(|c| match &c.shape { egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect(), c.clip_rect)), _ => None }).collect::<Vec<_>>();
+            }
+            out
+        };
+        let _ = seen(12, None, Vec::new(), 10);
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, 300.0), phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE };
+        let up = seen(12, None, vec![egui::Event::PointerMoved(egui::pos2(400.0, 200.0)), wheel], 20);
+        assert!(!up.iter().any(|(w, r, clip)| w == "09:11" && clip.contains_rect(*r)), "the one reading further up has left the end");
+        for (n, stamp) in [(13, 1), (14, 2), (15, 3)] {
+            let now = seen(n, Some(stamp), Vec::new(), 40);
+            for words in [format!("line {}", n - 1), format!("09:{:02}", n - 1)] {
+                let (_, r, clip) = now.iter().find(|(w, _, _)| *w == words).expect("drawn");
+                assert!(clip.contains_rect(*r), "victim: one who sends a letter and sees neither it nor whether it was delivered: {words} at {r:?} in {clip:?}");
+            }
+        }
     }
 
     #[test]

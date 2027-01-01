@@ -5,7 +5,7 @@ impl Win {
     pub(super) fn rail_count(&self, item: Place) -> usize {
         if matches!(item, Place::View(View::Alerts, _)) {
             let family = self.alerts_family();
-            family.lines + crate::window::desk::alerts::shown(&self.shell.desk, family) + crate::window::desk::chat::cached_count(&self.shell.desk)
+            family.lines + crate::window::desk::alerts::shown(&self.shell.desk, &family) + crate::window::desk::chat::cached_count(&self.shell.desk)
         } else {
             0
         }
@@ -78,6 +78,7 @@ impl Win {
 
     pub(super) fn page_body(&mut self, ui: &mut egui::Ui, route: &Route, now: f64) {
         crate::keybind::settle(&mut self.shell);
+        self.shell.desk.page_scrolled = self.ux.nav.scroll_y;
         match route {
             Route::Root(Place::Home) | Route::Root(Place::Page(_)) => crate::window::desk_window::home(ui, &mut self.shell, now),
             Route::Root(Place::View(View::Log, tab)) => tab_body(ui, "log", u64::from(*tab), |ui| match *tab {
@@ -191,7 +192,13 @@ pub(super) fn gap_place(g: crate::watchx::Gap, role: crate::roles::Role) -> Plac
 impl Win {
     fn alerts_family(&self) -> crate::window::desk::alerts::Family {
         let covers = self.shell.settings.role == crate::roles::Role::Judge && self.shell.rows.is_some();
-        crate::window::desk::alerts::Family { lines: self.alert_count(), covers_unanchored: covers }
+        crate::window::desk::alerts::Family { lines: self.alert_count(), covers_unanchored: covers, missed: self.reads_missed() }
+    }
+
+    fn reads_missed(&self) -> Vec<crate::window::desk::alerts::Missed> {
+        let said_below = self.shell.desk.audit.says.is_some();
+        let failed = |k: crate::task::Kind| self.shell.failed.get(&k).filter(|f| k.syncs() && crate::watchx::is_network(f) && !(said_below && k == crate::task::Kind::Audit));
+        [crate::task::Kind::Chain, crate::task::Kind::Audit].into_iter().filter_map(failed).map(|f| crate::window::desk::alerts::Missed { words: f.human().to_string(), next: f.next(), raw: f.shown() }).collect()
     }
 
     fn alerts(&mut self, ui: &mut egui::Ui, now: f64) {
@@ -213,6 +220,6 @@ impl Win {
         if family.lines > 0 {
             self.alerts_page(ui, now);
         }
-        crate::window::desk::alerts::rest(ui, &mut self.shell.desk, family, reread);
+        crate::window::desk::alerts::rest(ui, &mut self.shell.desk, &family, reread);
     }
 }

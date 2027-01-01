@@ -278,7 +278,7 @@ pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
     galeed_os::random(n)
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(feature = "browser-random")))]
 pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
     Err(std::io::Error::other(format!("no random source for {n} bytes")))
 }
@@ -1313,4 +1313,11 @@ mod vault_tests {
         scrub(&mut secret[..]);
         assert_eq!(secret, [0u8; 32], "用过即清");
     }
+}
+
+#[cfg(all(target_arch = "wasm32", feature = "browser-random"))]
+pub fn random_bytes(n: usize) -> std::io::Result<Vec<u8>> {
+    let mut b = vec![0u8; n];
+    getrandom::fill(&mut b).map_err(|e| std::io::Error::other(format!("no random source for {n} bytes: {e}")))?;
+    Ok(b)
 }

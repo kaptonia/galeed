@@ -38,6 +38,7 @@ pub struct Ask {
     pub to: String,
     pub taker: Taker,
     pub statement: usize,
+    pub republishes: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +125,7 @@ fn papers(a: &Ask, chains: &[u64]) -> Papers {
             let binds = crate::keybind::identity(&a.data, &crate::account::Signer::of(&a.data, &a.to)).is_ok();
             Papers { everywhere, binds, ..Papers::default() }
         }
+        Role::Guild if !a.republishes => Papers::default(),
         Role::Guild => Papers { first: &[Kind::Roster, Kind::Guildcard, Kind::Guildamanah], ..Papers::default() },
         Role::Verifier => Papers { first: &[Kind::Verifier], ..Papers::default() },
     }
@@ -176,6 +178,13 @@ fn read_on(a: &Ask, chain: u64, w: &Wire, papers: &Papers) -> Result<OnChain, St
     }
     if first && papers.binds {
         bill.new.push(price(w, &to, &Call::Anchor { registry: bytes20(&w.registry)?, entries: vec![blank(crate::publish::BINDING_BYTES)] })?);
+    }
+    if first && a.taker == Taker::Held && a.role != Role::Verifier {
+        let registry = w.registry.trim().to_ascii_lowercase();
+        let (logs, _) = v4::registry_logs(&net, &eps, chain, &registry, std::slice::from_ref(&a.from), 0).map_err(said)?;
+        if !logs.active(&a.from) {
+            bill.new.push(price(w, &to, &Call::SetStatus { active: false, registry: bytes20(&registry)? })?);
+        }
     }
     if first && a.taker == Taker::Held {
         let mut weakest = galeed_chain::consensus::SOURCING_AGREED;

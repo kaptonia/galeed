@@ -484,26 +484,22 @@ impl Win {
             let index = st.field(ui, t(Key::NetLogIndexTitle), None, line_of(cp::INDEXES), |ui, w| fields::line(ui, index_cell, "https://\u{2026}", w, look(cp::INDEXES, true, false)));
             index_changed = index.changed();
             wrong.extend([(cp::NAME, a), (cp::CHAIN, b), (cp::FROM, from), (cp::NODES, nodes), (cp::INDEXES, index)].into_iter().filter(|(i, _)| bad(*i)));
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = tk::S2;
-                let label_w = contracts.iter().map(|(l, _)| galeed_ui::paint::galley(ui, l, Type::Note, c(C::Ink2)).size().x).fold(0.0_f32, f32::max).ceil() + tk::S3;
-                for (k, ((label, _), cell)) in contracts.iter().zip(tail.iter_mut()).enumerate() {
-                    let i = cp::CONTRACTS + k;
-                    let m = if checking {
-                        Some(Mark::Busy)
-                    } else {
-                        marks.as_ref().and_then(|v| v.get(k)).map(|x| if x.is_none() { Mark::Ok } else { Mark::Bad })
-                    };
-                    let failed = matches!(m, Some(Mark::Bad));
-                    let look = fields::Look { mono: true, bad: bad(i) || failed, read_only: locked, ..Default::default() };
-                    let ctx = ui.ctx().clone();
-                    let r = mark::item(&ctx, ("chain-contract", &*chain_cell, k), || fields::marked(ui, label, label_w, cell, "0x\u{2026}", look, m));
-                    changed |= r.changed();
-                    if bad(i) || failed {
-                        wrong.push((i, r));
-                    }
+            for (k, ((label, _), cell)) in contracts.iter().zip(tail.iter_mut()).enumerate() {
+                let i = cp::CONTRACTS + k;
+                let m = if checking {
+                    Some(Mark::Busy)
+                } else {
+                    marks.as_ref().and_then(|v| v.get(k)).map(|x| if x.is_none() { Mark::Ok } else { Mark::Bad })
+                };
+                let failed = matches!(m, Some(Mark::Bad));
+                let look = fields::Look { mono: true, bad: bad(i) || failed, read_only: locked, ..Default::default() };
+                let ctx = ui.ctx().clone();
+                let r = st.field(ui, label, None, None, |ui, _| mark::item(&ctx, ("chain-contract", &*chain_cell, k), || fields::marked(ui, "", 0.0, cell, "0x\u{2026}", look, m)));
+                changed |= r.changed();
+                if bad(i) || failed {
+                    wrong.push((i, r));
                 }
-            });
+            }
         });
         if cells[cp::CHAIN] != was_chain {
             crate::own::refill(cells, &was_chain);

@@ -22,7 +22,7 @@ on:
         type: choice
         options: [macos, linux, windows, nix]
       only:
-        description: Arguments for cargo test, split at spaces, for example "-p galeed-net --test dial_again" (the nix cell takes none)
+        description: Arguments for cargo test, split at spaces, for example "-p galeed-net --test here" (the nix cell takes none)
         required: false
         type: string
 

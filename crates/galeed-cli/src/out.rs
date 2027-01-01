@@ -637,7 +637,7 @@ impl Said {
             Said::NoVault => ("本机尚无密钥库;请先用 vault-init 建库", "This machine has no vault yet; build one with vault-init first"),
             Said::BuildContinues => ("本机已有密钥库,续做只收 --passcode-file 与 --statement", "This machine already has a vault; continuing it takes only --passcode-file and --statement"),
             Said::TailUnchecked => ("密钥库与身份已建好,账本尚未核过链上的末尾,暂不能写入;请添一条读得到的链后再跑 vault-init --passcode-file", "The vault and the identity are built, but the ledger's tail on chain is not checked yet, so nothing can be written; add a chain that reads, then run vault-init --passcode-file again"),
-            Said::LedgerElsewhere => ("链上有这个身份更新的账本;请用 ledger-fetch 从整机备份取回", "The chain holds a newer ledger of this identity; fetch it from a machine backup with ledger-fetch"),
+            Said::LedgerElsewhere => ("链上有这个身份更新的账本;请用 ledger-retrieve 从整机备份取回", "The chain holds a newer ledger of this identity; take it back from a machine backup with ledger-retrieve"),
             Said::SubjectNotHeld => ("--subject 给的不是这本账里的条目:看 detail", "--subject names no entry of this ledger: see detail"),
             Said::EntryNotHeld => ("这本账里没有这个条目 ID", "no entry of this ledger has this id"),
             Said::EntryOrFile => ("须为条目 ID(0x 加 64 位十六进制)或条目文件", "wants an entry id (0x and 64 hex digits) or an entry file"),
@@ -674,6 +674,20 @@ pub fn misuse(reason: Reason, subject: Subject, said: Said) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prompt_that_names_a_verb_names_one_this_program_has() {
+        let verb = |w: &str| w.contains('-') && !w.starts_with('-') && !w.ends_with('-') && w.bytes().all(|b| b.is_ascii_lowercase() || b == b'-');
+        let mut named = std::collections::BTreeSet::new();
+        for said in Said::ALL.into_iter().filter(|x| *x != Said::Usage) {
+            let (zh, _) = said.words();
+            named.extend(zh.split(|c: char| !(c.is_ascii_alphanumeric() || "-._/<>".contains(c))).filter(|w| verb(w)));
+        }
+        assert!(named.contains(crate::names::A_LEDGER_RETRIEVE) && named.len() > 2, "{named:?}");
+        for v in named {
+            assert!(crate::verbs::accepts(v, true).or(crate::verbs::accepts(v, false)).is_some(), "victim: one told to run {v}, on a machine with no window, who finds there is no such verb");
+        }
+    }
 
     #[test]
     fn a_shell_answer_says_ok_from_its_exit_and_nothing_given_overrides_it() {

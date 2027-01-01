@@ -2130,6 +2130,8 @@ dependencies = [
  "chacha20poly1305 0.10.1",
  "ctr",
  "galeed-os",
+ "getrandom 0.2.17",
+ "getrandom 0.4.3",
  "hkdf 0.12.4",
  "hmac 0.12.1",
  "k256",
@@ -2410,8 +2412,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -2433,9 +2437,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "r-efi 6.0.0",
  "rand_core 0.10.1",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -6653,7 +6659,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "k256",
  "sha2 0.10.9",
@@ -6662,7 +6668,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-anchor"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "zikaron",
  "zikaron-net",
@@ -6671,7 +6677,7 @@ dependencies = [
 
 [[package]]
 name = "zikaron-net"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "rquickjs",
  "rustls",
@@ -6681,11 +6687,11 @@ dependencies = [
 
 [[package]]
 name = "zikaron-os"
-version = "0.2.5"
+version = "0.2.6"
 
 [[package]]
 name = "zikaron-together"
-version = "0.2.5"
+version = "0.2.6"
 
 [[package]]
 name = "zlib-rs"

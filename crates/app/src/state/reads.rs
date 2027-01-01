@@ -33,13 +33,13 @@ impl Shell {
         }
         let same = (self.seat, self.account(), self.key().map(str::to_string)) == who;
         let kept = same.then(|| self.chain_reading());
-        let audited = (same && self.audit.says.is_none() && self.audit.on.is_some() && self.audit.on == self.audit_ground()).then(|| (self.audit.report.clone(), self.audit.last));
+        let audited = (same && self.audit.says.is_none() && self.audit.on.is_some() && self.audit.on == self.audit_ground()).then(|| (self.audit.report.clone(), self.audit.silent.clone(), self.audit.lone.clone(), self.audit.last));
         if self.audit.running() && self.audit.line != self.audit_line() {
             self.audit.drop_running();
         }
         self.forget_duty();
-        if let Some((report, last)) = audited {
-            (self.audit.report, self.audit.last) = (report, last);
+        if let Some((report, silent, lone, last)) = audited {
+            (self.audit.report, self.audit.silent, self.audit.lone, self.audit.last) = (report, silent, lone, last);
         }
         if let Some(k) = kept {
             self.restore_chain_reading(k);
@@ -272,6 +272,7 @@ impl Shell {
         self.receipts.clear();
         self.notified = None;
         self.notify_status.clear();
+        self.send_failed.clear();
     }
 
     pub fn sync_guild(&mut self) {

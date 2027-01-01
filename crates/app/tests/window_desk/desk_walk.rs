@@ -5,6 +5,7 @@ const SCREEN: egui::Vec2 = egui::vec2(1180.0, 2400.0);
 pub struct Walk {
     pub p: Painter,
     pub ctx: egui::Context,
+    pub screen: egui::Vec2,
     t: f64,
     texts: Vec<(String, egui::Rect)>,
     pub log: Vec<String>,
@@ -32,14 +33,14 @@ impl Walk {
         let ctx = egui::Context::default();
         let mut p = Painter::new(crate::shell::Shell::boot(galeed_ui::skin::dress(&ctx)));
         let _ = p.seat(seat, 0.0);
-        let mut w = Walk { p, ctx, t: 0.0, texts: Vec::new(), log: Vec::new() };
+        let mut w = Walk { p, ctx, screen: SCREEN, t: 0.0, texts: Vec::new(), log: Vec::new() };
         w.idle(5);
         w
     }
 
     pub fn frame(&mut self, events: Vec<egui::Event>) {
         self.t += 0.05;
-        let raw = egui::RawInput { time: Some(self.t), predicted_dt: 0.05, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)), events, ..Default::default() };
+        let raw = egui::RawInput { time: Some(self.t), predicted_dt: 0.05, screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.screen)), events, ..Default::default() };
         let out = self.p.frame(&self.ctx, raw);
         self.texts = texts(&out);
     }
@@ -71,6 +72,10 @@ impl Walk {
 
     pub fn painted(&self) -> Vec<String> {
         self.texts.iter().map(|(t, _)| t.clone()).collect()
+    }
+
+    pub fn painted_rects(&self) -> Vec<(String, egui::Rect)> {
+        self.texts.clone()
     }
 
     pub fn click_at(&mut self, at: egui::Pos2, what: &str) {

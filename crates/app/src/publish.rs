@@ -2073,6 +2073,7 @@ pub struct Went {
     pub declared: Option<Value>,
     pub paid_to: String,
     pub paid: Option<Value>,
+    pub earlier: bool,
 }
 
 pub fn account_call(data: &Path, who: &crate::account::Signer, line: &Line, chain: u64, contract: &str, what: &str, withdraw: bool, holder: &str) -> Step {
@@ -2176,6 +2177,7 @@ fn account_call_on(data: &Path, who: &crate::account::Signer, line: &Line, chain
     };
     let (face, receipt) = galeed_cli::v3::account_write(&net, &eps, chain, &key, &contract, &call);
     let ok = face.get(n::K_OK) == Some(&Value::Bool(true));
+    went.earlier = ok && withdraw && face.get(n::K_EARLIER) == Some(&Value::Bool(true));
     went.paid = receipt.filter(|_| ok && withdraw).map(|r| settling::paid_face(&r, &went.paid_to, &token));
     Step { ok, says: if ok { face.get(n::K_TX_HASH).and_then(Value::as_str).unwrap_or_default().to_string() } else { says_of(&face) }, entry_id: String::new() }
 }

@@ -268,7 +268,7 @@ impl Shell {
             }
             SignedKind::EthSend => {
                 if step.ok {
-                    self.toast.say(crate::lang::t(Key::EthSent));
+                    self.toast.say(crate::lang::t(if crate::ethsend::earlier_in(&doc) { Key::EthSentBefore } else { Key::EthSent }));
                     self.eth_sheet = None;
                 } else if let Some(sh) = self.eth_sheet.as_mut() {
                     sh.said = Some(step.says.clone());
@@ -365,10 +365,12 @@ impl Shell {
                     return;
                 }
                 if step.ok {
+                    let before = what == SignedKind::Withdraw && crate::ethsend::earlier_in(&doc);
                     if self.wallet_run == crate::state::WalletRun::Running {
-                        self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(Key::WalletSent), crate::deskcore::rail::short(&step.says)));
+                        self.wallet_sent.push(crate::lang::with_detail(crate::lang::t(if before { Key::EthSentBefore } else { Key::WalletSent }), crate::deskcore::rail::short(&step.says)));
                     }
                     let said = if what == SignedKind::SetPayout { Key::WalletRegistered } else { self.land_settled(&doc) };
+                    let said = if before { Key::EthSentBefore } else { said };
                     self.toast.say(crate::lang::t(said));
                 } else {
                     if what == SignedKind::Withdraw && self.wallet_run == crate::state::WalletRun::Running {

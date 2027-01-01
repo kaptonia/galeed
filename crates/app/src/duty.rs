@@ -213,6 +213,7 @@ pub fn committed_block(extra: &Extra, note: &str) -> Option<u64> {
     extra.committed_at.iter().find(|(n, _)| n.eq_ignore_ascii_case(note)).map(|(_, b)| *b)
 }
 
+pub const POOL: &str = "pool";
 pub const POOL_UNREAD: &str = "pool-unread";
 pub const SERVED_UNREAD: &str = "served-unread";
 
@@ -404,7 +405,7 @@ fn guild(s: &Shell, me: &str, chain: Option<u64>) -> Vec<Row> {
             Some(Ok(standings)) if !standings.iter().any(|(_, st)| *st == crate::roster::Standing::Unread) => {
                 let ready = crate::panel::ready_of(&standings).len();
                 if !crate::panel::pool_open(ready) {
-                    out.push(Row::new(Item::PoolCheck, "pool", None, ready as u64, source::ROSTER, ready.to_string()).keyed(join(&[Item::PoolCheck.name(), &ready.to_string()])));
+                    out.push(Row::new(Item::PoolCheck, POOL, None, ready as u64, source::ROSTER, ready.to_string()).keyed(join(&[Item::PoolCheck.name(), &ready.to_string()])));
                 }
             }
             _ => {}
@@ -576,7 +577,7 @@ mod tests {
         s.panel.seats = vec![(names.clone(), chain, Err("chain-read".into()))];
         assert_eq!(pool_rows(&s), vec![(POOL_UNREAD.to_string(), "chain-read".to_string())], "判不成即具名一行");
         let row = |why| galeed_cli::v4::SeatRow { listed: judge.into(), final_addr: judge.into(), why };
-        let seats = |why| galeed_cli::v4::Seats { members: Vec::new(), rows: vec![row(why)], excluded: Vec::new(), roots: Vec::new() };
+        let seats = |why| galeed_cli::v4::Seats { members: Vec::new(), rows: vec![row(why)], excluded: Vec::new(), roots: Vec::new(), missed: false };
         s.panel.seats = vec![(names.clone(), chain, Ok(seats(Some(galeed_cli::names::EXCLUDE_UNANCHORED))))];
         assert_eq!(pool_rows(&s), vec![("pool".to_string(), "0".to_string())], "判过而无人上面板即一行");
         s.panel.seats = vec![(names, chain, Ok(seats(None)))];

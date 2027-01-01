@@ -482,7 +482,7 @@ fn apply_one(s: &mut Shell, ctx: Option<&dyn crate::work::Window>, a: Action) ->
         }
         Action::ReadAgain { key, run } => {
             let run = s.as_seat(run);
-            if s.reader.spawn(ctx, key, true, run) {
+            if s.reader.spawn(ctx, key, false, true, run) {
                 Applied::Started(Kind::Read(key))
             } else {
                 Applied::NotStarted
@@ -617,10 +617,14 @@ fn reload_notices(s: &mut Shell) {
         Some(b) => {
             s.notified = Some(b);
             s.notify_status.clear();
+            s.send_failed.clear();
+            s.book_unread = false;
         }
         None => {
             s.notified = Some(crate::notify::Book::default());
             s.notify_status = crate::lang::t(Key::AlertsBookUnreadable).to_string();
+            s.send_failed.clear();
+            s.book_unread = true;
         }
     }
 }

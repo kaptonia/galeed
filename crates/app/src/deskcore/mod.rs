@@ -33,7 +33,7 @@ pub fn why_said(why: &str) -> String {
     };
     let head = crate::desk_fault::Fault::of(name.to_string()).human();
     match detail {
-        Some(d) if !d.is_empty() => crate::lang::with_detail(&head, amounts_said(d).unwrap_or_else(|| d.to_string())),
+        Some(d) if !d.is_empty() => crate::lang::with_detail(&head, amounts_said(d).unwrap_or_else(|| d.split(crate::lang::DETAIL_JOIN).map(|x| if crate::lang::who_of_detail(x).is_some() { detail_said_on(x, None).unwrap_or_default() } else { x.to_string() }).collect::<Vec<_>>().join(crate::lang::DETAIL_JOIN))),
         _ => head,
     }
 }
@@ -90,8 +90,13 @@ pub fn ends_later(said: &str) -> Option<u64> {
 pub fn refusal_parts(r: &Refusal) -> (String, Option<String>) {
     if let Refusal::Fault(f) = r {
         if f.is_family() {
-            let tail = f.tail().trim();
-            return (f.human(), (!tail.is_empty() && tail != f.human()).then(|| tail.to_string()));
+            let tail = f.for_page().trim();
+            let coded = tail.strip_prefix(&f.name().split(crate::lang::DETAIL_JOIN).next().unwrap_or_default().to_string()).and_then(|x| x.strip_prefix(crate::lang::DETAIL_JOIN));
+            let words = match coded {
+                Some(rest) => rest.split(crate::lang::DETAIL_JOIN).filter_map(|d| detail_said_on(d, None)).collect::<Vec<_>>().join(t(Key::RefusalDetailJoin)),
+                None => tail.to_string(),
+            };
+            return (f.human(), (!words.is_empty() && words != f.human() && words != f.name()).then_some(words));
         }
     }
     if let Refusal::Fault(f) = r {
@@ -177,7 +182,14 @@ fn unread_on(named: &str, rest: &[&str]) -> Option<String> {
 
 pub fn refusal_details(r: &Refusal) -> String {
     match refusal_parts(r).1 {
-        Some(words) if !words.is_empty() => crate::lang::two_lines(words, r.name()),
+        Some(words) if !words.is_empty() => crate::lang::two_lines(words, raw_of(r)),
+        _ => raw_of(r),
+    }
+}
+
+pub fn raw_of(r: &Refusal) -> String {
+    match r {
+        Refusal::Fault(f) if f.for_page() != f.tail() => crate::lang::with_detail(f.name(), f.tail()),
         _ => r.name(),
     }
 }
@@ -199,13 +211,20 @@ pub(crate) const HOLDER_DETAIL: [&str; 2] = [crate::state::GREY_OTHER_WINDOW, ga
 
 pub(crate) fn detail_said_on(d: &str, chain: Option<u64>) -> Option<String> {
     if let Some(who) = crate::lang::who_of_detail(d) {
-        let n_said: Vec<String> = who.iter().map(|(n, said)| match n {
-            crate::lang::Who::Nth(n) => crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), said]),
-            crate::lang::Who::Named(name) => {
-                let place = crate::lang::chain_of_place(name).map(|(c, host)| format!("{} \u{b7} {host}", crate::own::chains_said(&[c])));
-                crate::lang::filln(Key::RefusalWhoNode, &[place.as_deref().unwrap_or(name), said])
+        let mut n_said: Vec<String> = Vec::new();
+        for (n, said) in &who {
+            let line = match n {
+                crate::lang::Who::Nth(n) => crate::desk_chainx::said_by_node(None, None, said, |x| crate::lang::filln(Key::RefusalWhoEndpoint, &[&n.to_string(), x])),
+                crate::lang::Who::Named(name) => {
+                    let at = crate::lang::chain_of_place(name).map(|(c, host)| (crate::own::chains_said(&[c]), host));
+                    let place = at.as_ref().map_or_else(|| name.clone(), |(c, host)| format!("{c} \u{b7} {host}"));
+                    crate::desk_chainx::said_by_node(Some(&place), at.as_ref().map(|(c, _)| c.as_str()), said, |x| crate::lang::filln(Key::RefusalWhoNode, &[&place, x]))
+                }
+            };
+            if !n_said.contains(&line) {
+                n_said.push(line);
             }
-        }).collect();
+        }
         return Some(n_said.join(t(Key::RefusalDetailJoin)));
     }
     if let Some(method) = d.strip_prefix(crate::publish::K_NEEDS).and_then(|m| m.strip_prefix('=')) {

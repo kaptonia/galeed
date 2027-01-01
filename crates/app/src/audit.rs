@@ -294,10 +294,34 @@ pub struct Assembled {
     pub value: Value,
     pub sourcing: &'static str,
     pub unread: Vec<Value>,
+    pub silent: Vec<String>,
+    pub lone: crate::own::Lone,
+}
+
+fn silent_named(net: &galeed_cli::net::Net, silent: &[String], unread: &[Value]) -> Vec<String> {
+    let host = |at: &str| galeed_chain::consensus::named_place(&net.wire.place(at)).split_once("://").map(|(_, h)| h.to_string());
+    let nodes: Vec<String> = net.rpcs.iter().filter_map(|u| host(u)).collect();
+    let silent: Vec<&str> = silent.iter().map(String::as_str).filter(|s| crate::own::logs_chain(s).is_none_or(|c| net.nodes_on(c) > 1)).collect();
+    if silent.is_empty() {
+        return Vec::new();
+    }
+    let endpoints = unread.iter().filter_map(|u| u.get(galeed_chain::errors::K_ENDPOINT).and_then(Value::as_str));
+    let mut out: Vec<String> = Vec::new();
+    for h in silent.iter().copied().chain(endpoints).filter_map(host).filter(|h| nodes.contains(h)) {
+        if !out.contains(&h) {
+            out.push(h);
+        }
+    }
+    if out.is_empty() { silent.iter().map(|s| crate::own::logs_chain(s).map_or_else(|| s.to_string(), |c| crate::own::chain_in(None, c))).collect() } else { out }
 }
 
 pub(crate) fn named_by(net: &galeed_cli::net::Net, face: Value) -> Value {
-    let name = |alias: &str| net.whose(alias).map(|(chain, host)| crate::lang::who_named(&crate::lang::at_chain(chain, host)));
+    let read_on = crate::scanx::unread_chain(&face);
+    let host_of = |at: &str| {
+        let place = if galeed_cli::names::endpoint_index(at).is_some() { net.wire.place(at) } else { at.to_string() };
+        galeed_chain::consensus::named_place(&place).split_once("://").map(|(_, host)| host.to_string())
+    };
+    let name = |at: &str| net.whose(at).or_else(|| Some((read_on?, host_of(at)?))).map(|(chain, host)| crate::lang::who_named(&crate::lang::at_chain(chain, host)));
     fn walk(v: Value, name: &dyn Fn(&str) -> Option<String>) -> Value {
         match v {
             Value::Obj(m) => {
@@ -323,12 +347,29 @@ fn assemble(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Assem
     let scanned = galeed_cli::ledger::scan_input(net, &basis, &root);
     match scanned.map_err(|e| e.text())? {
         galeed_cli::ledger::Scanned::Failed(face) => Err(says_of(&named_by(net, face))),
-        galeed_cli::ledger::Scanned::Input { value, sourcing, unread } => Ok(Assembled { value, sourcing, unread }),
+        galeed_cli::ledger::Scanned::Input { value, sourcing, unread, silent } => {
+            let lone = crate::own::Lone::of(&galeed_cli::basisgen::chain_ids_of(std::slice::from_ref(&basis)), |c| net.nodes_on(c), net.rpcs.len());
+            let silent = silent_named(net, &silent, &unread);
+            Ok(Assembled { value, sourcing, unread, silent, lone })
+        }
     }
 }
 
-pub fn once(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
-    once_on(data, addr, &home_net(data, addr, w)?)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub report: Value,
+    pub silent: Vec<String>,
+    pub lone: crate::own::Lone,
+}
+
+impl From<Run> for Read {
+    fn from(r: Run) -> Read {
+        Read { report: r.report, silent: r.input.silent, lone: r.input.lone }
+    }
+}
+
+pub fn once(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Read, String> {
+    once_full(data, addr, &home_net(data, addr, w)?).map(Read::from)
 }
 
 pub fn fragment(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
@@ -341,10 +382,6 @@ pub fn home_net(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<gal
         return crate::publish::net_for(w);
     }
     galeed_cli::net::Net::of_rows_with(&rows, &crate::publish::indexes_for(w)).map_err(|e| crate::lang::with_detail(crate::endpoints::BAD_SHAPE, e.text()))
-}
-
-pub fn once_on(data: &Path, addr: &str, net: &galeed_cli::net::Net) -> Result<Value, String> {
-    once_full(data, addr, net).map(|r| r.report)
 }
 
 pub struct Run {
@@ -422,7 +459,7 @@ pub fn archive_input(a: &Archive, w: &crate::publish::Wire) -> Result<Value, Str
     }
 }
 
-pub fn door_run(data: &Path, addr: &str, w: &crate::publish::Wire, input_out: Option<&std::ffi::OsStr>) -> (Value, Option<Value>) {
+pub fn door_run(data: &Path, addr: &str, w: &crate::publish::Wire, input_out: Option<&std::ffi::OsStr>) -> (Value, Option<Read>) {
     let net = match crate::publish::net_for(w) {
         Ok(n) => n,
         Err(e) => return (galeed_cli::cmd::refused(galeed_cli::codes::Reason::Scan, vec![(galeed_cli::names::K_DETAIL, galeed_cli::cmd::s(&e))]), None),
@@ -438,7 +475,7 @@ pub fn door_run(data: &Path, addr: &str, w: &crate::publish::Wire, input_out: Op
             if let Err(e) = keep(data, addr, &run.report) {
                 return (galeed_cli::cmd::refused(galeed_cli::codes::Reason::Store, vec![(galeed_cli::names::K_DETAIL, galeed_cli::cmd::s(&e))]), None);
             }
-            (galeed_cli::v1::audit_face(&run.report, run.input.sourcing, run.input.unread.clone()), Some(run.report))
+            (galeed_cli::v1::audit_face(&run.report, run.input.sourcing, run.input.unread.clone()), Some(run.into()))
         }
         Err(e) => (galeed_cli::cmd::refused(galeed_cli::codes::Reason::Scan, vec![(galeed_cli::names::K_DETAIL, galeed_cli::cmd::s(&e))]), None),
     }
@@ -462,8 +499,8 @@ pub fn last(data: &Path, addr: &str) -> Option<Value> {
     galeed::json::read_open(&galeed_store::local::read(&last_path(data, addr)?).ok()?)
 }
 
-pub fn once_kept(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Value, String> {
-    once(data, addr, w).and_then(|r| keep(data, addr, &r).map(|()| r))
+pub fn once_kept(data: &Path, addr: &str, w: &crate::publish::Wire) -> Result<Read, String> {
+    once(data, addr, w).and_then(|r| keep(data, addr, &r.report).map(|()| r))
 }
 
 pub fn keep(data: &Path, addr: &str, report: &Value) -> Result<(), String> {
@@ -486,11 +523,13 @@ pub fn wire_of(data: &Path, addr: &str) -> Option<crate::publish::Wire> {
 pub const EVERY: u64 = 900;
 
 pub struct Clock {
-    tx: Sender<Result<Value, String>>,
-    rx: Receiver<Result<Value, String>>,
+    tx: Sender<Result<Read, String>>,
+    rx: Receiver<Result<Read, String>>,
     running: Option<crate::desk_task::Joined<()>>,
     pub last: u64,
     pub report: Option<Value>,
+    pub silent: Vec<String>,
+    pub lone: crate::own::Lone,
     pub landed: u64,
     pub says: Option<String>,
     pub checked: Option<(u64, usize)>,
@@ -502,7 +541,7 @@ pub struct Clock {
 impl Default for Clock {
     fn default() -> Clock {
         let (tx, rx) = std::sync::mpsc::channel();
-        Clock { tx, rx, running: None, last: 0, report: None, landed: 0, says: None, checked: None, on: None, line: None, wanted: Default::default() }
+        Clock { tx, rx, running: None, last: 0, report: None, silent: Vec::new(), lone: Default::default(), landed: 0, says: None, checked: None, on: None, line: None, wanted: Default::default() }
     }
 }
 
@@ -527,7 +566,7 @@ impl Clock {
             if !still() {
                 return;
             }
-            let out = out.and_then(|r| keep(&data, &addr, &r).map(|()| r));
+            let out = out.and_then(|r| keep(&data, &addr, &r.report).map(|()| r));
             if tx.send(out).is_err() {
                 return;
             }
@@ -570,18 +609,24 @@ impl Clock {
     }
 
     pub fn took(&mut self, report: Value) {
+        self.took_read(Read { report, silent: Vec::new(), lone: Default::default() });
+    }
+
+    pub fn took_read(&mut self, r: Read) {
         self.says = None;
-        self.report = Some(report);
+        (self.report, self.silent, self.lone) = (Some(r.report), r.silent, r.lone);
         self.landed += 1;
+    }
+
+    pub fn drop_read(&mut self) {
+        (self.report, self.silent, self.lone) = (None, Vec::new(), Default::default());
     }
 
     fn take_result(&mut self) {
         match self.rx.try_recv() {
             Ok(Ok(r)) => {
                 self.running = None;
-                self.says = None;
-                self.report = Some(r);
-                self.landed += 1;
+                self.took_read(r);
             }
             Ok(Err(e)) => {
                 self.running = None;
@@ -608,6 +653,10 @@ impl Clock {
 
     pub fn state(&self) -> State {
         State::of(self.report.as_ref())
+    }
+
+    pub fn read_short(&self) -> bool {
+        self.state() == State::Complete && !self.silent.is_empty()
     }
 }
 
@@ -667,7 +716,7 @@ mod tests {
         c.take();
         assert_eq!(c.checked, Some((7, 0)), "no run going, nothing landed: the count stands");
         c.running = crate::desk_task::start_named("test", || ()).ok();
-        c.tx.send(Ok(Value::Obj(vec![]))).unwrap();
+        c.tx.send(Ok(Read { report: Value::Obj(vec![]), silent: Vec::new(), lone: Default::default() })).unwrap();
         c.take();
         assert!(c.running.is_none() && c.checked.is_none(), "the run landed: the count is read again");
     }

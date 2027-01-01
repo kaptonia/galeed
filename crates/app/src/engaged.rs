@@ -1,3 +1,4 @@
+use crate::align::Thing;
 use crate::lang::{fill1, fill2, t, Key};
 use crate::panel::{self, Target};
 use crate::state::Shell;
@@ -134,9 +135,16 @@ impl Seen {
     pub fn said(&self, s: &Shell) -> Vec<String> {
         let labels = s.account().and_then(|a| crate::roster::labels(&s.data, &a).ok()).unwrap_or_default();
         let names = |v: &[String]| v.iter().map(|a| labels.iter().find(|(k, _)| k.eq_ignore_ascii_case(a)).map_or_else(|| crate::deskcore::rail::short(a), |(_, l)| l.clone())).collect::<Vec<_>>().join(t(Key::ListJoin));
+        let owed = s.account().map(|a| crate::owed::Held::now(&mut s.owed.borrow_mut(), &s.data, &a, crate::deskcore::now())).unwrap_or_default();
+        let absent = |thing: Thing| owed.iter().any(|r| r.chain == self.chain && r.thing == thing.word()).then(|| fill1(Key::EngagedNotThere, t(thing.label())));
         self.off
             .iter()
-            .map(|o| match o {
+            .map(|o| (o, match o {
+                Off::Covenant => absent(Thing::Covenant),
+                Off::Roster { .. } => absent(Thing::Roster),
+                _ => None,
+            }))
+            .map(|(o, first)| first.unwrap_or_else(|| match o {
                 Off::Covenant => t(Key::EngagedOldCovenant).to_string(),
                 Off::Roster { added, gone } if gone.is_empty() => fill1(Key::EngagedAdded, &names(added)),
                 Off::Roster { added, gone } if added.is_empty() => fill1(Key::EngagedGone, &names(gone)),
@@ -145,7 +153,7 @@ impl Seen {
                 Off::Differs => t(Key::EngagedDiffers).to_string(),
                 Off::Over => t(Key::EngagedOver).to_string(),
                 Off::Soon => fill1(Key::EngagedSoon, &s.time_text(self.expires)),
-            })
+            }))
             .collect()
     }
 }
@@ -329,6 +337,20 @@ mod tests {
         assert_eq!(compare(&newest(&[1, 12], W, year), &now(&[1, 2]), AT), vec![Off::Key(vec![a(12)])], "a member's earlier key is that member, not one gone and one new");
         assert_eq!(compare(&newest(&[1], W, year), &now(&[1]), AT), Vec::new(), "a listed member whose copy is not on chain yet is not missing from the engagement");
         assert_eq!(compare(&newest(&[1, 2], W, 0), &now(&[1, 2]), AT), vec![Off::Over], "victim: a guild no new case can draw from");
+    }
+
+    #[test]
+    fn an_engagement_under_the_old_covenant_where_the_new_one_never_arrived_is_told_to_send_that_first() {
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x71; 16], "guild");
+        let mut s = Shell::new(d.clone());
+        s.seat = crate::state::SEATS[1];
+        s.seat_key = Some(me.clone());
+        let of = |chain: u64| Seen { target: a(1), chain, expires: AT, off: vec![Off::Covenant], unread: None, word: String::new() };
+        assert_eq!(of(10).said(&s), [t(Key::EngagedOldCovenant)]);
+        crate::owed::settle(&d, &me, Thing::Covenant.word(), "", &[(10, Some("nodes.none".into()))]).expect("kept");
+        s.owed.take();
+        assert_eq!(of(10).said(&s), [fill1(Key::EngagedNotThere, t(Thing::Covenant.label()))], "victim: a guild that engages again, is told it is done, and finds the same reminder there");
+        assert_eq!(of(1).said(&s), [t(Key::EngagedOldCovenant)], "a network that has it");
     }
 
     #[test]

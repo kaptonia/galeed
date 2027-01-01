@@ -28,6 +28,7 @@ pub const ROLE_GROUP: &str = "group";
 
 const K_SET_UP: &str = "setUp";
 const K_ON: &str = "on";
+const K_UNSENT: &str = "unsent";
 const K_INBOX: &str = "inbox";
 const K_FILES: &str = "files";
 
@@ -55,18 +56,19 @@ pub struct Post {
     pub on: bool,
     pub inbox: Vec<String>,
     pub files: Vec<String>,
+    pub unsent: bool,
 }
 
 impl Post {
     fn face(&self) -> Value {
         let list = |v: &[String]| Value::Arr(v.iter().map(|u| Value::Str(u.clone())).collect());
-        Value::Obj(vec![(K_FILES.into(), list(&self.files)), (K_INBOX.into(), list(&self.inbox)), (K_ON.into(), Value::Bool(self.on)), (K_SET_UP.into(), Value::Bool(self.set_up))])
+        Value::Obj(vec![(K_FILES.into(), list(&self.files)), (K_INBOX.into(), list(&self.inbox)), (K_ON.into(), Value::Bool(self.on)), (K_SET_UP.into(), Value::Bool(self.set_up))].into_iter().chain(self.unsent.then(|| (K_UNSENT.into(), Value::Bool(true)))).collect())
     }
 
     fn of(v: &Value) -> Option<Post> {
         let list = |k: &str| -> Option<Vec<String>> { v.get(k)?.as_arr()?.iter().map(|x| x.as_str().map(str::to_string)).collect() };
         let flag = |k: &str| matches!(v.get(k), Some(Value::Bool(true)));
-        Some(Post { set_up: flag(K_SET_UP), on: flag(K_ON), inbox: list(K_INBOX)?, files: list(K_FILES)? })
+        Some(Post { set_up: flag(K_SET_UP), on: flag(K_ON), inbox: list(K_INBOX)?, files: list(K_FILES)?, unsent: flag(K_UNSENT) })
     }
 
     pub fn set(&self) -> Option<Set> {
@@ -82,7 +84,7 @@ pub fn kept(data: &Path) -> Option<Post> {
 pub fn settings(data: &Path) -> Post {
     kept(data).unwrap_or_else(|| {
         let s = stations();
-        Post { set_up: false, on: false, inbox: s.inbox, files: s.files }
+        Post { set_up: false, on: false, inbox: s.inbox, files: s.files, unsent: false }
     })
 }
 
@@ -240,6 +242,17 @@ impl Desk {
 pub struct Home {
     pub data: PathBuf,
     pub now: u64,
+    receives: Receives,
+    out: Queued,
+}
+
+type Queued = std::sync::Mutex<std::collections::BTreeSet<(String, String, String)>>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Receives {
+    Nothing,
+    Here,
+    KeyElsewhere,
 }
 
 pub fn former_boxes(data: &Path) -> Vec<(String, String)> {
@@ -260,164 +273,82 @@ fn former_record(key: &str) -> String {
     format!("former-{}", key.trim_start_matches("0x").to_ascii_lowercase())
 }
 
-fn keep_formers(h: &Home) {
-    let boxes = former_boxes(&h.data);
-    if boxes.is_empty() {
-        return;
-    }
-    let _turn = post::guard();
-    for (owner, key) in boxes {
-        let b = Mailbox { home: h, former: Some(key) };
-        if matches!(b.fields(&owner, Shelf::Post, post::SELF_ID), Ok(None)) {
-            let had = post::mine_of(h, &owner);
-            let _ = post::save_mine(&b, &owner, &post::Mine { seen: had.seen, wait: had.wait, ..post::Mine::default() });
-        }
-    }
-}
+struct Before<'a>(&'a Home, String);
 
-pub struct Mailbox<'a> {
-    home: &'a Home,
-    former: Option<String>,
-}
-
-impl Mailbox<'_> {
-    fn name(&self, shelf: Shelf, name: &str) -> String {
-        match &self.former {
-            Some(k) if shelf == Shelf::Post && name == post::SELF_ID => former_record(k),
-            _ => name.to_string(),
-        }
-    }
-}
-
-impl Store for Mailbox<'_> {
-    fn fields(&self, owner: &str, shelf: Shelf, name: &str) -> Result<Option<Vec<(String, String)>>, Said> {
-        self.home.fields(owner, shelf, &self.name(shelf, name))
+impl Store for Before<'_> {
+    fn fields(&self, owner: &str, shelf: Shelf, _name: &str) -> Result<Option<Vec<(String, String)>>, Said> {
+        self.0.fields(owner, shelf, &self.1)
     }
 
-    fn part(&self, owner: &str, shelf: Shelf, name: &str, part: &str) -> Result<Option<Vec<u8>>, Said> {
-        self.home.part(owner, shelf, &self.name(shelf, name), part)
+    fn part(&self, owner: &str, shelf: Shelf, _name: &str, part: &str) -> Result<Option<Vec<u8>>, Said> {
+        self.0.part(owner, shelf, &self.1, part)
     }
 
-    fn put(&self, owner: &str, shelf: Shelf, name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), Said> {
-        self.home.put(owner, shelf, &self.name(shelf, name), fields, parts)
+    fn put(&self, owner: &str, shelf: Shelf, _name: &str, fields: &[(String, String)], parts: &[(String, Vec<u8>)]) -> Result<(), Said> {
+        self.0.put(owner, shelf, &self.1, fields, parts)
     }
 
     fn names(&self, owner: &str, shelf: Shelf) -> Result<Vec<String>, Said> {
-        self.home.names(owner, shelf)
+        self.0.names(owner, shelf)
     }
 
-    fn delete(&self, owner: &str, shelf: Shelf, name: &str) -> Result<(), Said> {
-        self.home.delete(owner, shelf, &self.name(shelf, name))
-    }
-}
-
-impl Keys for Mailbox<'_> {
-    fn address(&self, owner: &str) -> Result<String, Said> {
-        self.home.address(owner)
-    }
-
-    fn derive(&self, owner: &str, info: &str) -> Result<[u8; 32], Said> {
-        self.home.derive(owner, info)
-    }
-
-    fn sign(&self, owner: &str, text: &str) -> Result<[u8; 65], Said> {
-        self.home.sign(owner, text)
+    fn delete(&self, owner: &str, shelf: Shelf, _name: &str) -> Result<(), Said> {
+        self.0.delete(owner, shelf, &self.1)
     }
 }
 
-impl Host for Mailbox<'_> {
-    fn set(&self) -> Option<Set> {
-        self.home.set()
-    }
-
-    fn facts(&self, owner: &str, case: &Case, since: u64) -> Known<Fact<Members>> {
-        match self.home.facts(owner, case, since) {
-            Known::Is(f) if !f.value.holds(&Line::Group, owner) => match self.home.current_of(owner, case.chain) {
-                Ok(now) if now.eq_ignore_ascii_case(owner) => Known::Is(f),
-                Ok(_) => Known::NotYet,
-                Err(s) => Known::No(s),
-            },
-            got => got,
-        }
-    }
-
-    fn current(&self, owner: &str, chain: u64, since: u64) -> Known<Fact<String>> {
-        self.home.current(owner, chain, since)
-    }
-
-    fn ask(&self, owner: &str, want: &Want) {
-        self.home.ask(owner, want)
-    }
-
-    fn locals(&self) -> Vec<(String, String)> {
-        let here = self.home.locals();
-        keep_formers(self.home);
-        here
-    }
-
-    fn title(&self, case: &Case) -> String {
-        self.home.title(case)
-    }
-
-    fn now(&self) -> u64 {
-        self.home.now
-    }
-
-    fn stamp(&self) -> u64 {
-        self.home.stamp()
-    }
-}
-
-fn each_former(h: &Home, mut f: impl FnMut(&Mailbox, &str, &galeed_casepost::book::Me) -> Result<(), Said>) -> Result<(), Said> {
-    keep_formers(h);
+fn take_in_formers(h: &Home) {
     for (owner, key) in former_boxes(&h.data) {
-        if galeed_casepost::halt::on() {
-            break;
+        let old = Before(h, former_record(&key));
+        let _turn = post::guard();
+        if !matches!(old.fields(&owner, Shelf::Post, post::SELF_ID), Ok(Some(_))) || h.fields(&owner, Shelf::Post, post::SELF_ID).is_err() {
+            continue;
         }
-        let Ok(me) = galeed_casepost::book::Me::of(h, &key) else { continue };
-        f(&Mailbox { home: h, former: Some(key) }, &owner, &me)?;
+        let (was, mut now) = (post::mine_of(&old, &owner), post::mine_of(h, &owner));
+        let more: Vec<_> = was.wait.into_iter().filter(|(w, _)| !now.wait.iter().any(|(x, _)| x.id == w.id)).collect();
+        now.wait.extend(more);
+        now.seen = was.seen.into_iter().filter(|id| !now.seen.contains(id)).collect::<Vec<_>>().into_iter().chain(now.seen.iter().cloned()).collect();
+        if post::save_mine(h, &owner, &now).is_ok() {
+            let _ = old.delete(&owner, Shelf::Post, post::SELF_ID);
+        }
     }
-    Ok(())
 }
 
-fn pulled_with_formers(h: &Home, mut p: post::Pulled) -> Result<post::Pulled, Said> {
-    let Some(set) = h.set().filter(|s| s.on && !p.closing) else { return Ok(p) };
-    each_former(h, |b, owner, me| {
-        let more = post::pull_one(b, owner, SEAT_WORD, me, &set)?;
+fn receiving_homes(data: &Path, now: u64) -> [Home; 2] {
+    let h = laid(data, now);
+    take_in_formers(&h);
+    [Home { receives: Receives::Here, ..h }, Home { receives: Receives::KeyElsewhere, ..laid(data, now) }]
+}
+
+fn pulled(homes: &[Home; 2], only: Option<&Case>) -> Result<post::Pulled, Said> {
+    let pull = |h: &Home| with_stations_named(h, || match only {
+        None => galeed_casepost::listen::round(h, None),
+        Some(c) => post::pull_case(h, None, c),
+    });
+    let mut p = pull(&homes[0])?;
+    if !p.closing {
+        let more = pull(&homes[1])?;
         p.kept += more.kept;
         p.closing |= more.closing;
-        Ok(())
-    })?;
+    }
     Ok(p)
 }
 
-fn take_pushed(h: &Home, wraps: Vec<galeed_casepost::event::Event>) -> Result<usize, Said> {
-    let now = h.stamp();
-    let mut kept = post::take_pushed(&Mailbox { home: h, former: None }, wraps.clone())?;
-    let Some(set) = h.set() else { return Ok(kept) };
-    each_former(h, |b, owner, me| {
-        let mine: Vec<_> = wraps.iter().filter(|w| w.tag("p").iter().any(|t| t.get(1).is_some_and(|k| *k == hexs::lower(&me.key)))).map(|w| (w.clone(), now)).collect();
-        if !mine.is_empty() {
-            kept += post::take(b, owner, SEAT_WORD, me, &set, mine)?;
-        }
-        Ok(())
-    })?;
-    Ok(kept)
+fn take_pushed(data: &Path, wraps: Vec<galeed_casepost::event::Event>) -> Result<usize, Said> {
+    let homes = receiving_homes(data, crate::deskcore::now());
+    let take = |h: &Home, wraps| with_stations_named(h, || post::take_pushed(h, wraps));
+    Ok(take(&homes[0], wraps.clone())? + take(&homes[1], wraps)?)
 }
 
-fn caught_up(h: &Home, url: &str) {
-    post::caught_up(&Mailbox { home: h, former: None }, url);
-    let _ = each_former(h, |b, owner, _| {
-        let _turn = post::guard();
-        let mut m = post::mine_of(b, owner);
-        m.answered(&[url.to_string()], h.now);
-        post::save_mine(b, owner, &m)
-    });
+fn caught_up(data: &Path, url: &str) {
+    for h in &receiving_homes(data, crate::deskcore::now()) {
+        post::caught_up(h, url);
+    }
 }
 
 pub fn laid(data: &Path, now: u64) -> Home {
     let _ = stations();
-    Home { data: data.to_path_buf(), now }
+    Home { data: data.to_path_buf(), now, receives: Receives::Nothing, out: Default::default() }
 }
 
 impl Store for Home {
@@ -454,6 +385,9 @@ impl Store for Home {
             let p = dir.join(n);
             galeed_store::local::write(&p, bytes).map_err(|e| io_said(e, &p))?;
         }
+        if let (Shelf::Post, Some(Value::Arr(ids))) = (shelf, parts.iter().find(|(n, _)| n == "queued").and_then(|(_, b)| galeed::json::read_open(b))) {
+            self.out.lock().unwrap_or_else(|p| p.into_inner()).extend(ids.iter().filter_map(Value::as_str).map(|id| (owner.to_string(), name.to_string(), id.to_string())));
+        }
         let v = Value::Arr(fields.iter().map(|(k, v)| Value::Arr(vec![Value::Str(k.clone()), Value::Str(v.clone())])).collect());
         let bytes = galeed::json::canonical(&v).map_err(|t| no(post::E_STORE, t.name()))?;
         let p = dir.join(FIELDS);
@@ -461,6 +395,9 @@ impl Store for Home {
     }
 
     fn names(&self, owner: &str, shelf: Shelf) -> Result<Vec<String>, Said> {
+        if self.receives == Receives::KeyElsewhere {
+            return Ok(Vec::new());
+        }
         let dir = shelf_dir(&self.data, owner, shelf)?;
         let listed = match galeed_store::local::list(&dir) {
             Ok(l) => l,
@@ -505,7 +442,11 @@ impl Keys for Home {
         if info != galeed_casepost::KEY_INFO {
             return Err(no(galeed_casepost::refuse::KEY, format!("{info:?} is not the messaging key's purpose")));
         }
-        comm_of(&secret_of(owner)?)
+        let here = match self.receives {
+            Receives::KeyElsewhere if !former_boxes(&self.data).iter().any(|(_, k)| k == owner) => self.stands_in(owner),
+            _ => None,
+        };
+        comm_of(&secret_of(here.as_deref().unwrap_or(owner))?)
     }
 
     fn sign(&self, owner: &str, text: &str) -> Result<[u8; 65], Said> {
@@ -524,7 +465,14 @@ impl Host for Home {
     }
 
     fn facts(&self, owner: &str, case: &Case, _since: u64) -> Known<Fact<Members>> {
-        known(self.members(owner, case), self.stamp())
+        match known(self.members(owner, case), self.stamp()) {
+            Known::Is(f) if self.receives != Receives::Nothing && !f.value.holds(&Line::Group, owner) => match self.current_of(owner, case.chain) {
+                Ok(now) if now.eq_ignore_ascii_case(owner) => Known::Is(f),
+                Ok(_) => Known::NotYet,
+                Err(s) => Known::No(s),
+            },
+            got => got,
+        }
     }
 
     fn current(&self, owner: &str, chain: u64, _since: u64) -> Known<Fact<String>> {
@@ -534,7 +482,19 @@ impl Host for Home {
     fn ask(&self, _owner: &str, _want: &Want) {}
 
     fn locals(&self) -> Vec<(String, String)> {
-        judges()
+        let here = judges();
+        if self.receives != Receives::KeyElsewhere {
+            return here;
+        }
+        let mut away: Vec<(String, String)> = former_boxes(&self.data).into_iter().map(|(o, _)| (o, SEAT_WORD.to_string())).filter(|x| !here.contains(x)).collect();
+        away.dedup();
+        away
+    }
+
+    fn formers(&self, owner: &str) -> Vec<String> {
+        let mine = former_boxes(&self.data).into_iter().filter(|(o, _)| o.eq_ignore_ascii_case(owner)).map(|(_, k)| k);
+        let stands = (self.receives == Receives::KeyElsewhere).then(|| self.stands_in(owner)).flatten();
+        mine.filter(|k| Some(k) != stands.as_ref()).collect()
     }
 
     fn title(&self, _case: &Case) -> String {
@@ -551,6 +511,12 @@ impl Host for Home {
 }
 
 impl Home {
+    fn stands_in(&self, owner: &str) -> Option<String> {
+        let held: Vec<String> = former_boxes(&self.data).into_iter().filter(|(o, _)| o.eq_ignore_ascii_case(owner)).map(|(_, k)| k).collect();
+        let order = crate::moves::record_of(&self.data, &crate::account::root_of(&self.data, owner));
+        order.into_iter().rev().find(|k| held.contains(k))
+    }
+
     pub fn members(&self, owner: &str, case: &Case) -> Result<Members, Said> {
         reading(&self.data, owner, case)?.members().map_err(galeed_casepost::host::said)
     }
@@ -868,19 +834,25 @@ pub fn back() {
 }
 
 pub fn round(data: &Path, now: u64) -> Result<post::Pulled, Said> {
+    round_of(data, now, None)
+}
+
+fn round_of(data: &Path, now: u64, only: Option<&Case>) -> Result<post::Pulled, Said> {
     if galeed_casepost::halt::on() {
         return Ok(post::Pulled { kept: 0, reached: 0, down: Vec::new(), closing: true });
     }
     ROUND.store(true, Ordering::SeqCst);
     cards_kept_out(&laid(data, now));
-    let h = laid(data, now);
-    let got = galeed_casepost::listen::round(&Mailbox { home: &h, former: None }, None).and_then(|p| pulled_with_formers(&h, p));
-    galeed_casepost::listen::facts_changed(&Mailbox { home: &h, former: None }, None, &Threads);
+    let homes = receiving_homes(data, now);
+    let got = pulled(&homes, only);
+    if only.is_none() {
+        galeed_casepost::listen::facts_changed(&homes[0], None, &Threads);
+    }
     if live() {
         live_start(data);
     }
     if got.as_ref().is_ok_and(|p| !p.closing) {
-        crate::exhibits::check_all(data, now);
+        crate::exhibits::check_all(data, now, only);
     }
     ROUND.store(false, Ordering::SeqCst);
     if RESET_AFTER.swap(false, Ordering::SeqCst) {
@@ -921,12 +893,12 @@ pub fn catches_up() -> bool {
 }
 
 
-pub fn pull_once(data: &Path, now: u64) -> Option<u64> {
+pub fn pull_once(data: &Path, now: u64, only: Option<&Case>) -> Option<u64> {
     if live() {
         return pulled_at();
     }
     static ONCE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *ONCE.get_or_init(|| round(data, now).ok().and_then(|p| if reached_any(&p) { Some(now) } else { pulled_at() }))
+    *ONCE.get_or_init(|| round_of(data, now, only).ok().and_then(|p| if reached_any(&p) { Some(now) } else { pulled_at() }))
 }
 
 
@@ -1072,12 +1044,12 @@ pub struct Ask<'a> {
 
 pub fn letter_waits(data: &Path, owner: &str, case: &Case) -> bool {
     let home = laid(data, crate::deskcore::now());
-    let formers = former_boxes(data).into_iter().filter(|(o, _)| o.eq_ignore_ascii_case(owner)).map(|(_, f)| Some(f));
-    std::iter::once(None).chain(formers).any(|former| {
-        let b = Mailbox { home: &home, former };
-        let wait = post::mine_of(&b, owner).wait;
-        !wait.is_empty() && galeed_casepost::book::Me::of(&b, owner).is_ok_and(|me| wait.iter().any(|(w, _)| matches!(galeed_casepost::book::unwrap(w, &[me.comm]), galeed_casepost::book::Unwrapped::Letter { letter, .. } if letter.case == *case)))
-    })
+    let wait = post::mine_of(&home, owner).wait;
+    if wait.is_empty() {
+        return false;
+    }
+    let comms: Vec<[u8; 32]> = std::iter::once(owner.to_string()).chain(home.formers(owner)).filter_map(|k| galeed_casepost::book::Me::of(&home, &k).ok().map(|m| m.comm)).collect();
+    wait.iter().any(|(w, _)| matches!(galeed_casepost::book::unwrap(w, &comms), galeed_casepost::book::Unwrapped::Letter { letter, .. } if letter.case == *case))
 }
 
 impl Ask<'_> {
@@ -1321,6 +1293,25 @@ impl Put {
     }
 }
 
+fn announced(data: &Path, now: u64, p: &Post, out: Vec<(&'static str, Value)>) -> Result<Put, Said> {
+    let published = p.set().map(|set| post::publish_every(&laid(data, now), &set, true)).unwrap_or_default();
+    let put = Put { out, published };
+    let unsent = put.untaken().is_some();
+    if unsent != p.unsent {
+        write_settings(data, |p| {
+            p.unsent = unsent;
+            Ok(())
+        })?;
+    }
+    Ok(put)
+}
+
+pub fn announce_unsent(data: &Path, now: u64) {
+    if let Some(p) = kept(data).filter(|p| p.unsent) {
+        let _ = announced(data, now, &p, Vec::new());
+    }
+}
+
 pub fn switch(data: &Path, now: u64, on: bool) -> Result<Put, Said> {
     let p = write_settings(data, |p| {
         p.set_up = true;
@@ -1330,11 +1321,11 @@ pub fn switch(data: &Path, now: u64, on: bool) -> Result<Put, Said> {
         }
         Ok(())
     })?;
-    let published = post::publish_every(&laid(data, now), &p.set().unwrap_or_default(), true);
+    let put = announced(data, now, &p, vec![("on", Value::Bool(p.on)), ("setUp", Value::Bool(p.set_up))]);
     if on {
         back();
     }
-    Ok(Put { out: vec![("on", Value::Bool(p.on)), ("setUp", Value::Bool(p.set_up))], published })
+    put
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1345,18 +1336,20 @@ pub enum Station {
 
 pub fn station(data: &Path, now: u64, which: Station, url: &str, add: bool) -> Result<Put, Said> {
     let p = write_settings(data, |p| {
+        let unsent = p.unsent;
         let list = match which {
             Station::Inbox => &mut p.inbox,
             Station::Files => &mut p.files,
         };
-        post::station(list, url, add, which == Station::Inbox)
+        let again = |e: &Said| unsent && e.0 == if add { post::E_STATION_HAVE } else { post::E_STATION_NOT_IN };
+        match post::station(list, url, add, which == Station::Inbox) {
+            Err(e) if again(&e) => Ok(()),
+            got => got,
+        }
     })?;
-    let published = match p.set() {
-        Some(set) => post::publish_every(&laid(data, now), &set, true),
-        None => Vec::new(),
-    };
     let list = |l: &[String]| Value::Arr(l.iter().map(|u| s(u)).collect());
-    Ok(Put { out: vec![("setUp", Value::Bool(p.set_up)), ("inbox", list(&p.inbox)), ("files", list(&p.files))], published })
+    let out = vec![("setUp", Value::Bool(p.set_up)), ("inbox", list(&p.inbox)), ("files", list(&p.files))];
+    announced(data, now, &p, out)
 }
 
 pub fn land_file(dir: &Path, name: &str, plain: &[u8]) -> Result<PathBuf, Said> {
@@ -1514,6 +1507,45 @@ pub fn judged(sent: post::Sent, aim: &Aim) -> Judged {
     Ok(rows)
 }
 
+pub const WHY_DIRECTORY_DOWN: &str = "directoryDown";
+
+fn station_named(l: post::Landing) -> post::Landing {
+    match l {
+        post::Landing::Row { id, mut row, card: None } if row.state == post::FAILED && row.why.as_deref() == Some(galeed_casepost::outbox::WHY_RELAY_DOWN) => {
+            row.why = Some(WHY_DIRECTORY_DOWN.to_string());
+            post::Landing::Row { id, row, card: None }
+        }
+        l => l,
+    }
+}
+
+fn with_stations_named<T>(h: &Home, send: impl FnOnce() -> T) -> T {
+    let since = stamp();
+    let got = send();
+    name_the_directory(h, since);
+    got
+}
+
+fn name_the_directory(h: &Home, since: u64) {
+    let sent = std::mem::take(&mut *h.out.lock().unwrap_or_else(|p| p.into_inner()));
+    for (owner, name, id) in sent {
+        let _turn = post::guard();
+        let Ok(Some(mut b)) = post::load(h, &owner, &name) else { continue };
+        let mine = post::mine_of(h, &owner);
+        let answered = |a: &str| mine.card(a, stamp()).is_some_and(|c| c.at >= since);
+        let mut rows = b.deliveries(&id);
+        let mut named = false;
+        for d in rows.iter_mut().filter(|d| d.state == post::FAILED && d.why.as_deref() == Some(galeed_casepost::outbox::WHY_RELAY_DOWN) && !answered(&d.address)) {
+            d.why = Some(WHY_DIRECTORY_DOWN.to_string());
+            named = true;
+        }
+        if named {
+            b.set_deliveries(&id, rows);
+            let _ = b.save(h);
+        }
+    }
+}
+
 pub struct Threads;
 
 impl galeed_casepost::host::Fan for Threads {
@@ -1532,13 +1564,13 @@ impl galeed_casepost::host::Fan for Threads {
             if started.is_ok() {
                 n += 1;
             } else if let Some(j) = slot.lock().ok().and_then(|mut g| g.take()) {
-                each(j());
+                each(station_named(j()));
             }
         }
         drop(tx);
         for _ in 0..n {
             match rx.recv() {
-                Ok(l) => each(l),
+                Ok(l) => each(station_named(l)),
                 Err(_) => break,
             }
         }
@@ -1559,13 +1591,8 @@ fn keys_here(h: &Home) -> Vec<[u8; 32]> {
     v
 }
 
-fn marks_here(h: &Home, url: &str) -> Vec<u64> {
-    let mut marks: Vec<u64> = Mailbox { home: h, former: None }.locals().iter().map(|(o, _)| post::mine_of(h, o).mark_of(url)).collect();
-    let _ = each_former(h, |b, owner, _| {
-        marks.push(post::mine_of(b, owner).mark_of(url));
-        Ok(())
-    });
-    marks
+fn since_here(data: &Path, url: &str) -> u64 {
+    receiving_homes(data, crate::deskcore::now()).iter().flat_map(|h| h.locals().into_iter().map(|(o, _)| post::since(h, &o, url)).collect::<Vec<_>>()).min().unwrap_or(0)
 }
 
 fn rest(d: std::time::Duration) {
@@ -1600,7 +1627,7 @@ fn live_station(data: &Path, url: &str) {
             rest(retry);
             continue;
         }
-        let since = marks_here(&h, url).into_iter().min().unwrap_or(0);
+        let since = since_here(data, url);
         let Ok(mut live) = galeed_casepost::relay::Live::open(url, post::live_filter(&comms, since), comms.clone(), h.now) else {
             rest(retry);
             retry = (retry * 2).min(LIVE_RETRY_MOST);
@@ -1618,10 +1645,10 @@ fn live_station(data: &Path, url: &str) {
                     for x in heard {
                         match x {
                             galeed_casepost::relay::Heard::Wrap(e) => wraps.push(e),
-                            galeed_casepost::relay::Heard::CaughtUp => caught_up(&laid(data, crate::deskcore::now()), url),
+                            galeed_casepost::relay::Heard::CaughtUp => caught_up(data, url),
                         }
                     }
-                    if !wraps.is_empty() && take_pushed(&laid(data, crate::deskcore::now()), wraps).is_ok_and(|n| n > 0) {
+                    if !wraps.is_empty() && take_pushed(data, wraps).is_ok_and(|n| n > 0) {
                         PULLED_AT.store(crate::deskcore::now(), Ordering::SeqCst);
                         note_pushed();
                     }
@@ -1653,7 +1680,11 @@ pub const NOTICE_UNSENT: &str = "receiving is changed; the notice to the members
 pub fn receiving(data: &Path, now: u64, me: &str, c: &CaseRef, on: bool) -> Result<Value, Said> {
     let h = laid(data, now);
     card_first(&h, me);
-    let mut out = switched(post::receiving(&h, me, c, on)?);
+    let mut sw = with_stations_named(&h, || post::receiving(&h, me, c, on))?;
+    if let (post::Sent::Done(o), Ok(b)) = (&mut sw.told, post::book_of(&h, me, c)) {
+        o.to = b.told(&o.id);
+    }
+    let mut out = switched(sw);
     out.extend(case_members(&c.case));
     Ok(RoleWords::of(data, me, &c.case).sent(obj(out)))
 }
@@ -1692,8 +1723,62 @@ pub fn notes(data: &Path, me: &str, now: u64) -> Vec<crate::notify::Note> {
 }
 
 #[cfg(test)]
+fn bare_home(d: &Path, now: u64) -> Home {
+    Home { data: d.to_path_buf(), now, receives: Receives::Nothing, out: Default::default() }
+}
+
+#[cfg(test)]
 mod case_wait_tests {
     use super::*;
+
+    #[test]
+    fn a_letter_stopped_before_any_relay_was_known_was_stopped_at_the_directory() {
+        use galeed_casepost::host::Fan;
+        let row = |state: &str, why: Option<&str>| post::Delivery { address: "0xb1".into(), seat: "buyer".into(), state: state.into(), why: why.map(str::to_string), stands_for: String::new() };
+        let card = || post::Card { address: "0xb1".into(), key: [0; 32], inbox: Vec::new(), files: Vec::new(), at: 0 };
+        let down = galeed_casepost::outbox::WHY_RELAY_DOWN;
+        for (state, why, known, want) in [(post::FAILED, Some(down), false, Some(WHY_DIRECTORY_DOWN)), (post::FAILED, Some(down), true, Some(down)), (post::FAILED, Some("filesDown"), false, Some("filesDown")), ("none", None, false, None)] {
+            let l = post::Landing::Row { id: "m".into(), row: row(state, why), card: known.then(card) };
+            let mut got = Vec::new();
+            Threads.all(vec![Box::new(move || l)], &mut |l| if let post::Landing::Row { row, .. } = l { got.push(row.why) });
+            assert_eq!(got, [want.map(str::to_string)], "{state} {why:?} {known}");
+        }
+    }
+
+    #[test]
+    fn whatever_sent_it_a_notice_that_reached_no_directory_says_the_directory_was_down() {
+        let (turn, d) = crate::desk_port::bench::empty();
+        crate::desk_port::bench::no_station(&turn);
+        let h = laid(&d, 9);
+        let (me, down) = ("0x00000000000000000000000000000000000000d1", galeed_casepost::outbox::WHY_RELAY_DOWN);
+        let c = case_ref(1, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
+        let row = |a: &str, state: &str, why: Option<&str>| post::Delivery { address: a.into(), seat: "buyer".into(), state: state.into(), why: why.map(str::to_string), stands_for: String::new() };
+        let card = |a: &str| post::Card { address: a.into(), key: [3; 32], inbox: Vec::new(), files: Vec::new(), at: stamp() };
+        let keep = |a: &str| {
+            let mut m = post::mine_of(&h, me);
+            m.keep_card(card(a));
+            post::save_mine(&h, me, &m).expect("kept");
+        };
+        let (none, found, before) = ("0x00000000000000000000000000000000000000b1", "0x00000000000000000000000000000000000000b2", "0x00000000000000000000000000000000000000b3");
+        let mut b = post::fresh(me, &c);
+        b.set_deliveries("earlier", vec![row(none, post::FAILED, Some(down))]);
+        b.save(&h).expect("saved");
+        keep(before);
+        with_stations_named(&h, || {
+            b.queued.push("notice".into());
+            b.set_deliveries("notice", [none, found, before].map(|a| row(a, post::SENDING, None)).to_vec());
+            b.save(&h).expect("saved");
+            keep(found);
+            b.queued.clear();
+            b.set_deliveries("notice", [none, found, before].map(|a| row(a, post::FAILED, Some(down))).to_vec());
+            b.save(&h).expect("saved");
+        });
+        let b = post::book_of(&h, me, &c).expect("the book");
+        let whys = |id: &str| b.deliveries(id).into_iter().filter_map(|r| r.why).collect::<Vec<_>>();
+        assert_eq!(whys("notice"), [WHY_DIRECTORY_DOWN, down, WHY_DIRECTORY_DOWN], "victim: a judge sent to look at the buyer's relay while the directory is down; a relay the directory did give is still the relay");
+        assert_eq!(whys("earlier"), [down], "one sent before this is left as it was said then");
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn a_case_the_judges_node_does_not_show_yet_waits_a_day_before_its_letters_are_let_go() {
@@ -1773,6 +1858,13 @@ mod tests {
         }
     }
 
+    fn sealed(h: &Home, n: u64, k: &str) -> galeed_casepost::event::Event {
+        let mut draft = letter::Draft::new(&case_ref(1, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case").case, &Line::Group, Type::Note);
+        draft.content = format!("words {n}");
+        let to = galeed_casepost::book::Me::of(h, k).expect("a messaging key").key;
+        galeed_casepost::wrap::wrap(&draft.sign(&[7; 32], n).expect("signed"), &[], &to, h.now).expect("sealed")
+    }
+
     fn letter(n: u64) -> galeed_casepost::event::Event {
         let mut id = [0u8; 32];
         id[..8].copy_from_slice(&n.to_be_bytes());
@@ -1784,7 +1876,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("galeed-casepost-book-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).expect("dir");
-        let h = Home { data: d.clone(), now: 1 };
+        let h = bare_home(&d, 1);
         let me = "0x00000000000000000000000000000000000000d1";
         let c = case_ref(1, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
         for n in 0..70u64 {
@@ -1815,7 +1907,7 @@ mod tests {
         galeed_store::identity::keep_record(&d, old, &[new.to_string(), third.to_string()]).expect("the record names the keys taken on");
         crate::account::forget();
         assert_eq!((crate::account::root_of(&d, new), crate::account::root_of(&d, third)), (old.to_string(), old.to_string()), "one home: the keys taken on share the old key's place");
-        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let h = bare_home(&d, 1_700_000_000);
         let relay = "ws://127.0.0.1:9";
         let m = post::Mine { since: 1_699_000_000, marks: vec![(relay.into(), 1_699_500_000)], seen: vec!["ab".repeat(32)], ..post::Mine::default() };
         let mut m = m;
@@ -1849,7 +1941,7 @@ mod tests {
             Ok(())
         })
         .expect("receiving on");
-        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let h = laid(&d, 1_700_000_000);
         let mut m = post::mine_of(&h, &me);
         m.told(&me, &stand, h.now - 10);
         post::save_mine(&h, &me, &m).expect("told where one station stands");
@@ -1865,7 +1957,7 @@ mod tests {
         let d = std::env::temp_dir().join(format!("galeed-casepost-legacy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         let me = "0x00000000000000000000000000000000000000d2";
-        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let h = bare_home(&d, 1_700_000_000);
         let relay = "ws://127.0.0.1:9";
         let before = vec![("since".to_string(), "1699000000".to_string()), (format!("mark:{relay}"), "1699500000".to_string()), (format!("pub@{me}:{relay}"), "1699999000".to_string())];
         h.put(me, Shelf::Post, post::SELF_ID, &before, &[("seen".to_string(), galeed::json::canonical(&Value::Arr(vec![Value::Str("ab".repeat(32))])).expect("bytes"))]).expect("a record as written before");
@@ -1889,7 +1981,7 @@ mod tests {
         std::fs::create_dir_all(galeed_store::places::identity_dir(&d, old).expect("the old key's place")).expect("dir");
         galeed_store::identity::keep_record(&d, old, &[new.to_string()]).expect("the record names the key taken on");
         crate::account::forget();
-        let h = Home { data: d.clone(), now: 1 };
+        let h = bare_home(&d, 1);
         let c = case_ref(1, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
         let mut b = post::book_of(&h, old, &c).expect("loads");
         b.push(Line::Group, letter(1), Vec::new(), buyer, false, 1, 1);
@@ -1936,7 +2028,7 @@ mod tests {
         .expect("receiving on");
         crate::lang::set(crate::lang::Lang::Zh);
         let (me, buyer, seller, judge) = ("0x00000000000000000000000000000000000000d1", "0x00000000000000000000000000000000000000b1", "0x00000000000000000000000000000000000000b2", "0x00000000000000000000000000000000000000d2");
-        let h = Home { data: d.clone(), now: 9 };
+        let h = laid(&d, 9);
         let lines = |of: Of| hidden::write(&Mark { of, print: [0xd9; 32] }, &Before { sign: "发送了地址信息(对判官隐藏)".into(), print: "指纹".into() }).expect("written");
         let forms: [(&str, &str, bool, Line, Type, String, Option<(&str, &str)>); 8] = [
             ("an address", buyer, false, Line::Group, Type::Note, lines(Of::Address), Some(("address", "发送了地址信息 · 对判官隐藏"))),
@@ -1996,9 +2088,8 @@ mod tests {
             Ok(())
         })
         .expect("receiving on");
-        let h = Home { data: d.clone(), now: 1_700_000_000 };
-        let me = galeed_casepost::book::Me::of(&h, &old).expect("the old key's messaging key");
-        let sealed = galeed_casepost::wrap::wrap(&letter(1), &[], &me.key, h.now).expect("sealed to the old key");
+        let h = laid(&d, 1_700_000_000);
+        let sealed = sealed(&h, 1, &old);
         let m = post::Mine { since: 1_699_000_000, marks: vec![("ws://127.0.0.1:9".into(), h.now)], seen: vec!["ab".repeat(32)], wait: vec![(sealed.clone(), 5)], ..post::Mine::default() };
         post::save_mine(&h, &old, &m).expect("a letter waits under the old key");
         let port = galeed_cli::vault_own::port();
@@ -2010,23 +2101,52 @@ mod tests {
     #[test]
     fn a_letter_waiting_under_a_key_that_left_office_waits_on_under_it_and_both_keys_are_listened_for() {
         let (_turn, d, old, new, sealed) = judge_whose_key_moved(0x71, true);
-        let h = Home { data: d.clone(), now: 1_700_000_100 };
+        let relay = "ws://127.0.0.1:9";
         assert_eq!(former_boxes(&d), vec![(new.clone(), old.clone())]);
-        assert_eq!(Mailbox { home: &h, former: None }.locals(), vec![(new.clone(), SEAT_WORD.to_string())]);
-        let _ = post::rejudge(&Mailbox { home: &h, former: None });
-        let kept = post::mine_of(&Mailbox { home: &h, former: Some(old.clone()) }, &new);
+        let [h, away] = receiving_homes(&d, 1_700_000_100);
+        assert_eq!((h.locals(), h.formers(&new), away.locals()), (vec![(new.clone(), SEAT_WORD.to_string())], vec![old], Vec::new()));
+        let _ = post::rejudge(&h);
+        let kept = post::mine_of(&h, &new);
         assert_eq!(kept.wait, vec![(sealed, 5)], "victim: a party whose letter was fetched and waits to be checked when the key changes, dropped as sealed to nobody here");
-        assert_eq!((kept.mark_of("ws://127.0.0.1:9"), kept.seen.len()), (0, 1), "the old key's own mark starts over, so a letter that came while no station answered is asked for");
+        assert_eq!((post::since(&h, &new, relay), kept.seen.len()), (1_699_000_000, 1), "the old key's own mark starts over from the day receiving was set up, so a letter that came while no station answered is asked for");
         assert_eq!(keys_here(&h).len(), 2, "victim: a judge whose window listens for the new key alone");
-        caught_up(&h, "ws://127.0.0.1:9");
-        assert_eq!(post::mine_of(&Mailbox { home: &h, former: Some(old) }, &new).mark_of("ws://127.0.0.1:9"), h.now, "its mark is its own and moves with it");
+        caught_up(&d, relay);
+        assert!(post::since(&h, &new, relay) > 1_700_000_100, "and moves on once the station has answered for both");
+    }
+
+    #[test]
+    fn letters_waiting_in_a_record_kept_for_a_former_key_are_all_there_once_after_the_two_are_one() {
+        let (_turn, d, old, new, first) = judge_whose_key_moved(0x73, true);
+        let h = laid(&d, 1_700_000_100);
+        let (second, third) = (sealed(&h, 2, &old), sealed(&h, 3, &new));
+        let apart = Before(&h, former_record(&old));
+        let mine = |seen: &str, wait: Vec<(galeed_casepost::event::Event, u64)>| post::Mine { since: 1_699_000_000, seen: vec![seen.repeat(32)], wait, ..post::Mine::default() };
+        post::save_mine(&apart, &new, &mine("cd", vec![(first.clone(), 5), (second.clone(), 6)])).expect("the record a version before kept for the old key");
+        post::save_mine(&h, &new, &mine("ab", vec![(first.clone(), 5), (third.clone(), 7)])).expect("the seat's own record");
+        let file = record_dir(&d, &new, Shelf::Post, post::SELF_ID).expect("a place").join(FIELDS);
+        let whole = std::fs::read(&file).expect("the record");
+        std::fs::write(&file, b"cut short").expect("damaged");
+        let _ = receiving_homes(&d, 1_700_000_200);
+        assert_eq!(std::fs::read(&file).expect("the record"), b"cut short", "victim: a judge whose record could not be read once, written over with what little the other one held");
+        assert!(matches!(apart.fields(&new, Shelf::Post, post::SELF_ID), Ok(Some(_))), "and the old key's is kept until the two can be made one");
+        std::fs::write(&file, &whole).expect("readable again");
+        for turn in 0..2 {
+            let [h, _] = receiving_homes(&d, 1_700_000_200);
+            let _ = post::rejudge(&h);
+            let now = post::mine_of(&h, &new);
+            let mut got: Vec<u64> = now.wait.iter().map(|(w, at)| { assert!([&first, &second, &third].contains(&w)); *at }).collect();
+            got.sort_unstable();
+            assert_eq!(got, vec![5, 6, 7], "round {turn}; victim: a judge who changed the key and updates, and never sees the letters that were waiting to be checked");
+            assert_eq!(now.seen, vec!["cd".repeat(32), "ab".repeat(32)], "what either had dealt with is not taken again");
+            assert!(matches!(apart.fields(&new, Shelf::Post, post::SELF_ID), Ok(None)), "one record from now on");
+        }
     }
 
     #[test]
     fn a_letter_waiting_for_its_case_to_be_read_is_known_to_be_here_for_that_case_alone() {
         let (turn, d, me) = crate::desk_port::bench::vault(&[0x77; 16], "judge");
         crate::desk_port::bench::stations(&turn, "ws://127.0.0.1:9", "ws://127.0.0.1:9", "http://127.0.0.1:9");
-        let h = Home { data: d.clone(), now: 1_700_000_000 };
+        let h = laid(&d, 1_700_000_000);
         let of = |n: &str| case_ref(1, "0x00000000000000000000000000000000000000aa", n).expect("a case").case;
         let mut draft = letter::Draft::new(&of("0x01"), &Line::Group, Type::Note);
         draft.content = "words".into();
@@ -2040,11 +2160,18 @@ mod tests {
 
     #[test]
     fn a_home_whose_office_went_to_a_key_elsewhere_still_takes_the_letters_sealed_to_its_own() {
-        let (_turn, d, old, new, _) = judge_whose_key_moved(0x72, false);
-        let h = Home { data: d.clone(), now: 1_700_000_100 };
+        let (_turn, d, old, new, sealed) = judge_whose_key_moved(0x72, false);
+        let [h, away] = receiving_homes(&d, 1_700_000_100);
         assert!(h.locals().is_empty(), "no key in office here");
-        assert_eq!(former_boxes(&d), vec![(new, old)]);
+        assert_eq!(former_boxes(&d), vec![(new.clone(), old)]);
         assert_eq!(keys_here(&h).len(), 1);
+        assert_eq!((away.locals(), away.formers(&new)), (vec![(new.clone(), SEAT_WORD.to_string())], Vec::new()));
+        let ring = post::Ring::of(&away, &new).ok().expect("the key held here opens for the seat");
+        assert_eq!(ring.comms(), keys_here(&h));
+        assert_eq!(post::rejudge(&away), 0);
+        assert_eq!(post::mine_of(&away, &new).wait, vec![(sealed, 5)], "victim: a judge who took the seat to another machine, and whose letters sealed to the key left here are dropped");
+        assert!(post::publish(&away, &new, &away.set().expect("on"), true).is_empty(), "nothing is put out for a key that is not here");
+        assert!(post::books(&away, &new).expect("read").is_empty(), "and nothing is sent on for it");
     }
 
     fn shipped_code(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<String>)> {
@@ -2355,7 +2482,7 @@ mod handed_over_tests {
         crate::account::forget();
         let c = case_ref(31_337, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
         let reading = |current: Vec<(String, String)>| Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.clone(), seller.clone()], seats: vec![SeatRead { judge: old.clone(), state: SEATED, accepted: 1 }], current }.members().expect("members");
-        let w = Rotated { home: Home { data: d.clone(), now: 1_700_000_000 }, secrets: vec![(old.clone(), s_old), (new.clone(), s_new)], current: RefCell::new(old.clone()), members: RefCell::new(reading(Vec::new())) };
+        let w = Rotated { home: bare_home(&d, 1_700_000_000), secrets: vec![(old.clone(), s_old), (new.clone(), s_new)], current: RefCell::new(old.clone()), members: RefCell::new(reading(Vec::new())) };
         let kept = post::enter(&w, &old, &c, post::Entry::note("all", "换钥之前存下", None)).expect("kept, not sent");
         assert!(states(&w, &old, &c, &kept.id).iter().all(|s| s == post::SENDING), "kept unsent under the old key: {:?}", states(&w, &old, &c, &kept.id));
         *w.current.borrow_mut() = new.clone();
@@ -2411,7 +2538,7 @@ mod this_time_tests {
         crate::account::forget();
         let c = case_ref(31_337, "0x00000000000000000000000000000000000000aa", "0x01").expect("a case");
         let reading = |current: Vec<(String, String)>| Reading { case: c.case.clone(), roles: "buyer,seller".into(), parties: vec![buyer.clone(), seller.clone()], seats: vec![SeatRead { judge: old.clone(), state: SEATED, accepted: 1 }], current }.members().expect("members");
-        let w = Rotated { home: Home { data: d.clone(), now: 1_700_000_000 }, secrets: vec![(old.clone(), s_old), (new.clone(), s_new)], current: RefCell::new(old.clone()), members: RefCell::new(reading(Vec::new())) };
+        let w = Rotated { home: bare_home(&d, 1_700_000_000), secrets: vec![(old.clone(), s_old), (new.clone(), s_new)], current: RefCell::new(old.clone()), members: RefCell::new(reading(Vec::new())) };
         let id = post::enter(&w, &old, &c, post::Entry::note("all", "买方已收到,卖方还没有", None)).expect("kept").id;
         let reached_before = |w: &Rotated| {
             let mut b = post::book_of(w, &old, &c).expect("the book");

@@ -189,6 +189,28 @@ impl Known {
         if said.get(at + 2) == Some(&INDEX_BEHIND) { Known::IndexBehind } else { Known::Unreadable }
     }
 
+    pub fn answers(words: &str) -> bool {
+        let hex = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_hexdigit());
+        let counted = |w: &str| w.strip_prefix('[').and_then(|w| w.strip_suffix(']')).is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+        match words.split(' ').collect::<Vec<_>>().as_slice() {
+            [w] => ["null", "true", "false"].contains(w) || hex(w.strip_prefix("0x").unwrap_or(w)) || counted(w),
+            [n, digest] => counted(n) && hex(digest),
+            _ => false,
+        }
+    }
+
+    pub fn of_words(words: &str) -> Known {
+        if words.ends_with(NO_ADDRESS) {
+            return Known::NoAddress;
+        }
+        let said: Vec<&str> = words.split(' ').filter(|w| !w.is_empty()).collect();
+        let index = said.iter().position(|w| *w == galeed_chain::scan::LOG_INDEX);
+        if index.is_some_and(|at| said.get(at + 2) == Some(&INDEX_BEHIND)) {
+            return Known::IndexBehind;
+        }
+        trouble_in(words).map_or(Known::Unreadable, |t| Known::of(&t))
+    }
+
     pub fn of_face(face: &Value) -> Option<Known> {
         if let Some(Trouble::Transport(rpc::Broke::Said(w))) = ChainError::trouble_of_face(face) {
             if w.ends_with(NO_ADDRESS) {
@@ -206,6 +228,69 @@ impl Known {
             _ => None,
         }
     }
+}
+
+fn http_status(words: &str) -> Option<u16> {
+    words.split(' ').find_map(|w| w.strip_prefix("HTTP_")?.parse().ok())
+}
+
+fn trouble_in(words: &str) -> Option<Trouble> {
+    let said: Vec<&str> = words.split(' ').filter(|w| !w.is_empty()).collect();
+    let said = match said.iter().position(|w| *w == galeed_chain::scan::LOG_INDEX) {
+        Some(at) => said.get(at + 2..).unwrap_or_default().to_vec(),
+        None => said,
+    };
+    if said.is_empty() {
+        return None;
+    }
+    if let Some(l) = galeed_chain::body::Layer::ALL.into_iter().find(|l| said.contains(&l.code())) {
+        return Some(Trouble::Transport(rpc::Broke::Said(format!("{} \u{b7} ", l.code()))));
+    }
+    if let Some(code) = http_status(words) {
+        return Some(rpc::status("", code));
+    }
+    if let Some(b) = transport_forms().into_iter().find(|b| b.evidence().split(' ').next().is_some_and(|head| said.contains(&head))) {
+        return Some(Trouble::Transport(b));
+    }
+    let coded = said.windows(2).find(|w| w[0].trim_start_matches('{') == "\"code\"").and_then(|w| w[1].trim_matches(['"', '}']).parse::<i64>().ok());
+    let plain: String = said.join(" ").chars().filter(|c| !['"', '\\', '{', '}'].contains(c)).collect();
+    Some(Trouble::Node(coded.map_or_else(|| said.join(" "), |n| format!("{{\"code\":{n},\"message\":\"{plain}\"}}"))))
+}
+
+fn transport_forms() -> [rpc::Broke; 12] {
+    use rpc::Broke;
+    let node = String::new;
+    [
+        Broke::Late { node: node(), deadline: std::time::Duration::ZERO },
+        Broke::Overlong { node: node(), max: 0 },
+        Broke::NotJson,
+        Broke::Shapeless { node: node() },
+        Broke::Proxy { node: node(), said: node() },
+        Broke::ProxyCredentials { node: node(), given: false, said: node() },
+        Broke::ProxyCredentials { node: node(), given: true, said: node() },
+        Broke::Closed { node: node() },
+        Broke::ReceiptNotKept { node: node(), block: 0 },
+        Broke::OtherChain { node: node(), serves: 0, chain: 0 },
+        Broke::Unserved { node: node(), method: node() },
+        Broke::NoKey { node: node() },
+    ]
+}
+
+pub fn said_by_node(place: Option<&str>, chain: Option<&str>, said: &str, answered: impl Fn(&str) -> String) -> String {
+    use crate::lang::{t, with_detail};
+    if Known::answers(said) {
+        return answered(said);
+    }
+    let k = Known::of_words(said);
+    if k == Known::NoAddress {
+        return chain.map_or_else(|| t(k.sentence()).to_string(), |c| with_detail(c, t(k.sentence())));
+    }
+    let words = match (k, trouble_in(said), http_status(said)) {
+        (Known::Status, _, Some(code)) => return answered(&format!("HTTP {code}")),
+        (Known::Node(_), Some(trouble), _) => crate::chainx::NodeKind::of_trouble(place.unwrap_or_default(), &trouble).said(),
+        _ => t(k.sentence()).trim_end_matches(['\u{3002}', '.']),
+    };
+    place.map_or_else(|| answered(words), |at| format!("{at}: {words}"))
 }
 
 pub fn key_in(face: &Value) -> Option<&'static str> {

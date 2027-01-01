@@ -2053,8 +2053,10 @@ impl Shell {
                         self.leave(Keep::Anchored { root, rows, at, whole });
                     }
                     self.reconciled = Some((label.clone(), *complete, *entries));
+                    if !*recounted {
+                        self.reconciled_at = Some(crate::when::wall_secs());
+                    }
                     self.pen = crate::auditx::pen_after(label, *asked, unanswered);
-                    self.reconciled_at = Some(crate::when::wall_secs());
                     let lacks = label == galeed::tokens::Label::Unproven.as_str() || !crate::auditx::rows_of(report, galeed::tokens::Key::Missing).is_empty();
                     let asked_of = |a: &AuditRead| a.mark == self.book_mark && a.label == *label && a.report == *report && a.nodes == self.endpoints;
                     if lacks && !(!self.tail_wanted && self.tail_asked == Some(self.book_mark) && before.as_ref().is_some_and(asked_of)) {
@@ -2277,12 +2279,13 @@ impl Shell {
     }
 
     pub fn watch_rows(&self) -> Vec<crate::watchx::Row> {
+        let silent = crate::own::silent(self);
         match self.settings.role {
             crate::roles::Role::Judge => crate::watchx::author(
                 self.rows.as_ref().map(|(r, _)| r.as_slice()),
                 self.queue.len(),
                 (self.machine.backup.as_ref(), self.items_now, self.machine.backup_failed),
-                self.audit.as_ref().map(|a| (a.label.as_str(), &a.report, a.unanswered.as_slice())),
+                self.audit.as_ref().map(|a| (a.label.as_str(), &a.report, silent.as_slice())),
                 self.ledger_verdict(),
                 self.chain_now(),
             ),

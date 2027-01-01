@@ -155,8 +155,7 @@ impl Win {
     pub(super) fn own_doing(&self) -> Option<String> {
         let e = crate::panel::engaging_now().filter(|_| crate::window::desk_window::working_now(&self.shell.desk).first() == Some(&Key::PanelFormGo))?;
         let acct = self.shell.desk.account().unwrap_or_default();
-        let at = if e.of > 1 { format!(" {}/{}", e.at, e.of) } else { String::new() };
-        Some(format!("{} \u{b7} {}{at}", t(if e.step == crate::panel::Step::Send { Key::EngageSending } else { Key::EngageReading }), crate::own::chain_word(&self.shell.desk.data, &acct, e.chain)))
+        Some(engage_said(&e, &crate::own::chain_word(&self.shell.desk.data, &acct, e.chain)))
     }
 
     pub(super) fn own_rang(&mut self) -> Vec<String> {
@@ -1538,6 +1537,12 @@ pub(super) fn action_word(a: &Action) -> Option<Key> {
         | Action::ListChains
         | Action::CliPassDrop { .. } => return None,
     })
+}
+
+pub fn engage_said(e: &crate::panel::Engaging, chain: &str) -> String {
+    let at = if e.of > 1 { format!("{}/{}", e.at, e.of) } else { String::new() };
+    let said = if e.step == crate::panel::Step::Send { Key::EngageSending } else { Key::EngageReading };
+    fill2(said, &at, chain).split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn head_fixed(fixed: bool, homeable: bool, removable: bool) -> bool {

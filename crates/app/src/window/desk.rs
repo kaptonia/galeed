@@ -711,16 +711,16 @@ impl Unread {
         (self.head.clone(), self.next)
     }
     pub fn of(why: &Refusal) -> Unread {
-        Unread { head: refusal_sentence(why), next: "", raw: why.name() }
+        Unread { head: refusal_sentence(why), next: "", raw: crate::deskcore::raw_of(why) }
     }
     pub fn said(why: &Refusal) -> Unread {
-        Unread { head: said(&why.name()), next: "", raw: why.name() }
+        Unread { head: said(&why.name()), next: "", raw: crate::deskcore::raw_of(why) }
     }
     pub fn headed(head: Key, why: &Refusal) -> Unread {
-        Unread { head: t(head).to_string(), next: "", raw: why.name() }
+        Unread { head: t(head).to_string(), next: "", raw: crate::deskcore::raw_of(why) }
     }
     pub fn detailed(head: Key, detail: impl std::fmt::Display, why: &Refusal) -> Unread {
-        Unread { head: crate::lang::with_detail(t(head), detail), next: "", raw: why.name() }
+        Unread { head: crate::lang::with_detail(t(head), detail), next: "", raw: crate::deskcore::raw_of(why) }
     }
     pub fn next(self, next: Option<Key>) -> Unread {
         Unread { next: next.map_or("", |k| t(k)), ..self }
@@ -1110,6 +1110,10 @@ mod desk_flow_tests;
 #[cfg(test)]
 #[path = "../../tests/window_desk/desk_search_cols_tests.rs"]
 mod search_cols_tests;
+
+#[cfg(test)]
+#[path = "../../tests/window_desk/desk_short_reads_tests.rs"]
+mod desk_short_reads_tests;
 
 #[cfg(test)]
 mod unread_banner_tests {

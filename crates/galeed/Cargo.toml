@@ -24,4 +24,9 @@ zeroize = { version = "1.9.0", default-features = false, features = ["alloc"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 galeed-os = { path = "../galeed-os" }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", default-features = false, optional = true }
+getrandom_of_curve = { package = "getrandom", version = "0.2", default-features = false, optional = true }
+
 [features]
+browser-random = ["dep:getrandom", "getrandom/wasm_js", "dep:getrandom_of_curve", "getrandom_of_curve/js"]

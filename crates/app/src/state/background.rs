@@ -15,13 +15,15 @@ impl Shell {
         self.wallet_sent.clear();
         self.wallet_run = crate::state::WalletRun::Idle;
         self.wallet_says = None;
-        (self.audit.report, self.audit.says, self.audit.last) = (None, None, 0);
+        self.audit.drop_read();
+        (self.audit.says, self.audit.last) = (None, 0);
         self.duty_extra = crate::duty::Extra::default();
         self.bg.cases_wanted.clear();
         self.bg.cases_through.clear();
         self.bg.last_watch = None;
         self.notified = None;
         self.notify_status.clear();
+        self.send_failed.clear();
         self.duty = crate::duty::rows(self, None, crate::deskcore::now());
     }
 
@@ -126,13 +128,24 @@ impl Shell {
                     return false;
                 }
                 self.bg.last_post = now;
-                if crate::casepost::kept(&self.data).and_then(|p| p.set()).is_none_or(|set| !set.on) {
+                let kept = crate::casepost::kept(&self.data).filter(|p| p.set_up);
+                let on = kept.as_ref().is_some_and(|p| p.on);
+                if !on && !kept.is_some_and(|p| p.unsent) {
                     return false;
+                }
+                if !on {
+                    let data = self.data.clone();
+                    crate::desk_action::read(self, crate::work::of(&wake), false, crate::casepost::READ, move || {
+                        crate::casepost::announce_unsent(&data, crate::deskcore::now());
+                        Box::new(|_: &mut Shell| ())
+                    });
+                    return true;
                 }
                 crate::casepost::set_live(true);
                 let (data, program, say) = (self.data.clone(), self.notify_program.clone(), self.face().interrupts());
                 crate::desk_action::read(self, crate::work::of(&wake), false, crate::casepost::READ, move || {
                     let at = crate::deskcore::now();
+                    crate::casepost::announce_unsent(&data, at);
                     let got = crate::casepost::round(&data, at);
                     let delivered = if say && got.is_ok() { crate::casepost::notify_all(&data, at, &program) } else { 0 };
                     Box::new(move |s: &mut Shell| s.post_landed(got, delivered))
@@ -598,6 +611,7 @@ impl Shell {
         let join = crate::deskcore::alerts::STATUS_JOIN;
         if notes.is_empty() || !self.face().interrupts() {
             self.notify_status = status.join(join);
+            self.send_failed.clear();
             return 0;
         }
         let before = self.bg.sent;
@@ -610,19 +624,22 @@ impl Shell {
     }
 
     fn reminded(&mut self, mut status: Vec<String>, got: crate::notify::Delivered) {
+        let mut failed: Vec<String> = Vec::new();
         match got {
-            crate::notify::Delivered::Unread => status.push(crate::notify::NOTIFIED_FILE.to_string()),
+            crate::notify::Delivered::Unread => failed.push(crate::notify::NOTIFIED_FILE.to_string()),
             crate::notify::Delivered::Done { out, book, unwritten } => {
                 if unwritten {
                     crate::desk_trace::mark(galeed::marks::Feature::P2);
-                    status.push(crate::notify::NOTIFIED_FILE.to_string());
+                    failed.push(crate::notify::NOTIFIED_FILE.to_string());
                 }
-                status.extend(out.errors.iter().cloned());
+                failed.extend(out.errors.iter().cloned());
                 self.notified = Some(book);
                 self.bg.sent += out.sent;
             }
         }
+        status.extend(failed.iter().cloned());
         self.notify_status = status.join(crate::deskcore::alerts::STATUS_JOIN);
+        self.send_failed = failed;
     }
 
     pub(crate) fn audit_line(&self) -> Option<u64> {
@@ -666,7 +683,8 @@ impl Shell {
         let Some(addr) = self.account() else { return };
         if self.not_set_up() {
             self.audit.last = now;
-            (self.audit.report, self.audit.says) = (None, None);
+            self.audit.drop_read();
+            self.audit.says = None;
             return;
         }
         let Some(wire) = crate::audit::wire_of(&self.data, &addr).map(|w| w.with_home_nodes(&self.data, &addr)) else {

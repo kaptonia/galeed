@@ -33,7 +33,10 @@ fn tables(ui: &mut egui::Ui, s: &mut Shell) {
     };
     let waiting_ix: Vec<usize> = waiting.iter().map(|(i, _)| *i).collect();
     let generation = crate::window::desk::common::gen_of(s, ());
-    let open = crate::window::desk::common::section(ui, t(Key::VerdictToRule), "", |ui| crate::window::desk::common::rows(ui, "verdict.to-rule", &cols, true, true, if s.cases_read { t(Key::VerdictToRuleNone) } else { t(Key::U4ChainUnread) }, generation, waiting.len(), row_of).row).map(|k| waiting_ix[k]);
+    if !waiting.is_empty() {
+        galeed_ui::states::hint(ui, crate::deskcore::cases::short_said(s));
+    }
+    let open = crate::window::desk::common::section(ui, t(Key::VerdictToRule), "", |ui| crate::window::desk::common::rows(ui, "verdict.to-rule", &cols, true, true, t(crate::deskcore::cases::none_said(s, Key::VerdictToRuleNone)), generation, waiting.len(), row_of).row).map(|k| waiting_ix[k]);
     ui.add_space(galeed_ui::tokens::CARD_GAP);
     let search_id = egui::Id::new(Key::VerdictSubmissionsSearch as usize);
     let mut needle: String = ui.ctx().data(|d| d.get_temp(search_id)).unwrap_or_default();

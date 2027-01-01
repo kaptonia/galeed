@@ -314,7 +314,7 @@ pub fn draft(root: &str, pile: &Pile) -> galeed::draft::Draft {
 }
 
 pub enum Scanned {
-    Input { value: Value, sourcing: &'static str, unread: Vec<Value> },
+    Input { value: Value, sourcing: &'static str, unread: Vec<Value>, silent: Vec<String> },
     Failed(Value),
 }
 
@@ -364,7 +364,7 @@ fn scan_input_with(net: &Net, basis: &Value, root: &str, record: Option<&dyn gal
             }
             let anchors = sc.fragment.get(names::I_ANCHORS).cloned().unwrap_or(Value::Arr(vec![]));
             let basis = sc.fragment.get(names::I_BASIS).cloned().unwrap_or(Value::Null);
-            (Scanned::Input { value: input_value(root, anchors, basis), sourcing: sc.sourcing, unread: sc.unread.iter().map(galeed_chain::errors::ChainError::face).collect() }, None)
+            (Scanned::Input { value: input_value(root, anchors, basis), sourcing: sc.sourcing, unread: sc.unread.iter().map(galeed_chain::errors::ChainError::face).collect(), silent: sc.silent }, None)
         }
         Err(s) => (Scanned::Failed(s.error.face()), s.chain),
     })

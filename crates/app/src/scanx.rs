@@ -52,13 +52,7 @@ pub fn receipt_said(name: &str, rest: &[&str]) -> Option<(String, Option<String>
     };
     let (none, other): (Vec<&(Who, String)>, Vec<&(Who, String)>) = who.iter().partition(|(_, said)| said.starts_with(galeed_scan::scan::NO_RECEIPT));
     let mut parts: Vec<String> = none.iter().map(|(w, _)| fill1(Key::RefusalWhoNoReceipt, &place(w))).collect();
-    parts.extend(other.iter().map(|(w, said)| {
-        let status = said.split(' ').next().and_then(|x| x.strip_prefix("HTTP_"));
-        if status == Some("429") || galeed_chain::said::says_rate_limited(&galeed_chain::rpc::Trouble::Node(said.clone())) {
-            return format!("{}: {}", place(w), t(Key::NetSaidLimited));
-        }
-        filln(Key::RefusalWhoNode, &[&place(w), &status.map_or_else(|| said.clone(), |x| format!("HTTP {x}"))])
-    }));
+    parts.extend(other.iter().map(|(w, said)| crate::desk_chainx::said_by_node(Some(&place(w)), None, said, |x| filln(Key::RefusalWhoNode, &[&place(w), x]))));
     parts.extend(rest.iter().filter(|d| galeed::hexform::is_hex32(d)).map(|d| d.to_string()));
     let chain = rest.iter().find_map(|d| chain_detail(d));
     let head = t(Key::RefusalReceiptUnreadable);

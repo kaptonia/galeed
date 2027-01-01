@@ -478,7 +478,7 @@ pub(super) fn pool_entries(pile: &[Vec<u8>], of_guild: &dyn Fn(&str) -> bool, sh
 pub enum Copied {
     Yes,
     No,
-    Unread(ReaderChains),
+    Unread { seen: ReaderChains, failed: bool },
 }
 
 static COPIED: std::sync::Mutex<std::collections::BTreeSet<(String, String, String)>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
@@ -520,6 +520,7 @@ pub fn copy_on_chain(net: &Net, keys: &[String], parts: &[Value], first: u64, of
     let served = over.served(&chains);
     let topics: Vec<String> = keys.iter().map(|k| n::address_topic(&lower(k))).collect();
     let mut seen = ReaderChains::default();
+    let mut failed = false;
     for (chain, registry) in &places {
         if !served.contains(chain) {
             seen.unread.insert(*chain, galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string());
@@ -539,11 +540,12 @@ pub fn copy_on_chain(net: &Net, keys: &[String], parts: &[Value], first: u64, of
             }
             Err(e) => {
                 let why = crate::codes::said_by(&cmd::read_refused(crate::codes::Reason::Scan, &e, vec![])).unwrap_or_else(|| galeed_chain::consensus::SOURCING_UNAVAILABLE.to_string());
+                failed = true;
                 seen.unread.insert(*chain, why);
             }
         }
     }
-    Ok(if all_read(&seen) { Copied::No } else { Copied::Unread(seen) })
+    Ok(if all_read(&seen) { Copied::No } else { Copied::Unread { seen, failed } })
 }
 
 pub(super) fn track_face(state: &str, entry_id: Option<&String>, version: Value) -> Value {
@@ -920,6 +922,28 @@ mod reader_chains_tests {
             assert_eq!(matches!(got, Ok((_, _, ledger::Scanned::Input { .. }))), first && second);
             let (_, alone) = scan_at(&net, &key, &parts[..1]).ok().expect("scanned");
             assert_eq!((alone.asked(), reader_chains_take()), (1, None), "one chain asked: the answer keeps its shape");
+        }
+    }
+
+    #[test]
+    fn a_member_whose_copy_did_not_read_is_told_from_one_on_a_chain_this_home_has_no_node_for() {
+        let reg = "0x00000000000000000000000000000000000000aa";
+        let key = "0x00000000000000000000000000000000000000bb".to_string();
+        for (i, (nodes, want)) in [(2, false), (1, true), (0, false)].into_iter().enumerate() {
+            let chain = 424_500u64 + 2 * i as u64;
+            let mut rows = vec![crate::net::Row { chain, nodes: vec![node(chain, 5_000, Default::default(), true)], start: Some(4_000) }];
+            if nodes > 0 {
+                rows.push(crate::net::Row { chain: chain + 1, nodes: vec![node(chain + 1, 5_000, Default::default(), nodes == 2)], start: Some(4_000) });
+            }
+            let _reader = crate::net::reader_rows_in(rows.clone());
+            let parts: Vec<Value> = [chain, chain + 1].iter().map(|c| crate::basisgen::reader_window(*c, reg, std::slice::from_ref(&key), 0)).collect();
+            let net = Net::of_rows(&rows[..1]).unwrap();
+            let got = copy_on_chain(&net, std::slice::from_ref(&key), &parts, chain, &|_| true, "0x01", "0x02").ok().expect("asked");
+            match got {
+                Copied::Unread { seen, failed } => assert_eq!((nodes < 2, failed, seen.unread.contains_key(&(chain + 1))), (true, want, true), "{nodes}: victim: a guild whose member is left out of a paid engagement because one question went unanswered"),
+                Copied::No => assert_eq!(nodes, 2, "both read: no copy anywhere"),
+                Copied::Yes => panic!("no copy was laid"),
+            }
         }
     }
 

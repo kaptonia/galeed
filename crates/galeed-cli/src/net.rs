@@ -844,6 +844,10 @@ impl Net {
         more.is_none().then(|| (chain, consensus::named_place(&self.wire.place(alias)).split_once("://").map_or_else(String::new, |(_, host)| host.to_string()))).filter(|(_, host)| !host.is_empty())
     }
 
+    pub fn nodes_on(&self, chain: u64) -> usize {
+        self.pool(chain).len()
+    }
+
     fn pool(&self, chain: u64) -> Vec<String> {
         self.held.get(&chain).cloned().unwrap_or_else(|| self.rpcs.clone())
     }
@@ -1167,6 +1171,18 @@ impl Net {
     }
 
 
+    pub fn landed_before(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], to: &[u8; 20], value: Option<u128>) -> Option<(String, Value)> {
+        let same = |f: &InFlight| f.call.goes_to(to) && value.map_or(!f.rest.is_empty(), |v| f.rest.is_empty() && f.call.value() == v);
+        match self.sent_before(eps, chain, &hexform::encode(sender), &same, || None)? {
+            (f, Before::Landed { hash, status, block }) => {
+                f.landed(&hash);
+                let receipt = self.receipt_value(eps, chain, &hash, status, block);
+                Some((hash, receipt))
+            }
+            _ => None,
+        }
+    }
+
     fn see_one_held(&self, eps: &Endpoints, chain: u64, sender: &[u8; 20], same: impl Fn(&tx::Call) -> bool, next: impl FnOnce() -> Option<u64>) -> Option<Result<(String, Value), Value>> {
         match self.sent_before(eps, chain, &hexform::encode(sender), &|f| same(&f.call), next)? {
             (f, Before::Landed { hash, .. }) => {
@@ -1347,6 +1363,10 @@ impl Net {
         };
         let noted = |f: &InFlight| f.hashes.last().map_or(Ok(()), |last| note(last));
         let number = match self.sent_before(eps, chain, &hexform::encode(&sender), &|f| f.call == *call, || self.next_nonce(eps, chain, &sender, weakest).ok()) {
+            Some((f, Before::Landed { hash, .. })) if matches!(call, tx::Call::SetStatus { .. }) && self.next_nonce(eps, chain, &sender, weakest).is_ok_and(|n| n > f.nonce + 1) => {
+                f.landed(&hash);
+                None
+            }
             Some((f, Before::Landed { hash, status, block })) => {
                 noted(&f)?;
                 f.landed(&hash);
@@ -2161,6 +2181,7 @@ mod tests {
 
     #[test]
     fn a_send_that_lands_names_its_chain_as_spent_on() {
+        let _r = room("spent-on");
         let seen = Arc::new(Mutex::new(String::new()));
         let hash = seen.clone();
         let rule = move |_: &str, m: &str, p: &Value, _: usize| -> Result<W, Trouble> {
@@ -2222,6 +2243,7 @@ mod tests {
 
     #[test]
     fn a_valued_send_notes_its_hash_only_once_a_node_took_it_and_signs_with_the_fees_it_was_priced_at() {
+        let _r = room("valued");
         let key = Privkey::from_bytes(&[7; 32]).unwrap();
         let call = tx::Call::WithValue { to: [9; 20], value: 5, data: vec![1] };
         let priced = galeed_chain::send::Fees { gas_limit: 60_000, ..galeed_chain::send::fees_of(Some(77), None) };
@@ -2849,6 +2871,18 @@ mod tests {
         let (n, raws) = pools([Pool { lands: true, ..at(6, 6) }, Pool { lands: true, ..at(6, 6) }]);
         raws.lock().unwrap().push(raw);
         assert_eq!((number_taken("a draw", &n, &raws, 1), raws.lock().unwrap().len()), (6, 2), "landed long ago and never taken off the record; victim: two parties whose second draw is said to be sent by an earlier one");
+        let paused = tx::Call::SetStatus { active: false, registry: [7; 20] };
+        for (now, want) in [(6, 5), (7, 7)] {
+            let _r = room("again-paused");
+            let fees = Fees { gas_limit: 60_000, ..send::fees_of(Some(1), Some(1)) };
+            let signed = tx::sign_and_encode(&sender(), &plan_of(5, 5, &fees), &paused).unwrap();
+            put_in_flight(&InFlight { call: paused.clone(), chain: 5, sender: hexform::encode(&sender().address()), nonce: 5, fees, hashes: vec![hexform::encode(&signed.tx_hash)], rest: Vec::new() }).unwrap();
+            let (n, raws) = pools([Pool { lands: true, ..at(now, now) }, Pool { lands: true, ..at(now, now) }]);
+            raws.lock().unwrap().push(signed.raw_hex());
+            let mut w = consensus::SOURCING_AGREED;
+            assert!(n.send_call(&eps(), 5, &sender(), &paused, &mut w).is_ok());
+            assert_eq!(*numbers_of(&raws).last().unwrap(), want, "at {now}: a pause that landed unseen answers the same press, and one after a resume goes out; victim: a judge told the seat is paused while it still takes cases");
+        }
         let _r = room("again-head");
         let (n, raws) = pools([at(5, 5), at(5, 5)]);
         let (e, me) = (eps(), hexform::encode(&sender().address()));

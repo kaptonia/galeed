@@ -32,10 +32,11 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
     let mut to_backup = false;
     galeed_ui::card::grid3(ui, "ledger.228", 3, |ui, i| match i {
         0 => {
-        let (m, big) = match (broken, running) {
-            (true, _) => (Mark::Bad, Key::LedgerHealthBroken),
-            (false, true) => (Mark::Todo, Key::AuditRunning),
-            (false, false) => (Mark::Ok, Key::LedgerHealthOk),
+        let (m, big) = match (broken, running, s.audit.says.is_some()) {
+            (true, _, _) => (Mark::Bad, Key::LedgerHealthBroken),
+            (false, true, _) => (Mark::Todo, Key::AuditRunning),
+            (false, false, true) => (Mark::Warn, crate::audit::State::of(None).sentence()),
+            (false, false, false) => (Mark::Ok, Key::LedgerHealthOk),
         };
         let on_chain = match crate::ledger::on_chain(read, s.chain_checked()) {
             crate::ledger::OnChain::All => t(Key::LedgerHealthAllAnchored).to_string(),
@@ -69,9 +70,10 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
             crate::lang::with_detail(t(Key::AuditSays), words)
         }
         None if running => format!("{} · {}", t(Key::AuditTitle), t(Key::AuditRunning)),
+        None if s.audit.read_short() => format!("{} · {}", t(Key::AuditTitle), fill1(Key::NodesSilentOf, &s.audit.silent.join(t(Key::ListJoin)))),
         None => format!("{} · {}", t(Key::AuditTitle), t(state.sentence())),
     };
-    let audit_mark = if running { Mark::Todo } else { crate::window::desk::common::mark_of(super::alerts::lamp_of(state)) };
+    let audit_mark = if running { Mark::Todo } else { crate::window::desk::common::mark_of(super::alerts::lamp_shown(&s.audit)) };
     let items = vec![
         match &read.broken {
             Some(b) => (Mark::Bad, fill1(Key::LedgerBrokenAt, &(b.at_seq as usize).to_string())),
@@ -93,6 +95,9 @@ fn health(ui: &mut egui::Ui, s: &mut Shell, read: &crate::ledger::Read) {
     crate::window::desk::common::section(ui, t(Key::LedgerHealthChecks), "", |ui| {
         galeed_ui::card::card(ui, |ui| {
             galeed_ui::states::checks(ui, &items.iter().map(|(m, s)| (*m, s.clone(), None)).collect::<Vec<_>>(), true);
+            if !running && s.audit.says.is_none() && state == crate::audit::State::Complete && !s.audit.read_short() {
+                galeed_ui::states::hint(ui, &s.audit.lone.line());
+            }
             if let Some(b) = &read.broken {
                 galeed_ui::fold::fold(ui, "ledger.broken.raw", t(Key::ToastDetail), |ui| {
                     kv(ui, t(Key::LedgerBrokenWant), &b.want);

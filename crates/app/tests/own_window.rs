@@ -102,7 +102,7 @@ fn a_window_not_shown_still_lands_this_desks_own_reads() {
     let before = w.shell().desk.refusal_seq;
     let landed: app::work::Apply = Box::new(|s: &mut app::state::Shell| s.fail(app::actions::Refusal::named("landed-unseen".into())));
     let go = Arc::new(AtomicBool::new(true));
-    assert!(w.shell().desk.reader.spawn(None, app::desk_task::Read::NetCheck, true, held_read(go, landed)), "the read starts");
+    assert!(w.shell().desk.reader.spawn(None, app::desk_task::Read::NetCheck, false, true, held_read(go, landed)), "the read starts");
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while w.shell().desk.reader.busy() && std::time::Instant::now() < until {
         w.pass(&ctx, 0.01);
@@ -117,16 +117,18 @@ fn the_status_line_says_this_desks_own_work_in_flight() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut shell = opened("status");
     let go = Arc::new(AtomicBool::new(false));
-    assert!(shell.desk.reader.spawn(None, app::desk_task::Read::NotifySend, true, held_read(go.clone(), Box::new(|_: &mut app::state::Shell| {}))), "the read starts");
+    let nothing = || -> app::work::Apply { Box::new(|_: &mut app::state::Shell| {}) };
+    assert!(shell.desk.reader.spawn(None, app::desk_task::Read::ArchiveExport, true, true, held_read(go.clone(), nothing())), "the read starts");
+    assert!(shell.desk.reader.spawn(None, app::casepost::READ, false, true, held_read(go.clone(), nothing())), "and the letters are taken beside it");
     let frames = Arc::new(Mutex::new(Vec::new()));
     let ctx = egui::Context::default();
     let _ = galeed_ui::skin::dress(&ctx);
     ctx.add_plugin(Capture(frames.clone()));
     let steps = (0..6).map(|_| (0.1, Vec::new())).collect();
     let (mut shell, _) = app::window::probe_shell_input(&ctx, shell, app::nav::Place::Home, steps, 1180.0, 760.0);
-    let said = app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(app::desk_task::Read::NotifySend.word()));
+    let said = app::lang::fill1(app::lang::Key::NavDoing, app::lang::t(app::desk_task::Read::ArchiveExport.word()));
     let last = frames.lock().unwrap().last().cloned().unwrap_or_default();
-    assert!(last.contains(&said), "the status line says the desk's own work: {last:?}");
+    assert!(last.contains(&said), "the status line says the desk's own work, and that alone: {last:?}");
     go.store(true, Ordering::SeqCst);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while shell.desk.reader.busy() && std::time::Instant::now() < until {

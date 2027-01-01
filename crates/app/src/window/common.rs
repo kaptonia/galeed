@@ -321,25 +321,15 @@ fn boxed_cell<R>(ui: &mut egui::Ui, salt: &str, w: f32, add: impl FnOnce(&mut eg
     (add(&mut child), rect)
 }
 
-fn inside_end<R>(ui: &mut egui::Ui, frame: egui::Rect, w: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let zone = egui::Rect::from_min_max(egui::pos2(frame.right() - tk::INPUT_PAD_X - w, frame.top() + 1.0), egui::pos2(frame.right() - 1.0, frame.bottom() - 1.0));
-    ui.painter().rect_filled(zone, egui::CornerRadius { nw: 0, sw: 0, ne: 7, se: 7 }, c(C::Surface));
-    let inner = egui::Rect::from_min_max(egui::pos2(zone.left() + tk::S2, zone.top()), egui::pos2(zone.right() - tk::INPUT_PAD_X + 1.0, zone.bottom()));
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
-    add(&mut child)
-}
-
 pub(super) fn secret_strength(ui: &mut egui::Ui, salt: &str, text: &mut crate::secret::Secret, hint: &str, w: f32) -> egui::Response {
-    let (r, frame) = boxed_cell(ui, salt, w, |ui| input::secret_line_w_marked(ui, text, hint, w, false));
+    let (r, _) = boxed_cell(ui, salt, w, |ui| input::secret_line_w_marked(ui, text, hint, w, false));
     if !text.is_empty() {
         let (lit, m, k) = match crate::keystore::strength(text.expose()) {
             crate::keystore::Strength::Weak => (1, Mark::Bad, Key::StrengthWeak),
             crate::keystore::Strength::Fair => (2, Mark::Warn, Key::StrengthFair),
             crate::keystore::Strength::Strong => (3, Mark::Ok, Key::StrengthStrong),
         };
-        let bar = 3.0 * (34.0 + 4.0) + 4.0;
-        let words = paint::galley(ui, t(k), Type::Tiny, c(C::Ink2)).size().x;
-        inside_end(ui, frame, bar + words + tk::S2, |ui| pin::strength(ui, lit, m, t(k)));
+        pin::strength(ui, lit, m, t(k));
     }
     r
 }

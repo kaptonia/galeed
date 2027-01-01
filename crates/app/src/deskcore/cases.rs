@@ -286,6 +286,7 @@ pub(crate) fn land(s: &mut Shell, got: Result<(crate::publish::Found, u64, crate
             s.moments.merge(known);
             s.cases_read = true;
             s.cases_unqueried = found.unqueried;
+            crate::gstats::drop_short(s);
             s.seats_unread = found.unread;
 
             s.chain_now = found.now;
@@ -361,6 +362,22 @@ pub fn case_kept(s: &Shell, at: &str, case_id: &str) -> bool {
 
 pub fn not_all_read(s: &Shell) -> bool {
     !s.chains_unread.is_empty() || s.cases_unqueried > 0 || s.chain_says.as_deref().is_some_and(|w| !is_state(w))
+}
+
+pub fn short_said(s: &Shell) -> &'static str {
+    if not_all_read(s) { crate::lang::t(crate::lang::Key::ReadShort) } else { "" }
+}
+
+pub fn whole(s: &Shell) -> bool {
+    s.cases_read && s.chains_unread.is_empty() && s.cases_unqueried == 0
+}
+
+pub fn none_said(s: &Shell, none: crate::lang::Key) -> crate::lang::Key {
+    match (s.cases_read, whole(s)) {
+        (false, _) => crate::lang::Key::U4ChainUnread,
+        (true, false) => crate::lang::Key::ReadShort,
+        (true, true) => none,
+    }
 }
 
 pub(crate) fn found_on(a: &Ask, wire: &crate::publish::Wire) -> Result<Landed, String> {

@@ -4,7 +4,7 @@ use galeed::json::Value;
 use galeed_casepost::book::{self, Find, Me, Session};
 use galeed_casepost::hidden;
 use galeed_casepost::host::Said;
-use galeed_casepost::letter::{self, Draft, Letter, Line, Type};
+use galeed_casepost::letter::{self, Case, Draft, Letter, Line, Type};
 use galeed_casepost::post::{self, Book, CaseRef, Delivery, Out, Stored};
 use galeed_casepost::transcript::{Original, Paper};
 use std::path::{Path, PathBuf};
@@ -154,7 +154,7 @@ pub fn send_tracked(h: &Home, owner: &str, c: &CaseRef, line: &Line, seat: Optio
             }
             Find::Off { .. } => rows.push(row("off", None)),
             Find::NotSetUp => rows.push(row("none", None)),
-            Find::Unreachable => rows.push(row("failed", Some("relayDown"))),
+            Find::Unreachable => rows.push(row("failed", Some(crate::casepost::WHY_DIRECTORY_DOWN))),
             Find::Conflict => rows.push(row("conflict", None)),
         }
     }
@@ -413,7 +413,7 @@ fn said_text((name, detail): Said) -> String {
     if detail.is_empty() { name } else { format!("{name}: {detail}") }
 }
 
-pub fn check_owner(data: &Path, owner: &str, now: u64) -> usize {
+pub fn check_owner(data: &Path, owner: &str, now: u64, only: Option<&Case>) -> usize {
     let h = cp::laid(data, now);
     let Ok(books) = post::books(&h, owner) else { return 0 };
     let root = crate::account::root_of(data, owner);
@@ -421,7 +421,7 @@ pub fn check_owner(data: &Path, owner: &str, now: u64) -> usize {
     let mut have_ids = false;
     let mut checked = 0;
     for b in books {
-        let Some(case) = b.case.clone() else { continue };
+        let Some(case) = b.case.clone().filter(|c| only.is_none_or(|o| o == c)) else { continue };
         let c = CaseRef { case, title: String::new(), seat: cp::SEAT_WORD.to_string() };
         let mut wire: Option<Result<Wire, String>> = None;
         let mut rows: Option<Result<Vec<Committed>, String>> = None;
@@ -474,11 +474,11 @@ pub fn check_owner(data: &Path, owner: &str, now: u64) -> usize {
     checked
 }
 
-pub fn check_all(data: &Path, now: u64) -> usize {
+pub fn check_all(data: &Path, now: u64, only: Option<&Case>) -> usize {
     if stopped() {
         return 0;
     }
-    cp::judges().iter().map(|(owner, _)| check_owner(data, owner, now)).sum()
+    cp::judges().iter().map(|(owner, _)| check_owner(data, owner, now, only)).sum()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

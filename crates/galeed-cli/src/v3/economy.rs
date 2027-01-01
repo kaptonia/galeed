@@ -49,19 +49,20 @@ pub fn deployments(o: &Opts, net: &Net, eps: &Endpoints, chain: u64, judge: &str
 }
 
 pub fn account_write(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, call: &write::Account) -> (Value, Option<Value>) {
-    account_sent(net, eps, chain, key, contract, call.data())
+    let (face, receipt, before) = account_sent(net, eps, chain, key, contract, call.data());
+    (if before { cmd::with(face, n::K_EARLIER, Value::Bool(true)) } else { face }, receipt)
 }
 
 pub(super) fn account_call(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, data: Vec<u8>) -> Value {
     account_sent(net, eps, chain, key, contract, data).0
 }
 
-fn account_sent(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, data: Vec<u8>) -> (Value, Option<Value>) {
-    let Some(venue) = deployment::code_bytes(contract).and_then(|b| b.try_into().ok()) else { return (cmd::refused(crate::codes::Reason::VenueRead, vec![]), None) };
+fn account_sent(net: &Net, eps: &Endpoints, chain: u64, key: &Privkey, contract: &str, data: Vec<u8>) -> (Value, Option<Value>, bool) {
+    let Some(venue) = deployment::code_bytes(contract).and_then(|b| b.try_into().ok()) else { return (cmd::refused(crate::codes::Reason::VenueRead, vec![]), None, false) };
     let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
     match net.send_call(eps, chain, key, &tx::Call::Venue { venue, data }, &mut weakest) {
-        Ok((signed, receipt)) => (receipt_face(&signed, &receipt), Some(receipt)),
-        Err(refusal) => (refusal, None),
+        Ok((signed, receipt)) => (receipt_face(&signed, &receipt), Some(receipt), signed.raw.is_empty()),
+        Err(refusal) => (refusal, None, false),
     }
 }
 

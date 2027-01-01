@@ -19,6 +19,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     }
     let (state, big, line) = match (&read, crate::quality::now_of(&s.quality.profiles)) {
         (Err(_), _) | (Ok(_), None) => (galeed_ui::own::statecard::CardState::Pending, "—".to_string(), t(Key::SetNotRead).to_string()),
+        (Ok(w), Some(_)) if w.is_empty() && !s.quality.profiles.iter().all(crate::quality::Profile::whole) => (galeed_ui::own::statecard::CardState::Pending, "—".to_string(), t(Key::ReadShort).to_string()),
         (Ok(w), Some(_)) if w.is_empty() => (galeed_ui::own::statecard::CardState::Done, fill1(Key::GhomeSilenceBig, &(0).to_string()), t(Key::GhomeSilenceNone).to_string()),
         (Ok(w), Some(_)) => (galeed_ui::own::statecard::CardState::Pending, fill1(Key::GhomeSilenceBig, &(w.len()).to_string()), String::new()),
     };
@@ -48,7 +49,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
             let rest = ((main_h - 150.0 - 2.0 * galeed_ui::tokens::CARD_GAP) / 2.0).max(0.0);
             let ruled = month.map_or_else(|| "—".to_string(), |n| n.to_string());
             let venues = draft.terms_draft.items.len().to_string();
-            for (title, figure, sub, to) in [(t(Key::GhomeMonthRuled), ruled.as_str(), t(Key::GhomeStatsGo), crate::state::Page::Stats), (t(Key::PrecedentVenue), venues.as_str(), t(Key::GhomeVenuesGo), crate::state::Page::Studio)] {
+            for (title, figure, sub, to) in [(t(Key::GhomeMonthRuled), ruled.as_str(), t(if month.is_some() && s.figures.short() { Key::ReadShort } else { Key::GhomeStatsGo }), crate::state::Page::Stats), (t(Key::PrecedentVenue), venues.as_str(), t(Key::GhomeVenuesGo), crate::state::Page::Studio)] {
                 let hit = if rest > TILE_H {
                     galeed_ui::figcard::figure_card(ui, title, figure, Some((None, sub)), rest, true).clicked()
                 } else {
@@ -74,7 +75,12 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let addr = crate::roster::written_address(&draft.judges[i].addr);
         let name = labels.iter().find(|(k, _)| k.eq_ignore_ascii_case(&addr)).map_or_else(|| crate::window::desk::rail::short(&addr), |(_, l)| l.clone());
         let tl = facts.as_ref().map(|f| crate::gstats::tally(f.iter().filter(|x| x.member.eq_ignore_ascii_case(&addr))));
-        let n = |x: Option<usize>| x.map_or_else(|| Cell::Note("—".to_string()), |v| Cell::Mono(v.to_string()));
+        let short = s.figures.short_of(&addr);
+        let n = |x: Option<usize>| match x {
+            None => Cell::Note("—".to_string()),
+            Some(_) if short => Cell::Note(t(Key::ReadShort).to_string()),
+            Some(v) => Cell::Mono(v.to_string()),
+        };
         vec![Cell::Text(name), n(tl.as_ref().map(|t| t.cases.all)), n(tl.as_ref().map(|t| t.cases.ruled))]
     };
     let head = fill1(Key::GuildJudges, &(draft.judges.len()).to_string());
@@ -178,8 +184,9 @@ pub fn silence_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
         if let Some(last) = &s.silence.last {
             let _ = fm.info(ui, t(Key::SilenceLast), galeed_ui::card::Show::Mono(&format!("{} · {}", last.sent, last.duplicates)));
         }
-        if !s.notify_status.is_empty() {
-            super::fault(ui, super::Unread::detailed(Key::AlertsStatusError, status_words(&s.notify_status), &crate::actions::Refusal::named(s.notify_status.clone())));
+        if !s.send_failed.is_empty() {
+            let raw = s.send_failed.join(super::alerts::STATUS_JOIN);
+            super::fault(ui, super::Unread::detailed(Key::AlertsStatusError, status_words(&raw), &crate::actions::Refusal::named(raw.clone())));
         }
         if !rows.is_empty() {
             crate::window::common::details_row(ui, fm, "silence.details", &raw);
@@ -195,6 +202,7 @@ pub fn silence_card(ui: &mut egui::Ui, s: &mut Shell, guild: &str) {
             Box::new(move |s: &mut Shell| match got {
                 Ok(d) => {
                     s.notify_status = d.sent.errors.first().cloned().unwrap_or_default();
+                    s.send_failed = d.sent.errors.iter().take(1).cloned().collect();
                     s.silence.last = Some(d.sent);
                     s.silence.says = None;
                 }

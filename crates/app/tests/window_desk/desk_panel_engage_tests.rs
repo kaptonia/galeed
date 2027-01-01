@@ -14,6 +14,18 @@ fn guild_walk(seed: u8) -> (std::sync::MutexGuard<'static, ()>, std::path::PathB
 }
 
 #[test]
+fn the_running_line_puts_the_count_where_a_long_network_name_does_not_push_it_off() {
+    let of = |step, of, lang| {
+        crate::lang::set(lang);
+        crate::window::own::engage_said(&crate::panel::Engaging { chain: 1, at: 1, of, step }, if lang == crate::lang::Lang::Zh { "以太坊主网" } else { "Ethereum Mainnet" })
+    };
+    use crate::{lang::Lang, panel::Step};
+    let said = [(Step::Roster, 3, Lang::En), (Step::Check, 1, Lang::En), (Step::Send, 3, Lang::En), (Step::Roster, 3, Lang::Zh), (Step::Send, 1, Lang::Zh)].map(|(s, n, l)| of(s, n, l));
+    crate::lang::set(Lang::Zh);
+    assert_eq!(said, ["Reading 1/3 \u{b7} Ethereum Mainnet", "Reading \u{b7} Ethereum Mainnet", "Sending 1/3 \u{b7} Ethereum Mainnet", "承接读链 1/3 \u{b7} 以太坊主网", "承接广播 \u{b7} 以太坊主网"], "victim: a guild who cannot see how many of its networks are done");
+}
+
+#[test]
 fn the_engagements_tab_engages_and_keeps() {
     let (_turn, d, mut w) = guild_walk(0x38);
     crate::lang::set(crate::lang::Lang::Zh);
@@ -310,4 +322,33 @@ fn what_another_program_wrote_shows_by_itself_and_on_sync() {
         let hand = w.p.shell().desk.roster.draft.as_ref().map(|d| d.judges.iter().map(|j| j.addr.clone()).collect::<Vec<_>>());
         assert_eq!(hand, Some(vec![new.to_string()]), "sync {sync}: victim: a guild whose window keeps the draft from before the one just saved for it");
     }
+}
+
+#[test]
+fn the_engagement_sheet_says_how_many_transactions_go_out_however_long_the_names_are() {
+    for lang in [crate::lang::Lang::Zh, crate::lang::Lang::En] {
+        crate::lang::set(lang);
+        let (_turn, _d, mut w) = guild_walk(0xac);
+        crate::lang::set(lang);
+        let preset = &crate::amanah::kinds::presets()[0];
+        w.p.shell().desk.panel.form = crate::panel::EngageForm { book: true, panel_book: preset.panel_on(galeed_cli::chain::first().id).expect("a book").to_string(), expires: "1900000000".into(), ..Default::default() };
+        w.p.shell().desk.panel.confirming = true;
+        w.p.shell().desk.panel.fee_asked = true;
+        let form = w.p.shell().desk.panel.form.clone();
+        w.p.shell().desk.panel.fee_of = (form.expires.clone(), form.router.clone());
+        for there in [Vec::new(), vec![1, 10, 84532]] {
+            let absent = vec![(11_155_111u64, panel::R_NO_TARGET.to_string())];
+            w.p.shell().desk.panel.on = Some((vec![1, 10, 84532, 11_155_111], absent));
+            w.p.shell().desk.panel.there = there.clone();
+            w.idle(3);
+            let desk = &w.p.shell().desk;
+            let chains = [1u64, 10, 84532];
+            let said = if there.is_empty() { each_chain_said(desk, &chains).expect("said") } else { fill1(Key::PanelAlreadyOn, &chains.map(|c| crate::window::desk::cases::chain_named(desk, c)).join(t(Key::ListJoin))) };
+            let lacking = lacking_line(desk).expect("one has no such venue");
+            let painted = w.painted();
+            assert!(painted.contains(&said), "{lang:?}: victim: a guild that presses Engage without seeing how many it pays for: {painted:?}");
+            assert!(painted.contains(&lacking), "{lang:?}: nor cut short where one network has no such venue: {painted:?}");
+        }
+    }
+    crate::lang::set(crate::lang::Lang::Zh);
 }

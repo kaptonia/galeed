@@ -241,6 +241,7 @@ names! {
     BehindChain = "behind-chain" => Other,
     OneWitness = "one-witness" => Network,
     DoorUndecided = galeed_cli::door_fast::R_DOOR_UNDECIDED => Other,
+    PanelMemberUnread = galeed_cli::names::PANEL_MEMBER_UNREAD => Retry,
     LedgerUndecided = galeed_cli::names::EXCLUDE_UNDECIDED => Retry,
     AuditAborted = crate::guildaudit::R_AUDIT_ABORTED => Retry,
     ChainUnset = galeed_cli::chain::R_CHAIN_UNSET => Settings,
@@ -778,22 +779,23 @@ pub struct Fault {
     which: Option<Known>,
     name: String,
     tail: String,
+    nodes: Option<String>,
 }
 
 impl Fault {
     pub fn known(k: Known, tail: impl Into<String>) -> Fault {
         let tail = tail.into();
-        Fault { which: Some(k), name: tail.clone(), tail }
+        Fault { which: Some(k), name: tail.clone(), tail, nodes: None }
     }
 
     pub fn unknown(tail: impl Into<String>) -> Fault {
         let tail = tail.into();
-        Fault { which: None, name: tail.clone(), tail }
+        Fault { which: None, name: tail.clone(), tail, nodes: None }
     }
 
     pub fn family(f: &crate::fault::Fault) -> Fault {
         match f.which() {
-            Some(k) => Fault { which: Some(Known::Chain(crate::desk_chainx::Known::Node(k))), name: k.as_str().to_string(), tail: f.tail().to_string() },
+            Some(k) => Fault { which: Some(Known::Chain(crate::desk_chainx::Known::Node(k))), name: k.as_str().to_string(), tail: f.tail().to_string(), nodes: nodes_said(f.nodes()) },
             None => Fault::unknown(f.said()),
         }
     }
@@ -825,6 +827,10 @@ impl Fault {
 
     pub fn tail(&self) -> &str {
         &self.tail
+    }
+
+    pub fn for_page(&self) -> &str {
+        self.nodes.as_deref().unwrap_or(&self.tail)
     }
 
     pub fn human(&self) -> String {
@@ -860,6 +866,11 @@ impl Fault {
     pub fn is_network(&self) -> bool {
         self.which.is_some_and(|k| matches!(k.next(), Next::Network | Next::Stations))
     }
+}
+
+fn nodes_said(nodes: &[crate::chainx::Why]) -> Option<String> {
+    let said: Vec<String> = nodes.iter().flat_map(crate::chainx::kinds_of).map(|(node, kind)| format!("{node}: {}", kind.said())).collect();
+    (!said.is_empty()).then(|| said.join(t(Key::RefusalDetailJoin)))
 }
 
 pub const STATES: [&str; 8] = [

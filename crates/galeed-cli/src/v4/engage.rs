@@ -25,6 +25,7 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
     let mut excluded = Vec::new();
     let mut rows = Vec::new();
     let mut roots: Vec<Value> = Vec::new();
+    let mut missed = false;
     let _round = galeed_chain::phase::open();
     for row in &g.judges {
         let id = &row.walk;
@@ -41,7 +42,8 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
         let why = match copy_on_chain(net, &member_keys(logs, &row.listed, id), &parts, chain, &of_guild, &g.guild, sha)? {
             Copied::Yes => None,
             Copied::No => Some((n::EXCLUDE_UNANCHORED, (n::K_GUILD_TRACK, track_face(n::GT_NOT_MINTED, None, Value::Null)))),
-            Copied::Unread(seen) => {
+            Copied::Unread { seen, failed } => {
+                missed |= failed;
                 unread = Some(seen.face());
                 Some((n::EXCLUDE_UNDECIDED, (n::R_LISTED, cmd::s(&row.listed))))
             }
@@ -59,7 +61,7 @@ pub fn pool_seats(net: &Net, logs: &ro::Logs, chain: u64, chains: &[u64], regist
             }
         }
     }
-    Ok(Ok(Seats { members, rows, excluded, roots }))
+    Ok(Ok(Seats { members, rows, excluded, roots, missed }))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,6 +70,7 @@ pub struct Seats {
     pub rows: Vec<SeatRow>,
     pub excluded: Vec<Value>,
     pub roots: Vec<Value>,
+    pub missed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +78,10 @@ pub struct SeatRow {
     pub listed: String,
     pub final_addr: String,
     pub why: Option<&'static str>,
+}
+
+fn member_unread(excluded: Vec<Value>, roots: Vec<Value>, members: Value) -> Value {
+    cmd::refused_by(crate::codes::Reason::Panel, n::PANEL_MEMBER_UNREAD, vec![(n::K_EXCLUDED, Value::Arr(excluded)), (n::K_MEMBER_ROOTS, Value::Arr(roots)), (n::K_MEMBERS, members)])
 }
 
 pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut dyn FnMut(&[Value]) -> Result<(), Misuse>) -> Verb {
@@ -98,13 +105,16 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
     let word: [u8; 32] = hexform::decode_form(&sha).try_into().unwrap_or([0u8; 32]);
     let line = conn.open()?;
     let (net, eps) = (line.net(), line.eps());
-    let Seats { members, excluded, roots, .. } = match pool_seats(&net, logs, chain, &a.chains, registry, &g, &sha)? {
+    let Seats { members, excluded, roots, missed, .. } = match pool_seats(&net, logs, chain, &a.chains, registry, &g, &sha)? {
         Ok(seats) => seats,
         Err(refusal) => return Ok(refusal),
     };
     let words = vec![word; members.len()];
     let members_face = Value::Arr(members.iter().map(|m| Value::Str(hexform::encode(m))).collect());
     if let Some(why) = panel_refusal(&members, &words, expires, now) {
+        if missed && members.is_empty() {
+            return Ok(member_unread(excluded, roots, members_face));
+        }
         return Ok(cmd::refused(crate::codes::Reason::Panel, vec![(n::K_EXCLUDED, Value::Arr(excluded)), (n::K_MEMBER_ROOTS, Value::Arr(roots)), (n::K_MEMBERS, members_face), (n::K_WHY, cmd::s(why))]));
     }
     let roster_hex = logs.candidate_of(&g.guild, ro::Kind::Roster).map_or_else(|| hexform::encode(&[0u8; 32]), |p| lower(&p.word));
@@ -140,7 +150,11 @@ pub fn engage_run(signer: &Signer, conn: &mut Conn, a: &EngageIn, on_calls: &mut
                 (target_key, cmd::s(&target_addr)),
             ]))
         }
+        Err(_) if missed => return Ok(member_unread(excluded, roots, members_face)),
         Err(refusal) => return Ok(refusal),
+    }
+    if missed {
+        return Ok(member_unread(excluded, roots, members_face));
     }
     let early = match target {
         Target::Book { .. } => match crate::v4::chain_record_keys(&net, &eps, chain, &g.guild).and_then(|keys| book_expires_early(&net, &eps, chain, &target_addr, &keys.into_iter().next().unwrap_or_else(|| lower(&g.guild)), &terms, expires)) {

@@ -347,25 +347,41 @@ pub fn rotate_ask(s: &Shell, me: &str, new: &crate::moves::NewKey) -> Result<cra
     let to = new.address().ok_or_else(|| galeed_cli::names::R_REQUEST_FORM.to_string())?;
     let wire = if role == crate::roles::Role::Verifier { crate::served::wire_of(&s.data, me)? } else { s.line_first() };
     let taker = crate::keycost::Taker::of(new, s.rotate_declare_only);
-    Ok(crate::keycost::Ask { data: s.data.clone(), account: s.account().unwrap_or_default(), role, wire, from: me.to_string(), to, taker, statement: s.rotate_statement.len() })
+    Ok(crate::keycost::Ask { data: s.data.clone(), account: s.account().unwrap_or_default(), role, wire, from: me.to_string(), to, taker, statement: s.rotate_statement.len(), republishes: true })
+}
+
+const STATEMENT_STEP: usize = 1024;
+const COST_AGAIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+pub fn cost_past(s: &Shell, length: usize) -> bool {
+    let Some(((_, Some(got)), (at, of))) = s.rotate_cost.as_ref().zip(s.rotate_cost_at) else { return false };
+    let wanting = got.as_ref().map_or(true, |rows| rows.iter().any(|r| r.fee.is_err() || r.old_short > 0 || r.new_short > 0));
+    of != length || (wanting && at.elapsed() >= COST_AGAIN)
 }
 
 fn rotate_costs(ui: &mut egui::Ui, s: &mut Shell, me: &str, new: &crate::moves::NewKey) -> bool {
     let Some(to) = new.address() else { return true };
     let to = (to, crate::keycost::Taker::of(new, s.rotate_declare_only));
-    if s.rotate_cost.as_ref().is_none_or(|(of, _)| *of != to) && !s.reading_now(crate::desk_task::Read::RotateCost) {
+    let other = s.rotate_cost.as_ref().is_none_or(|(of, _)| *of != to);
+    let length = s.rotate_statement.len() / STATEMENT_STEP;
+    if (other || cost_past(s, length)) && !s.reading_now(crate::desk_task::Read::RotateCost) {
         let ask = rotate_ask(s, me, new);
-        s.rotate_cost = Some((to.clone(), None));
+        if other {
+            s.rotate_cost = Some((to.clone(), None));
+        }
+        s.rotate_cost_at = Some((std::time::Instant::now(), length));
         let ctx = ui.ctx().clone();
         crate::desk_action::read(s, Some(&ctx), true, crate::desk_task::Read::RotateCost, move || {
             let got = ask.and_then(|a| crate::keycost::read(&a));
             Box::new(move |s: &mut Shell| {
                 if let Some((_, cost)) = s.rotate_cost.as_mut().filter(|(of, _)| *of == to) {
                     *cost = Some(got);
+                    s.rotate_cost_at = Some((std::time::Instant::now(), length));
                 }
             })
         });
     }
+    ui.ctx().request_repaint_after(COST_AGAIN);
     let got = s.rotate_cost.as_ref().and_then(|(_, got)| got.clone());
     if matches!(&got, Some(Ok(rows)) if rows.is_empty()) {
         return true;
@@ -498,6 +514,7 @@ pub fn close(s: &mut Shell) {
     s.rotate_failed = None;
     s.rotate_steps = None;
     s.rotate_cost = None;
+    s.rotate_cost_at = None;
     s.pin.clear();
     s.pin_first = None;
     s.pin_current = None;

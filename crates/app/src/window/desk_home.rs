@@ -25,7 +25,9 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     if s.draft.is_none() {
         s.read_studio();
     }
-    let read = s.cases_read;
+    let whole = crate::deskcore::cases::whole(s);
+    let none = |none: Key| t(crate::deskcore::cases::none_said(s, none));
+    let (to_rule_none, cases_none) = (none(Key::VerdictToRuleNone), none(Key::HomeJudgeCasesNone));
     crate::window::desk::cases::say_chain(ui, s);
     if crate::window::desk::cases::no_ledger_banner(ui, s) {
         return;
@@ -44,10 +46,10 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     let mut shelf: Option<Shelf> = None;
     galeed_ui::card::grid2(ui, "home.58", 2, |ui, i| match i {
         0 => {
-        let (state, big, sub) = match (read, to_rule) {
-            (false, _) => (galeed_ui::own::statecard::CardState::Pending, "—".to_string(), t(Key::U4ChainUnread).to_string()),
-            (true, 0) => (galeed_ui::own::statecard::CardState::Done, fill1(Key::HomeJudgeToRuleBig, &(0).to_string()), t(Key::VerdictToRuleNone).to_string()),
-            (true, n) => (galeed_ui::own::statecard::CardState::Pending, fill1(Key::HomeJudgeToRuleBig, &(n).to_string()), String::new()),
+        let (state, big, sub) = match (whole, to_rule) {
+            (false, 0) => (galeed_ui::own::statecard::CardState::Pending, "—".to_string(), to_rule_none.to_string()),
+            (true, 0) => (galeed_ui::own::statecard::CardState::Done, fill1(Key::HomeJudgeToRuleBig, &(0).to_string()), to_rule_none.to_string()),
+            (_, n) => (galeed_ui::own::statecard::CardState::Pending, fill1(Key::HomeJudgeToRuleBig, &(n).to_string()), crate::deskcore::cases::short_said(s).to_string()),
         };
         if galeed_ui::own::statecard::statecard(ui, "home.judge.to-rule", state, t(Key::VerdictToRule), &big, &sub) {
             go = Some(Page::Verdicts);
@@ -80,6 +82,7 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     let offers_said = format!("{} {}", t(Key::WatchGroupOffers), offers.len());
     let cases_title = match (cases, offers.len()) {
         (0, n) if n > 0 => offers_said,
+        (0, 0) if !whole => fill1(Key::HomeJudgeCases, "\u{2014}"),
         (n, 0) => fill1(Key::HomeJudgeCases, &n.to_string()),
         (n, _) => format!("{} · {offers_said}", fill1(Key::HomeJudgeCases, &n.to_string())),
     };
@@ -89,14 +92,14 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
     let quotes = s.quotes_in_force().map_or_else(dash, |n| n.to_string());
     galeed_ui::card::grid3(ui, "home.82", 3, |ui, i| match i {
         0 => {
-        if galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(tile), figure: &if read { count.to_string() } else { dash() }, mark: None, figure_colour: None, sub: "", mono_figure: false, clickable: true }).clicked() {
+        if galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(tile), figure: &if whole || count > 0 { count.to_string() } else { dash() }, mark: None, figure_colour: None, sub: if count > 0 { crate::deskcore::cases::short_said(s) } else { "" }, mono_figure: false, clickable: true }).clicked() {
             shelf = Some(first);
             go = Some(Page::Cases);
         }
         }
         1 => {
         let big = if s.wallet_rows.is_empty() { dash() } else { withdrawable.to_string() };
-        if galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(Key::HomeJudgeWithdrawable), figure: &big, mark: None, figure_colour: None, sub: "", mono_figure: false, clickable: true }).clicked() {
+        if galeed_ui::card::tile(ui, &galeed_ui::card::Tile { title: t(Key::HomeJudgeWithdrawable), figure: &big, mark: None, figure_colour: None, sub: if s.wallet_rows.is_empty() || (s.wallet_off.is_empty() && s.wallet_says.is_none() && !crate::deskcore::cases::not_all_read(s)) { "" } else { t(Key::ReadShort) }, mono_figure: false, clickable: true }).clicked() {
             go = Some(Page::Wallet);
         }
         }
@@ -123,7 +126,7 @@ fn judge(ui: &mut egui::Ui, s: &mut Shell) {
         let (tone, state) = crate::window::desk::cases::state_said(x, s.stage_at(*i));
         vec![names.cell(*i), Cell::Mono(deadline), amount, Cell::Pill(tone, state), Cell::Empty]
     }).collect();
-    let empty = if read { t(Key::HomeJudgeCasesNone) } else { t(Key::U4ChainUnread) };
+    let empty = cases_none;
     let hit = crate::window::desk::common::section(ui, &cases_title, "", |ui| galeed_ui::own::table::stacked(ui, "home.cases", &cols, &table_rows, true, true, empty));
     if let Some(k) = hit {
         crate::window::desk::cases::open_case(s, open[k]);

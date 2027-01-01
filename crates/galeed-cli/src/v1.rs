@@ -942,7 +942,7 @@ pub(crate) fn audit_verb(o: &Opts) -> Verb {
     };
     match scanned {
         ledger::Scanned::Failed(face) => Ok(cmd::refused(crate::codes::Reason::Scan, vec![(n::K_SCAN, face)])),
-        ledger::Scanned::Input { value, sourcing, unread } => {
+        ledger::Scanned::Input { value, sourcing, unread, .. } => {
             if let Some(out) = o.get(n::O_INPUT_OUT) {
                 cmd::write(out, &cmd::canon(&value)?)?;
             }

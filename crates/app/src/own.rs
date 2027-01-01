@@ -8,6 +8,93 @@ pub fn home_follows(from: &Path, to: &Path) -> Result<(), crate::fault::Fault> {
 
 pub use crate::door_cut::door_cut;
 
+fn names_node(line: &str, name: &str) -> bool {
+    line.match_indices(name).any(|(i, _)| {
+        let mut after = line[i + name.len()..].chars();
+        match after.next() {
+            Some(':' | '.' | '-') => !after.next().is_some_and(|c| c.is_ascii_alphanumeric()),
+            Some(c) => !c.is_ascii_alphanumeric(),
+            None => true,
+        }
+    })
+}
+
+fn unread_chain(line: &str) -> Option<u64> {
+    let rest = line.split_once("chainId=")?.1;
+    rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok()
+}
+
+pub fn logs_chain(line: &str) -> Option<u64> {
+    line.strip_prefix(galeed_scan::scan::LOGS_SILENT)?.strip_prefix(':')?.parse().ok()
+}
+
+pub fn silent_among(nodes: &[crate::chainx::Endpoint], unanswered: &[String]) -> Vec<String> {
+    let table: Vec<(u64, String)> = nodes.iter().map(|e| (e.chain, e.url.said())).collect();
+    let host = |name: &str| name.split_once("://").map_or(name, |(_, host)| host).to_string();
+    let on = |line: &str| table.iter().filter(|(_, name)| names_node(line, name)).map(|(c, name)| (*c, host(name))).collect::<Vec<_>>();
+    let mut out: Vec<String> = Vec::new();
+    for line in unanswered {
+        let own: Vec<String> = on(line).into_iter().map(|(_, h)| h).collect();
+        let named = match unread_chain(line).filter(|_| own.is_empty() || line.starts_with("chainId=")) {
+            Some(chain) => {
+                let all: Vec<String> = table.iter().filter(|(c, _)| *c == chain).map(|(_, name)| host(name)).collect();
+                if all.is_empty() { vec![chain_in(None, chain)] } else { all }
+            }
+            None => match logs_chain(line) {
+                Some(chain) if table.iter().filter(|(c, _)| *c == chain).count() == 1 => Vec::new(),
+                Some(chain) if unanswered.iter().any(|l| on(l).iter().any(|(c, _)| *c == chain)) => Vec::new(),
+                Some(chain) => vec![chain_in(None, chain)],
+                None if own.is_empty() => vec![line.clone()],
+                None => own,
+            },
+        };
+        for n in named {
+            if !out.contains(&n) {
+                out.push(n);
+            }
+        }
+    }
+    out
+}
+
+pub fn silent_in(a: &crate::shell::AuditRead) -> Vec<String> {
+    silent_among(&a.nodes, &a.unanswered)
+}
+
+pub fn silent(shell: &crate::shell::Shell) -> Vec<String> {
+    shell.audit.as_ref().map(silent_in).unwrap_or_default()
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lone {
+    pub chains: Vec<String>,
+    pub others: bool,
+}
+
+impl Lone {
+    pub fn of(read: &[u64], nodes_on: impl Fn(u64) -> usize, nodes: usize) -> Lone {
+        Lone { chains: read.iter().filter(|c| nodes_on(**c) == 1).map(|c| chain_in(None, *c)).collect(), others: nodes > 1 }
+    }
+
+    pub fn line(&self) -> String {
+        use crate::lang::{t, Key};
+        match (self.chains.is_empty(), self.others) {
+            (true, _) => String::new(),
+            (false, false) => t(Key::LoneNode).to_string(),
+            (false, true) => format!("{} \u{b7} {}", self.chains.join(t(Key::ListJoin)), t(Key::LoneNode)),
+        }
+    }
+
+    pub fn beside(&self, said: &str) -> String {
+        if self.chains.is_empty() { said.to_string() } else { format!("{said} \u{b7} {}", self.line()) }
+    }
+}
+
+pub fn lone_in(a: &crate::shell::AuditRead) -> Lone {
+    let read = a.fragment.get("basis").map(|b| galeed_cli::basisgen::chain_ids_of(std::slice::from_ref(b))).unwrap_or_default();
+    Lone::of(&read, |c| a.nodes.iter().filter(|e| e.chain == c).count(), a.nodes.len())
+}
+
 pub fn on_chain(shell: &crate::shell::Shell, rows: &[crate::ledgerx::Row]) -> Vec<(String, u64)> {
     let _ = rows;
     let Some(a) = shell.audit.as_ref() else { return Vec::new() };

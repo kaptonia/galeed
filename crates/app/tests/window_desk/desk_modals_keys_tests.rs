@@ -352,6 +352,13 @@ fn the_key_change_sheet_says_what_goes_out_on_each_chain_before_the_press() {
     let reading = said(&mut s, None);
     assert!(has(&reading, t(Key::RotateSends)) && has(&reading, t(Key::PeekReading)), "{reading:?}");
     let row = |chain, sends, fee, old_short, new_short| crate::keycost::OnChain { chain, sends, fee, old_short, new_short };
+    let past = |s: &mut Shell, short: u128, ago: u64, length: usize| {
+        s.rotate_cost = Some(((next.to_string(), crate::keycost::Taker::Held), Some(Ok(vec![row(1, 6, Ok(5), 0, short)]))));
+        s.rotate_cost_at = std::time::Instant::now().checked_sub(std::time::Duration::from_secs(ago)).map(|at| (at, 0));
+        cost_past(s, length)
+    };
+    assert_eq!([past(&mut s, 7, 21, 0), past(&mut s, 7, 1, 0), past(&mut s, 0, 21, 0), past(&mut s, 0, 1, 1)], [true, false, false, true], "victim: one who has sent what was missing and is still told it is missing");
+    s.rotate_cost_at = None;
     let rows = vec![row(1, 6, Ok(1_200_000_000_000_000), 0, 0), row(10, 4, Ok(20_000_000_000_000), 0, 20_000_000_000_000), row(8453, 0, Err("net".into()), 0, 0)];
     let told = said(&mut s, Some(Ok(rows)));
     assert!(has(&told, "6 笔") && has(&told, "4 笔") && has(&told, "0.0012"), "victim: a judge on several chains who learns what the change costs from the balance afterwards: {told:?}");

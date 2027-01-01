@@ -34,6 +34,37 @@ fn a_case_page_reading_is_said_apart_from_a_case_gone() {
 }
 
 #[test]
+fn cases_not_read_in_full_are_never_said_to_be_none() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[6u8; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[0];
+    s.seat_key = Some(me);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let found = |unqueried: usize| (1u64, Ok((crate::publish::Found { now: crate::chaintime::ChainNow::at(100), seats: Vec::new(), caps: Vec::new(), rows: Vec::new(), unqueried, unread: Vec::new(), not_ours: 0 }, 1u64, crate::blocktime::Known::default())));
+    let words = |s: &mut Shell, page: fn(&mut egui::Ui, &mut Shell)| {
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 1600.0))), ..Default::default() };
+        let _ = ctx.run_ui(raw(), |ui| page(ui, s));
+        let out = ctx.run_ui(raw(), |ui| page(ui, s));
+        crate::window::faces::texts_of(&out).into_iter().map(|d| d.text).collect::<Vec<_>>()
+    };
+    let pages: [(&str, fn(&mut egui::Ui, &mut Shell), &[Key]); 2] = [("home", crate::window::desk::home::show, &[Key::VerdictToRuleNone, Key::HomeJudgeCasesNone]), ("verdicts", crate::window::desk::verdicts::show, &[Key::VerdictToRuleNone])];
+    for (name, page, none) in pages {
+        crate::deskcore::cases::land_each(&mut s, Ok(vec![found(1)]));
+        let short = words(&mut s, page);
+        assert!(!short.iter().any(|w| none.iter().any(|k| w == t(*k))) && short.iter().any(|w| w == t(Key::ReadShort)), "{name}: victim: a judge with a dispute to rule on whose logs did not read, told there is none: {short:?}");
+        assert!(!short.iter().any(|w| *w == crate::lang::fill1(Key::HomeJudgeCases, "0")), "{name}: nor in the heading: {short:?}");
+        crate::deskcore::cases::land_each(&mut s, Ok(vec![found(0)]));
+        let whole = words(&mut s, page);
+        assert!(none.iter().all(|k| whole.iter().any(|w| w == t(*k))) && !whole.iter().any(|w| w == t(Key::ReadShort)), "{name}: read in full and none: {whole:?}");
+    }
+    assert_eq!(crate::deskcore::cases::none_said(&s, Key::CasesTableNone), Key::CasesTableNone);
+    s.cases_read = false;
+    assert_eq!(crate::deskcore::cases::none_said(&s, Key::CasesTableNone), Key::U4ChainUnread);
+}
+
+#[test]
 fn a_chain_not_read_this_time_keeps_its_cases_as_last_read_and_never_calls_them_gone() {
     let (_turn, d, me) = crate::desk_port::bench::vault(&[6u8; 16], "judge");
     let mut s = Shell::new(d);
@@ -170,4 +201,45 @@ fn the_dispatch_page_shows_the_note_it_acts_on_and_a_landing_belongs_to_its_own_
     s.pick = case(1);
     s.own_dispatch_steps();
     assert_eq!((s.dispatch_draft.scope_md.as_str(), s.deadline_at.clone()), ("正在写的范围", first.to_string()), "and it is there on coming back");
+}
+
+#[test]
+fn a_page_that_read_every_case_once_marks_its_numbers_once_a_network_is_lost() {
+    let (_turn, d, me) = crate::desk_port::bench::vault(&[0xab; 16], "judge");
+    crate::lang::set(crate::lang::Lang::Zh);
+    let mut s = Shell::new(d);
+    s.seat = crate::state::SEATS[0];
+    s.seat_key = Some(me);
+    let ctx = egui::Context::default();
+    let _ = galeed_ui::skin::dress(&ctx);
+    let (venue, party) = (format!("0x{}", "44".repeat(20)), "0x00000000000000000000000000000000000000a1".to_string());
+    let of = |chain: u64| {
+        let item = watch::Item { chain_id: chain, contract: venue.clone(), ..watch::Item::default() };
+        let seat = watch::Seat { case_id: format!("0x{chain:064x}"), at: venue.clone(), parties: vec![party.clone()], state: 1, accepted: 1, window_end: 1_000, state_name: galeed_venue::seat::STATES[1].into(), ..watch::Seat::default() };
+        let hit = Some(crate::resolve::Hit { key: crate::resolve::Key::Text, entry_id: "0xe1".into(), version: 1, track: "personal".into() });
+        (item, seat, crate::resolve::Resolved { case_id: String::new(), seat: 0, hit, guild_copy: false, not_offered: false, covenant: None, quote_type: None, extra_type: None, chain: Some(chain), quote: crate::resolve::Quote::Agrees, accept: crate::resolve::Accept::Agrees })
+    };
+    let read = |chain: u64| (chain, Ok((crate::publish::Found { now: crate::chaintime::ChainNow::at(100), seats: vec![of(chain)], caps: vec![None], rows: Vec::new(), unqueried: 0, unread: Vec::new(), not_ours: 0 }, chain, crate::blocktime::Known::default())));
+    let down = |chain: u64| (chain, Err((crate::publish::CHAIN_UNREAD.to_string(), 1usize)));
+    let words = |s: &mut Shell, page: fn(&mut egui::Ui, &mut Shell)| {
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 1600.0))), ..Default::default() };
+        let _ = ctx.run_ui(raw(), |ui| page(ui, s));
+        crate::window::faces::texts_of(&ctx.run_ui(raw(), |ui| page(ui, s))).into_iter().map(|d| d.text).collect::<Vec<_>>()
+    };
+    let held = || crate::wallet::Row { chain_id: 1, contract: venue.clone(), ..crate::wallet::Row::default() };
+    let marks: [(&str, fn(&mut egui::Ui, &mut Shell), fn(&str) -> bool); 4] = [
+        ("home", crate::window::desk::home::show, |x| x == t(Key::ReadShort)),
+        ("verdicts", crate::window::desk::verdicts::show, |x| x == t(Key::ReadShort)),
+        ("cases", crate::window::desk::cases::show, |x| x == crate::lang::fill1(Key::CasesLastRead, "1") || x == crate::lang::fill1(Key::CasesLastRead, "2")),
+        ("wallet", crate::window::desk::wallet::show, |x| x.contains(&t(Key::WalletTotalsWithout).replace("{0}", ""))),
+    ];
+    for (now, short) in [(vec![read(1), read(10)], false), (vec![down(1), read(10)], true), (vec![read(1), read(10)], false), (vec![down(1), down(10)], true), (vec![read(1), read(10)], false)] {
+        crate::deskcore::cases::land_each(&mut s, Ok(now));
+        for (name, page, marked) in marks {
+            s.wallet_rows = vec![held()];
+            s.wallet_landed = true;
+            let shown = words(&mut s, page);
+            assert_eq!(shown.iter().any(|x| marked(x)), short, "{name}: victim: a judge whose window read everything once, then lost a network, and who weighs the old numbers as today's: {shown:?}");
+        }
+    }
 }

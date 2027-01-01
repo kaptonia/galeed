@@ -11,6 +11,14 @@ pub struct Desk {
 }
 
 impl Desk {
+    pub fn short(&self) -> bool {
+        self.says.is_some() || !self.unread.is_empty()
+    }
+
+    pub fn short_of(&self, member: &str) -> bool {
+        self.says.is_some() || self.unread.iter().any(|x| x.eq_ignore_ascii_case(member))
+    }
+
     pub fn of(&self, account: &str) -> Option<&[Fact]> {
         self.facts.as_deref().filter(|_| self.of.eq_ignore_ascii_case(account))
     }
@@ -338,10 +346,11 @@ pub fn land_guild(s: &mut crate::state::Shell, acct: String, (r, profiles): (Gui
 
 pub fn read_judge(s: &mut crate::state::Shell, ctx: Option<&dyn crate::work::Window>, pressed: bool) {
     let Ok(Some((acct, me, wire, entries, pointers, seats))) = judge_inputs(s) else { return };
+    let unread = short_of(s, &me);
     let data = s.data.clone();
     crate::desk_action::read(s, ctx, pressed, crate::desk_task::Read::GuildFigures, move || {
         let (got, known) = judge_now(&data, &acct, &me, &wire, &entries, &pointers, &seats);
-        Box::new(move |s: &mut crate::state::Shell| land_judge(s, acct, got, known))
+        Box::new(move |s: &mut crate::state::Shell| land_judge(s, acct, got, unread, known))
     });
 }
 
@@ -361,6 +370,17 @@ pub fn judge_inputs(s: &crate::state::Shell) -> Result<Option<JudgeInputs>, Stri
     let seats: Vec<(Item, Seat)> = items.into_iter().zip(seats).collect();
     let wire = crate::endpoints::given(&s.data, &acct, &s.wire);
     Ok(Some((acct, me, wire, entries, pointers, seats)))
+}
+
+pub fn short_of(s: &crate::state::Shell, me: &str) -> Vec<String> {
+    if crate::deskcore::cases::whole(s) { Vec::new() } else { vec![me.to_string()] }
+}
+
+pub fn drop_short(s: &mut crate::state::Shell) {
+    if s.seat == crate::state::SEATS[0] && !s.figures.unread.is_empty() {
+        s.figures.facts = None;
+        s.figures.unread.clear();
+    }
 }
 
 pub fn judge_now(data: &std::path::Path, acct: &str, me: &str, wire: &crate::publish::Wire, entries: &[Vec<u8>], pointers: &[String], seats: &[(Item, Seat)]) -> (Result<Vec<Fact>, String>, crate::blocktime::Known) {
@@ -386,10 +406,10 @@ pub fn judge_now(data: &std::path::Path, acct: &str, me: &str, wire: &crate::pub
     (got, known)
 }
 
-pub fn land_judge(s: &mut crate::state::Shell, acct: String, got: Result<Vec<Fact>, String>, known: crate::blocktime::Known) {
+pub fn land_judge(s: &mut crate::state::Shell, acct: String, got: Result<Vec<Fact>, String>, unread: Vec<String>, known: crate::blocktime::Known) {
     s.moments.merge(known);
     match got {
-        Ok(facts) => s.figures = Desk { of: acct, facts: Some(facts), says: None, period: s.figures.period, unread: Vec::new() },
+        Ok(facts) => s.figures = Desk { of: acct, facts: Some(facts), says: None, period: s.figures.period, unread },
         Err(e) => {
             if s.figures.of != acct {
                 s.figures.facts = None;

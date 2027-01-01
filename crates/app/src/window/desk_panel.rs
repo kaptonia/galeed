@@ -661,10 +661,7 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
         s.panel.fee_of = (s.panel.form.expires.trim().to_string(), s.panel.form.router.trim().to_string());
         let (data, g, wire, form, at) = (s.data.clone(), guild.to_string(), s.line_first(), s.panel.form.clone(), super::now());
         crate::desk_action::read(s, None, false, READ_ENGAGE_ESTIMATE, move || {
-            let set = crate::endpoints::home_chains(&data, &g).unwrap_or_default();
-            let others: Vec<u64> = set.iter().copied().filter(|c| *c != wire.chain_id).collect();
-            let lacking = if others.is_empty() { Vec::new() } else { panel::lacking_on(&data, &g, &form, &others) };
-            let on: Vec<u64> = std::iter::once(wire.chain_id).chain(others.into_iter().filter(|c| !lacking.iter().any(|(x, why)| x == c && why == panel::R_NO_TARGET))).collect();
+            let panel::Figured { set, lacking, on } = panel::figured_on(&data, &g, &wire, &form);
             let got = panel::engage_estimate_each(&data, &g, &wire, &form, at, &on);
             let (got, there) = got.map_or_else(|e| (Err(e), Vec::new()), |(sum, there)| (Ok(sum), there));
             Box::new(move |s: &mut Shell| {
@@ -717,14 +714,14 @@ pub fn confirm_engage(ctx: &egui::Context, s: &mut Shell, guild: &str) {
             }
             let (there, sends): (Vec<u64>, Vec<u64>) = engaging_on(s).into_iter().partition(|c| s.panel.there.contains(c));
             if let Some(line) = each_chain_said(s, &sends) {
-                fm.row(ui, &line, "", galeed_ui::card::Value::None);
+                fm.note(ui, &line);
             }
             if !there.is_empty() {
                 let names: Vec<String> = there.iter().map(|c| crate::window::desk::cases::chain_named(s, *c)).collect();
-                fm.row(ui, &fill1(Key::PanelAlreadyOn, &names.join(t(Key::ListJoin))), "", galeed_ui::card::Value::None);
+                fm.note(ui, &fill1(Key::PanelAlreadyOn, &names.join(t(Key::ListJoin))));
             }
             if let Some(line) = lacking_line(s) {
-                fm.row_with(ui, Some(galeed_ui::mark::Mark::Warn), &line, "", galeed_ui::card::Value::None, |_| ());
+                fm.note(ui, &line);
             }
             let words: Vec<String> = std::iter::once(t(Key::PanelRouterOwn).to_string()).chain(ours.iter().map(|r| fill1(Key::PanelRouterGuild, &short(r)))).collect();
             let labels: Vec<&str> = words.iter().map(String::as_str).collect();

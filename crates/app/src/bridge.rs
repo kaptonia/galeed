@@ -311,13 +311,21 @@ impl On {
     }
 
     pub(crate) fn sent(&self, key: &galeed::cryptox::Privkey, call: &galeed_anchor::tx::Call, priced: galeed_cli::net::Priced, note: &dyn Fn(&str) -> Result<(), Value>) -> Result<(String, Value), Value> {
+        self.sent_or_before(key, call, priced, note).map(|(tx, receipt, _)| (tx, receipt))
+    }
+
+    pub(crate) fn sent_or_before(&self, key: &galeed::cryptox::Privkey, call: &galeed_anchor::tx::Call, priced: galeed_cli::net::Priced, note: &dyn Fn(&str) -> Result<(), Value>) -> Result<(String, Value, bool), Value> {
         let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
-        self.net.send_call_noted(&self.eps, self.chain, key, call, Some(priced), note, &mut weakest).map(|(signed, receipt)| (galeed::hexform::encode(&signed.tx_hash), receipt))
+        self.net.send_call_noted(&self.eps, self.chain, key, call, Some(priced), note, &mut weakest).map(|(signed, receipt)| (galeed::hexform::encode(&signed.tx_hash), receipt, signed.raw.is_empty()))
     }
 
     pub(crate) fn emptied(&self, key: &galeed::cryptox::Privkey, to: &[u8; 20], value: u128, fees: galeed_chain::send::Fees) -> Result<(String, Value), Value> {
         let mut weakest = galeed_chain::consensus::SOURCING_AGREED;
         self.net.send_rest(&self.eps, self.chain, key, to, value, fees, &mut weakest, &mut |_| ()).map(|(sent, receipt)| (sent.tx, receipt))
+    }
+
+    pub(crate) fn landed_before(&self, sender: &[u8; 20], to: &[u8; 20], value: Option<u128>) -> Option<(String, Value)> {
+        self.net.landed_before(&self.eps, self.chain, sender, to, value)
     }
 
     pub fn has_code(&self, at: &str) -> Result<bool, Said> {

@@ -869,6 +869,7 @@ pub const CALL_GAS: &str = "gas";
 pub const CALL_ZERO_VALUE: &str = "0";
 
 pub const PANEL_EMPTY: &str = "members-empty";
+pub const PANEL_MEMBER_UNREAD: &str = "member-unread";
 pub const PANEL_LENGTHS: &str = "arrays-differ";
 pub const PANEL_ZERO_WORD: &str = "zero-amanah-word";
 pub const PANEL_EXPIRES: &str = "expires-not-after-now";

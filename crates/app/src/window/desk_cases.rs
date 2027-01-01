@@ -21,7 +21,8 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         Some(Frame::DispatchDraft(key)) => return dispatch_page(ui, s, &key),
         _ => {}
     }
-    let counts: Vec<Option<usize>> = Shelf::ALL.iter().map(|f| (s.cases_read || !s.seats.is_empty()).then(|| (0..s.seats.len()).filter(|i| s.stage_at(*i).shelf() == *f).count())).collect();
+    let whole = crate::deskcore::cases::whole(s);
+    let counts: Vec<Option<usize>> = Shelf::ALL.iter().map(|f| Some((0..s.seats.len()).filter(|i| s.stage_at(*i).shelf() == *f).count()).filter(|n| whole || *n > 0)).collect();
     let labels: Vec<&str> = Shelf::ALL.iter().map(|f| f.label()).collect();
     let at = s.cases_filter.min(Shelf::ALL.len() - 1);
     if let Some(i) = super::toolbar_segment(s, &labels, &counts, at) {
@@ -86,7 +87,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
         let deadline = if x.window_end == 0 { "—".to_string() } else { s.time_text(x.window_end) };
         vec![names.cell(i), Cell::Mono(super::chain_at(zone, at[i])), Cell::Mono(deadline), amounts.cell(amount_line(s, s.seat_items.get(i).map_or(0, |it| it.chain_id), x), &x.code, x.rungs), Cell::Pill(tone, state), Cell::Empty]
     };
-    let empty = if s.cases_read { t(Key::CasesTableNone) } else { t(Key::U4ChainUnread) };
+    let empty = t(crate::deskcore::cases::none_said(s, Key::CasesTableNone));
     let list = galeed_ui::own::table::List { cols: &cols, head: true, clickable: true, empty, wide: false, generation: s.rows_gen() ^ (rows.len() as u64) };
     if let Some(k) = galeed_ui::own::table::list(ui, "cases.table", list, rows.len(), |k| row_of(rows[k])).row {
         open_case(s, rows[k]);

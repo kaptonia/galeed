@@ -114,6 +114,7 @@ impl Win {
     pub(super) fn own_audit_said(&self, label: &str) -> (String, bool) {
         match self.shell.ledger_verdict() {
             Some(crate::shell::Verdict::HandedOn(_)) => (t(Key::V2HandedOn).to_string(), true),
+            _ if label == galeed::tokens::Label::Complete.as_str() && !crate::own::silent(&self.shell).is_empty() => (fill1(Key::NodesSilentOf, &crate::own::silent(&self.shell).join(t(Key::ListJoin))), false),
             _ => (label_human(label), false),
         }
     }
@@ -124,6 +125,7 @@ impl Win {
         let verdict = self.shell.ledger_verdict();
         let (m, state) = match verdict {
             Some(Verdict::HandedOn(_)) => (Mark::Ok, t(Key::V2HandedOn)),
+            Some(Verdict::Normal) if !crate::own::silent(&self.shell).is_empty() => (Mark::Warn, t(Key::ReadShort)),
             Some(Verdict::Normal) => (Mark::Ok, t(Key::V2Normal)),
             Some(Verdict::Abnormal) => (Mark::Bad, t(Key::V2Abnormal)),
             None if unread.is_some() => (Mark::Bad, t(Key::SetNotRead)),
@@ -143,7 +145,7 @@ impl Win {
         let unheld = stuck.as_ref().is_some_and(|s| matches!(s.offer, crate::task::Offer::Unheld { .. }));
         let unpriced = stuck.as_ref().and_then(|s| s.unpriced).map(unpriced_key);
         let audit = self.shell.audit.clone();
-        let summary = audit.as_ref().map(|a| self.own_audit_said(&a.label).0).or_else(|| unread.clone()).unwrap_or_else(|| t(Key::U3AuditChipNever).to_string());
+        let summary = audit.as_ref().map(|a| if m == Mark::Ok && a.label == galeed::tokens::Label::Complete.as_str() && matches!(verdict, Some(Verdict::Normal)) { crate::own::lone_in(a).beside(&label_human(&a.label)) } else { self.own_audit_said(&a.label).0 }).or_else(|| unread.clone()).unwrap_or_else(|| t(Key::U3AuditChipNever).to_string());
         let check = audit.as_ref().map(|a| (self.audit_body(a), self.audit_details(ui, a)));
         let (mut send_all, mut bump_open, mut copied) = (false, false, None);
         card::form(ui, |ui, f| {
@@ -231,7 +233,7 @@ impl Win {
         let items = crate::auditx::items(&a.report);
         let said = |tok: T| items.iter().find(|i| i.key == tok.as_str()).map(|i| i.said.clone()).filter(|x| !x.is_empty());
         let rows = self.shell.rows.as_ref().map(|(r, _)| r.as_slice()).unwrap_or(&[]);
-        let mut out: Vec<(&'static str, card::Detail)> = vec![(t(Key::AuditLabel), card::Detail::Text(label_human(&a.label)))];
+        let mut out: Vec<(&'static str, card::Detail)> = vec![(t(Key::AuditLabel), card::Detail::Text(if a.label == galeed::tokens::Label::Complete.as_str() && !crate::own::silent_in(a).is_empty() { t(Key::ReadShort).to_string() } else { label_human(&a.label) }))];
         if let Some(head) = rows.first() {
             out.push((t(Key::AuHead), card::Detail::Mono(head.id.clone())));
         }
@@ -294,6 +296,9 @@ impl Win {
         rows.push((Mark::Todo, t(Key::U3AuDiscardedRetired).to_string(), count(retired)));
         if items.iter().find(|i| i.key == T::Excluded.as_str()).and_then(|i| i.count).is_some_and(|n| n > 0) {
             rows.push((Mark::Todo, t(Key::U3AuExcludedHint).to_string(), None));
+        }
+        for node in crate::own::silent_in(a).into_iter().rev() {
+            rows.insert(0, (Mark::Warn, t(Key::NodesSilent).to_string(), Some(node)));
         }
         rows
     }

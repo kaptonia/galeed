@@ -48,7 +48,7 @@ impl Win {
             _ => None,
         };
         let to_bad = address_bad(&sh.to, &me);
-        let again_bad = ethsend::address(&sh.to, &me).ok().filter(|_| !sh.again.trim().is_empty()).and_then(|to| ethsend::twice(&to, Some(&sh.again), sh.known).err()).map(|why| why_said(&why));
+        let again_bad = ethsend::address(&sh.to, &me).ok().filter(|_| !sh.again.trim().is_empty()).and_then(|to| sh.typed_twice(&to).err()).map(|why| why_said(&why));
         let fee = match &tried {
             Some(Ok(tr)) => fill1(Key::EthSendFeeCap, &gas_said(Some(sh.chain), &crate::deskcore::eth_cap(tr.fee_cap))),
             _ => "\u{2014}".to_string(),

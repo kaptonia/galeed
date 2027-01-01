@@ -850,6 +850,9 @@ fn face_of(got: &crate::work::Done) -> Value {
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::RotateKey | crate::work::SignedKind::Accede, step, hash, doc, .. }) if step.ok => {
             done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (K_MOVE, galeed::json::read_open(doc).unwrap_or(Value::Null)), (n::K_SAYS, s(&step.says))])
         }
+        crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::EthSend, step, hash, doc, .. }) if step.ok && crate::ethsend::earlier_in(doc) => {
+            done(vec![(crate::ethsend::K_EARLIER, Value::Bool(true)), (n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says))])
+        }
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::Sweep, step, hash, doc, .. }) if step.ok => {
             done(vec![(n::K_HASH, s(hash)), (n::K_SWEPT, galeed::json::read_open(doc).unwrap_or(Value::Null)), (n::K_SAYS, s(&step.says))])
         }
@@ -866,7 +869,7 @@ fn face_of(got: &crate::work::Done) -> Value {
             done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says)), (K_JUDGE_DOC, galeed::json::read_open(doc).unwrap_or(Value::Null))])
         }
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::Withdraw, step, hash, doc, .. }) if step.ok && !doc.is_empty() => {
-            done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says))].into_iter().chain([n::K_DECLARED, crate::publish::settling::K_PAID, crate::publish::settling::K_SETTLED].into_iter().filter_map(|k| Some((k, galeed::json::read_open(doc)?.get(k)?.clone())))).collect())
+            done(vec![(n::K_ENTRY_ID, s(&step.entry_id)), (n::K_HASH, s(hash)), (n::K_SAYS, s(&step.says))].into_iter().chain([n::K_DECLARED, n::K_EARLIER, crate::publish::settling::K_PAID, crate::publish::settling::K_SETTLED].into_iter().filter_map(|k| Some((k, galeed::json::read_open(doc)?.get(k)?.clone())))).collect())
         }
         crate::work::Done::Ok(crate::work::Outcome::Signed { what: crate::work::SignedKind::SplitRelease, step, hash, doc, .. }) if step.ok => {
             let rows = galeed::json::read_open(doc).and_then(|d| d.get(n::K_ROWS).cloned()).unwrap_or(Value::Null);
@@ -1142,7 +1145,7 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
     let rekey_priced = |role: crate::roles::Role, new: &crate::moves::NewKey, wire: crate::publish::Wire, statement: usize| -> Verb {
         let Some(to) = new.address() else { return rule(n::R_REQUEST_FORM) };
         let taker = crate::keycost::Taker::of(new, false);
-        let ask = crate::keycost::Ask { data: d.clone(), account: signer.account().to_string(), role, wire, from: signer.key().to_string(), to: to.clone(), taker, statement };
+        let ask = crate::keycost::Ask { data: d.clone(), account: signer.account().to_string(), role, wire, from: signer.key().to_string(), to: to.clone(), taker, statement, republishes: role != crate::roles::Role::Guild };
         match crate::keycost::read(&ask) {
             Ok(rows) => done(vec![(n::K_GATE, cmd::obj(vec![(n::K_CHAINS, Value::Arr(rows.iter().map(crate::keycost::OnChain::face).collect())), (n::O_FROM, s(signer.key())), (n::O_TO, s(&to))]))]),
             Err(why) => rule(why),
@@ -1478,7 +1481,10 @@ pub fn press(verb: &str, o: &Opts) -> Result<Press, Verb> {
             };
             if on(n::O_ESTIMATE)? {
                 let w = line()?;
-                return Err(answer(crate::panel::engage_estimate(&d, &signer.account().to_string(), &w, &form, at()?), |(sends, wei, fell_back)| vec![(n::K_SENT, Value::Int(sends)), (n::K_GAS, s(&wei.to_string())), (n::K_FELL_BACK, Value::Bool(fell_back))]));
+                return Err(answer(crate::panel::engage_estimate(&d, &signer.account().to_string(), &w, &form, at()?), |got| {
+                    let unread = got.unread.iter().map(|(c, why)| cmd::obj(vec![(n::K_CHAIN, Value::Int(*c)), (n::K_WHY, s(why))])).collect();
+                    vec![(n::K_SENT, Value::Int(got.sends)), (n::K_GAS, s(&got.wei.to_string())), (n::K_FELL_BACK, Value::Bool(got.fell_back)), (n::K_UNREAD_ON, Value::Arr(unread))]
+                }));
             }
             Press::Sign(Signing::Engage { wire: line()?, form, now: at()?, ask: ask_of(o).map_err(Err)? })
         }
@@ -3366,7 +3372,7 @@ fn evidence(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
     };
     match verb {
         n::A_EV_LIST => {
-            let ask = cp::Ask { data: d, me: &me, now, pulled: cp::pull_once(d, now) };
+            let ask = cp::Ask { data: d, me: &me, now, pulled: cp::pull_once(d, now, Some(&c.case)) };
             post_said(crate::exhibits::list(d, &me, &c).map(|v| ask.tail().into_iter().fold(v, |v, (k, x)| cmd::with(v, k, x))))
         }
         n::A_EV_SAVE => {
@@ -3431,7 +3437,7 @@ fn messages(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
     match verb {
         n::A_MSG_STATUS => post_said(ask(cp::pulled_at()).status(o.on(n::O_CHECK)?)),
         n::A_MSG_INBOX => {
-            let pulled = cp::pull_once(d, now);
+            let pulled = cp::pull_once(d, now, None);
             post_said(ask(pulled).inbox().map(|(_, v)| v))
         }
         n::A_MSG_SETTINGS => post_put(cp::switch(d, now, told(o, n::O_STATE)?)),
@@ -3446,11 +3452,11 @@ fn messages(verb: &'static str, o: &Opts, d: &std::path::Path) -> Verb {
             };
             match verb {
                 n::A_MSG_LINES => {
-                    let pulled = cp::pull_once(d, now);
+                    let pulled = cp::pull_once(d, now, Some(&c.case));
                     post_said(ask(pulled).lines(&c, true))
                 }
                 n::A_MSG_LIST => {
-                    let pulled = cp::pull_once(d, now);
+                    let pulled = cp::pull_once(d, now, Some(&c.case));
                     let after = o.get(n::O_AFTER).map(|v| cmd::int(v)).transpose()?.unwrap_or(0);
                     let count = o.get(n::O_COUNT).map(|v| cmd::int(v)).transpose()?.unwrap_or(200) as usize;
                     let one = o.get(n::O_MESSAGE).map(|v| cmd::text(v).map(str::to_ascii_lowercase)).transpose()?;

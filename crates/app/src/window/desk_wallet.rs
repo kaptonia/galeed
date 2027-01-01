@@ -21,6 +21,7 @@ pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(crate::desk_nav::Frame::Deployment(key)) = s.nav.top(crate::state::Page::Wallet).cloned() {
         return match place_of(s, &key) {
             Some((i, at)) => deployment(ui, s, i, at),
+            None if !crate::deskcore::cases::whole(s) => galeed_ui::states::empty(ui, galeed_ui::icons::Glyph::Others, t(crate::deskcore::cases::none_said(s, Key::NavGone))),
             None => super::gone(ui),
         };
     }
@@ -710,10 +711,16 @@ fn rows_card(ui: &mut egui::Ui, s: &mut Shell) {
         let names: Vec<String> = off.iter().map(|(c, _)| crate::window::desk::cases::chain_named(s, *c)).collect();
         totals.push(fill1(Key::WalletTotalsWithout, &names.join(t(Key::ListJoin))));
     }
+    if s.cases_unqueried > s.cases_unqueried_off {
+        totals.push(fill1(Key::QualityUnqueried, &(s.cases_unqueried - s.cases_unqueried_off).to_string()));
+    }
     let mut batch = false;
     let mut early: Option<usize> = None;
     let open = crate::window::desk::common::section(ui, t(Key::WalletRows), "", |ui| {
-        let empty = super::unread_or(s.cases_read && s.wallet_landed && s.wallet_says.is_none(), Key::WalletRowsNone);
+        let empty = match crate::deskcore::cases::none_said(s, Key::WalletRowsNone) {
+            Key::ReadShort => t(Key::ReadShort),
+            said => super::unread_or(said == Key::WalletRowsNone && s.wallet_landed && s.wallet_says.is_none(), said),
+        };
         for (c, why) in &off {
             galeed_ui::states::hint(ui, &crate::lang_own::fill_named(Key::CasesChainOff, &[&crate::window::desk::cases::chain_named(s, *c), &super::refusal_sentence(&crate::actions::Refusal::named(why.clone()))], &[0]));
         }

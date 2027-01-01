@@ -389,7 +389,7 @@ impl Key {
     }
 }
 
-const REFUSAL: [(&str, Key); 594] = [
+const REFUSAL: [(&str, Key); 595] = [
     ("BACKUP_NOT_LANDED", Key::RefusalBACKUPNOTLANDED),
     ("E_NUMBER", Key::RefusalENUMBER),
     ("NO_LABEL", Key::RefusalNOLABEL),
@@ -902,6 +902,7 @@ const REFUSAL: [(&str, Key); 594] = [
     ("domain-unregistered", Key::RefusalDomainUnregistered),
     ("manifest", Key::RefusalManifest),
     ("scan", Key::RefusalScan),
+    (galeed_cli::names::PANEL_MEMBER_UNREAD, Key::RefusalPanelMemberUnread),
     ("ledger-undecided", Key::RefusalLedgerUndecided),
     ("audit-aborted", Key::AuditBroke),
     ("no-basis", Key::RefusalNoBasis),

@@ -16,21 +16,16 @@ pub fn address(raw: &str, me: &str) -> Result<String, String> {
     Ok(to.to_ascii_lowercase())
 }
 
-fn a_seat_here(to: &str) -> bool {
-    let of = |r: &crate::identity::Row| crate::roles::Role::ALL.into_iter().filter_map(|s| r.address(s)).any(|a| a.hex().eq_ignore_ascii_case(to));
-    crate::register::read().ok().flatten().is_some_and(|reg| reg.rows.iter().any(of))
-}
-
 fn listed(book: &crate::addrbook::Book, to: &str) -> bool {
     book.list().iter().any(|e| e.address.eq_ignore_ascii_case(to))
 }
 
 pub fn known(data: &Path, account: &str, to: &str) -> bool {
-    a_seat_here(to) || listed(&crate::addrbook::book_at(data, account), to)
+    crate::moves::of_vault(to) || listed(&crate::addrbook::book_at(data, account), to)
 }
 
 pub fn known_here(s: &crate::state::Shell, to: &str) -> bool {
-    a_seat_here(to) || s.account().is_some_and(|a| listed(&crate::addrbook::book(s, &a), to))
+    crate::moves::of_vault(to) || s.account().is_some_and(|a| listed(&crate::addrbook::book(s, &a), to))
 }
 
 pub fn twice(to: &str, again: Option<&str>, known: bool) -> Result<(), String> {
@@ -76,29 +71,50 @@ pub fn trial(me: &str, w: &crate::publish::Wire, to: &str, amount: Amount) -> Re
     Ok(Trial { chain: w.chain_id, to: to.to_string(), amount: value, fee_cap: fees.cap_wei(), held })
 }
 
-pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire, to: &str, amount: Amount) -> crate::publish::Step {
-    let went = || -> Result<String, String> {
+pub fn send(data: &Path, who: &crate::account::Signer, w: &crate::publish::Wire, to: &str, amount: Amount) -> (crate::publish::Step, bool) {
+    let went = || -> Result<(String, bool), String> {
         let account = who.account().to_string();
         let _acting = galeed_cli::net::acting_as(Some((data, account.as_str())));
         let key = crate::publish::key_for(data, who, crate::publish::Effect::KeyOwn).map_err(|r| r.name())?;
         let me = key.address();
         let to = address(to, &galeed::hexform::encode(&me))?;
         let on = On::of(w)?;
-        let (value, fees, _, _) = crate::bridge::priced(&on, plain(&to), &me, amount)?;
-        let (tx, receipt) = match amount {
-            Amount::All => on.emptied(&key, &bytes20(&to)?, value, fees),
-            Amount::Wei(_) => on.sent(&key, &galeed_anchor::tx::Call::WithValue { to: bytes20(&to)?, value, data: Vec::new() }, galeed_cli::net::Priced { fees, rest: false }, &|_| Ok(())),
+        let at = bytes20(&to)?;
+        let (value, fees, _, _) = match crate::bridge::priced(&on, plain(&to), &me, amount) {
+            Ok(priced) => priced,
+            Err(why) if why.starts_with(crate::bridge::R_SHORT) => {
+                let asked = match amount {
+                    Amount::All => None,
+                    Amount::Wei(value) => Some(value),
+                };
+                return on.landed_before(&me, &at, asked).filter(|(_, receipt)| galeed_cli::net::landed(Some(receipt)).is_ok()).map(|(tx, _)| (tx, true)).ok_or(why);
+            }
+            Err(why) => return Err(why),
+        };
+        let (tx, receipt, before) = match amount {
+            Amount::All => on.emptied(&key, &at, value, fees).map(|(tx, receipt)| (tx, receipt, false)),
+            Amount::Wei(_) => on.sent_or_before(&key, &galeed_anchor::tx::Call::WithValue { to: at, value, data: Vec::new() }, galeed_cli::net::Priced { fees, rest: false }, &|_| Ok(())),
         }
         .map_err(|f| crate::publish::says_of(&f))?;
         match galeed_cli::net::landed(Some(&receipt)) {
-            Ok(_) => Ok(tx),
+            Ok(_) => Ok((tx, before)),
             Err(_) => Err(crate::lang::with_detail(R_REVERTED, tx)),
         }
     };
     match went() {
-        Ok(tx) => crate::publish::Step { ok: true, says: tx, entry_id: String::new() },
-        Err(says) => crate::publish::Step { ok: false, says, entry_id: String::new() },
+        Ok((tx, before)) => (crate::publish::Step { ok: true, says: tx, entry_id: String::new() }, before),
+        Err(says) => (crate::publish::Step { ok: false, says, entry_id: String::new() }, false),
     }
+}
+
+pub const K_EARLIER: &str = galeed_cli::names::K_EARLIER;
+
+pub fn earlier_face(before: bool) -> Vec<u8> {
+    if before { galeed::json::canonical_text(&Value::Obj(vec![(K_EARLIER.to_string(), Value::Bool(true))])).into_bytes() } else { Vec::new() }
+}
+
+pub fn earlier_in(doc: &[u8]) -> bool {
+    galeed::json::read_open(doc).is_some_and(|v| v.get(K_EARLIER) == Some(&Value::Bool(true)))
 }
 
 #[derive(Clone, Debug)]
@@ -132,8 +148,12 @@ impl Sheet {
         self.trial.as_ref().filter(|(t, a, _)| *t == to && *a == amount).map(|(_, _, r)| r)
     }
 
+    pub fn typed_twice(&self, to: &str) -> Result<(), String> {
+        twice(to, (!self.known).then_some(self.again.as_str()), self.known)
+    }
+
     pub fn ready(&self, me: &str) -> bool {
-        matches!(self.tried(me), Some(Ok(_))) && address(&self.to, me).is_ok_and(|to| twice(&to, Some(&self.again), self.known).is_ok())
+        matches!(self.tried(me), Some(Ok(_))) && address(&self.to, me).is_ok_and(|to| self.typed_twice(&to).is_ok())
     }
 }
 
@@ -158,6 +178,28 @@ mod tests {
         }
         assert_eq!(address(&ME.to_uppercase().replace("0X", "0x"), ME), Err(R_SELF.into()), "victim: one who pays a fee to move nothing");
         assert_eq!(address(TO, ME), Ok(TO.into()));
+    }
+
+    #[test]
+    fn an_address_changed_to_a_known_one_is_not_held_back_by_what_was_typed_for_the_one_before() {
+        let ready = |known: bool| Sheet { to: TO.into(), again: "0x7a500000000000000000000000000000000085c4".into(), typed: "0.5".into(), known, trial: Some((TO.into(), Amount::Wei(500_000_000_000_000_000), Ok(Trial { chain: 1, to: TO.into(), amount: 5, fee_cap: 1, held: 10 }))), ..Sheet::new(1) }.ready(ME);
+        assert_eq!((ready(true), ready(false)), (true, false), "victim: one whose Send key stays grey over a field the sheet no longer shows");
+    }
+
+    #[test]
+    fn a_seat_here_is_known_by_the_key_it_holds_now() {
+        use crate::roles::Role;
+        let (_turn, d, me) = crate::desk_port::bench::vault(&[0x5a; 16], "judge");
+        let id = crate::register::read().expect("the register").expect("a row").rows[0].id.clone();
+        let k = crate::key::Secret::take([9; 32]).and_then(|s| s.address()).expect("an address");
+        crate::keybox::put(&crate::places::key_slot(&k), &[9; 32]).expect("in the vault");
+        crate::register::change(|reg| {
+            crate::identity::set_next(reg, &id, Role::Guild, Some(k))?;
+            crate::identity::take_office(reg, &id, Role::Guild)
+        })
+        .expect("in office");
+        assert!(known(&d, &me, &k.hex()), "victim: a judge paying the fees of his own guild here, told the two addresses differ when he typed one");
+        assert!(!known(&d, &me, TO));
     }
 
     #[test]

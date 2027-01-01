@@ -488,14 +488,14 @@ impl Reader {
     pub fn told(&self) -> Vec<crate::lang::Key> {
         self.inflight.iter().filter_map(|(_, _, w)| *w).collect()
     }
-    pub fn spawn(&mut self, ctx: Option<&dyn crate::work::Window>, key: crate::desk_task::Read, supersede: bool, read: impl FnOnce() -> Apply + Send + 'static) -> bool {
+    pub fn spawn(&mut self, ctx: Option<&dyn crate::work::Window>, key: crate::desk_task::Read, pressed: bool, supersede: bool, read: impl FnOnce() -> Apply + Send + 'static) -> bool {
         if self.running(key) && !supersede {
             return false;
         }
         self.serial += 1;
         let serial = self.serial;
         self.inflight.retain(|(k, _, _)| *k != key);
-        self.inflight.push((key, serial, key.writes().then(|| key.word())));
+        self.inflight.push((key, serial, (pressed && key.writes()).then(|| key.word())));
         let tx = self.tx.clone();
         let ctx = ctx.map(|c| c.handle()).or_else(|| self.ctx.clone());
         let ticket = crate::desk_task::Kind::Read(key).follows_source().then(|| crate::desk_task::ticket(&self.home));
@@ -617,6 +617,13 @@ impl Worker {
         self.flying.clear();
         self.hold_for_test(kind);
         steps.end(crate::moves::ended(&done));
+        let _ = self.tx.send((self.serial, done));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn land_keyed_for_test(&mut self, key: KeyId, done: Done) {
+        self.hold_for_test(crate::desk_task::Kind::Desk);
+        self.flying.iter_mut().for_each(|f| f.key = Some(key));
         let _ = self.tx.send((self.serial, done));
     }
 
@@ -969,7 +976,7 @@ fn desk(data: &std::path::Path, signer: &crate::account::Signer, what: DeskJob) 
                 None => crate::align::fix(&seat, signer, only, &[], at),
             };
             crate::owed::checked(data, &seat.account, &shown);
-            let left = shown.rows.iter().filter(|r| r.have != crate::align::Have::In).count();
+            let left = shown.left(entry.as_deref());
             let failed = shown.sent.iter().find(|(_, _, s)| !s.ok).map(|(_, _, s)| s.says.clone()).or_else(|| (left > 0).then(|| crate::lang::with_detail(crate::align::R_LEFT, left.to_string())));
             DeskDone { what: DeskWhat::Align, ok: failed.is_none(), says: failed.unwrap_or_default(), gate: Some(shown.face()), files: Vec::new(), note: None, reread: None }
         }
@@ -1109,9 +1116,9 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
             Outcome::Signed { what: SignedKind::BridgeBack, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
         }
         Signing::EthSend { wire, to, amount } => {
-            let step = crate::ethsend::send(data, signer, &wire, &to, amount);
+            let (step, before) = crate::ethsend::send(data, signer, &wire, &to, amount);
             let hash = if step.ok { step.says.clone() } else { String::new() };
-            Outcome::Signed { what: SignedKind::EthSend, step, anchors: none, doc: Vec::new(), hash, reread: None, followed: Vec::new() }
+            Outcome::Signed { what: SignedKind::EthSend, step, anchors: none, doc: crate::ethsend::earlier_face(before), hash, reread: None, followed: Vec::new() }
         }
         Signing::Resend { wire, tx, cap } => Outcome::Signed { what: SignedKind::Resend, step: crate::publish::resend(data, signer, &wire, &tx, cap), anchors: none, doc: Vec::new(), hash: String::new(), reread: None, followed: Vec::new() },
         Signing::ResignSeat { wire, contract, case_id, seat, leaving } => {
@@ -1151,7 +1158,7 @@ fn signed(data: &std::path::Path, signer: &crate::account::Signer, what: Signing
         Signing::Withdraw { wire, contract, token, holder } => {
             let (step, went) = crate::publish::account_call_declared(data, signer, &crate::publish::Line::Wire(&wire), wire.chain_id, &contract, &token, true, &holder);
             let settled = if step.ok { crate::publish::settling::after_withdrawal(data, signer, &wire, &went.paid_to, &token) } else { None };
-            let facts: Vec<(&str, galeed::json::Value)> = went.declared.map(|d| (galeed_cli::names::K_DECLARED, d)).into_iter().chain(went.paid.map(|p| (crate::publish::settling::K_PAID, p))).chain(settled.map(|f| (crate::publish::settling::K_SETTLED, f))).collect();
+            let facts: Vec<(&str, galeed::json::Value)> = went.declared.map(|d| (galeed_cli::names::K_DECLARED, d)).into_iter().chain(went.paid.map(|p| (crate::publish::settling::K_PAID, p))).chain(settled.map(|f| (crate::publish::settling::K_SETTLED, f))).chain(went.earlier.then_some((galeed_cli::names::K_EARLIER, galeed::json::Value::Bool(true)))).collect();
             let doc = if facts.is_empty() { Vec::new() } else { galeed::json::canonical(&galeed_cli::cmd::obj(facts)).unwrap_or_default() };
             Outcome::Signed { what: SignedKind::Withdraw, step, anchors: none, doc, hash: String::new(), reread: None, followed: Vec::new() }
         }
@@ -1676,12 +1683,12 @@ mod tests {
         let mut r = Reader::default();
         let wrote = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let w2 = wrote.clone();
-        assert!(r.spawn(None, Read::ArchiveExport, true, move || -> Apply {
+        assert!(r.spawn(None, Read::ArchiveExport, true, true, move || -> Apply {
             std::thread::sleep(std::time::Duration::from_millis(200));
             w2.store(true, std::sync::atomic::Ordering::SeqCst);
             Box::new(|_: &mut crate::state::Shell| {})
         }));
-        assert!(r.spawn(None, Read::Wallet, true, || -> Apply {
+        assert!(r.spawn(None, Read::Wallet, false, true, || -> Apply {
             std::thread::sleep(std::time::Duration::from_secs(20));
             Box::new(|_: &mut crate::state::Shell| {})
         }));
@@ -1693,10 +1700,63 @@ mod tests {
     }
 
     #[test]
+    fn what_is_said_to_be_under_way_was_pressed_for_and_leaves_however_it_ends() {
+        use crate::desk_task::Read;
+        let nothing = || -> Apply { Box::new(|_: &mut crate::state::Shell| {}) };
+        let out = |r: &mut Reader| {
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while r.busy() && std::time::Instant::now() < until {
+                let _ = r.drain();
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            assert!(!r.busy() && r.told().is_empty(), "{:?}", r.told());
+        };
+        for key in Read::ALL {
+            let mut r = Reader::default();
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            assert!(r.spawn(None, key, false, false, move || { let _ = wait.recv(); nothing() }));
+            assert!(r.running(key) && r.told().is_empty(), "victim: one who waits for {key:?} to end, which the program does of itself every minute");
+            go.send(()).expect("held");
+            out(&mut r);
+        }
+        let key = Read::ArchiveExport;
+        let held = |r: &mut Reader, then: Box<dyn FnOnce() -> Apply + Send>| {
+            let (go, wait) = std::sync::mpsc::channel::<()>();
+            assert!(r.spawn(None, key, true, false, move || { let _ = wait.recv(); then() }));
+            assert_eq!(r.told(), [key.word()]);
+            go
+        };
+        let ends: [(&str, Box<dyn FnOnce() -> Apply + Send>); 3] = [
+            ("done", Box::new(nothing)),
+            ("refused", Box::new(|| Box::new(|s: &mut crate::state::Shell| s.fail(crate::actions::Refusal::Busy)))),
+            ("broken", Box::new(|| panic!("a reading that breaks"))),
+        ];
+        for (_, then) in ends {
+            let mut r = Reader::default();
+            held(&mut r, then).send(()).expect("held");
+            out(&mut r);
+        }
+        let mut r = Reader::default();
+        let over = held(&mut r, Box::new(nothing));
+        assert!(r.spawn(None, key, true, true, nothing));
+        assert_eq!(r.told(), [key.word()], "one that takes its place is said once");
+        out(&mut r);
+        drop(over);
+        let left = held(&mut r, Box::new(nothing));
+        drop(left);
+        r.shutdown(crate::desk_task::quit_deadline());
+        assert!(r.told().is_empty());
+        crate::desk_task::pretend_thread_fails(true);
+        let started = r.spawn(None, key, true, false, nothing);
+        crate::desk_task::pretend_thread_fails(false);
+        assert!(!started && r.told().is_empty());
+    }
+
+    #[test]
     fn a_reading_whose_thread_cannot_start_is_not_left_running() {
         let mut r = Reader::default();
         crate::desk_task::pretend_thread_fails(true);
-        let started = r.spawn(None, crate::desk_task::Read::Stuck, true, || -> Apply { Box::new(|_: &mut crate::state::Shell| {}) });
+        let started = r.spawn(None, crate::desk_task::Read::Stuck, false, true, || -> Apply { Box::new(|_: &mut crate::state::Shell| {}) });
         crate::desk_task::pretend_thread_fails(false);
         assert!(!started, "起不了线程答「没起」");
         assert!(!r.running(crate::desk_task::Read::Stuck) && !r.busy(), "不留一件永远在跑的读");

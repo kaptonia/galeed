@@ -2,6 +2,85 @@
 
 [中文](CHANGELOG.md) | English
 
+## 0.1.6.1
+
+A preview release: it has no on-chain record, and a download is checked against its checksum only (`SHA256SUMS.txt`). Everything below is relative to 0.1.6.
+
+This version mainly mends case messages and the reading of cases: a message that was not delivered says which kind of server was down, cases not read in full say "Not fully read", and nodes that did not answer are named. Besides that, when an earlier transfer has landed since, the app says that nothing was sent this time; the transactions counted before a key change or an engagement are reckoned more closely; and a guild no longer engages while a member has not been read.
+
+### Upgrading from 0.1.6
+
+- Install over the old version; local data is used as it is, and nothing has to be done by hand. With "Receive preview releases" on, checking for updates in 0.1.6 offers this version. If you come from an earlier version, read the upgrade notes of the versions below as well.
+- **Guilds that engaged in 0.1.6 should check that no member was left out.** A member whose copy of the covenant could not be read used to be left out while the engagement went out. After upgrading, look for a notice under "Panels" and press "Engage again".
+- Published covenants need not be published again.
+- Going back to 0.1.6, the data still opens, and nothing has to be done first. Do not let both versions write the same data at the same time.
+
+### Case messages
+
+- A message that was not delivered names what was down: the directory server, the recipient's relay or the file server. So does the notice sent to the members when receiving is closed or reopened. A directory server that was down used to be reported as the relay.
+- When case messages are turned on or off, or a relay or file server is added or removed, and no relay takes the change, it is sent again every minute while the app is open, until one takes it. You used to have to do it again yourself.
+- Once messages fill the view, the one you just sent scrolls into sight.
+- The messages of a case fill what the window has left and scroll inside; the page no longer grows as it is scrolled.
+
+### Cases, the ledger and nodes
+
+- When the cases were not fully read, Home, Verdicts, Cases and Wallet say "Not fully read" instead of 0 or none. Numbers read in full once are marked too when a network is lost later, and a guild's Home says so for a member that was not read instead of 0.
+- A judge's income by guild says "Not fully read" when the cases were read only in part, also when a network is lost after they were read in full, and is counted again once they are.
+- When only one node answered for the cases and the answer was not taken, Notifications says what was not read and what to do next, no longer "Last send failed" or "Nothing needs your attention". Whenever the sidebar says "Sync failed", Notifications gives the reason.
+- When a node does not answer and the ledger is not fully read, Notifications and the ledger page turn yellow and say which nodes; they used to say "Complete". Where only one node is configured, the result is followed by "Only one node is configured; no second node checked it".
+- When a ledger check did not finish, its result says "Not audited this round" instead of "Intact".
+- When a node fails, pages say so in a sentence instead of showing the node's own words, which stay under "Show details". When the log index node is down or behind, the sentence says to check it.
+
+### Wallet, key changes and identities
+
+- Sending ETH: where an earlier transfer of the same amount to the same address had no receipt and has landed since, sending again says "The earlier transfer has landed; nothing was sent this time"; press again to send another. Before, it said "ETH sent".
+- Withdrawing from a venue works the same way: when an earlier identical withdrawal has landed since, pressing again only says that it landed, and nothing is sent; press again to withdraw once more.
+- The address of a seat on this machine that changed its key is typed once, and "Send ETH" no longer stays grey after an address typed twice is replaced by one typed once.
+- Stopping taking cases, resuming and stopping again sends a transaction of its own. When the earlier stop had no receipt and landed later, the app used to answer that the seat had stopped while it still took cases.
+- Transactions counted before a key change: a seat that is not taking cases also counts the one that keeps it so. With the confirmation open, a changed balance or statement is priced anew.
+- Deleting an identity: one seat handed over no longer lets go of another seat's key that neither the words nor a key file give.
+
+### Guild engagements and covenants
+
+- When a member's copy of the covenant on chain could not be read, nothing is sent on that network and the reason is given. Before, the member was left out, the engagement went out, and the app said it was done.
+- A stale engagement whose new covenant or roster has not reached that network says to send it there first, then engage again.
+- The confirmation of an engagement says in full how many transactions go out; long network names wrap instead of being cut off. "Pre-engagement check failed" says how many members are ready, 0 included.
+- The progress of an engagement at the lower left puts the count before the network's name, "Reading 1/3 · Ethereum Mainnet", so that a long name no longer cuts it off.
+- "Send missing" on the covenant and guild pages says it is done once that version arrived, and no longer fails because another version is still missing. The button no longer shows a tick when something is still missing.
+
+### Window
+
+- "In progress" at the lower left lists only what you pressed for and is still running, and lets it go once it is done, failed or cancelled. Taking new messages every minute is no longer shown there.
+- The two contract addresses in "Add network" and the password in the backup export are now shown in full.
+
+### Command line and AI access
+
+- `judge-message-lines`, `judge-message-list` and `judge-evidence-list` take the messages of the case asked about alone and no longer wait for every case to be read; the others are taken the next time.
+- `to` in `judge-message-send`, `judge-message-send-file` and `judge-message-resend`, and `notice.to` in `judge-message-receiving`: where the directory server was down, `why` is `directoryDown`; it used to be `relayDown`. So is it in the `delivery` of `judge-evidence-add`.
+- When a relay or file server is added or removed and no relay takes the change, the same command sends it again; it used to answer `E_MSG_STATION_HAVE` or `E_MSG_STATION_NOT_IN`.
+- Where an earlier identical transaction has landed since, `wallet-send` and `venue-withdraw` answer for that one with `earlier` `true`, and nothing is sent; run it again to send another.
+- `panel-engage` with a member that could not be read is refused `panel-refused`, `detail` `member-unread`, and nothing is sent; an added network answers `owed` with that `why`, and `excluded` names the member. Running it again reads anew.
+- `panel-engage --estimate on` prices every network a run would send on, not only the ledger's root chain; one that already holds the same engagement is not counted, and no longer makes the answer say that nothing is to be paid. Networks that could not be priced are in `unreadOn`.
+- `roster-succeed --estimate on` no longer counts the republishing it does not do.
+- `vault-init`: when words are imported whose ledger is newer on chain, the prompt names the verb there is, `ledger-retrieve`. It used to say `ledger-fetch`, which does not exist.
+- The tool list for AI says that `judge-succeed --reason` takes only `keyrotation` or `handover`.
+- The manuals quote the interface as it is now. Three places in `CLI-SCHEMA.md` are put right: five wrong passcodes answer `E_LOCKED`; a ledger is taken back with `ledger-retrieve`; `venue-accept` too refuses a seat fixed on another quote.
+
+### Not verified yet
+
+- The changes of this version were tried on local chains and local message servers, and some of them were looked at in a real window. They have not been tried on a public testnet or on mainnet, nor through the public directory servers, relays and file servers.
+- That messages waiting to be checked are still there when a seat that changed its key comes up from 0.1.6 has only passed automated tests; it has not been tried on data in real use.
+- What 0.1.6 lists still holds.
+
+### Known limitations
+
+- On a network with only one node configured, cases cannot be read: what one node alone vouches for is not taken. Configure at least two; the preset networks have four each.
+- What 0.1.6 lists still holds, except one item that is fixed: in the English window, a long network name no longer cuts off the count in the progress of an engagement.
+
+### To correct in the notes of 0.1.6
+
+- "An identity whose current key has no backup cannot be deleted" left out one case: where a handover from that key is already recorded in its ledger, it can be deleted without a backup.
+
 ## 0.1.6
 
 This version can send the ETH held by the current key to another address; reads a venue's quotes as one; lets a guild's engagement make up only the networks that lack it and tells you when it is out of date; and says before a key change how many transactions go out on each network and about what fee. There are also fixes to sending and sending again and to reading cases and evidence, and the app says plainly when a node was not read or something was not sent. It includes every change up to preview 0.1.5.3 and the fixes made after it; everything below is relative to 0.1.5.

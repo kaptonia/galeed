@@ -303,7 +303,7 @@ fn copy_home(from: &Path, to: &Path) -> Result<(), String> {
 
 pub const R_HOUSE_UNCOPIED: &str = "house-uncopied";
 
-fn of_vault(key: &str) -> bool {
+pub(crate) fn of_vault(key: &str) -> bool {
     let Some(a) = crate::key::Address::parse(key) else { return false };
     crate::register::read().ok().flatten().is_some_and(|reg| reg.rows.iter().any(|r| Role::ALL.into_iter().any(|s| r.address(s) == Some(a) || r.current(s) == Some(a))))
 }

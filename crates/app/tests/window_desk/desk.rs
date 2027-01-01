@@ -103,7 +103,7 @@ fn each_failure_after_a_send_has_its_sentence_and_its_details() {
     assert!(said.contains("端点 1 答 0xaa") && said.contains("端点 2 答 null"), "{said}");
     let words = crate::lang::who_detail(&[("rpc-1".into(), r#"logs-unfinished: narrowed too often (8): {"code":"-32005","message":"x, y"}"#.into())]);
     let said = say(&format!("{}:{words}", crate::publish::CHAIN_UNREAD));
-    assert!(said.contains("端点 1 答 logs-unfinished") && !said.contains(t(Key::RefusalOther)), "{said}");
+    assert!(said.contains(&format!("端点 1 答 {}", t(Key::NetSaidLimited))) && !said.contains("logs-unfinished") && !said.contains(t(Key::RefusalOther)), "victim: one shown the node's own words: {said}");
 }
 
 #[test]

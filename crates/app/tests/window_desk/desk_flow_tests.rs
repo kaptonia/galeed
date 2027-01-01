@@ -180,7 +180,7 @@ fn a_receipts_reread_waits_for_the_run_it_overtook() {
     let (_t, mut s, _) = judge(34);
     let key = Reread::Seats.first_read();
     let (go, wait) = std::sync::mpsc::channel::<()>();
-    assert!(s.reader.spawn(None, key, false, move || {
+    assert!(s.reader.spawn(None, key, false, false, move || {
         let _ = wait.recv();
         Box::new(|_: &mut Shell| {})
     }), "一趟在途的同名读");
@@ -287,7 +287,7 @@ fn a_panels_exclusions_are_said_by_reason() {
     assert_eq!(crate::window::desk::panel::exclude_words(n::EXCLUDE_SAME_FINAL), Key::PanelExcludeSameFinal);
     assert_eq!(crate::window::desk::panel::exclude_words(n::EXCLUDE_UNANCHORED), Key::PanelExcludeUnanchored);
     let row = |listed: &str, why| galeed_cli::v4::SeatRow { listed: listed.to_string(), final_addr: listed.to_string(), why };
-    let seats = galeed_cli::v4::Seats { members: Vec::new(), rows: vec![row("0x00000000000000000000000000000000000000a1", None), row("0x00000000000000000000000000000000000000a2", Some(n::EXCLUDE_UNANCHORED))], excluded: Vec::new(), roots: Vec::new() };
+    let seats = galeed_cli::v4::Seats { members: Vec::new(), rows: vec![row("0x00000000000000000000000000000000000000a1", None), row("0x00000000000000000000000000000000000000a2", Some(n::EXCLUDE_UNANCHORED))], excluded: Vec::new(), roots: Vec::new(), missed: false };
     assert_eq!(crate::panel::seat_standings(&seats), vec![("0x00000000000000000000000000000000000000a1".to_string(), crate::roster::Standing::Confirmed), ("0x00000000000000000000000000000000000000a2".to_string(), crate::roster::Standing::Pending)]);
     assert_eq!(crate::panel::seat_reasons(&seats), vec![("0x00000000000000000000000000000000000000a2".to_string(), "0x00000000000000000000000000000000000000a2".to_string(), n::EXCLUDE_UNANCHORED)]);
 }
@@ -376,7 +376,7 @@ fn a_kit_not_kept_says_what_no_node_serves_and_what_node_to_add() {
     crate::lang::set(crate::lang::Lang::Zh);
     let short = galeed_anchor::kitcap::CaptureError::Unread { what: "raw-tx", reading: galeed_chain::consensus::SOURCING_UNAVAILABLE.into(), who: vec![("rpc-1".into(), "method is not available".into())] };
     let said = crate::window::desk::refusal_sentence(&Refusal::named(crate::publish::kit_unkept(&short)));
-    assert!(said.contains(&crate::lang::fill1(Key::RefusalDetailNeedsMethod, "eth_getRawTransactionByHash")) && said.contains("method is not available"), "victim: a judge whose kit is not kept, told neither what is missing nor what node to add: {said}");
+    assert!(said.contains(&crate::lang::fill1(Key::RefusalDetailNeedsMethod, "eth_getRawTransactionByHash")) && said.contains(t(Key::NetSaidRefused)) && !said.contains("method is not available"), "victim: a judge whose kit is not kept, told neither what is missing nor what node to add: {said}");
     let apart = galeed_anchor::kitcap::CaptureError::Unread { what: "receipt", reading: galeed_chain::consensus::SOURCING_DISAGREED.into(), who: Vec::new() };
     assert!(!crate::publish::kit_unkept(&apart).contains(crate::publish::K_NEEDS), "nodes that differ do serve it");
 }

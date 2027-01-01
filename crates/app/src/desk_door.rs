@@ -526,7 +526,7 @@ pub struct Runs {
     waiting: Vec<(u64, Receiver<Reply>)>,
     tasks: Vec<(u64, &'static str, crate::task::Kind, usize)>,
     jobs: Vec<u64>,
-    audits: Vec<(u64, Receiver<(Reply, Option<Value>)>)>,
+    audits: Vec<(u64, Receiver<(Reply, Option<crate::audit::Read>)>)>,
     settling: Vec<(u64, Reply)>,
     starting: Vec<u64>,
     basis: Vec<Basis>,
@@ -612,7 +612,7 @@ pub fn landed(shell: &mut Shell, id: u64, landed: &[crate::task::Outcome]) -> Op
         };
         shell.desk.door_runs.audits.remove(at);
         if let Some(r) = report {
-            shell.desk.audit.took(r);
+            shell.desk.audit.took_read(r);
             shell.desk.lamps_follow_audit();
         }
         shell.desk.refresh();

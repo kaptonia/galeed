@@ -7,13 +7,49 @@ use crate::ledger::Lamp;
 
 pub fn show(ui: &mut egui::Ui, s: &mut Shell) {
     let reread = top(ui, s);
-    rest(ui, s, Family::default(), reread);
+    rest(ui, s, &Family::default(), reread);
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Family {
     pub lines: usize,
     pub covers_unanchored: bool,
+    pub missed: Vec<Missed>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missed {
+    pub words: String,
+    pub next: String,
+    pub raw: String,
+}
+
+impl Missed {
+    fn of(words: String, why: &str) -> Missed {
+        let next = crate::window::desk_shell::next_step(&crate::actions::Refusal::named(why.to_string())).to_string();
+        Missed { words, next, raw: why.to_string() }
+    }
+}
+
+pub fn missed(s: &Shell, family: &Family) -> Vec<Missed> {
+    let said = |why: &str| super::refusal_sentence(&crate::actions::Refusal::named(why.to_string()));
+    let mut out: Vec<Missed> = Vec::new();
+    if s.seat == crate::state::SEATS[0] {
+        match s.chain_says.as_ref() {
+            Some(why) if !super::cases::is_state(why) => out.push(Missed::of(said(why), why)),
+            Some(_) => {}
+            None => out.extend(s.chains_unread.iter().map(|(_, name, why)| Missed::of(with_detail(name, said(why)), why))),
+        }
+    }
+    out.extend(s.duty_extra.says.iter().filter(|k| !crate::desk_fault::is_state(k)).map(|k| Missed::of(words_of(s, k), k.split_once(crate::lang::DETAIL_JOIN).map_or(k.as_str(), |(_, why)| why))));
+    out.extend(s.net_failed.iter().filter(|(read, _)| *read != Some(crate::deskcore::cases::READ_CHAIN)).map(|(_, r)| Missed { words: super::refusal_sentence(r), next: crate::window::desk_shell::next_of(r, true).to_string(), raw: crate::deskcore::raw_of(r) }));
+    if s.book_unread {
+        out.push(Missed { words: t(Key::AlertsBookUnreadable).to_string(), next: String::new(), raw: crate::notify::NOTIFIED_FILE.to_string() });
+    }
+    out.extend(family.missed.iter().cloned());
+    let mut seen: Vec<String> = Vec::new();
+    out.retain(|m| !seen.contains(&m.words) && { seen.push(m.words.clone()); true });
+    out
 }
 
 pub fn top(ui: &mut egui::Ui, s: &mut Shell) -> bool {
@@ -24,26 +60,28 @@ pub fn top(ui: &mut egui::Ui, s: &mut Shell) -> bool {
         read(s);
     }
     let reread = super::head_as(ui, s, &[(t(Key::GuildRefresh), galeed_ui::button::Role::Secondary)]) == Some(0);
-    if !s.notify_status.is_empty() {
-        let said: Vec<String> = s.notify_status.split(STATUS_JOIN).map(|k| words_of(s, k)).collect();
-        super::fault(ui, super::Unread::detailed(Key::AlertsStatusError, said.join(STATUS_JOIN), &crate::actions::Refusal::named(s.notify_status.clone())));
+    if !s.send_failed.is_empty() {
+        let said: Vec<String> = s.send_failed.iter().map(|k| words_of(s, k)).collect();
+        super::fault(ui, super::Unread::detailed(Key::AlertsStatusError, said.join(STATUS_JOIN), &crate::actions::Refusal::named(s.send_failed.join(STATUS_JOIN))));
     }
     reread
 }
 
-pub fn shown(s: &Shell, family: Family) -> usize {
+pub fn shown(s: &Shell, family: &Family) -> usize {
     usize::from(s.delegated_now().is_some()) + s.duty.iter().filter(|r| !(family.covers_unanchored && r.item == crate::duty::Item::Unanchored)).count() + s.deferred.len()
 }
 
-pub fn rest(ui: &mut egui::Ui, s: &mut Shell, family: Family, reread: bool) {
-    let quiet = family.lines == 0 && shown(s, family) == 0;
+pub fn rest(ui: &mut egui::Ui, s: &mut Shell, family: &Family, reread: bool) {
+    let missed = missed(s, family);
+    let unread = !missed.is_empty() || (s.seat == crate::state::SEATS[0] && s.audit.says.is_some());
+    let quiet = family.lines == 0 && shown(s, family) == 0 && !unread;
     if quiet {
         all_clear(ui);
-    } else if shown(s, family) > 0 {
+    } else if shown(s, family) > 0 || !missed.is_empty() {
         if family.lines > 0 {
             ui.add_space(galeed_ui::tokens::CARD_GAP);
         }
-        duty_list(ui, s, family);
+        duty_list(ui, s, family, &missed);
     }
     delegation_ask(ui, s);
     if s.seat == crate::state::SEATS[0] {
@@ -59,7 +97,7 @@ pub fn rest(ui: &mut egui::Ui, s: &mut Shell, family: Family, reread: bool) {
     }
     if !quiet {
         ui.add_space(galeed_ui::tokens::CARD_GAP);
-        details(ui, s);
+        details(ui, s, &missed);
     }
     if reread && !s.locked() {
         read(s);
@@ -160,7 +198,7 @@ fn subject_words(s: &Shell, r: &crate::duty::Row, _labels: &[(String, String)], 
     crate::window::desk::rail::short(head)
 }
 
-fn duty_list(ui: &mut egui::Ui, s: &mut Shell, family: Family) {
+fn duty_list(ui: &mut egui::Ui, s: &mut Shell, family: &Family, missed: &[Missed]) {
     let chain = s.chain_now.known().then(|| s.chain_now.secs());
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
     let names = crate::window::desk::cases::CaseNames::of(s, &labels);
@@ -177,7 +215,7 @@ fn duty_list(ui: &mut egui::Ui, s: &mut Shell, family: Family) {
                 (Some(d), Some(now)) if now < d => with_detail(t(Key::DutyDueLeft), s.duration_text(d - now)),
                 (Some(d), Some(now)) => with_detail(t(Key::DutyDueOver), s.duration_text(now - d)),
                 (Some(_), None) => t(Key::DutyDueUnread).to_string(),
-                (None, _) if r.count > 0 => crate::notify::gap_line(r.item.act(), r.count),
+                (None, _) if r.count > 0 || r.subject == crate::duty::POOL => crate::notify::gap_line(r.item.act(), r.count),
                 (None, _) => String::new(),
             };
             let mark = match (r.due, chain) {
@@ -192,11 +230,14 @@ fn duty_list(ui: &mut egui::Ui, s: &mut Shell, family: Family) {
                 open = Some(r.clone());
             }
         }
+        for m in missed {
+            fm.row_with(ui, Some(Mark::Warn), &fill1(Key::SetReadFailedNow, &m.words), &m.next, galeed_ui::card::Value::None, |_| {});
+        }
         for line in &s.deferred {
             fm.row_with(ui, Some(Mark::Warn), &with_detail(t(Key::AlertsDeferred), line), "", galeed_ui::card::Value::None, |_| {});
         }
     });
-    let status = if s.notify_status.is_empty() { t(Key::AlertsStatusOk) } else { t(Key::AlertsStatusError) };
+    let status = if s.send_failed.is_empty() { t(Key::AlertsStatusOk) } else { t(Key::AlertsStatusError) };
     galeed_ui::card::group_foot(ui, &format!("{status} · {} · {}", fill1(Key::AlertsSaid, &(book_n).to_string()), fill1(Key::AlertsDeferredN, &(s.deferred.len()).to_string())));
     if clear {
         s.delegation_ask = true;
@@ -240,7 +281,7 @@ fn audit_section(ui: &mut egui::Ui, s: &mut Shell) {
                         fix_basis = entry == crate::audit::ENTRY_FIX_BASIS;
                     }
                 }
-                galeed_ui::states::okline(ui, crate::window::desk::common::mark_of(lamp_of(state)), t(state.sentence()));
+                galeed_ui::states::okline(ui, crate::window::desk::common::mark_of(lamp_shown(&s.audit)), &if s.audit.read_short() { t(Key::ReadShort).to_string() } else if state == crate::audit::State::Complete { s.audit.lone.beside(t(state.sentence())) } else { t(state.sentence()).to_string() });
             });
             if let Some(why) = says.as_ref() {
                 fm.note(ui, &crate::lang::fill1(Key::SetReadFailedNow, &super::ledger::audit_words(why)));
@@ -304,7 +345,7 @@ pub(crate) fn types_said(s: &Shell, report: &galeed::json::Value) -> Vec<(String
     out
 }
 
-fn details(ui: &mut egui::Ui, s: &mut Shell) {
+fn details(ui: &mut egui::Ui, s: &mut Shell, missed: &[Missed]) {
     let book = s.notified.clone().unwrap_or_default();
     let report = s.audit.report.clone();
     let labels = crate::window::desk::cases::party_labels(s).unwrap_or_default();
@@ -325,6 +366,9 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
     };
     galeed_ui::card::form(ui, |ui, fm| {
         let _ = fm.fold(ui, "alerts.raw", t(Key::SetEvidence), "", |ui, fm| {
+            for m in missed {
+                line(fm, ui, t(Key::SetNotRead), &m.raw, &m.raw);
+            }
             for r in &s.duty {
                 let from = crate::window::desk::member(crate::lang::Key::of_duty_src(&(r.source)));
                 let words = subject_words(s, r, &labels, &names);
@@ -363,6 +407,10 @@ fn details(ui: &mut egui::Ui, s: &mut Shell) {
             }
         });
     });
+}
+
+pub(crate) fn lamp_shown(audit: &crate::audit::Clock) -> Lamp {
+    if audit.read_short() { Lamp::Warn } else { lamp_of(audit.state()) }
 }
 
 pub(crate) fn lamp_of(state: crate::audit::State) -> Lamp {

@@ -998,8 +998,39 @@ fn prepared(data: &Path, guild: &str, key: Option<&galeed::cryptox::Privkey>, li
     Ok((cm, net, eps, a))
 }
 
-pub fn engage_estimate(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<(u64, u128, bool), String> {
-    Ok(engage_estimate_on(data, guild, w, form, now)?.unwrap_or((0, 0, false)))
+pub struct Figured {
+    pub set: Vec<u64>,
+    pub lacking: Vec<(u64, String)>,
+    pub on: Vec<u64>,
+}
+
+pub fn figured_on(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm) -> Figured {
+    let set = crate::endpoints::home_chains(data, guild).unwrap_or_default();
+    let others: Vec<u64> = set.iter().copied().filter(|c| *c != w.chain_id).collect();
+    let lacking = if others.is_empty() { Vec::new() } else { lacking_on(data, guild, form, &others) };
+    let on = std::iter::once(w.chain_id).chain(others.into_iter().filter(|c| !lacking.iter().any(|(x, why)| x == c && why == R_NO_TARGET))).collect();
+    Figured { set, lacking, on }
+}
+
+pub struct Estimated {
+    pub sends: u64,
+    pub wei: u128,
+    pub fell_back: bool,
+    pub unread: Vec<(u64, String)>,
+}
+
+pub fn engage_estimate(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<Estimated, String> {
+    let first = engage_estimate_on(data, guild, w, form, now)?;
+    let on: Vec<u64> = figured_on(data, guild, w, form).on.into_iter().filter(|c| *c != w.chain_id).collect();
+    let mut out = Estimated { sends: 0, wei: 0, fell_back: false, unread: Vec::new() };
+    for (chain, got) in std::iter::once((w.chain_id, crate::endpoints::Got::Read(first))).chain(engage_estimates(data, guild, w, form, now, &on)) {
+        match got {
+            crate::endpoints::Got::Read(Some((_, wei, fell))) => (out.sends, out.wei, out.fell_back) = (out.sends + 1, out.wei.saturating_add(wei), out.fell_back || fell),
+            crate::endpoints::Got::Read(None) => {}
+            other => out.unread.push((chain, crate::endpoints::said_of(&other).unwrap_or_default())),
+        }
+    }
+    Ok(out)
 }
 
 fn engage_estimate_on(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64) -> Result<Option<(u64, u128, bool)>, String> {
@@ -1026,10 +1057,16 @@ fn engage_estimate_read(data: &Path, guild: &str, w: &crate::publish::Wire, form
     roster::estimate_call(w, &sender, &to, &call).map(Some).map_err(str::to_string)
 }
 
-pub fn engage_estimate_each(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64, chains: &[u64]) -> Result<((u64, u128, bool), Vec<u64>), String> {
+type Estimate = Option<(u64, u128, bool)>;
+
+fn engage_estimates(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64, chains: &[u64]) -> Vec<(u64, crate::endpoints::Got<Estimate>)> {
     let lines = chains.iter().map(|c| (*c, if *c == w.chain_id { Some(w.clone()) } else { crate::endpoints::chain_line(data, guild, *c) })).collect();
     let (d, g, f) = (data.to_path_buf(), guild.to_string(), form.clone());
-    let got = crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| engage_estimate_on(&d, &g, &w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &f, now));
+    crate::endpoints::together(lines, move |_, w: Option<crate::publish::Wire>| engage_estimate_on(&d, &g, &w.ok_or_else(|| crate::align::R_NO_NODE.to_string())?, &f, now))
+}
+
+pub fn engage_estimate_each(data: &Path, guild: &str, w: &crate::publish::Wire, form: &EngageForm, now: u64, chains: &[u64]) -> Result<((u64, u128, bool), Vec<u64>), String> {
+    let got = engage_estimates(data, guild, w, form, now, chains);
     got.into_iter().try_fold(((0u64, 0u128, false), Vec::new()), |(sum, mut there), (chain, one)| match one {
         crate::endpoints::Got::Read(Some((n, wei, fell))) => Ok(((sum.0.saturating_add(n), sum.1.saturating_add(wei), sum.2 || fell), there)),
         crate::endpoints::Got::Read(None) => {
@@ -1881,7 +1918,7 @@ mod pool_tests {
             v4::SeatRow { listed: canon(a), final_addr: canon(a), why: None },
             v4::SeatRow { listed: canon(b), final_addr: canon(b), why: Some(galeed_cli::names::EXCLUDE_UNANCHORED) },
         ];
-        let seats = v4::Seats { members: vec![galeed::hexform::decode_form(&canon(a)).try_into().unwrap()], rows, excluded: Vec::new(), roots: Vec::new() };
+        let seats = v4::Seats { members: vec![galeed::hexform::decode_form(&canon(a)).try_into().unwrap()], rows, excluded: Vec::new(), roots: Vec::new(), missed: false };
         desk.seats = vec![(pool_names(&judges), 1, Ok(seats.clone()))];
         assert_eq!(pool_ready(&desk, &d, guild, 1, &judges), Some(Ok(vec![(canon(a), roster::Standing::Confirmed), (canon(b), roster::Standing::Pending)])), "每一席即承接那一判");
         assert_eq!(seat_reasons(&seats), vec![(canon(b), canon(b), galeed_cli::names::EXCLUDE_UNANCHORED)], "被排除者与原因");

@@ -765,9 +765,7 @@ pub fn tape_of(bytes: &[u8]) -> Result<W, TapeUnread> {
         if !exchanges.iter().all(|e| e.member("method").and_then(W::as_str).is_some()) {
             return Err(TapeUnread::NotTape);
         }
-        for round in rounds_of(exchanges) {
-            Round::new(&name, &round).map_err(|_| TapeUnread::NotTape)?;
-        }
+        rounds_of(&name, exchanges).map_err(|_| TapeUnread::NotTape)?;
     }
     Ok(tape)
 }
@@ -788,9 +786,8 @@ impl Nodes {
         };
         let mut replays: BTreeMap<String, Ordered> = BTreeMap::new();
         for (name, exchanges) in names {
-            let ex = exchanges.as_arr().unwrap_or(&[]).to_vec();
-            let rounds = rounds_of(&ex).iter().map(|r| Round::new(&name, r)).collect::<Result<Vec<_>, _>>()?;
-            replays.insert(name.clone(), Ordered { rounds, asked: asked_of(tag, &name) });
+            let rounds = rounds_of(&name, exchanges.as_arr().unwrap_or(&[]))?;
+            replays.insert(name.clone(), Ordered { rounds, walked: walked_of(tag, &name) });
         }
         let replays = Mutex::new(replays);
         let tag = tag.to_string();
@@ -902,8 +899,8 @@ fn with_asked(e: &W, n: usize) -> W {
     W::of(Body::Obj(ms))
 }
 
-fn rounds_of(exchanges: &[W]) -> Vec<Vec<W>> {
-    let mut rounds: Vec<Vec<W>> = Vec::new();
+fn rounds_of(name: &str, exchanges: &[W]) -> Result<Vec<Round>, Trouble> {
+    let mut rounds: Vec<Vec<(usize, W)>> = vec![Vec::new()];
     for (i, e) in exchanges.iter().enumerate() {
         let from: usize = exchanges[..i].iter().filter(|x| same_question(x, e)).map(asked_count).sum();
         let to = from + asked_count(e);
@@ -911,23 +908,41 @@ fn rounds_of(exchanges: &[W]) -> Vec<Vec<W>> {
             rounds.resize_with(to, Vec::new);
         }
         for round in &mut rounds[from..to] {
-            round.push(e.clone());
+            round.push((i, spelled_once(e)));
         }
     }
-    if rounds.is_empty() {
-        rounds.push(Vec::new());
-    }
-    rounds
+    rounds.into_iter().map(|r| Round::new(name, r)).collect()
 }
 
-type Asked = Arc<Mutex<BTreeMap<String, usize>>>;
+#[derive(Default)]
+struct Walked {
+    asked: BTreeMap<String, usize>,
+    reached: usize,
+}
 
-fn replay_order() -> &'static Mutex<BTreeMap<(String, String), Asked>> {
-    static ORDER: std::sync::OnceLock<Mutex<BTreeMap<(String, String), Asked>>> = std::sync::OnceLock::new();
+impl Walked {
+    fn turn(&mut self, counted: String, reads_the_head: bool, place: impl Fn(usize) -> Option<usize>) -> usize {
+        let n = self.asked.get(&counted).copied().unwrap_or(0);
+        let at = place(n);
+        if let (true, Some(at), Some(last)) = (reads_the_head, at, n.checked_sub(1).and_then(&place)) {
+            if last < at && self.reached < at {
+                return n - 1;
+            }
+        }
+        self.asked.insert(counted, n + 1);
+        self.reached = self.reached.max(at.map_or(0, |at| at + 1));
+        n
+    }
+}
+
+type Walk = Arc<Mutex<Walked>>;
+
+fn replay_order() -> &'static Mutex<BTreeMap<(String, String), Walk>> {
+    static ORDER: std::sync::OnceLock<Mutex<BTreeMap<(String, String), Walk>>> = std::sync::OnceLock::new();
     ORDER.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
-fn asked_of(tag: &str, name: &str) -> Asked {
+fn walked_of(tag: &str, name: &str) -> Walk {
     replay_order().lock().unwrap_or_else(|e| e.into_inner()).entry((tag.to_string(), name.to_string())).or_default().clone()
 }
 
@@ -991,15 +1006,43 @@ fn section(recording: &W, name: &str) -> Vec<W> {
 pub fn on_call_tape(place: &str, open: impl FnOnce() -> Result<Box<dyn Endpoint + Send>, Trouble>) -> Option<Result<Box<dyn Endpoint + Send>, Trouble>> {
     match call_tape()? {
         CallTape::Replay { tag, recording } => {
-            let rounds = rounds_of(&section(&recording, place)).iter().map(|r| Round::new(place, r)).collect::<Result<Vec<_>, _>>();
-            Some(rounds.map(|rounds| Box::new(Ordered { rounds, asked: asked_of(&tag, place) }) as Box<dyn Endpoint + Send>))
+            let rounds = rounds_of(place, &section(&recording, place));
+            Some(rounds.map(|rounds| Box::new(Ordered { rounds, walked: walked_of(&tag, place) }) as Box<dyn Endpoint + Send>))
         }
         CallTape::Record { tape } => Some(open().map(|c| Box::new(Taped { name: place.to_string(), recorder: crate::rpc::Recorder::new(c), tape, copied: 0 }) as Box<dyn Endpoint + Send>)),
     }
 }
 
+struct Question {
+    key: String,
+    any_sender: Option<String>,
+    reads_the_head: bool,
+}
+
+fn key_of(method: &str, params: &Core) -> String {
+    format!("{method} {}", String::from_utf8_lossy(&crate::json::canon_bytes(params)))
+}
+
+impl Question {
+    fn of(method: &str, params: &Core) -> Question {
+        let any_sender = (method == "eth_getLogs").then_some(params).and_then(|params| {
+            let Core::Arr(ps) = params else { return None };
+            let [Core::Obj(filter)] = ps.as_slice() else { return None };
+            let mut filter = filter.clone();
+            let topics = &mut filter.iter_mut().find(|(k, _)| k == "topics")?.1;
+            let Core::Arr(t) = &*topics else { return None };
+            let [event, _] = t.as_slice() else { return None };
+            *topics = Core::Arr(vec![event.clone()]);
+            Some(key_of(method, &Core::Arr(vec![Core::Obj(filter)])))
+        });
+        let reads_the_head = method == crate::consensus::HEAD_METHOD || (method == crate::chaintime::BLOCK_METHOD && params.as_arr().and_then(|ps| ps.first()).and_then(Core::as_str) == Some("latest"));
+        Question { key: key_of(method, params), any_sender, reads_the_head }
+    }
+}
+
 struct Round {
     replay: crate::rpc::Replay,
+    places: BTreeMap<String, usize>,
 }
 
 fn spelled_once(e: &W) -> W {
@@ -1010,10 +1053,18 @@ fn spelled_once(e: &W) -> W {
 }
 
 impl Round {
-    fn new(name: &str, exchanges: &[W]) -> Result<Round, Trouble> {
-        let exchanges: Vec<W> = exchanges.iter().map(spelled_once).collect();
+    fn new(name: &str, held: Vec<(usize, W)>) -> Result<Round, Trouble> {
+        let mut places = BTreeMap::new();
+        for (at, e) in &held {
+            let params = e.member("params").map_or(Some(Core::Arr(Vec::new())), crate::wire::to_core);
+            if let (Some(method), Some(params)) = (e.member("method").and_then(W::as_str), params) {
+                places.entry(key_of(method, &params)).or_insert(*at);
+            }
+        }
+        let exchanges: Vec<W> = held.into_iter().map(|(_, e)| e).collect();
         Ok(Round {
             replay: crate::rpc::Replay::new(name, &exchanges)?,
+            places,
 })
     }
 
@@ -1021,6 +1072,10 @@ impl Round {
         let held = !matches!(self.call(method, params), Err(Trouble::NotServed(_)));
         self.replay.asked.pop();
         held
+    }
+
+    fn place(&self, q: &Question) -> Option<usize> {
+        [Some(q.key.as_str()), q.any_sender.as_deref()].into_iter().flatten().find_map(|key| self.places.get(key).copied())
     }
 
     fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
@@ -1032,19 +1087,16 @@ impl Round {
 
 struct Ordered {
     rounds: Vec<Round>,
-    asked: Asked,
+    walked: Walk,
 }
 
 impl Endpoint for Ordered {
     fn call(&mut self, method: &str, params: &Core) -> Result<W, Trouble> {
         let first = self.rounds[0].call(method, params);
         let Some(key) = self.rounds[0].replay.asked.last().cloned() else { return first };
-        let n = {
-            let mut asked = self.asked.lock().unwrap_or_else(|e| e.into_inner());
-            let n = asked.entry(key).or_default();
-            *n += 1;
-            *n - 1
-        };
+        let question = Question::of(method, &one_spelling(method, params));
+        let place = |n: usize| self.rounds.iter().take(n + 1).rev().find_map(|r| r.place(&question));
+        let n = self.walked.lock().unwrap_or_else(|e| e.into_inner()).turn(key, question.reads_the_head, place);
         for round in self.rounds[1..].iter_mut().take(n).rev() {
             match round.call(method, params) {
                 Err(Trouble::NotServed(_)) => continue,
@@ -1439,6 +1491,119 @@ mod tests {
         let n = Nodes::replay("order-test-counted.replay.json", &counted).unwrap();
         let said: Vec<Option<String>> = (0..3).map(|_| head(&n).unwrap()).collect();
         assert_eq!(said, vec![Some("0x01".into()), Some("0x01".into()), Some("0x02".into())]);
+    }
+
+    fn told(method: &str, params: &str, result: &str, times: usize) -> String {
+        format!(r#"{{"asked":{times},"method":"{method}","params":{params},"result":{result}}}"#)
+    }
+
+    fn tape_from(rows: &[String]) -> W {
+        crate::wire::parse(format!(r#"{{"rpc":{{"alpha":[{}]}}}}"#, rows.join(",")).as_bytes()).unwrap()
+    }
+
+    fn asked(n: &Nodes, method: &str, params: &str) -> Result<String, String> {
+        n.call("alpha", method, &json::read_open(params.as_bytes()).unwrap()).map(|v| json::canonical_text(&v)).map_err(|t| format!("{method} {params}: {t:?}"))
+    }
+
+    const EVENT: &str = r#""address":"0x00000000000000000000000000000000000000ab","topics":["0x00000000000000000000000000000000000000000000000000000000000000cd","0x00000000000000000000000000000000000000000000000000000000000000ef"]"#;
+
+    fn logs_of(from: u64, to: u64) -> String {
+        format!(r#"[{{{EVENT},"fromBlock":"0x{from:x}","toBlock":"0x{to:x}"}}]"#)
+    }
+
+    const PENDING: &str = r#"["0x00000000000000000000000000000000000000ab","pending"]"#;
+
+    fn code_at(block: &str) -> String {
+        format!(r#"["0x00000000000000000000000000000000000000ab",{block}]"#)
+    }
+
+    #[test]
+    fn a_question_asked_once_more_leaves_the_tape_where_it_was() {
+        let rec = tape_from(&[
+            told("eth_blockNumber", "[]", r#""0x5""#, 2),
+            told("eth_getCode", &code_at(r#""0x5""#), r#""0x60""#, 1),
+            told("eth_getLogs", &logs_of(0, 5), "[]", 1),
+            told("eth_getTransactionCount", PENDING, r#""0x0""#, 1),
+            told("eth_sendRawTransaction", r#"["0xf0"]"#, r#""0xaa""#, 1),
+            told("eth_blockNumber", "[]", r#""0x6""#, 1),
+            told("eth_getTransactionReceipt", r#"["0xaa"]"#, r#"{"status":"0x1"}"#, 1),
+            told("eth_getCode", &code_at(r#""0x6""#), r#""0x61""#, 1),
+            told("eth_getTransactionCount", PENDING, r#""0x1""#, 1),
+            told("eth_sendRawTransaction", r#"["0xf1"]"#, r#""0xbb""#, 1),
+            told("eth_blockNumber", "[]", r#""0x7""#, 2),
+            told("eth_getLogs", &logs_of(0, 7), r#"[{"blockNumber":"0x6"}]"#, 1),
+        ]);
+        let run = |tag: &str, again: Option<(usize, &str)>| -> Result<Vec<String>, String> {
+            let n = Nodes::replay(tag, &rec).unwrap();
+            let (mut head, mut nonce, mut step, mut out) = (String::new(), String::new(), 0, Vec::new());
+            for ask in ["head", "code", "head", "logs", "nonce", "send", "head", "receipt 0xaa", "code", "nonce", "send", "head", "logs", "head"] {
+                let mut put = |ask: &str| -> Result<String, String> {
+                    let got = match ask {
+                        "head" => asked(&n, "eth_blockNumber", "[]")?,
+                        "code" => asked(&n, "eth_getCode", &code_at(&head))?,
+                        "logs" => asked(&n, "eth_getLogs", &logs_of(0, u64::from_str_radix(head.trim_matches('"').trim_start_matches("0x"), 16).unwrap()))?,
+                        "nonce" => asked(&n, "eth_getTransactionCount", PENDING)?,
+                        "send" => asked(&n, "eth_sendRawTransaction", &format!(r#"["0xf{}"]"#, nonce.trim_matches('"').trim_start_matches("0x")))?,
+                        other => asked(&n, "eth_getTransactionReceipt", &format!(r#"["{}"]"#, other.trim_start_matches("receipt ")))?,
+                    };
+                    match ask {
+                        "head" => head = got.clone(),
+                        "nonce" => nonce = got.clone(),
+                        _ => {}
+                    }
+                    Ok(got)
+                };
+                if let Some((_, more)) = again.filter(|(at, _)| *at == step) {
+                    put(more)?;
+                }
+                out.push(put(ask)?);
+                step += 1;
+            }
+            Ok(out)
+        };
+        let as_recorded = run("once-more-none", None).unwrap();
+        assert_eq!(as_recorded.iter().filter(|a| a.starts_with(r#""0x"#) && a.len() == 5).cloned().collect::<Vec<_>>(), [r#""0x5""#, r#""0x5""#, r#""0x0""#, r#""0x6""#, r#""0x1""#, r#""0x7""#, r#""0x7""#]);
+        for (at, more) in [(1, "head"), (2, "head"), (3, "head"), (4, "head"), (5, "head"), (7, "head"), (8, "head"), (9, "head"), (10, "head"), (12, "head"), (13, "head"), (2, "code"), (9, "code")] {
+            let got = run(&format!("once-more-{at}-{more}"), Some((at, more)));
+            assert_eq!(got.as_ref(), Ok(&as_recorded), "{more} asked once more before step {at}; victim: a product that checks a contract or a block once more before it sends, read as one that answers otherwise");
+        }
+    }
+
+    #[test]
+    fn a_tape_asked_as_it_was_recorded_answers_as_it_was_recorded() {
+        let mut dice = 0x9e37_79b9_u64;
+        let mut roll = |n: u64| {
+            dice = dice.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (dice >> 33) % n
+        };
+        for round in 0..200 {
+            let tape = Tape::default();
+            let mut held: Vec<(String, String, String)> = Vec::new();
+            let mut now = [0u64; 6];
+            for _ in 0..60 {
+                let q = roll(6) as usize;
+                if roll(3) == 0 {
+                    now[q] = roll(4);
+                }
+                let (method, params) = match q {
+                    0 => ("eth_blockNumber", "[]".to_string()),
+                    1 => ("eth_getTransactionCount", PENDING.to_string()),
+                    2 => ("eth_getTransactionReceipt", r#"["0xaa"]"#.to_string()),
+                    n => ("eth_getCode", code_at(&format!(r#""0x{n}""#))),
+                };
+                let result = if q == 2 && now[q] == 0 { "null".to_string() } else { format!(r#""0x{:x}""#, now[q]) };
+                held.push((method.to_string(), params, result));
+            }
+            tape.0.lock().unwrap().insert("alpha".into(), held.iter().map(|(m, p, r)| crate::wire::parse(told(m, p, r, 1).replace(r#""asked":1,"#, "").as_bytes()).unwrap()).collect());
+            for (form, rec) in [("as written down", tape.settled().unwrap()), ("every exchange", tape.recording().unwrap())] {
+                let n = Nodes::replay(&format!("as-recorded-{round}-{form}"), &rec).unwrap();
+                for (i, (m, p, r)) in held.iter().enumerate() {
+                    if r != "null" || form == "every exchange" {
+                        assert_eq!(asked(&n, m, p).as_ref(), Ok(r), "tape {round}, {form}, exchange {i}: {held:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

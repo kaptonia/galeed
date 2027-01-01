@@ -286,6 +286,7 @@ pub struct Shell {
     pub gate: Gate,
     pub seat: &'static str,
     pub page: Page,
+    pub page_scrolled: f32,
     pub go_wanted: Option<Go>,
     pub settings_token: Option<String>,
     pub settings_aside: Option<String>,
@@ -407,6 +408,7 @@ pub struct Shell {
     pub rotate_cert_pick: bool,
     pub rotate_steps: Option<crate::work::Steps>,
     pub rotate_failed: Option<(u8, String)>,
+    pub rotate_cost_at: Option<(std::time::Instant, usize)>,
     pub rotate_cost: Option<((String, crate::keycost::Taker), Option<Result<Vec<crate::keycost::OnChain>, String>>)>,
     pub accede_holder: String,
     pub carry_ready: Option<galeed_seal::ground::Chain>,
@@ -696,6 +698,8 @@ pub struct Shell {
     pub post_gen: u64,
     pub post: crate::casepost::Desk,
     pub notify_status: String,
+    pub send_failed: Vec<String>,
+    pub book_unread: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -801,6 +805,7 @@ impl Shell {
             pen_handed: false,
             pen_unread: None,
             take_over_asked: false,
+            page_scrolled: 0.0,
             go_wanted: None,
             settings_token: None,
             settings_aside: None,
@@ -885,6 +890,7 @@ impl Shell {
             rotate_cert_pick: false,
             rotate_steps: None,
             rotate_failed: None,
+            rotate_cost_at: None,
             rotate_cost: None,
             accede_holder: String::new(),
             carry_ready: None,
@@ -1160,6 +1166,8 @@ impl Shell {
             bind_counted: None,
             notified: None,
             notify_status: String::new(),
+            send_failed: Vec::new(),
+            book_unread: false,
         }
     }
 
@@ -1462,7 +1470,7 @@ impl Shell {
             self.read_keys.retain(|(k, _)| *k != key);
             self.read_keys.push((key, id));
         }
-        let spawned = self.reader.spawn(ctx, key, false, guarded);
+        let spawned = self.reader.spawn(ctx, key, pressed, false, guarded);
         if !spawned && pressed {
             let why = if running { crate::actions::Refusal::Busy } else { crate::actions::Refusal::named(crate::work::READ_BROKE.to_string()) };
             self.unsaid.push(why);

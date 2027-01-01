@@ -86,6 +86,7 @@ impl Win {
         let rows = self.ux.watch_rows.clone().unwrap_or_else(|| self.shell.watch_rows());
         for row in crate::watchx::needing_attention(rows) {
             let said = match (row.gap, row.item) {
+                (Some(g), _) if g.say == crate::watchx::Say::AuditUnavailable => Some(crate::own::silent(&self.shell)).filter(|x| !x.is_empty()).map_or_else(|| gap_say(g), |x| fill1(Key::NodesSilentOf, &x.join(t(Key::ListJoin)))),
                 (Some(g), _) => gap_say(g),
                 (None, crate::watchx::Item::AuditLabel) => label_human(&row.detail),
                 (None, _) => String::new(),

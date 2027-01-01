@@ -250,3 +250,42 @@ fn a_node_change_a_seat_change_and_a_lock_stop_the_self_audit_under_way_and_noth
         assert_eq!(sh.desk.audit.last, 0, "{what}: and it is due again as soon as it may run");
     }
 }
+
+#[test]
+fn the_pages_that_say_how_the_self_audit_ended_do_not_say_complete_while_a_node_does_not_answer() {
+    use crate::lang::{t, Key};
+    use crate::nav::{tab, Place, View};
+    let registry = crate::key::Address::parse("0x5da2894fc5260832330305f50f948401b3c904d8").expect("an address");
+    let (_turn, _d, _me, mut sh, _) = seated_with_one_entry(0x58);
+    let ((a, _), (b, _)) = (slow_node(std::time::Duration::ZERO), slow_node(std::time::Duration::ZERO));
+    let health = Place::View(View::Log, tab::LOG_HEALTH);
+    for (second, answers) in [(Some("http://localhost:9/".to_string()), false), (Some(b.replace("127.0.0.1", "localhost")), true), (None, true)] {
+        let lone = second.is_none();
+        sh.commit_settings(|s| s.put_write(1, registry, 0, std::iter::once(a.clone()).chain(second).collect())).expect("the nodes");
+        super::follow(&mut sh);
+        (sh.desk.audit.last, sh.desk.home_rooted) = (0, true);
+        sh.desk.audit_tick(1_800_000_000, None);
+        assert!(sh.desk.audit.running(), "under way: {:?}", sh.desk.audit.says);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while sh.desk.audit.running() && std::time::Instant::now() < until {
+            sh.desk.audit.take();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!((sh.desk.audit.says.clone(), sh.desk.audit.state()), (None, crate::audit::State::Complete), "nothing is missing from the ledger");
+        for at in [health, Place::View(View::Alerts, 0)] {
+            let ctx = galeed_ui::egui::Context::default();
+            let _ = galeed_ui::skin::dress(&ctx);
+            let (back, read) = crate::window::probe_face(&ctx, sh, at, 1180.0, 2400.0);
+            sh = back;
+            let says = |w: &str| read.texts.iter().any(|x| x == w || x.ends_with(&format!("\u{b7} {w}")));
+            let beside = if at == health { t(Key::LoneNode).to_string() } else { format!("{} \u{b7} {}", t(Key::AuditStateComplete), t(Key::LoneNode)) };
+            assert_eq!(says(&beside), lone, "victim: a judge with one node, not told that no second one checked the ledger: {:?}", read.texts);
+            if lone {
+                assert!(crate::window::desk::alerts::lamp_shown(&sh.desk.audit) == crate::ledger::Lamp::Ok && !read.texts.iter().any(|x| x.contains(t(Key::NodesSilent)) || x == t(Key::ReadShort)), "the light stays as it was and no node is blamed: {:?}", read.texts);
+                continue;
+            }
+            assert_eq!(says(t(Key::AuditStateComplete)), answers, "victim: a judge whose node is down, told by the page that the ledger is complete, and whose pen is held: {:?}", read.texts);
+            assert_eq!(says(&if at == health { crate::lang::fill1(Key::NodesSilentOf, "localhost:9") } else { t(Key::ReadShort).to_string() }), !answers, "and says so instead: {:?}", read.texts);
+        }
+    }
+}

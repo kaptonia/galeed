@@ -1120,6 +1120,7 @@ fn compose(ui: &mut egui::Ui, id: egui::Id, draft: &mut String, hint: &str, tool
 }
 
 const STREAM_JUMP: &str = "stream-jump";
+const STREAM_FOOT: f32 = 12.0;
 
 fn paint_clip(p: &egui::Painter, at: egui::Pos2, ink: Color32) {
     let s = stroke(1.6, ink);
@@ -1311,14 +1312,20 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
     let bottom_id = v.id.with("stream-bottom");
     let was_bottom: bool = ui.ctx().data(|d| d.get_temp(bottom_id)).unwrap_or(true);
     let mut entering_now = false;
-    let jump = ui.ctx().data_mut(|d| d.remove_temp::<bool>(jump_id)).unwrap_or(false);
+    let own_id = v.id.with("stream-own");
+    let own = v.moves.entered.as_ref().filter(|(id, _)| v.items.iter().any(|it| matches!(it, Item::Msg(m) if m.mine && m.id == *id))).map(|(_, stamp)| *stamp);
+    let own_new = own.is_some() && ui.ctx().data(|d| d.get_temp::<u64>(own_id)) != own;
+    if let Some(stamp) = own {
+        ui.ctx().data_mut(|d| d.insert_temp(own_id, stamp));
+    }
+    let jump = ui.ctx().data_mut(|d| d.remove_temp::<bool>(jump_id)).unwrap_or(false) || own_new;
     let incoming = v.items.iter().filter(|it| matches!(it, Item::Msg(m) if !m.mine)).count();
     let mut stream_rect = Rect::NOTHING;
     let mut at_bottom = true;
     ui.allocate_ui_with_layout(vec2(ui.available_width(), stream_h), egui::Layout::top_down(egui::Align::Min), |ui| {
         stream_rect = ui.max_rect();
         let out = galeed_ui::scroll::nested(ui, egui::ScrollArea::vertical().id_salt(v.id.with("stream")).auto_shrink([false, false]).stick_to_bottom(true), |ui| {
-            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 12 }).show(ui, |ui| {
+            egui::Frame::NONE.inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: STREAM_FOOT as i8 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 if v.items.is_empty() {
@@ -1383,10 +1390,11 @@ pub fn card(ui: &mut egui::Ui, v: View) -> Vec<Hit> {
                     }
                 }
                 if jump {
+                    let end = Rect::from_min_size(ui.cursor().min + vec2(0.0, STREAM_FOOT), egui::Vec2::ZERO);
                     if slow {
-                        ui.scroll_to_cursor(Some(egui::Align::Max));
+                        ui.scroll_to_rect(end, Some(egui::Align::Max));
                     } else {
-                        ui.scroll_to_cursor_animation(Some(egui::Align::Max), egui::style::ScrollAnimation::duration(galeed_ui::tokens::SLOW));
+                        ui.scroll_to_rect_animation(end, Some(egui::Align::Max), egui::style::ScrollAnimation::duration(galeed_ui::tokens::SLOW));
                     }
                 }
                 let used = ui.cursor().top() - top;

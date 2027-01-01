@@ -163,6 +163,9 @@ fn period_row(ui: &mut egui::Ui, s: &mut Shell) {
     if let Some(why) = s.figures.says.clone() {
         super::fault(ui, super::Unread::of(&crate::actions::Refusal::named(why.clone())));
     }
+    if !s.figures.unread.is_empty() || crate::deskcore::cases::not_all_read(s) {
+        galeed_ui::paint::text(ui, t(Key::ReadShort), galeed_ui::tokens::Type::Small, c(C::Warn));
+    }
 }
 
 fn list(ui: &mut egui::Ui, s: &mut Shell, rows: &[Membership]) {

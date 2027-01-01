@@ -165,6 +165,7 @@ fn a_succession_that_leaves_one_network_after_another_is_named_once() {
     for (b, alone) in [(1, true), (2, true), (3, false)] {
         let _ = q.push_entry(&id(b), alone, &[10], 1);
     }
+    let all = q.clone();
     let place = |x: &str| (1..=3u8).find(|b| id(*b) == x).map(|b| Place { seq: u64::from(b), alone: b < 3, carried_on: None });
     let (there, mut gone, mut turns) = (vec![id(1), id(2)], Vec::new(), 0);
     while let Some((chain, ids)) = q.next_batch(usize::MAX, place) {
@@ -178,4 +179,5 @@ fn a_succession_that_leaves_one_network_after_another_is_named_once() {
     }
     assert_eq!((turns, gone.len()), (4, 4), "each leaves the queue of each network in a turn of its own");
     assert_eq!(left_and_owed(gone, None), (there, Vec::new()), "victim: one who counts four gone where two were");
+    assert_eq!(left_and_owed(Vec::new(), Some((Some(&[]), &all))).1, vec![id(1), id(2), id(3)], "victim: one who counts what is still owed by it");
 }

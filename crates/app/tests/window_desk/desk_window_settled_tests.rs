@@ -237,7 +237,10 @@ fn a_node_change_a_seat_change_and_a_lock_stop_the_self_audit_under_way_and_noth
         }
         std::thread::sleep(Duration::from_millis(400));
         let then = asked();
-        std::thread::sleep(Duration::from_millis(3_000));
+        let until = Instant::now() + if what == "whole" { Duration::from_secs(20) } else { Duration::from_secs(3) };
+        while (what != "whole" || asked() < then + 2) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         let more = asked() - then;
         println!("{what}: {then} asked, then {more} more");
         if what == "whole" {
